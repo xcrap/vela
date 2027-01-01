@@ -20,9 +20,6 @@
 
 // _vela_darwin_syscall has preserved the runtime's live x1..x17 and
 // passes the internal service number in x6. Use libSystem's public ABI.
-// Directory iteration is synchronous and drains one descriptor at a time.
-// Retain the DIR between batches so buffered entries are never skipped.
-.zerofill __DATA,__bss,Lservice_dir,16,3
 .text
 .p2align 2
 .globl _vela_darwin_service
@@ -50,41 +47,35 @@ _vela_darwin_service:
     mov x0, #-38                    // ENOSYS
     b Lservice_done
 
+// List a whole directory in one call, so that no DIR outlives it and the
+// next directory cannot see what is left of this one. fdopendir takes over
+// a copy, which shares its position with the caller's descriptor. Bit 62 of
+// the result says that nothing follows. If the entries do not fit, rewind
+// and return ERANGE for the caller to repeat with a larger buffer.
+//
+// A Darwin dirent has d_namlen at 18, d_type at 20 and d_name at 21. The
+// consumer wants Linux dirent64, with d_reclen at 16, d_type at 18 and the
+// terminated name at 19.
 Lservice_names:
-    mov w19, w0                     // original fd
-    mov x20, x1                     // output cursor
-    mov x21, x2                     // bytes remaining
-    adrp x22, Lservice_dir@PAGE
-    add x22, x22, Lservice_dir@PAGEOFF
-    ldr x9, [x22]
-    cbz x9, Lservice_new_dir
-    ldr w9, [x22, #8]
-    cmp w9, w19
-    b.ne Lservice_invalid
-    b Lservice_batch
-Lservice_new_dir:
+    mov w19, w0
+    mov x23, x1                     // first entry
+    add x21, x1, x2                 // end of the buffer
+Lservice_list:
+    mov w0, w19
     bl _dup
     tbnz w0, #31, Lservice_error
-    mov w23, w0                     // fdopendir owns the copy on success
+    mov w24, w0
     bl _fdopendir
     cbz x0, Lservice_dir_failed
-    str x0, [x22]
-    str w19, [x22, #8]
-Lservice_batch:
-    mov x23, #0                     // bytes returned by this call
+    mov x22, x0
+    mov x20, x23                    // output cursor
     bl ___error
     mov x24, x0
 Lservice_next:
-    // Reserve room for the 19-byte header, all of d_name and padding.
-    cmp x21, #1050
-    b.lo Lservice_full
     str wzr, [x24]
-    ldr x0, [x22]
+    mov x0, x22
     bl _readdir
     cbz x0, Lservice_dir_end
-
-    // Darwin arm64 dirent has d_namlen at 18 and d_name[1024] at 21.
-    // The consumer wants Linux dirent64 with the terminated name at 19.
     ldrh w9, [x0, #18]
     cmp w9, #1024
     b.hs Lservice_bad_name
@@ -93,55 +84,72 @@ Lservice_next:
     cbnz w11, Lservice_bad_name
     add x11, x9, #27                // align(19 + name length + 1, 8)
     and x11, x11, #-8
+    sub x12, x21, x20
+    cmp x11, x12
+    b.hi Lservice_small
     stp xzr, xzr, [x20]
     strh w11, [x20, #16]
-    strb wzr, [x20, #18]
+    ldrb w12, [x0, #20]             // DT values match Linux, zero is unknown
+    strb w12, [x20, #18]
     add x12, x20, #19
     add x20, x20, x11
-    add x23, x23, x11
-    sub x21, x21, x11
-    cbz x9, Lservice_pad
+    add x9, x9, #1                  // include the NUL
+Lservice_words:
+    subs x9, x9, #8
+    b.lo Lservice_tail
+    ldr x13, [x10], #8
+    str x13, [x12], #8
+    b Lservice_words
+Lservice_tail:
+    adds x9, x9, #8
+    b.eq Lservice_next
 Lservice_copy:
     ldrb w13, [x10], #1
     strb w13, [x12], #1
     subs x9, x9, #1
     b.ne Lservice_copy
-Lservice_pad:
-    strb wzr, [x12], #1
-    cmp x12, x20
-    b.lo Lservice_pad
     b Lservice_next
 
 Lservice_dir_failed:
     bl _vela_darwin_errno
     mov x19, x0
-    mov w0, w23
+    mov w0, w24
     bl _close
     mov x0, x19
-    b Lservice_done
-Lservice_full:
-    mov x19, #-22
-    cbz x23, Lservice_close_dir
-Lservice_return_batch:
-    mov x0, x23
     b Lservice_done
 Lservice_dir_end:
     ldr w9, [x24]
     cbnz w9, Lservice_dir_error
-    cbnz x23, Lservice_return_batch
-    mov x19, #0
+    sub x20, x20, x23
+    orr x20, x20, #0x4000000000000000
     b Lservice_close_dir
 Lservice_dir_error:
     bl _vela_darwin_errno
-    mov x19, x0
+    mov x20, x0
     b Lservice_close_dir
 Lservice_bad_name:
-    mov x19, #-5                    // malformed dirent
+    mov x20, #-5                    // malformed dirent
+    b Lservice_close_dir
+Lservice_small:
+    mov x20, #-34                   // ERANGE
 Lservice_close_dir:
-    ldr x0, [x22]
-    stp xzr, xzr, [x22]
+    mov x0, x22
     bl _closedir
-    mov x0, x19
+    cmn x20, #34
+    b.eq Lservice_rewind
+    cmn x20, #4                     // EINTR
+    b.eq Lservice_rewind
+    mov x0, x20
+    b Lservice_done
+Lservice_rewind:
+    mov w0, w19
+    mov x1, #0
+    mov w2, #0                      // SEEK_SET
+    bl _lseek
+    tbnz x0, #63, Lservice_error
+    cmn x20, #4
+    b.eq Lservice_list
+    mov x0, x20
     b Lservice_done
 
 // The reactor observes an exit without consuming the wait status. A
@@ -311,3 +319,301 @@ Lpush_pair_grow:
     ldr x30, [sp, #16]
     ldp x0, x1, [sp], #32
     b vc_push
+
+// readBlob and readFile. x0 = path, x2 = 1 for a Blob and 0 for text.
+// Read a regular file straight into its final storage, sized by fstat.
+// Always ask for one byte more than the expected rest. A short count that
+// ends exactly at the expected size then proves the end of the file, so an
+// unchanged file needs open, fstat, read and close. A file that shrank
+// reads on to a zero count, and one that grew moves to a larger buffer.
+// Streams and empty files start in the shared 16 MiB area, like files.s.
+// /dev/stdin may share an offset with its parent, so never use pread.
+//
+// x19 path, x20 fd, x21 buffer, x22 bytes read, x23 capacity without the
+// spare byte, x24 Blob flag, x25 regular file, x26 private buffer.
+Lread_file:
+    stp x19, x20, [sp, #-80]!
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x26, [sp, #48]
+    stp x30, xzr, [sp, #64]         // the collector scans this whole frame
+    mov x19, x0
+    mov x24, x2
+    // Copy the path to the stack with a terminator and refuse a NUL.
+    ldur x2, [x19, #-8]
+    mov x0, #-36                    // ENAMETOOLONG
+    cmp x2, #4096
+    b.hs Lread_error
+    sub sp, sp, #1, lsl #12
+    mov x9, #0
+1:  cmp x9, x2
+    b.eq 2f
+    ldrb w10, [x19, x9]
+    strb w10, [sp, x9]
+    add x9, x9, #1
+    cbnz w10, 1b
+    add sp, sp, #1, lsl #12
+    mov x0, #-22                    // EINVAL
+    b Lread_error
+2:  strb wzr, [sp, x9]
+3:  mov x0, sp
+    mov w1, #0x1000000              // O_RDONLY | O_CLOEXEC, follow links
+    mov x2, #0
+    hos_sys 5
+    b.cc 4f
+    cmp x0, #4                      // EINTR
+    b.eq 3b
+    add sp, sp, #1, lsl #12
+    bl Lhos_error
+    b Lread_error
+4:  add sp, sp, #1, lsl #12
+    mov x20, x0
+    mov x22, #0
+    mov x25, #0
+    mov x26, #0
+    adrp x21, .Ksource@PAGE
+    add x21, x21, .Ksource@PAGEOFF
+    adrp x23, .Kinput_limit@PAGE
+    ldr x23, [x23, .Kinput_limit@PAGEOFF]
+    sub sp, sp, #144
+    mov x1, sp
+    hos_sys 339                     // fstat64
+    ldrh w9, [sp, #4]               // st_mode
+    ldr x10, [sp, #96]              // st_size
+    add sp, sp, #144
+    b.cs Lread_more
+    and w9, w9, #0xf000
+    cmp w9, #0x8000                 // S_IFREG
+    b.ne Lread_more
+    mov x25, #1
+    cbz x10, Lread_more
+    mov x23, x10
+    bl Lread_storage
+Lread_more:
+    mov x0, x20
+    add x1, x21, x22
+    sub x2, x23, x22
+    add x2, x2, #1
+    hos_sys 3
+    b.cs Lread_failed
+    cbz x0, Lread_end
+    add x22, x22, x0
+    cmp x22, x23
+    b.lo Lread_more
+    b.hi Lread_grow
+    cbz x25, Lread_more             // only a regular file ends this way
+Lread_end:
+    // The data is complete, so a close error has nothing to add.
+    mov x0, x20
+    hos_sys 6
+    cbz x22, Lread_empty
+    cbz x26, Lread_shared
+    // Shorten the buffer if the file did. Bytes past the end were never
+    // read and stay invisible behind the new length.
+    stur x22, [x21, #-8]
+    strb wzr, [x21, x22]
+    mov x0, x21
+    cbnz x24, Lread_success
+    bl .Vowned_text
+    b Lread_done
+Lread_empty:
+    bl vc_empty
+Lread_success:
+    bl vc_success
+    b Lread_done
+Lread_shared:
+    cbnz x24, Lread_copy
+    // A temporary read-only view lets vc_as_text validate and copy once.
+    stp x22, x21, [sp, #-16]!
+    add x0, sp, #8
+    orr x0, x0, #0x8000000000000000
+    bl vc_as_text
+    add sp, sp, #16
+    b Lread_done
+Lread_copy:
+    mov x1, x21
+    mov x2, x22
+    bl .Kstring
+    b Lread_success
+
+// The spare byte is part of the data. Keep it and continue from the same
+// descriptor in a buffer with room for more, up to 1 GiB.
+Lread_grow:
+    mov x9, #0x40000000
+    cmp x23, x9
+    b.hs Lread_large
+    lsl x23, x23, #2
+    mov x10, #0x200000
+    cmp x23, x10
+    csel x23, x23, x10, hi
+    cmp x23, x9
+    csel x23, x23, x9, lo
+    str x21, [sp, #72]              // keep the old data reachable
+    bl Lread_storage
+    mov x0, x21
+    ldr x1, [sp, #72]
+    mov x2, x22
+    bl .Kcopy
+    b Lread_more
+
+// Replace x21 with x23 private bytes plus a spare one. The caller has
+// filled every byte that becomes visible, so skip the initial clearing.
+Lread_storage:
+    stp x30, xzr, [sp, #-16]!
+    mov x0, x23
+    mov x26, #1
+    cmp x0, #1, lsl #12
+    b.hs 1f
+    bl vc_bytes
+    b 2f
+1:  mov x9, #0x40000000
+    cmp x0, x9
+    b.hi Lread_oversize
+    // The allocator saves and scans every register. Clear what earlier calls
+    // left here, such as a cursor into the last validated text.
+    .irp r, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
+    mov x\r, #0
+    .endr
+    bl .Atry_bytes_v1
+    cbz x0, Lread_memory
+2:  mov x21, x0
+    ldr x30, [sp], #16
+    ret
+Lread_oversize:
+    add sp, sp, #16
+Lread_large:
+    mov x0, #-27                    // EFBIG
+    b Lread_abort
+Lread_memory:
+    add sp, sp, #16
+    mov x0, #-12                    // ENOMEM
+    b Lread_abort
+Lread_failed:
+    cmp x0, #4
+    b.eq Lread_more
+    bl Lhos_error
+Lread_abort:
+    mov x23, x0
+    mov x0, x20
+    hos_sys 6
+    mov x0, x23
+Lread_error:
+    mov x1, x0
+    mov x0, x19
+    bl .Freport
+Lread_done:
+    ldr x30, [sp, #64]
+    ldp x25, x26, [sp, #48]
+    ldp x23, x24, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #80
+    ret
+
+// writeFile and writeBlob(x0 path, x1 contents) -> Result. One open empties a
+// regular file and has no effect on the contents of anything else, which is
+// then refused or, for a pipe, written to. A named pipe without a reader
+// refuses a nonblocking open, and the shared path in files.s waits for one.
+Lwrite_file:
+    stp x19, x20, [sp, #-48]!
+    stp x21, x22, [sp, #16]
+    stp x23, x30, [sp, #32]
+    mov x19, x0
+    mov x21, x1
+    ldur x2, [x19, #-8]
+    mov x0, #-36                    // ENAMETOOLONG
+    cmp x2, #4096
+    b.hs Lwrite_error
+    mov x0, #-22                    // EINVAL
+    cbz x2, Lwrite_error
+    sub sp, sp, #1, lsl #12
+    mov x9, #0
+1:  cmp x9, x2
+    b.eq 2f
+    ldrb w10, [x19, x9]
+    strb w10, [sp, x9]
+    add x9, x9, #1
+    cbnz w10, 1b
+    add sp, sp, #1, lsl #12
+    mov x0, #-22                    // EINVAL
+    b Lwrite_error
+2:  strb wzr, [sp, x9]
+3:  mov x0, sp
+    mov w1, #0x705                  // WRONLY | NONBLOCK | NOFOLLOW | CREAT | TRUNC
+    movk w1, #0x100, lsl #16        // CLOEXEC
+    mov x2, #384                    // 0600
+    hos_sys 5
+    b.cc 4f
+    cmp x0, #4                      // EINTR
+    b.eq 3b
+    add sp, sp, #1, lsl #12
+    cmp x0, #6                      // ENXIO: a pipe nobody reads yet
+    b.eq Lwrite_wait
+    bl Lhos_error
+    b Lwrite_error
+4:  add sp, sp, #1, lsl #12
+    mov x20, x0
+    sub sp, sp, #144
+    mov x1, sp
+    hos_sys 339                     // fstat64
+    ldrh w9, [sp, #4]               // st_mode
+    add sp, sp, #144
+    b.cs Lwrite_failed
+    and w9, w9, #0xf000
+    cmp w9, #0x8000                 // S_IFREG
+    b.eq Lwrite_start
+    // A pipe that already has a reader. Wait for room from here on.
+    cmp w9, #0x1000                 // S_IFIFO
+    mov x0, #22
+    b.ne Lwrite_failed
+    mov x0, x20
+    mov x1, #4                      // F_SETFL
+    mov x2, #0
+    hos_sys 92                      // fcntl
+    b.cs Lwrite_failed
+Lwrite_start:
+    mov x22, #0
+    ldur x23, [x21, #-8]
+Lwrite_more:
+    subs x2, x23, x22
+    b.eq Lwrite_end
+    mov x0, x20
+    add x1, x21, x22
+    hos_sys 4
+    b.cs 6f
+    add x22, x22, x0
+    cbnz x0, Lwrite_more
+    mov x0, #5                      // EIO
+    b Lwrite_failed
+6:  cmp x0, #4
+    b.eq Lwrite_more
+Lwrite_failed:
+    bl Lhos_error
+    mov x23, x0
+    mov x0, x20
+    hos_sys 6
+    mov x0, x23
+Lwrite_error:
+    mov x1, x0
+    mov x0, x19
+    bl .Freport
+Lwrite_done:
+    ldp x23, x30, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #48
+    ret
+Lwrite_end:
+    mov x0, x20
+    hos_sys 6
+    b.cs 7f
+    bl vc_empty
+    bl vc_success
+    b Lwrite_done
+7:  bl Lhos_error                   // a delayed write error
+    b Lwrite_error
+Lwrite_wait:
+    mov x0, x19
+    mov x1, x21
+    ldp x23, x30, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #48
+    b Lwrite_shared

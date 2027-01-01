@@ -1,0 +1,50 @@
+// Print the CRC-32, size and path of every file below a directory, in the
+// order of the listing. Each worker process handles whole files.
+//   ./vela run examples/batch/checksums.vel -- DIRECTORY [WORKERS]
+import batch
+import scan
+
+fn crc32(data: Blob) -> u64 {
+    table = array(256)
+    for i in 0..256 {
+        c = i
+        for bit in 0..8 {
+            if (c & 1) == 1 { c = (c >> 1) ^ 0xedb88320 } else { c = c >> 1 }
+        }
+        table[i] = c
+    }
+    sum = 0xffffffff
+    for b in data { sum = table[(sum ^ b) & 255] ^ (sum >> 8) }
+    return sum ^ 0xffffffff
+}
+
+fn hex(value: u64) -> Result {
+    digits = "0123456789abcdef"
+    word = heap(8)
+    for i in 0..8 { word[i] = digits[(value >> (28 - i * 4)) & 15] }
+    return scan.asText(word)
+}
+
+fn checksum(path: string) -> Result {
+    data = readBlob(path)?
+    code = hex(crc32(data))?
+    return success(code + " " + text(data.len) + " " + path)
+}
+
+fn main() {
+    if arg(1) == "" { fail("usage: checksums DIRECTORY [WORKERS]") }
+    listing = files(arg(1))?
+    paths = stringVector()
+    start = 0
+    for i in 0..listing.len + 1 {
+        if i == listing.len || listing[i] == 10 {
+            if i > start { push(mut paths, slice(listing, start, i)?) }
+            start = i + 1
+        }
+    }
+    count = scan.integer(arg(2), 0)
+    failed = batch.mapText(paths, u64(count.value), checksum, fn[](i, reply) {
+        if reply.ok { print(reply.value) } else { print("unreadable " + reply.error) }
+    })?
+    if failed != 0 { fail(text(failed) + " files could not be read") }
+}

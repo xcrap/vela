@@ -53,7 +53,18 @@ fn values(source: string, vectorMode: bool) -> string {
     if !vectorMode { return source }
     head = "    mov x2, x1\n    mov x1, x0\n    mov x3, x2\n"
     tail = ".Vlead:\n    cbz x3, .Vcopy_result\n    ldrb w4, [x0], #1\n"
-    return patch(source, head + tail, head + "    cmp x2, #19\n    b.hs .Uas_text\n" + tail)
+    s = patch(source, head + tail, head + "    cmp x2, #19\n    b.hs .Uas_text\n" + tail)
+    // A file read owns its buffer, so validate it without another copy.
+    owned = "    ldur x3, [x0, #-8]\n"
+    return patch(s, owned + "    b .Vlead\n", owned + "    cmp x3, #19\n    b.lo .Vlead\n" +
+        "    mov x1, x0\n    mov x2, x3\n    mov x12, #1\n    bl .Uvalidate\n" +
+        "    cbz x0, .Vtext_error\n    mov x2, x1\n    b .Vowned_ready\n")
+}
+
+// services.s reads files straight into their final storage.
+fn fileCalls(source: string) -> string {
+    reads = patch(source, ".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n")
+    return patch(reads, "vc_write_file:\n", "vc_write_file:\n    b Lwrite_file\nLwrite_shared:\n")
 }
 
 fn services(source: string) -> string {
@@ -186,7 +197,7 @@ fn render(root: string, profile: string, vectorMode: bool) {
     append(mut lines, load(core + "checks.s"), false)
     if fast { append(mut lines, load(darwin + "utf8.s"), false) }
     if hosted {
-        append(mut lines, load(core + "files.s"), false)
+        append(mut lines, fileCalls(load(core + "files.s")), false)
         append(mut lines, load(core + "linux.s"), true)
         append(mut lines, services(load(core + "services.s")), false)
         append(mut lines, load(core + "reactor.s"), false)
@@ -213,6 +224,7 @@ struct Hook { symbol: string, entry: string, next: u64 }
 
 // A native kernel names each Vela function it serves in a comment such as
 //   // hook user_9600_scan_find .Nfind
+// or a runtime routine that compiled code calls, such as vc_contains.
 // An empty symbol means that no further hooks follow.
 fn hook(source: string, start: u64) -> Hook {
     mark = "// hook "
@@ -224,7 +236,8 @@ fn hook(source: string, start: u64) -> Hook {
             stop = symbolEnd(source, from)
             last = symbolEnd(source, stop + 1)
             if stop == from || last <= stop + 1 || last != end || source[stop] != ' ' ||
-               !at(source, from, "user_9600_") || source[stop + 1] != '.' { fail("malformed native hook") }
+               (!at(source, from, "user_9600_") && !at(source, from, "vc_")) ||
+               source[stop + 1] != '.' { fail("malformed native hook") }
             return Hook(part(source, from, stop), part(source, stop + 1, last), end + 1)
         }
         i = end + 1
@@ -264,6 +277,9 @@ fn sharedMacros(source: string) -> bool {
 // The body starts at ENTRY_vela, anywhere in the program. ENTRY_body is a
 // plain branch to it right behind the kernel, since tbz reaches 32 KiB and
 // cbz and b.cond only 1 MiB.
+//
+// Calls of a runtime routine go to its kernel instead, and ENTRY_body then
+// leads to the routine itself.
 fn attach(source: string, first: u64) -> string {
     if arg(first) == "" || !contains(source, "\n.Lmanaged_pair_scans:\n") { return source }
     kernels = stringVector()
@@ -303,22 +319,33 @@ fn attach(source: string, first: u64) -> string {
                 push(mut pieces, "    b " + entries[id] + "\n" + entries[id] + "_vela:\n")
                 done = end + 1
             }
+        } else if at(source, line, "bl vc_") {
+            name = part(source, line + 3, end)
+            if hasKey(targets, name) {
+                id = targets[name]
+                found[id] = 1
+                push(mut pieces, part(source, done, line) + "bl " + entries[id] + "\n")
+                done = end + 1
+            }
         }
         line = end + 1
     }
     push(mut pieces, part(source, done, source.len))
     defined = false
     for i in 0..kernels.len {
+        used = false
         bodies = ""
         missing = ""
         h = hook(kernels[i], 0)
         while h.symbol != "" {
-            if found[targets[h.symbol]] != 0 {
-                bodies = bodies + h.entry + "_body:\n    b " + h.entry + "_vela\n"
-            } else { missing = missing + h.entry + "_body:\n" }
+            linked = found[targets[h.symbol]] != 0
+            if linked { used = true }
+            if at(h.symbol, 0, "vc_") { bodies = bodies + h.entry + "_body:\n    b " + h.symbol + "\n" }
+            else if linked { bodies = bodies + h.entry + "_body:\n    b " + h.entry + "_vela\n" }
+            else { missing = missing + h.entry + "_body:\n" }
             h = hook(kernels[i], h.next)
         }
-        if bodies != "" {
+        if used {
             if !defined {
                 for macros in shared {
                     lines = stringVector()

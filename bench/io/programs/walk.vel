@@ -1,0 +1,19 @@
+// List every regular file below a path, in files() order, one per line.
+// "walk files PATH" uses the builtin, "walk visit PATH" uses fs.walk.
+import fs
+
+fn main() {
+    if arg(1) == "files" {
+        print(files(arg(2))?)
+        return
+    }
+    unused = array(1)
+    out = byteVector(131072)
+    fs.walk(arg(2), fs.every(), mut unused, mut out, fn[](entry, mut unused, mut out) {
+        push(mut out, entry.path)
+        push(mut out, '\n')
+        fs.drain(mut out, 65536)?
+        return success(true)
+    })?
+    fs.drain(mut out, 0)?
+}

@@ -1,0 +1,2218 @@
+import scan
+
+// Regular expressions over bytes. Search time grows linearly with the
+// input for every pattern. See docs/regex.md for the syntax.
+//
+// Public: compile, matches, find, count, line, countLines, lines, Pattern, Match
+
+// Offsets of a match or of a matching line without its LF. When nothing
+// matches, found is false and both offsets are data.len.
+struct Match {
+    start: u64
+    end: u64
+    found: bool
+}
+
+struct Pattern {
+    // Instructions of the pattern and of its reversal, read right to left.
+    code: u64[]
+    back: u64[]
+    entry: u64
+    backEntry: u64
+    // Each byte set takes four words.
+    sets: u64[]
+    // Column of each byte, then the same with LF as the end of a line.
+    map: u32[]
+    // One byte from each column.
+    sample: Blob
+    columns: u64
+    // Transition tables, empty if they would be too large.
+    next: u32[]
+    prev: u32[]
+    complete: bool
+    backComplete: bool
+    // First row after an ordinary byte, LF, a word byte or the text edge.
+    start: u64
+    startLine: u64
+    startWord: u64
+    startEdge: u64
+    backStart: u64
+    backLine: u64
+    backWord: u64
+    backEdge: u64
+    // The pattern as plain text if it has no operators.
+    literal: string
+    // Byte windows that occur in every match, as tables of the halves of
+    // each byte. Window 0 begins where the match does if prefixes is set.
+    filters: Blob
+    // The shape of each window, their scores and two windows besides the
+    // first that are worth a check of their own.
+    reaches: u64[]
+    prefixes: u64
+    windows: u64
+    least: u64
+    most: u64
+    // Matches stay inside one line and ignore the end of the text.
+    lined: bool
+    anchored: bool
+}
+
+const none = 0xffffffffffffffff
+const endless = 0x10000000000
+const copyLimit = 1000
+
+// ---- Syntax ----
+
+enum Node { Empty, Set, Chain, Choice, Repeat, Lazy, Look }
+// kind, first child or argument, next sibling, low, high, least, most
+const nodeWords = 7
+
+enum Look { TextStart, LineStart, TextEnd, LineEnd, Word, Inside }
+
+const foldCase = 1
+const multiLine = 2
+const dotAll = 4
+
+// Parser state: position, flags and depth.
+const atPos = 0
+const atFlags = 1
+const atDepth = 2
+
+fn wordByte(c: u64) -> bool {
+    return c - '0' < 10 || (c | 32) - 'a' < 26 || c == '_'
+}
+
+fn letterByte(c: u64) -> bool { return (c | 32) - 'a' < 26 }
+
+fn sumOf(a: u64, b: u64) -> u64 {
+    if a + b > endless { return endless }
+    return a + b
+}
+
+fn productOf(a: u64, b: u64) -> u64 {
+    if a == 0 || b == 0 { return 0 }
+    if a >= endless || b >= endless || a * b > endless { return endless }
+    return a * b
+}
+
+fn addNode(mut nodes: vector, kind: u64, first: u64, low: u64, high: u64, least: u64, most: u64) -> u64 {
+    id = nodes.len / nodeWords
+    push(mut nodes, kind)
+    push(mut nodes, first)
+    push(mut nodes, none)
+    push(mut nodes, low)
+    push(mut nodes, high)
+    push(mut nodes, least)
+    push(mut nodes, most)
+    return id
+}
+
+fn addRange(mut set: u64[], low: u64, high: u64) {
+    for c in low..high + 1 { set[c >> 6] = set[c >> 6] | (1 << (c & 63)) }
+}
+
+fn hasByte(sets: u64[], id: u64, c: u64) -> bool {
+    return ((sets[id * 4 + (c >> 6)] >> (c & 63)) & 1) != 0
+}
+
+// Reuse an equal set so that the program and its classes stay small.
+fn addSet(mut sets: vector, set: u64[]) -> Result<u64> {
+    for i in 0..sets.len / 4 {
+        if sets[i * 4] == set[0] && sets[i * 4 + 1] == set[1] &&
+           sets[i * 4 + 2] == set[2] && sets[i * 4 + 3] == set[3] { return success(i) }
+    }
+    if sets.len / 4 >= 1024 { return failure("pattern uses too many different characters") }
+    for word in set { push(mut sets, word) }
+    return success(sets.len / 4 - 1)
+}
+
+fn setNode(mut nodes: vector, mut sets: vector, set: u64[]) -> Result<u64> {
+    id = addSet(mut sets, set)?
+    return success(addNode(mut nodes, u64(Node.Set), id, 0, 0, 1, 1))
+}
+
+fn byteNode(mut nodes: vector, mut sets: vector, c: u64, flags: u64) -> Result<u64> {
+    set = array(4)
+    addRange(mut set, c, c)
+    if (flags & foldCase) != 0 && letterByte(c) { addRange(mut set, c ^ 32, c ^ 32) }
+    return setNode(mut nodes, mut sets, set)
+}
+
+fn lookNode(mut nodes: vector, kind: u64) -> u64 {
+    return addNode(mut nodes, u64(Node.Look), kind, 0, 0, 0, 0)
+}
+
+fn place(at: u64) -> string { return " at byte " + text(at) }
+
+fn hexDigit(c: u64) -> u64 {
+    if c - '0' < 10 { return c - '0' }
+    if (c | 32) - 'a' < 6 { return (c | 32) - 'a' + 10 }
+    return 16
+}
+
+// Read the escape after a backslash that stands for one byte.
+fn escapedByte(s: string, mut at: u64[]) -> Result<u64> {
+    i = at[atPos]
+    c = s[i]
+    at[atPos] = i + 1
+    if c == 'n' { return success(10) }
+    if c == 't' { return success(9) }
+    if c == 'r' { return success(13) }
+    if c == 'f' { return success(12) }
+    if c == 'v' { return success(11) }
+    if c == 'a' { return success(7) }
+    if c == 'x' {
+        braced = i + 1 < s.len && s[i + 1] == '{'
+        digits = i + 1
+        if braced { digits = i + 2 }
+        stop = digits + 2
+        if braced && digits + 1 < s.len && s[digits + 1] == '}' { stop = digits + 1 }
+        if stop > s.len || (braced && (stop >= s.len || s[stop] != '}')) {
+            return failure("expected two hex digits after \\x" + place(i - 1))
+        }
+        value = 0
+        for j in digits..stop {
+            digit = hexDigit(s[j])
+            if digit > 15 { return failure("expected two hex digits after \\x" + place(i - 1)) }
+            value = value * 16 + digit
+        }
+        if braced { stop = stop + 1 }
+        at[atPos] = stop
+        return success(value)
+    }
+    if c - '0' < 10 { return failure("backreferences are not supported" + place(i - 1)) }
+    if c >= 128 || letterByte(c) { return failure("unknown escape" + place(i - 1)) }
+    return success(c)
+}
+
+fn isShorthand(c: u64) -> bool {
+    lower = c | 32
+    return lower == 'd' || lower == 'w' || lower == 's'
+}
+
+// Add \d, \w or \s to a set. A capital adds every other byte.
+fn addShorthand(mut set: u64[], c: u64) {
+    low = 0
+    mid = 0
+    if (c | 32) == 'd' { low = 0x03ff000000000000 }
+    else if (c | 32) == 's' { low = 0x100003e00 }
+    else {
+        low = 0x03ff000000000000
+        mid = 0x07fffffe87fffffe
+    }
+    flip = 0
+    if c < 'a' { flip = none }
+    set[0] = set[0] | (low ^ flip)
+    set[1] = set[1] | (mid ^ flip)
+    set[2] = set[2] | flip
+    set[3] = set[3] | flip
+}
+
+fn addNamed(mut set: u64[], name: string) -> bool {
+    if name == "alpha" || name == "alnum" {
+        addRange(mut set, 'a', 'z')
+        addRange(mut set, 'A', 'Z')
+        if name == "alnum" { addRange(mut set, '0', '9') }
+    } else if name == "digit" { addRange(mut set, '0', '9') }
+    else if name == "lower" { addRange(mut set, 'a', 'z') }
+    else if name == "upper" { addRange(mut set, 'A', 'Z') }
+    else if name == "space" { addRange(mut set, 9, 13)
+        addRange(mut set, ' ', ' ') }
+    else if name == "blank" { addRange(mut set, 9, 9)
+        addRange(mut set, ' ', ' ') }
+    else if name == "punct" {
+        addRange(mut set, '!', '/')
+        addRange(mut set, ':', '@')
+        addRange(mut set, '[', '`')
+        addRange(mut set, '{', '~')
+    } else if name == "xdigit" {
+        addRange(mut set, '0', '9')
+        addRange(mut set, 'a', 'f')
+        addRange(mut set, 'A', 'F')
+    } else if name == "word" { addShorthand(mut set, 'w') }
+    else { return false }
+    return true
+}
+
+// One end of a range inside brackets.
+fn classByte(s: string, mut at: u64[]) -> Result<u64> {
+    i = at[atPos]
+    if s[i] == '\\' {
+        at[atPos] = i + 1
+        if i + 1 >= s.len { return failure("pattern ends after a backslash") }
+        return escapedByte(s, mut at)
+    }
+    if s[i] >= 128 { return failure("brackets hold single bytes, use (?:a|b) for other characters" + place(i)) }
+    at[atPos] = i + 1
+    return success(s[i])
+}
+
+fn parseClass(s: string, mut at: u64[], mut nodes: vector, mut sets: vector) -> Result<u64> {
+    open = at[atPos]
+    set = array(4)
+    i = open + 1
+    negated = i < s.len && s[i] == '^'
+    if negated { i = i + 1 }
+    first = i
+    closed = false
+    while i < s.len {
+        if s[i] == ']' && i != first {
+            closed = true
+            break
+        }
+        if s[i] == '[' && i + 1 < s.len && s[i + 1] == ':' {
+            stop = i + 2
+            while stop < s.len && letterByte(s[stop]) { stop = stop + 1 }
+            if stop + 1 < s.len && s[stop] == ':' && s[stop + 1] == ']' {
+                if !addNamed(mut set, slice(s, i + 2, stop)?) { return failure("unknown class name" + place(i)) }
+                i = stop + 2
+                continue
+            }
+        }
+        if s[i] == '\\' && i + 1 < s.len && isShorthand(s[i + 1]) {
+            addShorthand(mut set, s[i + 1])
+            i = i + 2
+            if i + 1 < s.len && s[i] == '-' && s[i + 1] != ']' { return failure("invalid range" + place(i)) }
+            continue
+        }
+        begin = i
+        at[atPos] = i
+        low = classByte(s, mut at)?
+        high = low
+        i = at[atPos]
+        if i + 1 < s.len && s[i] == '-' && s[i + 1] != ']' {
+            at[atPos] = i + 1
+            if s[i + 1] == '\\' && i + 2 < s.len && isShorthand(s[i + 2]) { return failure("invalid range" + place(begin)) }
+            high = classByte(s, mut at)?
+            i = at[atPos]
+        }
+        if high < low { return failure("range runs backwards" + place(begin)) }
+        addRange(mut set, low, high)
+    }
+    if !closed { return failure("missing ]" + place(open)) }
+    if (at[atFlags] & foldCase) != 0 {
+        letters = set[1] & 0x07fffffe07fffffe
+        set[1] = set[1] | (letters << 32) | (letters >> 32)
+    }
+    if negated { for j in 0..4 { set[j] = ~set[j] } }
+    at[atPos] = i + 1
+    return setNode(mut nodes, mut sets, set)
+}
+
+// Flags such as (?i) last until the end of the enclosing group.
+fn parseFlags(s: string, mut at: u64[]) -> Result<bool> {
+    open = at[atPos] - 1
+    i = open + 2
+    flags = at[atFlags]
+    off = false
+    while i < s.len && s[i] != ')' && s[i] != ':' {
+        bit = 0
+        if s[i] == 'i' { bit = foldCase }
+        else if s[i] == 'm' { bit = multiLine }
+        else if s[i] == 's' { bit = dotAll }
+        else if s[i] == '-' && !off && i + 1 < s.len && s[i + 1] != ')' && s[i + 1] != ':' { off = true }
+        else { return failure("unsupported group (?" + place(open)) }
+        if off { flags = flags & ~bit }
+        else { flags = flags | bit }
+        i = i + 1
+    }
+    if i >= s.len { return failure("missing )" + place(open)) }
+    if i == open + 2 && s[i] == ')' { return failure("empty flags" + place(open)) }
+    at[atFlags] = flags
+    at[atPos] = i + 1
+    return success(s[i] == ':')
+}
+
+fn parseAtom(s: string, mut at: u64[], mut nodes: vector, mut sets: vector) -> Result<u64> {
+    i = at[atPos]
+    c = s[i]
+    flags = at[atFlags]
+    if c == '(' {
+        group = true
+        at[atPos] = i + 1
+        if i + 1 < s.len && s[i + 1] == '?' { group = parseFlags(s, mut at)? }
+        if !group { return success(addNode(mut nodes, u64(Node.Empty), 0, 0, 0, 0, 0)) }
+        if at[atDepth] >= 128 { return failure("groups are nested too deeply" + place(i)) }
+        at[atDepth] = at[atDepth] + 1
+        inner = parseChoice(s, mut at, mut nodes, mut sets)?
+        if at[atPos] >= s.len { return failure("missing )" + place(i)) }
+        at[atPos] = at[atPos] + 1
+        at[atDepth] = at[atDepth] - 1
+        at[atFlags] = flags
+        return success(inner)
+    }
+    if c == '[' { return parseClass(s, mut at, mut nodes, mut sets) }
+    at[atPos] = i + 1
+    if c == '.' {
+        set = array(4)
+        for j in 0..4 { set[j] = none }
+        if (flags & dotAll) == 0 { set[0] = none ^ 1024 }
+        return setNode(mut nodes, mut sets, set)
+    }
+    if c == '^' {
+        if (flags & multiLine) != 0 { return success(lookNode(mut nodes, u64(Look.LineStart))) }
+        return success(lookNode(mut nodes, u64(Look.TextStart)))
+    }
+    if c == '$' {
+        if (flags & multiLine) != 0 { return success(lookNode(mut nodes, u64(Look.LineEnd))) }
+        return success(lookNode(mut nodes, u64(Look.TextEnd)))
+    }
+    if c == '*' || c == '+' || c == '?' { return failure("nothing to repeat" + place(i)) }
+    if c == '{' { return failure("write \\{ for a brace" + place(i)) }
+    if c == '\\' {
+        if i + 1 >= s.len { return failure("pattern ends after a backslash") }
+        e = s[i + 1]
+        at[atPos] = i + 2
+        if e == 'b' { return success(lookNode(mut nodes, u64(Look.Word))) }
+        if e == 'B' { return success(lookNode(mut nodes, u64(Look.Inside))) }
+        if e == 'A' { return success(lookNode(mut nodes, u64(Look.TextStart))) }
+        if e == 'z' { return success(lookNode(mut nodes, u64(Look.TextEnd))) }
+        if isShorthand(e) {
+            shorthand = array(4)
+            addShorthand(mut shorthand, e)
+            return setNode(mut nodes, mut sets, shorthand)
+        }
+        at[atPos] = i + 1
+        value = escapedByte(s, mut at)?
+        return byteNode(mut nodes, mut sets, value, flags)
+    }
+    if c < 128 { return byteNode(mut nodes, mut sets, c, flags) }
+    // A character outside ASCII is one unit for a following repeat.
+    first = byteNode(mut nodes, mut sets, c, 0)?
+    last = first
+    size = 1
+    while i + size < s.len && (s[i + size] & 192) == 128 {
+        following = byteNode(mut nodes, mut sets, s[i + size], 0)?
+        nodes[last * nodeWords + 2] = following
+        last = following
+        size = size + 1
+    }
+    at[atPos] = i + size
+    return success(addNode(mut nodes, u64(Node.Chain), first, 0, 0, size, size))
+}
+
+fn isDigit(c: u64) -> bool { return c - '0' < 10 }
+
+// Read {m}, {m,}, {,n} or {m,n} at the current position.
+fn parseBounds(s: string, mut at: u64[], mut bounds: u64[]) -> Result<bool> {
+    open = at[atPos]
+    i = open + 1
+    wrong = "expected a count such as {2,5}" + place(open)
+    low = 0
+    begin = i
+    while i < s.len && isDigit(s[i]) {
+        low = low * 10 + s[i] - '0'
+        if low > copyLimit { return failure("repeat count is over 1000" + place(open)) }
+        i = i + 1
+    }
+    lowDigits = i - begin
+    high = low
+    if i < s.len && s[i] == ',' {
+        i = i + 1
+        begin = i
+        high = 0
+        while i < s.len && isDigit(s[i]) {
+            high = high * 10 + s[i] - '0'
+            if high > copyLimit { return failure("repeat count is over 1000" + place(open)) }
+            i = i + 1
+        }
+        if i == begin {
+            if lowDigits == 0 { return failure(wrong) }
+            high = endless
+        }
+    } else if lowDigits == 0 { return failure(wrong) }
+    if i >= s.len || s[i] != '}' { return failure(wrong) }
+    if high < low { return failure("repeat count runs backwards" + place(open)) }
+    at[atPos] = i + 1
+    bounds[0] = low
+    bounds[1] = high
+    return success(true)
+}
+
+fn parseChain(s: string, mut at: u64[], mut nodes: vector, mut sets: vector) -> Result<u64> {
+    first = none
+    last = none
+    least = 0
+    most = 0
+    bounds = array(2)
+    while at[atPos] < s.len && s[at[atPos]] != '|' && s[at[atPos]] != ')' {
+        item = parseAtom(s, mut at, mut nodes, mut sets)?
+        i = at[atPos]
+        if i < s.len && (s[i] == '*' || s[i] == '+' || s[i] == '?' || s[i] == '{') {
+            bounds[0] = 0
+            bounds[1] = endless
+            if s[i] == '{' { parseBounds(s, mut at, mut bounds)? }
+            else {
+                if s[i] == '+' { bounds[0] = 1 }
+                if s[i] == '?' { bounds[1] = 1 }
+                at[atPos] = i + 1
+            }
+            kind = u64(Node.Repeat)
+            i = at[atPos]
+            if i < s.len && s[i] == '?' {
+                kind = u64(Node.Lazy)
+                i = i + 1
+                at[atPos] = i
+            }
+            if i < s.len && (s[i] == '*' || s[i] == '+' || s[i] == '?' || s[i] == '{') {
+                return failure("repeat follows another repeat, use a group" + place(i))
+            }
+            fewest = productOf(nodes[item * nodeWords + 5], bounds[0])
+            largest = productOf(nodes[item * nodeWords + 6], bounds[1])
+            item = addNode(mut nodes, kind, item, bounds[0], bounds[1], fewest, largest)
+        }
+        least = sumOf(least, nodes[item * nodeWords + 5])
+        most = sumOf(most, nodes[item * nodeWords + 6])
+        if last == none { first = item }
+        else { nodes[last * nodeWords + 2] = item }
+        last = item
+    }
+    if last == none { return success(addNode(mut nodes, u64(Node.Empty), 0, 0, 0, 0, 0)) }
+    if first == last { return success(first) }
+    return success(addNode(mut nodes, u64(Node.Chain), first, 0, 0, least, most))
+}
+
+fn parseChoice(s: string, mut at: u64[], mut nodes: vector, mut sets: vector) -> Result<u64> {
+    first = parseChain(s, mut at, mut nodes, mut sets)?
+    if at[atPos] >= s.len || s[at[atPos]] != '|' { return success(first) }
+    // A single item has no sibling yet, so it can join this list directly.
+    last = first
+    least = nodes[first * nodeWords + 5]
+    most = nodes[first * nodeWords + 6]
+    while at[atPos] < s.len && s[at[atPos]] == '|' {
+        at[atPos] = at[atPos] + 1
+        item = parseChain(s, mut at, mut nodes, mut sets)?
+        nodes[last * nodeWords + 2] = item
+        last = item
+        if nodes[item * nodeWords + 5] < least { least = nodes[item * nodeWords + 5] }
+        if nodes[item * nodeWords + 6] > most { most = nodes[item * nodeWords + 6] }
+    }
+    return success(addNode(mut nodes, u64(Node.Choice), first, 0, 0, least, most))
+}
+
+// ---- Programs ----
+
+// An instruction holds its kind in the low byte, the next instruction in
+// 24 bits and an argument above them. A branch prefers the first path.
+enum Op { Match, Byte, Branch, Look }
+
+fn addCode(mut code: vector, op: u64, next: u64, more: u64) -> Result<u64> {
+    if code.len >= 8192 { return failure("pattern is too large") }
+    push(mut code, op | (next << 8) | (more << 32))
+    return success(code.len - 1)
+}
+
+fn addBranch(mut code: vector, kind: u64, body: u64, skip: u64) -> Result<u64> {
+    if kind == u64(Node.Lazy) { return addCode(mut code, u64(Op.Branch), skip, body) }
+    return addCode(mut code, u64(Op.Branch), body, skip)
+}
+
+fn children(nodes: vector, id: u64, mut items: vector) {
+    item = nodes[id * nodeWords + 1]
+    while item != none {
+        push(mut items, item)
+        item = nodes[item * nodeWords + 2]
+    }
+}
+
+// Emit a node that continues at after and return its first instruction.
+fn emit(nodes: vector, id: u64, after: u64, reversed: bool, mut code: vector) -> Result<u64> {
+    base = id * nodeWords
+    kind = nodes[base]
+    first = nodes[base + 1]
+    if kind == u64(Node.Empty) { return success(after) }
+    if kind == u64(Node.Set) { return addCode(mut code, u64(Op.Byte), after, first) }
+    if kind == u64(Node.Look) {
+        look = first
+        if reversed && look < u64(Look.Word) { look = look ^ 2 }
+        return addCode(mut code, u64(Op.Look), after, look)
+    }
+    to = after
+    if kind == u64(Node.Chain) || kind == u64(Node.Choice) {
+        items = vector()
+        children(nodes, id, mut items)
+        if kind == u64(Node.Chain) {
+            for i in 0..items.len {
+                j = i
+                if !reversed { j = items.len - 1 - i }
+                to = emit(nodes, items[j], to, reversed, mut code)?
+            }
+            return success(to)
+        }
+        to = emit(nodes, items[items.len - 1], after, reversed, mut code)?
+        for i in 1..items.len {
+            item = emit(nodes, items[items.len - 1 - i], after, reversed, mut code)?
+            to = addCode(mut code, u64(Op.Branch), item, to)?
+        }
+        return success(to)
+    }
+    low = nodes[base + 3]
+    high = nodes[base + 4]
+    if high == 0 { return success(after) }
+    if nodes[first * nodeWords + 6] == 0 {
+        // Repeating an assertion has no further effect.
+        if low > 1 { low = 1 }
+        high = 1
+    }
+    if high == endless {
+        loop = addCode(mut code, u64(Op.Branch), 0, 0)?
+        body = emit(nodes, first, loop, reversed, mut code)?
+        if kind == u64(Node.Lazy) { code[loop] = u64(Op.Branch) | (after << 8) | (body << 32) }
+        else { code[loop] = u64(Op.Branch) | (body << 8) | (after << 32) }
+        to = body
+        if low == 0 {
+            // An empty pass must leave the loop, so choose again outside it.
+            to = loop
+            if nodes[first * nodeWords + 5] == 0 { to = addBranch(mut code, kind, body, after)? }
+        }
+        for i in 1..low { to = emit(nodes, first, to, reversed, mut code)? }
+        return success(to)
+    }
+    for i in low..high {
+        item = emit(nodes, first, to, reversed, mut code)?
+        to = addBranch(mut code, kind, item, after)?
+    }
+    for i in 0..low { to = emit(nodes, first, to, reversed, mut code)? }
+    return success(to)
+}
+
+// True if every match has to begin at the start of the text.
+fn startsText(nodes: vector, id: u64) -> bool {
+    kind = nodes[id * nodeWords]
+    if kind == u64(Node.Look) { return nodes[id * nodeWords + 1] == u64(Look.TextStart) }
+    if kind == u64(Node.Repeat) || kind == u64(Node.Lazy) {
+        return nodes[id * nodeWords + 3] != 0 && startsText(nodes, nodes[id * nodeWords + 1])
+    }
+    if kind != u64(Node.Chain) && kind != u64(Node.Choice) { return false }
+    item = nodes[id * nodeWords + 1]
+    while item != none {
+        if startsText(nodes, item) {
+            if kind == u64(Node.Chain) { return true }
+        } else if kind == u64(Node.Choice) || nodes[item * nodeWords + 6] != 0 { return false }
+        item = nodes[item * nodeWords + 2]
+    }
+    return kind == u64(Node.Choice)
+}
+
+// Bytes that no set or assertion tells apart share a column. Column 0
+// is the edge of the text and column 1 is LF as the end of a line.
+fn columnsOf(sets: u64[], words: bool, mut map: u32[], mut sample: u8[]) -> u64 {
+    group = array(256)
+    seen = array(512)
+    count = 1
+    extra = 1
+    if words { extra = 2 }
+    for id in 0..sets.len / 4 + extra {
+        // Give each group a new number the first time it meets this set.
+        for i in 0..count * 2 { seen[i] = 0 }
+        fresh = 0
+        for c in 0..256 {
+            inside = c == 10
+            if id < sets.len / 4 { inside = hasByte(sets, id, c) }
+            else if id > sets.len / 4 { inside = wordByte(c) }
+            slot = group[c] * 2
+            if inside { slot = slot + 1 }
+            if seen[slot] == 0 {
+                fresh = fresh + 1
+                seen[slot] = fresh
+            }
+            group[c] = seen[slot] - 1
+        }
+        count = fresh
+    }
+    for c in 0..256 {
+        column = group[c] + 2
+        map[c] = u32(column)
+        map[256 + c] = u32(column)
+        sample[column] = c
+    }
+    map[256 + 10] = u32(1)
+    return count + 2
+}
+
+// ---- Transition tables ----
+
+// A table entry is the offset of the next row, or a row with some of these
+// bits. Matched means that a match ended before the byte just read. An
+// unknown entry holds its own row, so that a search can continue there.
+const rowBits = 0xffffff
+const isUnknown = 0x20000000
+const isMatched = 0x40000000
+const isDead = 0x80000000
+
+// Context of a position, from the byte on either side.
+const byEdge = 1
+const byLine = 2
+const byWord = 4
+const notRead = 8
+
+// Flags of a state. The context stays only while an assertion waits.
+const searching = 1
+const waiting = 2
+
+// A memo holds the states behind a table. These header words are followed
+// by scratch space, the state directory, a hash index and the state lists.
+enum Memo {
+    Count, Used, Stamp, Work, Length, Full, Limit, Stack,
+    List, Held, Heads, Flags, Slots, Mask, Items, Cut,
+    Roots, Entered
+}
+const memoStart = 18
+const memoSeen = 22
+
+fn memoFor(size: u64, states: u64, room: u64) -> u64[] {
+    slots = 16
+    while slots < states * 2 { slots = slots * 2 }
+    stack = memoSeen + size
+    list = stack + 2 * size + 2
+    held = list + size + 1
+    roots = held + size + 1
+    heads = roots + size + 1
+    flags = heads + states + 1
+    index = flags + states + 1
+    memo = array(index + slots + room + size + 1)
+    memo[u64(Memo.Limit)] = states
+    memo[u64(Memo.Stack)] = stack
+    memo[u64(Memo.List)] = list
+    memo[u64(Memo.Held)] = held
+    memo[u64(Memo.Roots)] = roots
+    memo[u64(Memo.Heads)] = heads
+    memo[u64(Memo.Flags)] = flags
+    memo[u64(Memo.Slots)] = index
+    memo[u64(Memo.Mask)] = slots - 1
+    memo[u64(Memo.Items)] = index + slots
+    memo[u64(Memo.Used)] = index + slots
+    memo[heads] = index + slots
+    return move memo
+}
+
+fn contextOf(c: u64) -> u64 {
+    if c == 10 { return byLine }
+    if wordByte(c) { return byWord }
+    return 0
+}
+
+// 0 if the assertion fails, 1 if it holds and 2 if the next byte decides.
+fn judge(kind: u64, before: u64, after: u64) -> u64 {
+    if kind == u64(Look.TextStart) { return before & byEdge }
+    if kind == u64(Look.LineStart) {
+        if (before & (byEdge | byLine)) != 0 { return 1 }
+        return 0
+    }
+    if after == notRead { return 2 }
+    if kind == u64(Look.TextEnd) { return after & byEdge }
+    if kind == u64(Look.LineEnd) {
+        if (after & (byEdge | byLine)) != 0 { return 1 }
+        return 0
+    }
+    if ((before ^ after) & byWord) != 0 { return 5 - kind }
+    return kind - 4
+}
+
+// Append the instructions reachable without reading a byte, in order of
+// preference. After a match, later ones can no longer win.
+fn follow(code: u64[], mut memo: u64[], first: u64, before: u64, after: u64) {
+    if memo[u64(Memo.Full)] != 0 { return }
+    stamp = memo[u64(Memo.Stamp)]
+    stack = memo[u64(Memo.Stack)]
+    list = memo[u64(Memo.List)]
+    count = memo[u64(Memo.Length)]
+    memo[stack] = first
+    top = 1
+    while top != 0 {
+        top = top - 1
+        at = memo[stack + top]
+        if memo[memoSeen + at] == stamp { continue }
+        memo[memoSeen + at] = stamp
+        word = code[at]
+        op = word & 255
+        next = (word >> 8) & rowBits
+        if op == u64(Op.Branch) {
+            memo[stack + top] = word >> 32
+            memo[stack + top + 1] = next
+            top = top + 2
+            continue
+        }
+        if op == u64(Op.Look) {
+            holds = judge(word >> 32, before, after)
+            if holds == 1 {
+                memo[stack + top] = next
+                top = top + 1
+            }
+            if holds != 2 { continue }
+        }
+        memo[list + count] = at
+        count = count + 1
+        if op == u64(Op.Match) && memo[u64(Memo.Cut)] != 0 {
+            memo[u64(Memo.Full)] = 1
+            break
+        }
+    }
+    memo[u64(Memo.Length)] = count
+}
+
+fn freshList(mut memo: u64[]) {
+    memo[u64(Memo.Stamp)] = memo[u64(Memo.Stamp)] + 1
+    memo[u64(Memo.Length)] = 0
+    memo[u64(Memo.Full)] = 0
+    memo[u64(Memo.Entered)] = 0
+}
+
+// Follow an instruction that the last byte led to. Keep the instruction
+// itself too, because an assertion may have to wait for the next byte.
+fn enter(code: u64[], mut memo: u64[], first: u64, before: u64) {
+    if memo[u64(Memo.Full)] != 0 || memo[memoSeen + first] == memo[u64(Memo.Stamp)] { return }
+    count = memo[u64(Memo.Entered)]
+    memo[memo[u64(Memo.Roots)] + count] = first
+    memo[u64(Memo.Entered)] = count + 1
+    follow(code, mut memo, first, before, notRead)
+}
+
+// Read one byte, or the edge of the text, from the list of count
+// instructions at from. Leaves the new list in u64(Memo.List) and returns its
+// flags, with isMatched if a match ended before the byte.
+fn advance(code: u64[], sets: u64[], entry: u64, mut memo: u64[], from: u64, count: u64, flags: u64, byte: u64) -> u64 {
+    after = byEdge
+    if byte < 256 { after = contextOf(byte) }
+    source = from
+    total = count
+    if (flags & waiting) != 0 {
+        // Both sides of this position are known, so walk it again.
+        freshList(mut memo)
+        for i in 0..count { follow(code, mut memo, memo[from + i], flags >> 4, after) }
+        total = memo[u64(Memo.Length)]
+        source = memo[u64(Memo.Held)]
+        list = memo[u64(Memo.List)]
+        for i in 0..total { memo[source + i] = memo[list + i] }
+    }
+    freshList(mut memo)
+    memo[u64(Memo.Work)] = memo[u64(Memo.Work)] + count + 1
+    matched = false
+    for i in 0..total {
+        word = code[memo[source + i]]
+        if (word & 255) == u64(Op.Match) {
+            matched = true
+            if memo[u64(Memo.Cut)] != 0 { break }
+        } else if (word & 255) == u64(Op.Byte) && byte < 256 && hasByte(sets, word >> 32, byte) {
+            enter(code, mut memo, (word >> 8) & rowBits, after)
+        }
+    }
+    result = 0
+    if (flags & searching) != 0 && !matched && byte < 256 {
+        enter(code, mut memo, entry, after)
+        result = searching
+    }
+    result = settle(code, mut memo, result, after)
+    if matched { result = result | isMatched }
+    return result
+}
+
+// Finish a state. Drop a flag that cannot affect what follows, so that
+// equal states meet. If an assertion waits for the next byte, keep the
+// entered instructions instead. The order in which they reach the others
+// can depend on it.
+fn settle(code: u64[], mut memo: u64[], flags: u64, context: u64) -> u64 {
+    list = memo[u64(Memo.List)]
+    result = flags
+    if memo[u64(Memo.Full)] != 0 { result = 0 }
+    for i in 0..memo[u64(Memo.Length)] {
+        if (code[memo[list + i]] & 255) == u64(Op.Look) {
+            roots = memo[u64(Memo.Roots)]
+            for j in 0..memo[u64(Memo.Entered)] { memo[list + j] = memo[roots + j] }
+            memo[u64(Memo.Length)] = memo[u64(Memo.Entered)]
+            return result | waiting | (context << 4)
+        }
+    }
+    return result
+}
+
+// Without preferences, states with the same instructions are the same.
+fn sortList(mut memo: u64[]) {
+    list = memo[u64(Memo.List)]
+    for i in 1..memo[u64(Memo.Length)] {
+        value = memo[list + i]
+        j = i
+        while j > 0 && memo[list + j - 1] > value {
+            memo[list + j] = memo[list + j - 1]
+            j = j - 1
+        }
+        memo[list + j] = value
+    }
+}
+
+// Find or add the state in u64(Memo.List). Returns its row, or isUnknown if the
+// memo has no room for it.
+fn intern(mut memo: u64[], mut table: u32[], columns: u64, flags: u64) -> u64 {
+    if memo[u64(Memo.Cut)] == 0 { sortList(mut memo) }
+    list = memo[u64(Memo.List)]
+    count = memo[u64(Memo.Length)]
+    hash = flags * 31 + count
+    for i in 0..count { hash = (hash ^ memo[list + i]) * 0x9e3779b97f4a7c15 }
+    mask = memo[u64(Memo.Mask)]
+    slot = memo[u64(Memo.Slots)] + ((hash >> 40) & mask)
+    while memo[slot] != 0 {
+        id = memo[slot] - 1
+        head = memo[memo[u64(Memo.Heads)] + id]
+        if memo[memo[u64(Memo.Heads)] + id + 1] - head == count && memo[memo[u64(Memo.Flags)] + id] == flags {
+            same = 0
+            while same < count && memo[head + same] == memo[list + same] { same = same + 1 }
+            if same == count { return id * columns }
+        }
+        slot = slot + 1
+        if slot > memo[u64(Memo.Slots)] + mask { slot = memo[u64(Memo.Slots)] }
+    }
+    fresh = memo[u64(Memo.Count)]
+    used = memo[u64(Memo.Used)]
+    if fresh >= memo[u64(Memo.Limit)] || count >= memo.len - used { return isUnknown }
+    memo[slot] = fresh + 1
+    for i in 0..count { memo[used + i] = memo[list + i] }
+    memo[u64(Memo.Used)] = used + count
+    memo[memo[u64(Memo.Heads)] + fresh + 1] = used + count
+    memo[memo[u64(Memo.Flags)] + fresh] = flags
+    memo[u64(Memo.Count)] = fresh + 1
+    for i in fresh * columns..(fresh + 1) * columns { table[i] = u32(isUnknown | fresh * columns) }
+    return fresh * columns
+}
+
+// Compute one table entry from its row and column.
+fn extend(code: u64[], sets: u64[], sample: u8[], entry: u64, columns: u64, mut table: u32[], mut memo: u64[], row: u64, column: u64) -> u64 {
+    if column == 1 {
+        // The end of a line is the end of its text. Row 0 begins another.
+        edge = u64(table[row])
+        if (edge & isUnknown) != 0 { edge = extend(code, sets, sample, entry, columns, mut table, mut memo, row, 0) }
+        if (edge & isMatched) == 0 { edge = 0 }
+        table[row + 1] = u32(edge)
+        return edge
+    }
+    id = row / columns
+    head = memo[memo[u64(Memo.Heads)] + id]
+    count = memo[memo[u64(Memo.Heads)] + id + 1] - head
+    byte = 256
+    if column != 0 { byte = sample[column] }
+    flags = advance(code, sets, entry, mut memo, head, count, memo[memo[u64(Memo.Flags)] + id], byte)
+    next = isDead
+    if memo[u64(Memo.Length)] != 0 || (flags & searching) != 0 {
+        next = intern(mut memo, mut table, columns, flags & ~isMatched)
+        if next == isUnknown { return isUnknown }
+    }
+    next = next | (flags & isMatched)
+    table[row + column] = u32(next)
+    return next
+}
+
+// The state before the first byte, given the context behind it.
+fn begin(code: u64[], entry: u64, columns: u64, searchFlag: u64, mut table: u32[], mut memo: u64[], context: u64) -> u64 {
+    freshList(mut memo)
+    enter(code, mut memo, entry, context)
+    flags = settle(code, mut memo, searchFlag, context)
+    if context != byEdge && memo[u64(Memo.Length)] == 0 && (flags & searching) == 0 { return isDead }
+    return intern(mut memo, mut table, columns, flags)
+}
+
+// Start with the text edge, so that it is always row 0.
+fn beginAll(code: u64[], entry: u64, columns: u64, searchFlag: u64, mut table: u32[], mut memo: u64[]) {
+    memo[memoStart + 3] = begin(code, entry, columns, searchFlag, mut table, mut memo, byEdge)
+    memo[memoStart] = begin(code, entry, columns, searchFlag, mut table, mut memo, 0)
+    memo[memoStart + 1] = begin(code, entry, columns, searchFlag, mut table, mut memo, byLine)
+    memo[memoStart + 2] = begin(code, entry, columns, searchFlag, mut table, mut memo, byWord)
+}
+
+const workLimit = 300000
+
+// Fill a whole table. False if it needs more room or time.
+fn fill(code: u64[], sets: u64[], sample: u8[], entry: u64, columns: u64, searchFlag: u64, mut table: u32[], mut memo: u64[]) -> bool {
+    beginAll(code, entry, columns, searchFlag, mut table, mut memo)
+    for i in 0..4 { if memo[memoStart + i] == isUnknown { return false } }
+    id = 0
+    while id < memo[u64(Memo.Count)] {
+        for column in 0..columns {
+            if extend(code, sets, sample, entry, columns, mut table, mut memo, id * columns, column) == isUnknown { return false }
+        }
+        if memo[u64(Memo.Work)] > workLimit { return false }
+        id = id + 1
+    }
+    return true
+}
+
+// ---- Filters ----
+
+// The rarity of an ASCII byte in source code, prose, JSON and logs, as
+// three times its negated binary logarithm above '('.
+const rarity = "ZZZZZZZZZZ9ZZZZZZZZZZZZZZZZZZZZZ.F9HSPCB<<HF:@;<=>??>?>@@@=C>==LRDHEHDHKHFPMFHGFEPDCCHFJPSQAIAT?B6<984;=;7F?8;779E6659>?@>H@C@OZ"
+
+// A window is its length and up to eight byte sets that must occur in a
+// row. A candidate is a score, a window count and eight windows.
+const windowBytes = 8
+const filterBytes = 256
+const windowWords = 33
+const candidateWords = 266
+
+// Parts per million of bytes expected in a set.
+fn frequency(set: u64[], at: u64) -> u64 {
+    thirdsOf = rarity
+    total = 0
+    for c in 0..128 {
+        if ((set[at + (c >> 6)] >> (c & 63)) & 1) != 0 {
+            thirds = thirdsOf[c] - 40
+            part = 1048576 >> (thirds / 3)
+            if thirds % 3 == 1 { part = part * 4 / 5 }
+            if thirds % 3 == 2 { part = part * 5 / 8 }
+            total = total + part
+        }
+    }
+    if set[at + 2] != 0 || set[at + 3] != 0 { total = total + 2000 }
+    if total > 1000000 { return 1000000 }
+    return total + 1
+}
+
+// Twice the bits of information in a set, at most 40.
+fn surprise(set: u64[], at: u64) -> u64 {
+    part = frequency(set, at)
+    bits = 0
+    while bits < 20 && (part << (bits + 1)) <= 1048576 { bits = bits + 1 }
+    half = 0
+    if (part << bits) * 7 < 1048576 * 5 { half = 1 }
+    return bits * 2 + half
+}
+
+// Keep the best eight positions of a run and score its best three.
+fn addWindow(run: vector, first: u64, count: u64, mut best: u64[], slot: u64) -> u64 {
+    if count == 0 { return 0 }
+    values = array(count)
+    set = array(4)
+    for i in 0..count {
+        for j in 0..4 { set[j] = run[(first + i) * 4 + j] }
+        values[i] = surprise(set, 0)
+    }
+    top = 0
+    from = 0
+    begin = 0
+    while begin == 0 || begin + windowBytes <= count {
+        a = 0
+        b = 0
+        c = 0
+        for i in begin..begin + windowBytes {
+            if i < count {
+                v = values[i]
+                if v > a {
+                    c = b
+                    b = a
+                    a = v
+                } else if v > b {
+                    c = b
+                    b = v
+                } else if v > c { c = v }
+            }
+        }
+        if a + b + c > top {
+            top = a + b + c
+            from = begin
+        }
+        begin = begin + 1
+    }
+    size = count - from
+    if size > windowBytes { size = windowBytes }
+    base = 2 + slot * windowWords
+    best[base] = size
+    for i in 0..size * 4 { best[base + 1 + i] = run[(first + from) * 4 + i] }
+    return top
+}
+
+fn closeRun(mut run: vector, mut found: vector) {
+    if run.len != 0 {
+        best = array(candidateWords)
+        best[0] = addWindow(run, 0, run.len / 4, mut best, 0)
+        best[1] = 1
+        for word in best { push(mut found, word) }
+        clear(mut run)
+    }
+}
+
+// Walk the parts that every match contains. run holds the byte sets seen
+// since the last part of unknown length. found collects the candidates.
+fn gather(nodes: vector, sets: u64[], id: u64, mut run: vector, mut found: vector) {
+    base = id * nodeWords
+    kind = nodes[base]
+    first = nodes[base + 1]
+    if kind == u64(Node.Empty) || kind == u64(Node.Look) { return }
+    if kind == u64(Node.Set) {
+        if run.len >= 32 * 4 { closeRun(mut run, mut found) }
+        for i in 0..4 { push(mut run, sets[first * 4 + i]) }
+        return
+    }
+    if kind == u64(Node.Chain) {
+        item = first
+        while item != none {
+            gather(nodes, sets, item, mut run, mut found)
+            item = nodes[item * nodeWords + 2]
+        }
+        return
+    }
+    if kind == u64(Node.Repeat) || kind == u64(Node.Lazy) {
+        low = nodes[base + 3]
+        if low == 0 {
+            closeRun(mut run, mut found)
+            return
+        }
+        fixed = nodes[first * nodeWords + 5] == nodes[first * nodeWords + 6]
+        if fixed && low <= 8 {
+            for i in 0..low { gather(nodes, sets, first, mut run, mut found) }
+            if nodes[base + 4] != low { closeRun(mut run, mut found) }
+        } else {
+            gather(nodes, sets, first, mut run, mut found)
+            closeRun(mut run, mut found)
+            gather(nodes, sets, first, mut run, mut found)
+        }
+        return
+    }
+    gatherChoice(nodes, sets, id, mut found)
+    // Alternatives of one fixed size also extend the run around them.
+    size = nodes[base + 5]
+    if size == nodes[base + 6] && size <= windowBytes {
+        merged = array(size * 4)
+        for i in 0..size * 4 { merged[i] = 0 }
+        item = first
+        while item != none {
+            part = vector()
+            ignored = vector()
+            gather(nodes, sets, item, mut part, mut ignored)
+            // A nested run may have been closed early.
+            if part.len != size * 4 { for i in 0..size * 4 { merged[i] = none } }
+            else { for i in 0..size * 4 { merged[i] = merged[i] | part[i] } }
+            item = nodes[item * nodeWords + 2]
+        }
+        for word in merged { push(mut run, word) }
+    } else { closeRun(mut run, mut found) }
+}
+
+// One window from each alternative. Surplus windows share a slot.
+fn gatherChoice(nodes: vector, sets: u64[], id: u64, mut found: vector) {
+    best = array(candidateWords)
+    lowest = none
+    count = 0
+    item = nodes[id * nodeWords + 1]
+    while item != none {
+        run = vector()
+        inner = vector()
+        gather(nodes, sets, item, mut run, mut inner)
+        closeRun(mut run, mut inner)
+        pick = bestOf(inner, 0)
+        if pick == none { return }
+        if inner[pick] < lowest { lowest = inner[pick] }
+        for i in 0..inner[pick + 1] {
+            slot = (count % windowBytes) * windowWords + 2
+            from = pick + 2 + i * windowWords
+            if count < windowBytes { for j in 0..windowWords { best[slot + j] = inner[from + j] } }
+            else {
+                if inner[from] < best[slot] { best[slot] = inner[from] }
+                for j in 1..windowWords { best[slot + j] = best[slot + j] | inner[from + j] }
+            }
+            count = count + 1
+        }
+        item = nodes[item * nodeWords + 2]
+    }
+    cost = 0
+    while (1 << cost) < count { cost = cost + 1 }
+    if lowest > cost * 2 { lowest = lowest - cost * 2 }
+    else { lowest = 0 }
+    best[0] = lowest
+    best[1] = count
+    if count > windowBytes { best[1] = windowBytes }
+    for word in best { push(mut found, word) }
+}
+
+fn bestOf(found: vector, skipped: u64) -> u64 {
+    best = none
+    for i in 0..found.len / candidateWords {
+        at = i * candidateWords
+        if (i >= 64 || ((skipped >> i) & 1) == 0) && found[at] != 0 && (best == none || found[at] > found[best]) { best = at }
+    }
+    return best
+}
+
+// Split each byte of a window into halves. A byte can match in group g if
+// both of its entries have bit g.
+fn addFilter(found: vector, at: u64, slot: u64, mut filters: u8[], mut reaches: u64[]) {
+    count = found[at + 1]
+    size = windowBytes
+    for i in 0..count { if found[at + 2 + i * windowWords] < size { size = found[at + 2 + i * windowWords] } }
+    set = array(4)
+    worst = array(windowBytes)
+    for p in 0..size {
+        worst[p] = none
+        for i in 0..count {
+            for j in 0..4 { set[j] = found[at + 3 + i * windowWords + p * 4 + j] }
+            value = surprise(set, 0)
+            if value < worst[p] { worst[p] = value }
+        }
+    }
+    for p in 0..size {
+        base = slot * filterBytes + p * 32
+        for g in 0..count {
+            for c in 0..256 {
+                if ((found[at + 3 + g * windowWords + p * 4 + (c >> 6)] >> (c & 63)) & 1) != 0 {
+                    filters[base + (c & 15)] = filters[base + (c & 15)] | (1 << g)
+                    filters[base + 16 + (c >> 4)] = filters[base + 16 + (c >> 4)] | (1 << g)
+                }
+            }
+        }
+        // Rare bytes come first.
+        worst[p] = 64 - worst[p]
+    }
+    reaches[slot] = probes(worst, size)
+    reaches[slot + 4] = found[at]
+}
+
+fn sameAsPrefix(filters: u8[], reaches: u64[], slot: u64) -> bool {
+    if reaches[slot] != reaches[0] { return false }
+    for i in 0..filterBytes { if filters[i] != filters[slot * filterBytes + i] { return false } }
+    return true
+}
+
+// Pack the size of a window and the three positions of least weight.
+fn probes(weights: u64[], size: u64) -> u64 {
+    shape = size << 24
+    chosen = 0
+    for turn in 0..3 {
+        pick = 0
+        low = none
+        for p in 0..size {
+            if ((chosen >> p) & 1) == 0 && weights[p] < low {
+                low = weights[p]
+                pick = p
+            }
+        }
+        chosen = chosen | (1 << pick)
+        shape = shape | (pick << (turn * 8))
+    }
+    return shape
+}
+
+// The sets of the first bytes of every match, for a search that needs to
+// know where a match can begin.
+fn prefixOf(nodes: vector, sets: u64[], id: u64, mut run: vector) -> bool {
+    base = id * nodeWords
+    kind = nodes[base]
+    first = nodes[base + 1]
+    if kind == u64(Node.Empty) || kind == u64(Node.Look) { return true }
+    if kind == u64(Node.Set) {
+        for i in 0..4 { push(mut run, sets[first * 4 + i]) }
+        return run.len < windowBytes * 4
+    }
+    if kind == u64(Node.Chain) {
+        item = first
+        while item != none {
+            if !prefixOf(nodes, sets, item, mut run) { return false }
+            item = nodes[item * nodeWords + 2]
+        }
+        return true
+    }
+    if kind == u64(Node.Repeat) || kind == u64(Node.Lazy) {
+        low = nodes[base + 3]
+        for i in 0..low { if run.len >= windowBytes * 4 || !prefixOf(nodes, sets, first, mut run) { return false } }
+        return nodes[base + 4] == low
+    }
+    shortest = none
+    all = true
+    merged = array(windowBytes * 4)
+    other = first
+    while other != none {
+        part = vector()
+        if !prefixOf(nodes, sets, other, mut part) { all = false }
+        if shortest != none && part.len != shortest { all = false }
+        if part.len < shortest { shortest = part.len }
+        for i in 0..part.len { if i < merged.len { merged[i] = merged[i] | part[i] } }
+        other = nodes[other * nodeWords + 2]
+    }
+    if shortest > merged.len { shortest = merged.len }
+    for i in 0..shortest { push(mut run, merged[i]) }
+    return all && run.len < windowBytes * 4
+}
+
+// The prefix windows of a pattern, one for each of up to eight
+// alternatives at the top.
+fn prefixCandidate(nodes: vector, sets: u64[], root: u64, mut found: vector) {
+    best = array(candidateWords)
+    items = vector()
+    if nodes[root * nodeWords] == u64(Node.Choice) { children(nodes, root, mut items) }
+    if items.len == 0 || items.len > 64 {
+        clear(mut items)
+        push(mut items, root)
+    }
+    lowest = none
+    for i in 0..items.len {
+        run = vector()
+        prefixOf(nodes, sets, items[i], mut run)
+        if run.len == 0 { return }
+        while run.len > windowBytes * 4 { pop(mut run) }
+        part = array(candidateWords)
+        value = addWindow(run, 0, run.len / 4, mut part, 0)
+        if value < lowest { lowest = value }
+        slot = (i % windowBytes) * windowWords + 2
+        if i < windowBytes { for j in 0..windowWords { best[slot + j] = part[2 + j] } }
+        else {
+            if part[2] < best[slot] { best[slot] = part[2] }
+            for j in 1..windowWords { best[slot + j] = best[slot + j] | part[2 + j] }
+        }
+    }
+    best[0] = lowest
+    best[1] = items.len
+    if items.len > windowBytes { best[1] = windowBytes }
+    for word in best { push(mut found, word) }
+}
+
+// The text of a pattern without operators, or an empty string.
+fn plainText(nodes: vector, sets: u64[], root: u64) -> string {
+    items = vector()
+    if nodes[root * nodeWords] == u64(Node.Chain) { children(nodes, root, mut items) }
+    else { push(mut items, root) }
+    found = byteVector()
+    parts = vector()
+    for id in items {
+        kind = nodes[id * nodeWords]
+        if kind == u64(Node.Chain) { children(nodes, id, mut parts) }
+        else { push(mut parts, id) }
+    }
+    for id in parts {
+        if nodes[id * nodeWords] == u64(Node.Empty) { continue }
+        if nodes[id * nodeWords] != u64(Node.Set) { return "" }
+        set = nodes[id * nodeWords + 1]
+        count = 0
+        byte = 0
+        for c in 0..256 {
+            if hasByte(sets, set, c) {
+                count = count + 1
+                byte = c
+            }
+        }
+        if count != 1 { return "" }
+        push(mut found, byte)
+    }
+    data = heap(found.len)
+    for i in 0..found.len { data[i] = found[i] }
+    value = scan.asText(data)
+    if !value.ok { return "" }
+    return value.value
+}
+
+// ---- Compiling ----
+
+fn words(items: vector) -> u64[] {
+    out = array(items.len)
+    i = 0
+    for item in items {
+        out[i] = item
+        i = i + 1
+    }
+    return move out
+}
+
+// Limits on the size of a table, in entries.
+const smallTable = 4096
+const largeTable = 65536
+
+fn compile(pattern: string) -> Result<Pattern> { return build(pattern, largeTable) }
+
+// room caps each transition table. Zero leaves all work to the search.
+fn build(pattern: string, room: u64) -> Result<Pattern> {
+    if pattern.len > 16384 { return failure("pattern is longer than 16384 bytes") }
+    nodes = vector()
+    found = vector()
+    at = array(3)
+    root = parseChoice(pattern, mut at, mut nodes, mut found)?
+    if at[atPos] != pattern.len { return failure("unmatched )" + place(at[atPos])) }
+    sets = words(found)
+    forward = vector()
+    push(mut forward, u64(Op.Match))
+    entry = emit(nodes, root, 0, false, mut forward)?
+    backward = vector()
+    push(mut backward, u64(Op.Match))
+    backEntry = emit(nodes, root, 0, true, mut backward)?
+    code = words(forward)
+    back = words(backward)
+
+    looksAtWords = false
+    looksAtEnd = false
+    for word in code {
+        if (word & 255) == u64(Op.Look) {
+            if (word >> 32) >= u64(Look.Word) { looksAtWords = true }
+            if (word >> 32) == u64(Look.TextEnd) { looksAtEnd = true }
+        }
+    }
+    map = u32s(512)
+    sample = heap(258)
+    columns = columnsOf(sets, looksAtWords, mut map, mut sample)
+    readsLine = false
+    for i in 0..sets.len / 4 { if hasByte(sets, i, 10) { readsLine = true } }
+    least = nodes[root * nodeWords + 5]
+    most = nodes[root * nodeWords + 6]
+    anchored = startsText(nodes, root)
+
+    filters = heap(4 * filterBytes)
+    reaches = array(10)
+    reaches[8] = 0
+    reaches[9] = 0
+    prefixes = 0
+    windows = 0
+    if least != 0 {
+        starts = vector()
+        prefixCandidate(nodes, sets, root, mut starts)
+        if starts.len != 0 && !anchored {
+            addFilter(starts, 0, 0, mut filters, mut reaches)
+            prefixes = 1
+        }
+        run = vector()
+        inner = vector()
+        gather(nodes, sets, root, mut run, mut inner)
+        closeRun(mut run, mut inner)
+        skipped = 0
+        while windows < 3 {
+            pick = bestOf(inner, skipped)
+            if pick == none { break }
+            skipped = skipped | (1 << (pick / candidateWords))
+            addFilter(inner, pick, 1 + windows, mut filters, mut reaches)
+            windows = windows + 1
+            if pick / candidateWords >= 64 { break }
+        }
+        // The best windows that tell more than the start of the match. A
+        // copy of window 0 has no use and no score.
+        for i in 1..windows + 1 {
+            if prefixes != 0 && sameAsPrefix(filters, reaches, i) { reaches[4 + i] = 0 }
+            if reaches[4 + i] < 30 { continue }
+            if reaches[8] == 0 { reaches[8] = i }
+            else if reaches[9] == 0 { reaches[9] = i }
+        }
+    }
+    shape = Shape(entry, backEntry, columns, prefixes, windows, least, most, !readsLine && !looksAtEnd, anchored)
+    literal = plainText(nodes, sets, root)
+    small = smallTable
+    if small > room { small = room }
+    return tabled(code, back, sets, map, sample, filters, reaches, literal, shape, small, room)
+}
+
+struct Shape {
+    entry: u64
+    backEntry: u64
+    columns: u64
+    prefixes: u64
+    windows: u64
+    least: u64
+    most: u64
+    lined: bool
+    anchored: bool
+}
+
+fn searchFlagOf(anchored: bool) -> u64 {
+    if anchored { return 0 }
+    return searching
+}
+
+// Build both tables, first with little room and then with more.
+fn tabled(code: u64[], back: u64[], sets: u64[], map: u32[], sample: u8[], filters: u8[], reaches: u64[],
+          literal: string, shape: Shape, small: u64, room: u64) -> Result<Pattern> {
+    columns = shape.columns
+    states = small / columns
+    next = u32s(states * columns)
+    memo = memoFor(code.len, states, small)
+    memo[u64(Memo.Cut)] = 1
+    complete = states > 4 && fill(code, sets, sample, shape.entry, columns, searchFlagOf(shape.anchored), mut next, mut memo)
+    if !complete && memo[u64(Memo.Work)] <= workLimit && small < room {
+        return tabled(code, back, sets, map, sample, filters, reaches, literal, shape, room, room)
+    }
+    prev = u32s(states * columns)
+    backMemo = memoFor(back.len, states, small)
+    backComplete = states > 4 && fill(back, sets, sample, shape.backEntry, columns, 0, mut prev, mut backMemo)
+    if !backComplete && backMemo[u64(Memo.Work)] <= workLimit && small < room {
+        return tabled(code, back, sets, map, sample, filters, reaches, literal, shape, room, room)
+    }
+    used = 0
+    if complete { used = memo[u64(Memo.Count)] * columns }
+    backUsed = 0
+    if backComplete { backUsed = backMemo[u64(Memo.Count)] * columns }
+    return success(pack(code, back, sets, map, sample, view(next, 0, used), view(prev, 0, backUsed),
+        view(memo, memoStart, 4), view(backMemo, memoStart, 4), filters, reaches, literal, shape, complete, backComplete))
+}
+
+fn pack(code: u64[], back: u64[], sets: u64[], map: u32[], sample: u8[], next: u32[], prev: u32[],
+        starts: u64[], backStarts: u64[], filters: u8[], reaches: u64[], literal: string, shape: Shape,
+        complete: bool, backComplete: bool) -> Pattern {
+    return Pattern(code, back, shape.entry, shape.backEntry, sets, map, freeze(sample), shape.columns, next, prev,
+        complete, backComplete, starts[0], starts[1], starts[2], starts[3],
+        backStarts[0], backStarts[1], backStarts[2], backStarts[3], literal, freeze(filters), reaches,
+        shape.prefixes, shape.windows, shape.least, shape.most, shape.lined, shape.anchored)
+}
+
+// ---- Scanning ----
+//
+// Each function in this section has a native version on Apple silicon.
+
+// Where a scan stopped. last is the end of the latest match or none.
+// place is none once the answer is known. Otherwise it is the offset
+// above 24 bits and the row, for the caller to extend or restart.
+struct Walk {
+    last: u64
+    place: u64
+}
+
+// Follow the table from a row until no match can begin or grow, until a
+// missing entry or until the search is back at home. early stops at the
+// first proof of a match, before its full extent is known.
+fn walk(data: u8[], from: u64, map: u32[], table: u32[], first: u64, home: u64, early: bool) -> Walk {
+    last = none
+    row = first
+    i = from
+    while i <= data.len {
+        column = 0
+        if i < data.len { column = u64(map[data[i]]) }
+        next = u64(table[row + column])
+        if (next & isMatched) != 0 {
+            last = i
+            if early { return Walk(last, none) }
+        }
+        if (next & isUnknown) != 0 { return Walk(last, (i << 24) | (next & rowBits)) }
+        if i == data.len || (next & isDead) != 0 { return Walk(last, none) }
+        row = next & rowBits
+        i = i + 1
+        if row == home { return Walk(last, (i << 24) | row) }
+    }
+    return Walk(last, none)
+}
+
+// Read backwards from an offset to floor. last is the lowest start.
+fn walkBack(data: u8[], from: u64, floor: u64, map: u32[], table: u32[], first: u64) -> Walk {
+    last = none
+    row = first
+    i = from
+    while i >= floor {
+        column = 0
+        if i != 0 { column = u64(map[data[i - 1]]) }
+        next = u64(table[row + column])
+        if (next & isMatched) != 0 { last = i }
+        if (next & isUnknown) != 0 { return Walk(last, (i << 24) | (next & rowBits)) }
+        if i == floor || (next & isDead) != 0 { return Walk(last, none) }
+        row = next & rowBits
+        i = i - 1
+    }
+    return Walk(last, none)
+}
+
+// Look for a matching line in a range that starts inside a line, with the
+// row reached there. last is an offset inside the line. Each LF ends one
+// text and begins another. A row of rowBits means that this line cannot
+// match.
+fn walkLines(data: u8[], from: u64, stop: u64, map: u32[], table: u32[], first: u64) -> Walk {
+    row = first
+    i = from
+    while i < stop {
+        next = u64(table[row + u64(map[256 + data[i]])])
+        if (next & isMatched) != 0 { return Walk(i, none) }
+        if (next & isUnknown) != 0 { return Walk(none, (i << 24) | (next & rowBits)) }
+        if (next & isDead) != 0 { return Walk(none, (i << 24) | rowBits) }
+        row = next & rowBits
+        i = i + 1
+    }
+    // A last line without LF is still open.
+    if i == stop && i != 0 && data[i - 1] != 10 {
+        next = u64(table[row])
+        if (next & isMatched) != 0 { return Walk(i - 1, none) }
+        if (next & isUnknown) != 0 { return Walk(none, (i << 24) | (next & rowBits)) }
+    }
+    return Walk(none, none)
+}
+
+// The first LF in a range, or its end. An empty range gives from.
+fn newline(data: u8[], from: u64, stop: u64) -> u64 {
+    i = from
+    while i < stop && data[i] != 10 { i = i + 1 }
+    return i
+}
+
+// The offset after the last LF between floor and an offset.
+fn lineStart(data: u8[], from: u64, floor: u64) -> u64 {
+    i = from
+    while i > floor && data[i - 1] != 10 { i = i - 1 }
+    return i
+}
+
+// Clear bits for a range that starts a line, then set one bit inside each
+// matching line. Bit n stands for offset from + n. Returns the number of
+// lines. The table must be complete.
+fn mark(data: u8[], from: u64, stop: u64, map: u32[], table: u32[], mut bits: u64[]) -> u64 {
+    if from >= stop { return 0 }
+    for j in 0..(stop - from + 63) >> 6 { bits[j] = 0 }
+    count = 0
+    row = 0
+    i = from
+    while i < stop {
+        next = u64(table[row + u64(map[256 + data[i]])])
+        if next > rowBits {
+            if (next & isMatched) != 0 {
+                bits[(i - from) >> 6] = bits[(i - from) >> 6] | (1 << ((i - from) & 63))
+                count = count + 1
+            }
+            i = newline(data, i, stop)
+            next = 0
+        }
+        row = next & rowBits
+        i = i + 1
+    }
+    // A last line without LF is still open.
+    if i == stop && data[stop - 1] != 10 && (u64(table[row]) & isMatched) != 0 {
+        i = stop - 1 - from
+        bits[i >> 6] = bits[i >> 6] | (1 << (i & 63))
+        count = count + 1
+    }
+    return count
+}
+
+// The next set bit in a range of bits, or the end of the range.
+fn nextBit(bits: u64[], from: u64, stop: u64) -> u64 {
+    i = from
+    while i < stop {
+        rest = bits[i >> 6] >> (i & 63)
+        if rest == 0 { i = (i | 63) + 1 }
+        else if (rest & 1) != 0 { return i }
+        else { i = i + 1 }
+    }
+    return stop
+}
+
+// Whether the bytes at an offset fit a window. Each bit stands for one of
+// up to eight alternatives.
+fn fits(data: u8[], at: u64, filters: u8[], base: u64, size: u64) -> bool {
+    groups = 255
+    for i in 0..size {
+        c = data[at + i]
+        groups = groups & filters[base + i * 32 + (c & 15)] & filters[base + i * 32 + 16 + (c >> 4)]
+        if groups == 0 { return false }
+    }
+    return true
+}
+
+// The first offset in a range where a whole window fits, or the end of the
+// range. shape holds the size of the window above the positions of three
+// bytes that are worth a look before the others.
+fn candidate(data: u8[], from: u64, stop: u64, filters: u8[], slot: u64, shape: u64) -> u64 {
+    size = shape >> 24
+    if size > stop { return stop }
+    base = slot * filterBytes
+    probe = shape & 255
+    low = base + probe * 32
+    for i in from..stop - size + 1 {
+        c = data[i + probe]
+        if (filters[low + (c & 15)] & filters[low + 16 + (c >> 4)]) != 0 && fits(data, i, filters, base, size) { return i }
+    }
+    return stop
+}
+
+// ---- Searching ----
+
+fn wordAt(items: u64[], i: u64) -> u64 { return items[i] }
+
+fn columnOf(map: u32[], i: u64) -> u64 { return u64(map[i]) }
+
+// Which of the four starting rows applies, given the byte behind.
+fn startIndex(context: u64) -> u64 {
+    if context == byEdge { return 3 }
+    return context >> 1
+}
+
+fn contextBefore(data: u8[], at: u64) -> u64 {
+    if at == 0 { return byEdge }
+    return contextOf(data[at - 1])
+}
+
+fn contextAfter(data: u8[], at: u64) -> u64 {
+    if at == data.len { return byEdge }
+    return contextOf(data[at])
+}
+
+fn firstRow(p: Pattern, context: u64) -> u64 {
+    if context == byEdge { return p.startEdge }
+    if context == byLine { return p.startLine }
+    if context == byWord { return p.startWord }
+    return p.start
+}
+
+fn lastRow(p: Pattern, context: u64) -> u64 {
+    if context == byEdge { return p.backEdge }
+    if context == byLine { return p.backLine }
+    if context == byWord { return p.backWord }
+    return p.backStart
+}
+
+// Patterns whose tables would be too large build them during a search.
+// A full table starts over. If that happens often, the search stops
+// keeping states and follows the program directly.
+const lazyTable = 65536
+
+fn lazyRows(columns: u64) -> u32[] { return u32s(lazyTable / columns * columns) }
+
+fn lazyMemo(size: u64, columns: u64) -> u64[] {
+    return memoFor(size, lazyTable / columns, lazyTable + 2 * size)
+}
+
+// Add a missing entry. If there is no room, keep only the current state.
+// Returns its row, which may have moved.
+fn grow(code: u64[], sets: u64[], sample: u8[], entry: u64, columns: u64, searchFlag: u64,
+        mut table: u32[], mut memo: u64[], row: u64, column: u64) -> u64 {
+    if extend(code, sets, sample, entry, columns, mut table, mut memo, row, column) != isUnknown { return row }
+    id = row / columns
+    head = memo[memo[u64(Memo.Heads)] + id]
+    count = memo[memo[u64(Memo.Heads)] + id + 1] - head
+    flags = memo[memo[u64(Memo.Flags)] + id]
+    saved = array(count)
+    for i in 0..count { saved[i] = memo[head + i] }
+    for i in memo[u64(Memo.Slots)]..memo[u64(Memo.Items)] { memo[i] = 0 }
+    memo[u64(Memo.Used)] = memo[u64(Memo.Items)]
+    memo[u64(Memo.Count)] = 0
+    beginAll(code, entry, columns, searchFlag, mut table, mut memo)
+    list = memo[u64(Memo.List)]
+    for i in 0..count { memo[list + i] = saved[i] }
+    memo[u64(Memo.Length)] = count
+    return intern(mut memo, mut table, columns, flags)
+}
+
+// Put the state before the first byte in u64(Memo.List) and return its flags.
+fn prime(code: u64[], entry: u64, searchFlag: u64, mut memo: u64[], context: u64) -> u64 {
+    freshList(mut memo)
+    enter(code, mut memo, entry, context)
+    return settle(code, mut memo, searchFlag, context)
+}
+
+// Put a state of the table in u64(Memo.List) and return its flags.
+fn recall(mut memo: u64[], id: u64) -> u64 {
+    head = memo[memo[u64(Memo.Heads)] + id]
+    count = memo[memo[u64(Memo.Heads)] + id + 1] - head
+    list = memo[u64(Memo.List)]
+    for i in 0..count { memo[list + i] = memo[head + i] }
+    memo[u64(Memo.Length)] = count
+    return memo[memo[u64(Memo.Flags)] + id]
+}
+
+// Continue from the state in u64(Memo.List) without a table, reading at most
+// budget bytes. Going forward, stop is the edge of the text. Going back,
+// it is the lowest start and the byte behind it only gives context.
+fn simulate(code: u64[], sets: u64[], entry: u64, data: u8[], from: u64, stop: u64, reversed: bool,
+            early: bool, first: u64, budget: u64, mut memo: u64[]) -> Walk {
+    flags = first
+    last = none
+    i = from
+    list = memo[u64(Memo.List)]
+    held = memo[u64(Memo.Held)]
+    for step in 0..budget {
+        byte = 256
+        if reversed { if i != 0 { byte = data[i - 1] } }
+        else if i < stop { byte = data[i] }
+        count = memo[u64(Memo.Length)]
+        for j in 0..count { memo[held + j] = memo[list + j] }
+        flags = advance(code, sets, entry, mut memo, held, count, flags, byte)
+        if (flags & isMatched) != 0 {
+            last = i
+            if early { return Walk(last, none) }
+            flags = flags & ~isMatched
+        }
+        if i == stop || (memo[u64(Memo.Length)] == 0 && (flags & searching) == 0) { return Walk(last, none) }
+        if reversed { i = i - 1 }
+        else { i = i + 1 }
+    }
+    return Walk(last, i)
+}
+
+// The end of the first match at or after an offset, or none.
+fn lazyEnd(p: Pattern, data: u8[], from: u64, early: bool, mut table: u32[], mut memo: u64[]) -> u64 {
+    searchFlag = searchFlagOf(p.anchored)
+    memo[u64(Memo.Cut)] = 1
+    if memo[u64(Memo.Count)] == 0 { beginAll(p.code, p.entry, p.columns, searchFlag, mut table, mut memo) }
+    row = memo[memoStart + startIndex(contextBefore(data, from))]
+    if row == isDead { return none }
+    last = none
+    at = from
+    since = from
+    while true {
+        w = walk(data, at, p.map, table, row, none, early)
+        if w.last != none { last = w.last }
+        if w.place == none { return last }
+        at = w.place >> 24
+        row = w.place & rowBits
+        column = 0
+        if at < data.len { column = columnOf(p.map, data[at]) }
+        states = memo[u64(Memo.Count)]
+        row = grow(p.code, p.sets, p.sample, p.entry, p.columns, searchFlag, mut table, mut memo, row, column)
+        if memo[u64(Memo.Count)] < states {
+            if at - since < states * 8 {
+                flags = recall(mut memo, row / p.columns)
+                rest = simulate(p.code, p.sets, p.entry, data, at, data.len, false, early, flags, none, mut memo)
+                if rest.last != none { return rest.last }
+                return last
+            }
+            since = at
+        }
+    }
+    return last
+}
+
+// The lowest start of a match that ends at an offset.
+fn lazyStart(p: Pattern, data: u8[], from: u64, floor: u64, mut table: u32[], mut memo: u64[]) -> u64 {
+    if memo[u64(Memo.Count)] == 0 { beginAll(p.back, p.backEntry, p.columns, 0, mut table, mut memo) }
+    row = memo[memoStart + startIndex(contextAfter(data, from))]
+    last = from
+    at = from
+    since = from
+    while row != isDead {
+        w = walkBack(data, at, floor, p.map, table, row)
+        if w.last != none { last = w.last }
+        if w.place == none { return last }
+        at = w.place >> 24
+        row = w.place & rowBits
+        column = 0
+        if at != 0 { column = columnOf(p.map, data[at - 1]) }
+        states = memo[u64(Memo.Count)]
+        row = grow(p.back, p.sets, p.sample, p.backEntry, p.columns, 0, mut table, mut memo, row, column)
+        if memo[u64(Memo.Count)] < states {
+            if since - at < states * 8 {
+                flags = recall(mut memo, row / p.columns)
+                rest = simulate(p.back, p.sets, p.backEntry, data, at, floor, true, false, flags, none, mut memo)
+                if rest.last != none { return rest.last }
+                return last
+            }
+            since = at
+        }
+    }
+    return last
+}
+
+// An offset inside the first matching line of a range that starts a line.
+fn lazyLine(p: Pattern, data: u8[], from: u64, stop: u64, mut table: u32[], mut memo: u64[]) -> u64 {
+    searchFlag = searchFlagOf(p.anchored)
+    memo[u64(Memo.Cut)] = 1
+    if memo[u64(Memo.Count)] == 0 { beginAll(p.code, p.entry, p.columns, searchFlag, mut table, mut memo) }
+    row = 0
+    at = from
+    since = from
+    while at <= stop && from < stop {
+        w = walkLines(data, at, stop, p.map, table, row)
+        if w.place == none { return w.last }
+        at = w.place >> 24
+        row = w.place & rowBits
+        if row == rowBits {
+            at = newline(data, at, stop) + 1
+            row = 0
+            continue
+        }
+        column = 0
+        if at < stop { column = columnOf(p.map, 256 + data[at]) }
+        states = memo[u64(Memo.Count)]
+        row = grow(p.code, p.sets, p.sample, p.entry, p.columns, searchFlag, mut table, mut memo, row, column)
+        if memo[u64(Memo.Count)] < states {
+            if at - since < states * 8 {
+                // Finish this line, then try each of the others.
+                flags = recall(mut memo, row / p.columns)
+                while true {
+                    end = newline(data, at, stop)
+                    rest = simulate(p.code, p.sets, p.entry, data, at, end, false, true, flags, none, mut memo)
+                    if rest.last != none {
+                        if rest.last == stop { return stop - 1 }
+                        return rest.last
+                    }
+                    at = end + 1
+                    if at >= stop { return none }
+                    flags = prime(p.code, p.entry, searchFlag, mut memo, byEdge)
+                }
+            }
+            since = at
+        }
+    }
+    return none
+}
+
+// The first match at or after an offset.
+fn find(p: Pattern, data: u8[], start: u64) -> Match {
+    missing = Match(data.len, data.len, false)
+    if start > data.len { return missing }
+    if p.literal != "" {
+        at = scan.find(data, start, p.literal)
+        if at == data.len { return missing }
+        return Match(at, at + p.most, true)
+    }
+    end = endFrom(p, data, start, false)
+    if end == none { return missing }
+    return Match(startFrom(p, data, end, start), end, true)
+}
+
+// True if the pattern matches anywhere.
+fn matches(p: Pattern, data: u8[]) -> bool {
+    if p.literal != "" { return scan.find(data, 0, p.literal) < data.len }
+    return endFrom(p, data, 0, true) != none
+}
+
+// The number of matches that do not overlap. An empty match right after
+// another match does not count.
+fn count(p: Pattern, data: u8[]) -> u64 {
+    total = 0
+    at = 0
+    if p.literal != "" {
+        at = scan.find(data, 0, p.literal)
+        while at < data.len {
+            total = total + 1
+            at = scan.find(data, at + p.most, p.literal)
+        }
+        return total
+    }
+    if p.least == 0 {
+        last = none
+        while at <= data.len {
+            m = find(p, data, at)
+            if !m.found { return total }
+            if m.start == m.end && m.end == last {
+                at = at + 1
+                continue
+            }
+            total = total + 1
+            at = m.end
+            last = m.end
+        }
+        return total
+    }
+    if p.complete {
+        end = tableEnd(p, data, 0, false)
+        while end != none {
+            total = total + 1
+            end = tableEnd(p, data, end, false)
+        }
+        return total
+    }
+    table = lazyRows(p.columns)
+    memo = lazyMemo(p.code.len, p.columns)
+    end = lazyEnd(p, data, 0, false, mut table, mut memo)
+    while end != none {
+        total = total + 1
+        end = lazyEnd(p, data, end, false, mut table, mut memo)
+    }
+    return total
+}
+
+// Bytes that a search without a table may read before it builds one.
+const brief = 512
+
+fn endFrom(p: Pattern, data: u8[], from: u64, early: bool) -> u64 {
+    if p.complete { return tableEnd(p, data, from, early) }
+    scratch = memoFor(p.code.len, 1, 0)
+    scratch[u64(Memo.Cut)] = 1
+    searchFlag = searchFlagOf(p.anchored)
+    flags = prime(p.code, p.entry, searchFlag, mut scratch, contextBefore(data, from))
+    w = simulate(p.code, p.sets, p.entry, data, from, data.len, false, early, flags, brief, mut scratch)
+    if w.place == none { return w.last }
+    table = lazyRows(p.columns)
+    memo = lazyMemo(p.code.len, p.columns)
+    return lazyEnd(p, data, from, early, mut table, mut memo)
+}
+
+fn startFrom(p: Pattern, data: u8[], end: u64, floor: u64) -> u64 {
+    if p.least == p.most { return end - p.least }
+    if p.backComplete {
+        row = lastRow(p, contextAfter(data, end))
+        if row == isDead { return end }
+        w = walkBack(data, end, floor, p.map, p.prev, row)
+        return w.last
+    }
+    scratch = memoFor(p.back.len, 1, 0)
+    flags = prime(p.back, p.backEntry, 0, mut scratch, contextAfter(data, end))
+    w = simulate(p.back, p.sets, p.backEntry, data, end, floor, true, false, flags, brief, mut scratch)
+    if w.place == none { return w.last }
+    table = lazyRows(p.columns)
+    memo = lazyMemo(p.back.len, p.columns)
+    return lazyStart(p, data, end, floor, mut table, mut memo)
+}
+
+// A filter must expect to skip at least 128 bytes each time it stops.
+const goodFilter = 14
+
+// Use a prefix filter wherever no match has begun, unless it stops too
+// often to be worth its calls.
+fn tableEnd(p: Pattern, data: u8[], from: u64, early: bool) -> u64 {
+    at = from
+    if p.prefixes != 0 && wordAt(p.reaches, 4) >= goodFilter {
+        offsets = wordAt(p.reaches, 0)
+        stops = 0
+        skipped = 0
+        while stops < 16 || skipped > stops * 64 {
+            next = candidate(data, at, data.len, p.filters, 0, offsets)
+            if next == data.len { return none }
+            stops = stops + 1
+            skipped = skipped + next - at
+            w = walk(data, next, p.map, p.next, firstRow(p, contextBefore(data, next)), p.start, early)
+            if w.place == none { return w.last }
+            at = w.place >> 24
+        }
+    }
+    row = firstRow(p, contextBefore(data, at))
+    if row == isDead { return none }
+    w = walk(data, at, p.map, p.next, row, none, early)
+    return w.last
+}
+
+// ---- Lines ----
+
+const blockBytes = 65536
+
+// The bounds of the first matching line at or after an offset where a
+// line starts. In each line ^ and $ hold at its two ends.
+fn line(p: Pattern, data: u8[], start: u64) -> Match {
+    spans = vector()
+    if start >= data.len || visit(p, data, start, 1, true, mut spans) == 0 { return Match(data.len, data.len, false) }
+    return Match(spans[0], spans[1], true)
+}
+
+// The number of matching lines. A final LF does not begin another line.
+fn countLines(p: Pattern, data: u8[]) -> u64 {
+    spans = vector()
+    return visit(p, data, 0, none, false, mut spans)
+}
+
+// Append the start and end of every matching line and return their number.
+fn lines(p: Pattern, data: u8[], mut spans: vector) -> u64 {
+    return visit(p, data, 0, none, true, mut spans)
+}
+
+fn visit(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut spans: vector) -> u64 {
+    total = 0
+    at = start
+    if p.literal != "" && p.lined {
+        while at < data.len && total < limit {
+            hit = scan.find(data, at, p.literal)
+            if hit == data.len { return total }
+            end = newline(data, hit + p.most, data.len)
+            if keep {
+                push(mut spans, lineStart(data, hit, at))
+                push(mut spans, end)
+            }
+            total = total + 1
+            at = end + 1
+        }
+        return total
+    }
+    if p.complete { return visitTable(p, data, start, limit, keep, mut spans) }
+    table = lazyRows(p.columns)
+    memo = lazyMemo(p.code.len, p.columns)
+    filter = bestFilter(p)
+    while at < data.len && total < limit {
+        begin = at
+        stop = data.len
+        if filter.shape != 0 {
+            hit = candidate(data, at, data.len, p.filters, filter.slot, filter.shape)
+            if hit == data.len { return total }
+            begin = lineStart(data, hit, at)
+            stop = newline(data, hit, data.len)
+            if stop < data.len { stop = stop + 1 }
+        }
+        at = stop
+        if filter.shape != 0 && matchStart(p, data, begin, stop, filter.slot, begin) == none { continue }
+        hit = lazyLine(p, data, begin, stop, mut table, mut memo)
+        if hit != none {
+            end = newline(data, hit, data.len)
+            if keep {
+                push(mut spans, lineStart(data, hit, begin))
+                push(mut spans, end)
+            }
+            total = total + 1
+            at = end + 1
+        }
+    }
+    return total
+}
+
+// A window to look for and how. Without a shape every line must be read.
+struct Filter {
+    slot: u64
+    shape: u64
+}
+
+// The window with the rarest bytes.
+fn bestFilter(p: Pattern) -> Filter {
+    best = 0
+    score = goodFilter - 1
+    for i in 1 - p.prefixes..p.windows + 1 {
+        value = wordAt(p.reaches, 4 + i)
+        if value > score {
+            score = value
+            best = i
+        }
+    }
+    if score < goodFilter { return Filter(0, 0) }
+    return Filter(best, wordAt(p.reaches, best))
+}
+
+// Where a match in a line can begin, given the window already found in it,
+// or none if the line lacks another window. This costs far less than
+// walking the line through the table.
+fn matchStart(p: Pattern, data: u8[], begin: u64, stop: u64, slot: u64, hit: u64) -> u64 {
+    start = begin
+    if p.prefixes != 0 {
+        start = hit
+        if slot != 0 {
+            start = candidate(data, begin, stop, p.filters, 0, wordAt(p.reaches, 0))
+            if start == stop { return none }
+        }
+    }
+    other = wordAt(p.reaches, 8)
+    if other == slot { other = wordAt(p.reaches, 9) }
+    if other != 0 && candidate(data, begin, stop, p.filters, other, wordAt(p.reaches, other)) == stop { return none }
+    return start
+}
+
+// How often the bytes of one column of a pattern occur in a sample.
+fn tally(data: u8[], from: u64, stop: u64, map: u32[], mut counts: u64[]) {
+    i = from
+    while i < stop {
+        column = u64(map[data[i]])
+        counts[column] = counts[column] + 1
+        i = i + 13
+    }
+}
+
+// The shape of a window with the bytes that are rarest in a sample.
+fn tuned(filters: u8[], slot: u64, shape: u64, sample: u8[], counts: u64[]) -> u64 {
+    size = shape >> 24
+    weights = array(size)
+    for i in 0..size {
+        base = slot * filterBytes + i * 32
+        weights[i] = 0
+        for column in 2..counts.len {
+            c = sample[column]
+            if (filters[base + (c & 15)] & filters[base + 16 + (c >> 4)]) != 0 { weights[i] = weights[i] + counts[column] }
+        }
+    }
+    return probes(weights, size)
+}
+
+// Count the lines that each filter would stop at in a sample. Checking a
+// line costs about as much as reading 500 bytes through the table.
+fn sampleFilters(p: Pattern, data: u8[], from: u64) -> Filter {
+    stop = from + 8192
+    counts = array(p.columns)
+    tally(data, from, stop, p.map, mut counts)
+    best = 0
+    chosen = 0
+    fewest = 30
+    for i in 1 - p.prefixes..p.windows + 1 {
+        if wordAt(p.reaches, 4 + i) == 0 { continue }
+        shape = tuned(p.filters, i, wordAt(p.reaches, i), p.sample, counts)
+        hits = 0
+        at = from
+        while at < stop && hits < fewest {
+            at = newline(data, candidate(data, at, stop, p.filters, i, shape), stop) + 1
+            if at <= stop { hits = hits + 1 }
+        }
+        if hits < fewest {
+            fewest = hits
+            best = i
+            chosen = shape
+        }
+    }
+    return Filter(best, chosen)
+}
+
+const stretchBytes = 1048576
+
+fn visitTable(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut spans: vector) -> u64 {
+    total = 0
+    at = start
+    if limit == 1 {
+        // Look nearby before preparing for a long search.
+        stop = data.len
+        if stop - at > 2048 { stop = newline(data, at + 2048, data.len) }
+        if stop < data.len { stop = stop + 1 }
+        hit = tableLine(p, data, at, stop)
+        if hit != none {
+            push(mut spans, lineStart(data, hit, at))
+            push(mut spans, newline(data, hit, data.len))
+            return 1
+        }
+        at = stop
+        if at >= data.len { return 0 }
+    }
+    bits = array(blockBytes / 64)
+    block = blockBytes
+    if limit == 1 { block = blockBytes / 16 }
+    while at < data.len && total < limit {
+        stretch = data.len
+        if stretch - at > stretchBytes { stretch = at + stretchBytes }
+        filter = bestFilter(p)
+        if stretch - at > 16384 && at - start >= blockBytes - block { filter = sampleFilters(p, data, at) }
+        while at < stretch && total < limit {
+            stop = data.len
+            if filter.shape != 0 {
+                hit = candidate(data, at, data.len, p.filters, filter.slot, filter.shape)
+                if hit == data.len { return total }
+                begin = lineStart(data, hit, at)
+                stop = newline(data, hit, data.len)
+                if stop < data.len { stop = stop + 1 }
+                at = stop
+                first = matchStart(p, data, begin, stop, filter.slot, hit)
+                if first == none || !walkFrom(p, data, begin, first, stop) { continue }
+                total = total + 1
+                if keep { addLine(data, begin, stop, mut spans) }
+            } else {
+                if stop - at > block { stop = lineStart(data, at + block, at) }
+                if stop != at {
+                    found = mark(data, at, stop, p.map, p.next, mut bits)
+                    if found > limit - total { found = limit - total }
+                    total = total + found
+                    if keep { addMarked(data, at, stop, bits, found, mut spans) }
+                    at = stop
+                    if block < blockBytes { block = block * 2 }
+                    continue
+                }
+                // This line alone is longer than a block.
+                stop = newline(data, at + block, data.len)
+                if stop < data.len { stop = stop + 1 }
+                begin = at
+                at = stop
+                if tableLine(p, data, begin, stop) != none {
+                    total = total + 1
+                    if keep { addLine(data, begin, stop, mut spans) }
+                }
+            }
+        }
+    }
+    return total
+}
+
+// Whether a line holds a match that begins at an offset or later.
+fn walkFrom(p: Pattern, data: u8[], begin: u64, start: u64, stop: u64) -> bool {
+    row = 0
+    if start != begin { row = firstRow(p, contextBefore(data, start)) }
+    if row == isDead { return false }
+    w = walkLines(data, start, stop, p.map, p.next, row)
+    return w.last != none
+}
+
+// Append a line given the offset after its LF or the end of the data.
+fn addLine(data: u8[], begin: u64, stop: u64, mut spans: vector) {
+    end = stop
+    if data[stop - 1] == 10 { end = stop - 1 }
+    push(mut spans, begin)
+    push(mut spans, end)
+}
+
+fn addMarked(data: u8[], from: u64, stop: u64, bits: u64[], count: u64, mut spans: vector) {
+    bit = 0
+    for i in 0..count {
+        bit = nextBit(bits, bit, stop - from)
+        push(mut spans, lineStart(data, from + bit, from))
+        push(mut spans, newline(data, from + bit, stop))
+        bit = bit + 1
+    }
+}
+
+// An offset inside the first matching line of a range, or none.
+fn tableLine(p: Pattern, data: u8[], from: u64, stop: u64) -> u64 {
+    at = from
+    while at < stop {
+        w = walkLines(data, at, stop, p.map, p.next, 0)
+        if w.place == none { return w.last }
+        at = newline(data, w.place >> 24, stop) + 1
+    }
+    return none
+}

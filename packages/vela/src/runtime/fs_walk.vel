@@ -1,0 +1,309 @@
+import linuxsys
+import scan
+
+// Visit a directory tree in a fixed order. Siblings are sorted by the bytes
+// of their names and a directory's contents follow in its place, as in
+// files(). Every lookup goes through the open parent directory and links
+// are never followed, so a tree that changes during the walk cannot lead
+// outside the root. Descriptors are closed on every exit, including a
+// handler that fails. Names that are not UTF-8 text are left out.
+//
+// Public: walk, contents, every, Filter, Entry, Kind
+
+enum Kind { File, Directory, Other }
+
+struct Entry {
+    path: string   // the root as given, a slash and the names below it
+    kind: Kind     // Other is a link, pipe, socket or device
+    depth: u64     // zero for the root
+    size: u64      // set for files if Filter.sizes is, and by contents
+    error: string  // empty unless Filter.errors is set and this failed
+}
+
+// Separate the items of endings and skip with a slash, which no name can
+// contain. For example ".c/.h" keeps files with either ending.
+struct Filter {
+    hidden: bool     // visit names that start with a dot
+    folders: bool    // visit each directory before its contents
+    others: bool     // visit links, pipes, sockets and devices
+    sizes: bool      // look up the size of each file
+    errors: bool     // hand over what cannot be read instead of stopping
+    endings: string  // visit only files with one of these endings
+    skip: string     // leave out files and directories with these names
+}
+
+// Every regular file, stopping at the first error.
+fn every() -> Filter { return Filter(true, false, false, false, false, "", "") }
+
+// Does name equal an item of the list, or end with one?
+fn walkMatch(list: string, name: string, whole: bool) -> bool {
+    start = 0
+    for i in 0..list.len + 1 {
+        if i == list.len || list[i] == '/' {
+            size = i - start
+            if size != 0 && size <= name.len && (!whole || size == name.len) {
+                j = 0
+                from = name.len - size
+                while j < size && name[from + j] == list[start + j] { j = j + 1 }
+                if j == size { return true }
+            }
+            start = i + 1
+        }
+    }
+    return false
+}
+
+fn walkWanted(filter: Filter, name: string, kind: Kind) -> bool {
+    if !filter.hidden && name[0] == '.' { return false }
+    if filter.skip.len != 0 && walkMatch(filter.skip, name, true) { return false }
+    return kind != Kind.File || filter.endings.len == 0 || walkMatch(filter.endings, name, false)
+}
+
+// Drop the names the filter leaves out, then sort the rest.
+fn walkKeep(filter: Filter, kind: Kind, mut names: stringVector) {
+    kept = 0
+    for i in 0..names.len {
+        if walkWanted(filter, names[i], kind) {
+            if kept != i { names[kept] = names[i] }
+            kept = kept + 1
+        }
+    }
+    while names.len > kept { pop(mut names) }
+    sortStrings(mut names)
+}
+
+// Deliver an error as an entry or as the result of the whole walk.
+fn walkProblem(entry: Entry, code: u64, filter: Filter, load: bool, mut state: u64[], mut out: byteVector,
+               visit: scoped fn(Entry, mut u64[], mut byteVector) -> Result<bool>,
+               each: scoped fn(Entry, u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<bool> {
+    found = directoryError(entry.path, code)
+    if !filter.errors { return failure(found.error) }
+    bad = entry
+    bad.error = found.error
+    if !load { return visit(bad, mut state, mut out) }
+    none = bytes(1)
+    return each(bad, view(none, 0, 0), mut state, mut out)
+}
+
+// Does a short read of a regular file always mean its end on the volume of
+// this descriptor? Generated and network files can return less, so assume
+// not. native/walk.s knows two local filesystems on macOS that qualify.
+fn walkSettled(fd: u64) -> bool { return false }
+
+// Read on from data[start] until the end of the file or the buffer. Return
+// the bytes held, or a larger error code.
+fn walkFill(fd: u64, mut data: u8[], start: u64, settled: bool) -> u64 {
+    used = start
+    while used < data.len {
+        room = data.len - used
+        got = linuxsys.osRead(fd, mut data, used, room)
+        if got == 0 { return used }
+        if got <= room {
+            used = used + got
+            if settled && got < room { return used }
+        } else if got != 0 - 4 { return got }
+    }
+    return used
+}
+
+// The file filled data, so more may follow. Continue in a private buffer
+// of the right size, or twice the size if the file is still growing.
+fn walkLarge(fd: u64, entry: Entry, settled: bool, data: u8[], mut state: u64[], mut out: byteVector,
+             each: scoped fn(Entry, u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    info = bytes(64)
+    code = linuxsys.osFileInfo(fd, mut info)
+    if code != 0 { return success(code) }
+    size = scan.little64(info, 0) + 1
+    if size <= data.len { size = data.len * 2 }
+    if size > 1_073_741_824 { return success(0 - 27) }
+    larger = heap(size)
+    copyBytes(mut larger, 0, data, 0, data.len)
+    used = walkFill(fd, mut larger, data.len, settled)
+    if used > larger.len { return success(used) }
+    if used == larger.len { return walkLarge(fd, entry, settled, larger, mut state, mut out, each) }
+    full = entry
+    full.size = used
+    more = each(full, view(larger, 0, used), mut state, mut out)?
+    if more { return success(0) }
+    return success(1)
+}
+
+// Lend the contents of one file. buffer is overwritten by the next one.
+fn walkFile(folder: u64, name: string, entry: Entry, filter: Filter, settled: bool, mut buffer: u8[],
+            mut state: u64[], mut out: byteVector,
+            visit: scoped fn(Entry, mut u64[], mut byteVector) -> Result<bool>,
+            each: scoped fn(Entry, u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<bool> {
+    fd = directoryOpen(folder, name, 2)
+    if fd > 0x7fffffff { return walkProblem(entry, fd, filter, true, mut state, mut out, visit, each) }
+    used = walkFill(fd, mut buffer, 0, settled)
+    if used == buffer.len {
+        done = walkLarge(fd, entry, settled, buffer, mut state, mut out, each)
+        directoryClose(fd)
+        if !done.ok { return failure(done.error) }
+        if done.value <= 1 { return success(done.value == 0) }
+        return walkProblem(entry, done.value, filter, true, mut state, mut out, visit, each)
+    }
+    directoryClose(fd)
+    if used > buffer.len { return walkProblem(entry, used, filter, true, mut state, mut out, visit, each) }
+    full = entry
+    full.size = used
+    return each(full, view(buffer, 0, used), mut state, mut out)
+}
+
+fn walkOne(folder: u64, name: string, entry: Entry, filter: Filter, load: bool, settled: bool, mut buffer: u8[],
+           mut state: u64[], mut out: byteVector,
+           visit: scoped fn(Entry, mut u64[], mut byteVector) -> Result<bool>,
+           each: scoped fn(Entry, u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<bool> {
+    if load { return walkFile(folder, name, entry, filter, settled, mut buffer, mut state, mut out, visit, each) }
+    if !filter.sizes || entry.kind != Kind.File { return visit(entry, mut state, mut out) }
+    info = bytes(128)
+    code = directoryEntry(folder, name, mut info)
+    if code != 0 { return walkProblem(entry, code, filter, false, mut state, mut out, visit, each) }
+    full = entry
+    full.size = scan.little64(info, 48)
+    return visit(full, mut state, mut out)
+}
+
+fn walkLeave(mut above: vector) { for i in 0..3 { pop(mut above) } }
+
+// above holds the number of entries delivered, then the device, inode and
+// walkSettled answer of every open directory. Filesystems with hard links to
+// directories or bind mounts can contain cycles, which end at the repeated
+// directory.
+fn walkFolder(parent: u64, name: string, path: string, filter: Filter, load: bool, mut above: vector,
+              mut buffer: u8[], mut state: u64[], mut out: byteVector,
+              visit: scoped fn(Entry, mut u64[], mut byteVector) -> Result<bool>,
+              each: scoped fn(Entry, u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<bool> {
+    depth = above.len / 3
+    fd = directoryOpen(parent, name, 0)
+    if fd > 0x7fffffff {
+        above[0] = above[0] + 1
+        return walkProblem(Entry(path, Kind.Directory, depth, 0, ""), fd, filter, load, mut state, mut out, visit, each)
+    }
+    plain = stringVector()
+    folders = stringVector()
+    others = stringVector()
+    code = directoryStat(fd, mut buffer)
+    if code == 0 {
+        device = scan.little64(buffer, 0)
+        inode = scan.little64(buffer, 8)
+        settled = 2
+        for i in 0..depth {
+            if above[i * 3 + 1] == device {
+                if above[i * 3 + 2] == inode {
+                    directoryClose(fd)
+                    return success(true)
+                }
+                settled = above[i * 3 + 3]
+            }
+        }
+        if settled == 2 {
+            settled = 0
+            if load && walkSettled(fd) { settled = 1 }
+        }
+        push(mut above, device)
+        push(mut above, inode)
+        push(mut above, settled)
+        code = directoryNames(fd, mut buffer, filter.others && !load, mut plain, mut folders, mut others)
+        if code != 0 { walkLeave(mut above) }
+    }
+    if code != 0 {
+        directoryClose(fd)
+        above[0] = above[0] + 1
+        return walkProblem(Entry(path, Kind.Directory, depth, 0, ""), code, filter, load, mut state, mut out, visit, each)
+    }
+    walkKeep(filter, Kind.File, mut plain)
+    walkKeep(filter, Kind.Directory, mut folders)
+    walkKeep(filter, Kind.Other, mut others)
+    settled = above[above.len - 1] == 1
+    prefix = path
+    if path[path.len - 1] != '/' { prefix = path + "/" }
+    more = success(true)
+    a = 0
+    b = 0
+    c = 0
+    // Merge the three sorted lists. No name occurs twice or is empty.
+    while more.ok && more.value && (a < plain.len || b < folders.len || c < others.len) {
+        kind = Kind.File
+        child = ""
+        if a < plain.len { child = plain[a] }
+        if b < folders.len && (child.len == 0 || folders[b] < child) {
+            child = folders[b]
+            kind = Kind.Directory
+        }
+        if c < others.len && (child.len == 0 || others[c] < child) {
+            child = others[c]
+            kind = Kind.Other
+        }
+        if kind == Kind.File { a = a + 1 }
+        else if kind == Kind.Directory { b = b + 1 }
+        else { c = c + 1 }
+        full = prefix + child
+        entry = Entry(full, kind, depth + 1, 0, "")
+        if full.len >= 4096 {
+            above[0] = above[0] + 1
+            more = walkProblem(entry, 0 - 36, filter, load, mut state, mut out, visit, each)
+            continue
+        }
+        if kind != Kind.Directory || (filter.folders && !load) {
+            above[0] = above[0] + 1
+            more = walkOne(fd, child, entry, filter, load, settled, mut buffer, mut state, mut out, visit, each)
+        }
+        if kind == Kind.Directory && more.ok && more.value {
+            more = walkFolder(fd, child, full, filter, load, mut above, mut buffer, mut state, mut out, visit, each)
+        }
+    }
+    walkLeave(mut above)
+    directoryClose(fd)
+    return more
+}
+
+fn walkRoot(root: string, filter: Filter, load: bool, mut buffer: u8[], mut state: u64[], mut out: byteVector,
+            visit: scoped fn(Entry, mut u64[], mut byteVector) -> Result<bool>,
+            each: scoped fn(Entry, u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    here = 0 - 100
+    above = vector()
+    push(mut above, 0)
+    entry = Entry(root, Kind.Other, 0, 0, "")
+    info = bytes(128)
+    code = directoryEntry(here, root, mut info)
+    if code == 0 && root.len >= 4096 { code = 0 - 36 }
+    if code != 0 {
+        walkProblem(entry, code, filter, load, mut state, mut out, visit, each)?
+        return success(1)
+    }
+    kind = info[17] >> 4
+    if kind == 10 { return failure(root + ": refusing to follow a symbolic link") }
+    if kind == 8 { entry.kind = Kind.File }
+    if kind == 4 { entry.kind = Kind.Directory }
+    more = true
+    if kind == 8 || (!load && ((kind == 4 && filter.folders) || (kind != 4 && filter.others))) {
+        above[0] = 1
+        more = walkOne(here, root, entry, filter, load, false, mut buffer, mut state, mut out, visit, each)?
+    }
+    if more && kind == 4 {
+        walkFolder(here, root, root, filter, load, mut above, mut buffer, mut state, mut out, visit, each)?
+    }
+    return success(above[0])
+}
+
+fn walkSkip(entry: Entry, mut state: u64[], mut out: byteVector) -> Result<bool> { return success(true) }
+fn walkIgnore(entry: Entry, data: u8[], mut state: u64[], mut out: byteVector) -> Result<bool> { return success(true) }
+
+// Call visit(entry, mut state, mut out) for the root and everything below
+// it that the filter keeps. Return success(false) to stop early. The result
+// counts the entries delivered.
+fn walk(root: string, filter: Filter, mut state: u64[], mut out: byteVector,
+        visit: scoped fn(Entry, mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    buffer = heap(16_384)
+    return walkRoot(root, filter, false, mut buffer, mut state, mut out, visit, walkIgnore)
+}
+
+// Call each(entry, data, mut state, mut out) with the whole contents of
+// every file that the filter keeps. All files share one buffer and the loan
+// ends with the call. A file of 1 GiB or more is an error.
+fn contents(root: string, filter: Filter, mut state: u64[], mut out: byteVector,
+            each: scoped fn(Entry, u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    buffer = heap(1_048_576)
+    return walkRoot(root, filter, true, mut buffer, mut state, mut out, walkSkip, each)
+}

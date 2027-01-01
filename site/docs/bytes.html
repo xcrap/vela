@@ -48,6 +48,7 @@
 <a href="callbacks.html">Callbacks</a>
 <a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
+<a href="files.html">Files and compression</a>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
 <a href="jobs.html">Background jobs</a>
@@ -155,7 +156,7 @@
 <li><code>snapshot(data, start, count)</code> returns <code>Result&lt;Blob&gt;</code>. It copies only the requested bytes. An empty range at the end is valid. An invalid range returns an error before copying any bytes.</li>
 <li>Assigning, passing or returning a Blob shares its storage by reference count. It can be a field or the payload of a checked result. A failed result carries an empty Blob and an error string.</li>
 <li>Read a local with <code>.len</code>, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared <code>u8[]</code> argument, including to <code>net.write</code> and <code>hex.encode</code>.</li>
-<li><code>scan.asText(packet.body)</code> validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers and borrowed byte views still copy.</li>
+<li><code>scan.asText(packet.body)</code> validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers, borrowed byte views and <a href="files.html#choose-how-to-read-a-file">mapped files</a> still copy.</li>
 <li><code>copy = thaw(packet.body)</code> allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. A standalone record can hold a private <code>u8[]</code> snapshot. To return it in a <code>Result</code>, use that record as the payload.</li>
 </ul>
 <h2 id="binary-files"><a href="#binary-files">Binary files</a></h2>
@@ -193,6 +194,18 @@
 <tr>
 <td><code>scan.find(data, start, needle)</code></td>
 <td>Returns the first matching byte offset at or after start. The needle is text. An empty needle matches a valid start. A miss or invalid start returns <code>data.len</code>.</td>
+</tr>
+<tr>
+<td><code>scan.findByte(data, start, byte)</code></td>
+<td>Returns the offset of the first equal byte at or after start, or <code>data.len</code>. Unlike a text needle the byte can be zero or above 127.</td>
+</tr>
+<tr>
+<td><code>scan.findLast(data, stop, byte)</code></td>
+<td>Returns the offset of the last equal byte before stop. A miss or a stop past the end returns <code>data.len</code>.</td>
+</tr>
+<tr>
+<td><code>scan.count(data, start, stop, byte)</code></td>
+<td>Counts equal bytes in the half-open range. An invalid range holds none.</td>
 </tr>
 <tr>
 <td><code>scan.lineLengths(data)</code></td>

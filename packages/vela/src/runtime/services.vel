@@ -60,55 +60,83 @@ fn sortStrings(mut items: stringVector) {
     }
 }
 
-// Extract complete names from linux_dirent64 records. The trailing name
-// is NUL terminated, followed by padding to the next record boundary.
-fn directoryNames(fd: u64, mut buffer: u8[], mut names: stringVector) -> u64 {
+// Sort the entries of linux_dirent64 records into regular files, directories
+// and, only if all is set, everything else. The trailing name is NUL
+// terminated, followed by padding to the next record boundary. Trust the
+// type byte at offset 18 unless the filesystem left it unknown. A readable
+// directory need not be searchable, so always look up the first name.
+fn directoryNames(fd: u64, mut buffer: u8[], all: bool, mut plain: stringVector, mut folders: stringVector,
+                  mut others: stringVector) -> u64 {
+    info = bytes(128)
+    searched = false
     while true {
         size = directoryRead(fd, mut buffer)
+        // macOS lists a directory in one piece and marks it with bit 62, or
+        // starts over with ERANGE until the buffer can hold all of it.
+        whole = size >> 62 == 1
+        if whole { size = size - (1 << 62) }
+        if size == 0 - 34 && buffer.len <= 1 << 28 {
+            larger = heap(buffer.len * 4)
+            return directoryNames(fd, mut larger, all, mut plain, mut folders, mut others)
+        }
         if size == 0 || size > buffer.len { return size }
         pos = 0
         while pos < size {
             if size - pos < 20 { return 0 - 5 }
             width = buffer[pos + 16] | (buffer[pos + 17] << 8)
             if width < 20 || width > size - pos { return 0 - 5 }
+            kind = buffer[pos + 18]
             start = pos + 19
             end = start
             while end < pos + width && buffer[end] != 0 { end = end + 1 }
             if end == start || end == pos + width { return 0 - 5 }
-            name = scan.asText(view(buffer, start, end - start))
-            if name.ok && name.value != "." && name.value != ".." {
-                push(mut names, name.value)
-            }
             pos = pos + width
+            // Skip links, pipes and devices before making any text.
+            if searched && !all && kind != 0 && kind != 4 && kind != 8 { continue }
+            name = scan.asText(view(buffer, start, end - start))
+            if !name.ok || name.value == "." || name.value == ".." { continue }
+            if kind == 0 || !searched {
+                code = directoryEntry(fd, name.value, mut info)
+                if code == 0 - 2 { continue }  // removed since it was listed
+                if code != 0 { return code }
+                kind = info[17] >> 4
+                searched = true
+            }
+            if kind == 8 { push(mut plain, name.value) }
+            else if kind == 4 { push(mut folders, name.value) }
+            else if all { push(mut others, name.value) }
         }
+        if whole { return 0 }
     }
     return 0
 }
 
 // The path is for display only. Every lookup is anchored to an open
-// directory. Sorting siblings first preserves depth-first output order.
+// directory. Merging the sorted siblings preserves depth-first order.
 fn directoryVisit(fd: u64, path: string, mut above: vector, mut paths: stringVector, mut buffer: u8[]) -> u64 {
-    names = stringVector()
-    status = directoryNames(fd, mut buffer, mut names)
+    plain = stringVector()
+    folders = stringVector()
+    others = stringVector()
+    status = directoryNames(fd, mut buffer, false, mut plain, mut folders, mut others)
     if status != 0 { return status }
-    sortStrings(mut names)
+    sortStrings(mut plain)
+    sortStrings(mut folders)
     prefix = path
     if path.len != 0 && path[path.len - 1] != '/' { prefix = path + "/" }
-    for name in names {
-        // Check search permission and type without following a link, even
-        // when the filesystem reported a type with the directory entry.
-        code = directoryEntry(fd, name, mut buffer)
-        if code != 0 { return code }
-        kind = buffer[17] & 240
-        if kind == 64 || kind == 128 {
+    next = 0
+    for i in 0..folders.len + 1 {
+        while next < plain.len && (i == folders.len || plain[next] < folders[i]) {
+            name = plain[next]
             if prefix.len + name.len >= 4096 { return 0 - 36 }
             child = prefix + name
-            if kind == 64 {
-                error = directoryWalk(fd, name, child, mut above, mut paths, mut buffer)
-                if error != 0 { return error }
-            } else if !contains(child, "\n") {
-                push(mut paths, child)
-            }
+            if !contains(child, "\n") { push(mut paths, child) }
+            next = next + 1
+        }
+        if i < folders.len {
+            name = folders[i]
+            if prefix.len + name.len >= 4096 { return 0 - 36 }
+            error = directoryWalk(fd, name, prefix + name, mut above, mut paths, mut buffer)
+            if error != 0 { return error }
         }
     }
     return 0

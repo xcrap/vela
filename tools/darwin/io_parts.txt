@@ -1,0 +1,34 @@
+# Extra parts for .build/io/check.py, as name|command
+io_harness|python3.12 -B bench/io/test_harness.py
+io_fuzz|python3.12 -B bench/io/test_fuzz.py
+io_corpus|python3.12 -B bench/io/test_corpus.py
+io_file.sizes|python3.12 -B packages/vela/tests/io_file.py Files.test_sizes Files.test_errors_and_links Files.test_signals
+io_file.hints|python3.12 -B packages/vela/tests/io_file.py Files.test_reported_size_is_only_a_hint Files.test_standard_input_keeps_its_offset
+io_file.memory|python3.12 -B packages/vela/tests/io_file.py Files.test_collections_keep_results Files.test_large_reads_recycle_memory Files.test_limit
+io_file.races|python3.12 -B packages/vela/tests/io_file.py Files.test_concurrent_changes Files.test_streams
+io_file.text|python3.12 -B packages/vela/tests/io_file.py Files.test_text_is_checked_at_every_size
+io_file.write|python3.12 -B packages/vela/tests/io_file.py Files.test_writes_replace_contents Files.test_write_errors Files.test_writes_wait_for_a_pipe
+io_file.handles|python3.12 -B packages/vela/tests/io_file.py Files.test_sizes_by_name Files.test_ranges Files.test_short_reads_continue Files.test_handles_close_and_refuse Files.test_recycled_buffers_hide_old_bytes
+io_map|python3.12 -B packages/vela/tests/io_map.py
+stream_lines|python3.12 -B packages/vela/tests/io_stream.py Lines
+stream_files|python3.12 -B packages/vela/tests/io_stream.py Files
+stream_direct|python3.12 -B packages/vela/tests/io_stream.py Direct
+io_search|python3.12 -B packages/vela/tests/io_search.py
+walk_files|python3.12 -B packages/vela/tests/io_walk.py Files Simulated
+walk_visit|python3.12 -B packages/vela/tests/io_walk.py Walk
+walk_grep|python3.12 -B packages/vela/tests/io_walk.py Grep
+regex|python3.12 -B packages/vela/tests/io_regex.py
+inflate.sum|python3.12 -B packages/vela/tests/io_inflate.py Checksums
+inflate.valid|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_valid_streams Decompression.test_limits
+inflate.cut|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_every_truncation Decompression.test_gzip_wrapper
+inflate.mutate|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_mutations
+inflate.fixed|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_fixed_codes
+inflate.header|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_random_headers Decompression.test_large_buffers Decompression.test_forged_states
+batch.results|python3.12 -B packages/vela/tests/io_batch.py Batch.test_counts_and_workers Batch.test_ten_thousand_items Batch.test_text Batch.test_public_calls Batch.test_nested
+batch.large|python3.12 -B packages/vela/tests/io_batch.py Batch.test_large_results Batch.test_many_results_wrap_their_queues Batch.test_slow_consumer_bounds_memory
+batch.crash|python3.12 -B packages/vela/tests/io_batch.py Batch.test_crashes_only_lose_their_item Batch.test_killed_workers Batch.test_parent_death Batch.test_consumer_failures_leave_no_worker
+batch.hostile|python3.12 -B packages/vela/tests/io_batch.py Batch.test_hostile_workers Batch.test_hostile_arguments Batch.test_repeated_calls_leak_nothing Batch.test_system_limits_fall_back
+constants|python3.12 -B packages/vela/bootstrap/core/constant_test.py Constants.test_limit Constants.test_checked_graph Constants.test_invalid_constants
+compress.streams|python3.12 -B packages/vela/tests/io_compress.py Compression.test_streams_decode_and_bodies_agree Compression.test_large_inputs
+compress.blocks|python3.12 -B packages/vela/tests/io_compress.py Compression.test_fixed_codes_for_every_byte Compression.test_fixed_codes_for_pairs_across_the_nine_bit_boundary Compression.test_fixed_codes_for_lengths_around_symbol_280 Compression.test_block_types_follow_each_other
+compress.kernels|python3.12 -B packages/vela/tests/io_compress.py Compression.test_hostile_arguments_reach_the_bodies Compression.test_kernels_beside_unmapped_pages

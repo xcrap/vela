@@ -51,12 +51,12 @@ fn decode(data: u8[], count: u64) -> Result<Packet> {
 - `snapshot(data, start, count)` returns `Result<Blob>`. It copies only the requested bytes. An empty range at the end is valid. An invalid range returns an error before copying any bytes.
 - Assigning, passing or returning a Blob shares its storage by reference count. It can be a field or the payload of a checked result. A failed result carries an empty Blob and an error string.
 - Read a local with `.len`, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared `u8[]` argument, including to `net.write` and `hex.encode`.
-- `scan.asText(packet.body)` validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers and borrowed byte views still copy.
+- `scan.asText(packet.body)` validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers, borrowed byte views and [mapped files](map.md) still copy.
 - `copy = thaw(packet.body)` allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. A standalone record can hold a private `u8[]` snapshot. To return it in a `Result`, use that record as the payload.
 
 ## Binary files
 
-`readBlob(path: string) -> Result<Blob>` reads through EOF into an immutable value. An empty file gives a successful result with length zero. NUL and invalid UTF-8 bytes pass through unchanged. Use `readFile` when you need validated text.
+`readBlob(path: string) -> Result<Blob>` reads through EOF into an immutable value. An empty file gives a successful result with length zero. NUL and invalid UTF-8 bytes pass through unchanged. Use `readFile` when you need validated text. Standalone programs read up to 1 GiB on a Mac and 16 MiB on Linux. See [whole files and ranges](file.md) for larger files, sizes and reads at a position.
 
 `writeBlob(path: string, body: Blob) -> Result` creates a file or truncates an existing one and writes the entire Blob. Success carries an empty string. A failed write can leave a partial file. To write a mutable buffer, use `writeBlob(path, freeze(data))?`.
 
@@ -79,6 +79,9 @@ The [copy example](../examples/blob_copy.vel) prints the number of bytes written
 | `hex.decode(text, mut out)` | Accepts either case. An odd length or wrong output size returns false and leaves the destination unchanged. With the correct length, an invalid digit clears the whole destination and returns false. |
 | `scan.equal(a, b)` | Borrows two byte buffers and returns true for identical lengths and contents. Empty buffers compare equal. The comparison can stop at a mismatch. |
 | `scan.find(data, start, needle)` | Returns the first matching byte offset at or after start. The needle is text. An empty needle matches a valid start. A miss or invalid start returns `data.len`. |
+| `scan.findByte(data, start, byte)` | Returns the offset of the first equal byte at or after start, or `data.len`. Unlike a text needle the byte can be zero or above 127. |
+| `scan.findLast(data, stop, byte)` | Returns the offset of the last equal byte before stop. A miss or a stop past the end returns `data.len`. |
+| `scan.count(data, start, stop, byte)` | Counts equal bytes in the half-open range. An invalid range holds none. |
 | `scan.lineLengths(data)` | Returns an owned word array of lengths in bytes. LF separates lines. A trailing LF ends the last line. CR counts as data. Empty input produces zero lines. |
 | `scan.unsigned(data, start, stop)` | Returns a `scan.Unsigned` with `.ok` and `.value`. Every byte in the half-open range must be a decimal digit. An empty or invalid range, a nondigit or overflow produces false and zero. |
 | `scan.little64(data, at)` | Reads eight bytes as a little-endian `u64`. The start can be unaligned. An invalid range stops execution with a bounds error. |

@@ -2,7 +2,7 @@
 import decimal
 import scan
 
-// The text reader has a 16 MiB ceiling. Load both corpora as bytes.
+// The text reader has a 16 MiB ceiling on Linux. Load both corpora as bytes.
 extern fn preferHugePages(mut data: u8[])
 extern fn sizeOfFile(path: string) -> u64
 extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64

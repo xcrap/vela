@@ -1,0 +1,611 @@
+"""Shared harness for file, search and compression comparisons on macOS.
+
+Each bench/io/cases/AREA.py defines build(ctx) and cases(ctx). A case runs the
+same work in every implementation. The harness checks each answer before and
+after timing and balances the order of implementations. It holds
+/tmp/vela-benchmark.lock for about 8 seconds at a time. A round, which runs
+every implementation once, always stays inside one hold, and every case is
+spread over at least two. Reports keep every raw sample. Times cover the whole
+process, including startup.
+
+  harness.py search walk          time two areas
+  harness.py --check              verify answers only, without clocks or the lock. Also
+                                  prints instruction counts, which a busy machine
+                                  barely changes. They omit children and are not times
+  harness.py search --paired DIR  compare this checkout's Vela with the one in DIR
+  harness.py --audit FILE...      recompute verdicts from the raw samples"""
+import argparse
+import ctypes
+import fcntl
+import hashlib
+import importlib.util
+import itertools
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import statistics
+import struct
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+LOCK = "/tmp/vela-benchmark.lock"
+BUDGET = 8  # seconds of timing in one hold of the lock
+BACKLOG = 256 << 20  # bytes of output that may wait for the end of a hold to be checked
+HOLDS = itertools.count(1)
+sys.path.insert(0, str(HERE))
+import verdict  # noqa: E402
+
+
+class Case:
+    """commands maps an implementation to argv. expect is the exact stdout, or a
+    function taking stdout bytes that raises on a wrong answer or returns a
+    comparable value. Returning False also means wrong. Values may differ between
+    implementations, as compressed sizes do, and the report says when they do.
+    native lists implementations written in their own language. Everything else
+    is reported as a tool or a library adapter. Names starting with "vela" are
+    compared with every other name.
+
+    Optional: stdin is a file to read, fresh lists output files to delete before
+    every run so an old one cannot pass a check, and inputs names files or
+    folders to hash in addition to those found in the commands. Set stdout_only
+    when an expect function reads nothing but its argument. It then runs after
+    the clock lock is released, as comparing exact bytes always does. Other
+    functions run inside the hold, since the next program could overwrite what
+    they read."""
+    def __init__(self, name, commands, expect, bytes=0, native=("vela", "rust", "blood"), env=None, status=0,
+                 *, stdin=None, fresh=(), inputs=(), stdout_only=False):
+        self.name, self.commands, self.expect = name, commands, expect
+        self.bytes, self.native, self.env, self.status = bytes, native, env, status
+        self.stdin, self.fresh, self.inputs, self.stdout_only = stdin, fresh, inputs, stdout_only
+
+
+class Context:
+    def __init__(self, work, scale, root=ROOT, bin=None, only_vela=False):
+        self.work, self.scale, self.root = Path(work).resolve(), scale, Path(root).resolve()
+        self.data = self.work / "data"
+        self.bin = self.work / (bin or "bin")
+        self.only_vela = only_vela  # A paired run needs no rivals.
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.bin.mkdir(exist_ok=True)
+        self.env = dict(os.environ)
+        self.env["PATH"] += os.pathsep + os.pathsep.join(
+            (str(Path.home() / "Library/Developer/Blood/bin"), "/opt/homebrew/opt/lld@22/bin"))
+        self.env.pop("RIPGREP_CONFIG_PATH", None)
+
+    def run(self, *argv, **options):
+        proc = subprocess.run([str(a) for a in argv], env=options.pop("env", self.env), capture_output=True, **options)
+        if proc.returncode:
+            raise RuntimeError(f"{argv}\n{(proc.stderr + proc.stdout).decode(errors='replace')[-3000:]}")
+        return proc.stdout
+
+    def tool(self, name):
+        """The absolute path of an installed tool, or None."""
+        return shutil.which(name, path=self.env["PATH"])
+
+    def vela(self, source, name):
+        self.run(self.root / "vela", "build", Path(source).resolve(), "-o", self.bin / name, cwd=self.root)
+        return self.bin / name
+
+    def rust(self, source, name, *flags):
+        if not self.only_vela:
+            self.run("rustc", "--edition=2021", "-C", "opt-level=3", "-C", "target-cpu=native", "-C", "panic=abort",
+                     *flags, source, "-o", self.bin / name)
+        return self.bin / name
+
+    def clang(self, source, name, *flags):
+        if not self.only_vela:
+            self.run("/usr/bin/clang", "-O3", "-mcpu=native", source, *flags, "-o", self.bin / name)
+        return self.bin / name
+
+    def rivals(self, *names):
+        """Build programs from the offline Cargo workspace in bench/io/rivals."""
+        if not self.only_vela:
+            target = ROOT / ".build/io-cargo"
+            self.run("cargo", "build", "--release", "--offline", "--locked", *(f"--bin={n}" for n in names),
+                     cwd=HERE / "rivals", env=dict(self.env, CARGO_TARGET_DIR=str(target)))
+            for name in names:
+                shutil.copy2(target / "release" / name, self.bin / name)
+        return [self.bin / n for n in names]
+
+    def blood(self, folder, entry, name):
+        """Build a Blood package for this CPU. Its store must sit outside any checkout."""
+        if not self.only_vela:
+            home = self.work / "blood" / name
+            shutil.rmtree(home, ignore_errors=True)
+            shutil.copytree(folder, home / "src")
+            (home / "home").mkdir()
+            self.run("git", "-C", home / "src", "init", "--quiet")
+            self.run("blood", "build", entry, "--release", "--opt", "3", "-o", self.bin / name, cwd=home / "src",
+                     env=dict(self.env, HOME=str(home / "home"), BLOOD_DB=str(home / "home/store"),
+                              XDG_CACHE_HOME=str(home / "home/cache"), BLOOD_CPU="native"))
+        return self.bin / name
+
+
+class Lock:
+    """The machine-wide clock lock. Waiting blocks in flock, so every team takes
+    its turn."""
+    def __init__(self, path=None):
+        self.path = path or LOCK
+
+    def __enter__(self):
+        self.file = open(self.path, "a")
+        note = threading.Timer(60, print, [f"still waiting for {self.path} (never wrap the harness in timed.py)"],
+                               {"file": sys.stderr, "flush": True})
+        note.daemon = True
+        note.start()
+        start = time.monotonic()
+        try:
+            fcntl.flock(self.file, fcntl.LOCK_EX)
+        except BaseException:
+            self.file.close()
+            raise
+        finally:
+            note.cancel()
+        self.since = time.monotonic()
+        self.waited = self.since - start
+        return self
+
+    def __exit__(self, *_):
+        self.held = time.monotonic() - self.since
+        self.file.close()
+
+
+def quiet(patience=[90]):
+    """Wait until nobody is timing, for at most 90 seconds in one process."""
+    end = time.monotonic() + patience[0]
+    while time.monotonic() < end:
+        with open(LOCK, "a") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(.2)
+    patience[0] = max(0, end - time.monotonic())
+
+
+DARWIN = sys.platform == "darwin"
+if DARWIN:
+    libc = ctypes.CDLL(None, use_errno=True)
+    base = (ctypes.c_uint32 * 2)()
+    libc.mach_timebase_info(base)
+    TICK = base[0] / base[1]
+# Words of rusage_info_v6 that follow its 16-byte identifier.
+USER, SYSTEM, INSTRUCTIONS, CYCLES, FAST_USER, FAST_SYSTEM = 0, 1, 29, 30, 36, 37
+
+
+def details(pid):
+    """Counters of an exited, unreaped process. They exclude its children."""
+    buffer = ctypes.create_string_buffer(1024)
+    if libc.proc_pid_rusage(pid, 6, buffer):
+        return {}
+    words = struct.unpack_from("<40Q", buffer, 16)
+    busy = words[USER] + words[SYSTEM]
+    return {"instructions": words[INSTRUCTIONS], "cycles": words[CYCLES],
+            "efficiency_core_ns": round(max(0, busy - words[FAST_USER] - words[FAST_SYSTEM]) * TICK)}
+
+
+def wait_exit(pid):
+    """Block until pid exits but leave it unreaped so its counters stay readable."""
+    if not DARWIN:
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        return
+    info = ctypes.create_string_buffer(256)
+    while libc.waitid(1, pid, info, 0x24):  # P_PID, WEXITED | WNOWAIT
+        if ctypes.get_errno() != 4:  # EINTR
+            raise OSError(ctypes.get_errno(), "waitid")
+
+
+def kill_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def sample(argv, env, out, stdin=None, timeout=60):
+    """Run one program in its own process group. CPU time comes from wait4, which
+    covers the program and every child it waited for or left as a zombie. A child
+    still running at exit would escape the count, so that is an error."""
+    late = threading.Event()
+    pid = None
+
+    def stop():
+        late.set()
+        kill_group(pid)
+
+    timer = threading.Timer(timeout, stop)
+    timer.daemon = True
+    errors = str(out) + ".err"
+    with open(out, "wb") as sink, open(errors, "wb") as complaints, open(stdin or os.devnull, "rb") as source:
+        actions = [(os.POSIX_SPAWN_DUP2, source.fileno(), 0), (os.POSIX_SPAWN_DUP2, sink.fileno(), 1),
+                   (os.POSIX_SPAWN_DUP2, complaints.fileno(), 2)]
+        timer.start()
+        try:
+            start = time.perf_counter_ns()
+            pid = os.posix_spawn(argv[0], argv, env, file_actions=actions, setpgroup=0)
+            wait_exit(pid)
+            wall = time.perf_counter_ns() - start
+        except BaseException:
+            if pid:
+                kill_group(pid)
+                os.waitpid(pid, 0)
+            raise
+        finally:
+            timer.cancel()
+    extra = details(pid) if DARWIN else {}
+    _, status, usage = os.wait4(pid, 0)
+    if late.is_set():
+        raise ValueError(f"{argv[0]} stopped after {timeout} s")
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        raise ValueError(f"{argv[0]} left a child behind, so its CPU time is incomplete") from None
+    else:
+        kill_group(pid)
+        raise ValueError(f"{argv[0]} left a child running, so its CPU time is incomplete")
+    return {"wall_ns": wall, "cpu_ns": round((usage.ru_utime + usage.ru_stime) * 1e9),
+            "max_rss": usage.ru_maxrss * (1 if DARWIN else 1024), "status": os.waitstatus_to_exitcode(status), **extra}
+
+
+def answer(case, out):
+    data = Path(out).read_bytes()
+    if callable(case.expect):
+        value = case.expect(data)
+        if value is False:
+            raise ValueError("wrong output " + repr(data[:200]))
+        return value
+    if data != case.expect:
+        raise ValueError("wrong output " + repr(data[:200]))
+    return hashlib.sha256(data).hexdigest()
+
+
+class Runner:
+    """Runs one case and refuses any answer that is wrong or changes."""
+    serial = itertools.count()
+
+    def __init__(self, ctx, case, timeout=60):
+        self.ctx, self.case, self.timeout = ctx, case, timeout
+        self.names = list(case.commands)
+        if not self.names:
+            raise ValueError(f"{case.name} has no commands")
+        self.argv = {n: [str(a) for a in case.commands[n]] for n in self.names}
+        for argv in self.argv.values():
+            if "/" not in argv[0]:
+                argv[0] = ctx.tool(argv[0]) or argv[0]
+        self.env = {k: str(v) for k, v in dict(ctx.env, **(case.env or {})).items()}
+        self.out = {n: ctx.work / f"stdout-{i}" for i, n in enumerate(self.names)}
+        self.later = not callable(case.expect) or getattr(case, "stdout_only", False)
+        self.fresh = [Path(p) for p in case.fresh]
+        for path in self.fresh:
+            if ctx.work not in path.resolve().parents:
+                raise ValueError(f"{case.name} would delete {path}, outside {ctx.work}")
+        self.found, self.error = {}, None
+
+    def start(self, name, out=None):
+        for path in self.fresh:
+            path.unlink(missing_ok=True)
+        out = out or self.out[name]
+        result = sample(self.argv[name], self.env, out, self.case.stdin, self.timeout)
+        status = result.pop("status")
+        if status != self.case.status:
+            note = Path(str(out) + ".err").read_bytes()[-400:].decode(errors="replace")
+            raise ValueError(f"{self.case.name}: {name} exited with {status}\n{note}")
+        return result
+
+    def check(self, name, out=None):
+        try:
+            value = answer(self.case, out or self.out[name])
+        except Exception as error:
+            raise ValueError(f"{self.case.name}: {name} gave a wrong answer. {error or type(error).__name__}") from error
+        if self.found.setdefault(name, value) != value:
+            raise ValueError(f"{self.case.name}: {name} changed its answer from {self.found[name]!r} to {value!r}")
+
+    def once(self, name):
+        result = self.start(name)
+        self.check(name)
+        return result
+
+    def verify(self):
+        """Check every implementation once, outside the lock. A file that this
+        changes is an output, so it is not expected to stay the same later."""
+        before = identity(named_paths(self.ctx, self.case, self.argv))
+        seen = {name: self.once(name) for name in self.names}
+        self.length = sum(r["wall_ns"] for r in seen.values()) / 1e9
+        self.counts = {name: r["instructions"] for name, r in seen.items() if r.get("instructions")}
+        self.inputs = [p for p, was in before.items() if p.exists() and identity([p])[p] == was]
+
+    def plan(self, rounds):
+        """Complete sets of balanced orders, with a stop at the middle set."""
+        turns = verdict.orders(self.names)
+        self.order = turns * -(-rounds // len(turns))
+        half = len(self.order) // len(turns) // 2 * len(turns) or len(self.order) // 2
+        self.stops = half, len(self.order)
+        self.samples, self.holds, self.done = {n: [] for n in self.names}, [], 0
+        self.before = self.state()
+
+    def state(self):
+        """Identity of each program and input, to notice a rebuild during a run."""
+        try:
+            return identity([Path(a[0]) for a in self.argv.values()] + self.inputs)
+        except OSError as error:
+            return str(error)
+
+    def warm(self, budget):
+        """Untimed runs at the start of a hold, which bring back files and clock
+        speeds lost to the previous holder. Warming one program would favor it, so
+        all of them run. A long case warms only the first of the next round. It
+        fits one round in a hold, and each program leads equally many of those."""
+        for name in self.order[self.done] if self.length <= budget / 2 else self.order[self.done][:1]:
+            self.start(name)
+
+    def round(self):
+        """Every implementation once. Returns the outputs still to be checked."""
+        turn, found, owed = self.order[self.done], {}, []
+        for name in turn:
+            out = self.ctx.work / f"timed-{next(self.serial)}" if self.later else None
+            found[name] = self.start(name, out)
+            if out:
+                owed.append((self, name, out))
+            else:
+                self.check(name)
+        for name in turn:
+            self.samples[name].append(found[name])
+        self.length = sum(r["wall_ns"] for r in found.values()) / 1e9
+        self.done += 1
+        return owed
+
+    def answers(self):
+        return {k: v if isinstance(v, (str, int, list, dict)) else repr(v) for k, v in self.found.items()}
+
+    def row(self):
+        case = self.case
+        return {"case": case.name, "bytes": case.bytes, "native": [n for n in self.names if n in case.native],
+                "answers": self.answers(), "commands": self.argv, "order": self.order, "samples": self.samples,
+                "holds": self.holds, "programs": {n: digest(a[0]) for n, a in self.argv.items()},
+                "inputs": {str(p): digest(p) for p in self.inputs}}
+
+
+def share(runs, budget=BUDGET):
+    """Time planned cases and yield each when it is complete or has failed.
+
+    A hold lasts about budget seconds and takes as many complete rounds as fit,
+    of several cases if they are short, because getting the lock back can take
+    minutes. The two halves of a case never share a hold, so one noisy moment
+    cannot decide a verdict."""
+    for half in (0, 1):
+        queue = [r for r in runs if not r.error and r.done < r.stops[half]]
+        while queue:
+            used, owed = {}, []
+            with Lock() as lock:
+                load = os.getloadavg()[0]
+                while queue:
+                    run = queue[0]
+                    spent = time.monotonic() - lock.since
+                    needed = run.length * (1 if run in used else 2)
+                    if used and (spent >= budget or spent + needed > 1.25 * budget
+                                 or sum(out.stat().st_size for _, _, out in owed) > BACKLOG):
+                        break
+                    try:
+                        if run not in used:
+                            used[run] = []
+                            run.warm(budget)
+                        owed += run.round()
+                        used[run].append(run.done - 1)
+                    except (OSError, ValueError) as error:
+                        run.error = error
+                    if run.error or run.done == run.stops[half]:
+                        queue.pop(0)
+                after = os.getloadavg()[0]
+            number = next(HOLDS)
+            for run, rounds in used.items():
+                run.holds.append({"id": number, "rounds": rounds, "waited_s": round(lock.waited, 3),
+                                  "held_s": round(lock.held, 3), "load": load, "load_after": after})
+            for run, name, out in owed:
+                if not run.error:
+                    try:
+                        run.check(name, out)
+                    except ValueError as error:
+                        run.error = error
+                out.unlink()
+                Path(str(out) + ".err").unlink()
+            queue = [r for r in queue if not r.error]
+            for run in used:
+                if not run.error and run.done == len(run.order) and run.state() != run.before:
+                    run.error = ValueError(f"{run.case.name}: a program or an input changed while timing")
+                if run.error or run.done == len(run.order):
+                    yield run
+            time.sleep(.02)  # A team already waiting in flock goes first.
+
+
+def measure(ctx, cases, rounds, timeout=60, budget=BUDGET):
+    """Verify every case, then time them together. Yields (case, row or error)."""
+    ready = []
+    for case in cases:
+        quiet()
+        try:
+            run = Runner(ctx, case, timeout)
+            run.verify()
+            if rounds:
+                run.plan(rounds)
+                ready.append(run)
+                continue
+            found = {"case": case.name, "answers": run.answers(), "instructions": run.counts}
+        except (OSError, ValueError) as error:
+            found = error
+        yield case, found
+    for run in share(ready, budget):
+        yield run.case, run.error or run.row()
+
+
+def named_paths(ctx, case, argv):
+    """Files and folders that a case reads, as far as its commands show."""
+    named = {Path(a) for args in argv.values() for a in args[1:] if a.startswith(str(ctx.data))}
+    return sorted(p for p in named | {Path(p) for p in case.inputs} | ({Path(case.stdin)} if case.stdin else set())
+                  if p.exists() and p not in {Path(f) for f in case.fresh})
+
+
+def identity(paths):
+    """A cheap way to notice that a file was replaced or written."""
+    found = {}
+    for path in paths:
+        info = path.stat()
+        found[path] = (info.st_ino, info.st_size if path.is_file() else 0, info.st_mtime_ns if path.is_file() else 0)
+    return found
+
+
+def digest(path, known={}):
+    """SHA-256 of a file, or of the names and contents of a folder."""
+    path = Path(path).resolve()
+    info = path.stat()
+    key = (str(path), info.st_ino, info.st_size, info.st_mtime_ns)
+    if key not in known:
+        if path.is_file():
+            with path.open("rb") as file:
+                known[key] = {"bytes": info.st_size, "sha256": hashlib.file_digest(file, "sha256").hexdigest()}
+        else:
+            total, count, state = 0, 0, hashlib.sha256()
+            for item in sorted(p for p in path.rglob("*") if p.is_file() and not p.is_symlink()):
+                data = item.read_bytes()
+                state.update(item.relative_to(path).as_posix().encode() + b"\0" + hashlib.sha256(data).digest())
+                total, count = total + len(data), count + 1
+            known[key] = {"files": count, "bytes": total, "sha256": state.hexdigest()}
+    return known[key]
+
+
+def text_of(*argv, cwd=None, env=None):
+    try:
+        proc = subprocess.run([str(a) for a in argv], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+        return proc.stdout.strip() if not proc.returncode else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def checkout(root, env=None):
+    state = text_of("git", "-C", root, "status", "--porcelain") or ""
+    return {"path": str(root), "commit": text_of("git", "-C", root, "rev-parse", "HEAD"),
+            "modified": state.splitlines()[:50], "vela": text_of(Path(root) / "vela", "--version", cwd=root, env=env)}
+
+
+def host(ctx):
+    def first(*argv):
+        return (text_of(*argv, env=ctx.env) or "").split("\n")[0] or None
+    return {"platform": platform.platform(), "macos": first("sw_vers", "-productVersion"),
+            "cpu": first("sysctl", "-n", "machdep.cpu.brand_string"), "cores": os.cpu_count(),
+            "fast_cores": int(first("sysctl", "-n", "hw.perflevel0.physicalcpu") or 0),
+            "power": first("pmset", "-g", "batt"),
+            "tools": {"rustc": first("rustc", "-V"), "cargo": first("cargo", "-V"), "blood": first("blood", "--version"),
+                      "clang": first("/usr/bin/clang", "--version"), "ripgrep": first("rg", "--version"),
+                      "bsd grep": first("/usr/bin/grep", "--version"),
+                      "libdeflate-gzip": first("/opt/homebrew/opt/libdeflate/bin/libdeflate-gzip", "-V"),
+                      "gzip": first("/usr/bin/gzip", "--version"), "python": platform.python_version()}}
+
+
+def load(area):
+    spec = importlib.util.spec_from_file_location("io_" + area, HERE / "cases" / (area + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def pair_up(old, new):
+    """Join the Vela commands of two builds of one case."""
+    commands = {}
+    for name in new.commands:
+        if name.startswith("vela") and name in old.commands:
+            commands[name + " old"], commands[name + " new"] = old.commands[name], new.commands[name]
+    return Case(new.name, commands, new.expect, new.bytes, tuple(commands), new.env, new.status,
+                stdin=new.stdin, fresh=new.fresh, inputs=new.inputs, stdout_only=new.stdout_only) if commands else None
+
+
+def gather(area, contexts):
+    """Build an area once per context and return its cases."""
+    module = load(area)
+    found = []
+    for ctx in contexts:
+        module.build(ctx)
+        found.append(list(module.cases(ctx)))
+    if len(contexts) == 1:
+        return found[0]
+    old = {c.name: c for c in found[0]}
+    return [c for c in (pair_up(old[c.name], c) for c in found[1] if c.name in old) if c]
+
+
+def write(path, report):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".partial")
+    partial.write_text(json.dumps(report, indent=1) + "\n")
+    partial.replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("areas", nargs="*")
+    parser.add_argument("--work", default=ROOT / ".build/io-bench")
+    parser.add_argument("--scale", choices=("small", "full"), default="full")
+    parser.add_argument("--rounds", type=int, default=12, help="at least this many, rounded up to balanced orders")
+    parser.add_argument("--repeat", type=int, default=1, help="separate passes. A repeat win must win every pass")
+    parser.add_argument("--only", help="run cases whose name contains this text")
+    parser.add_argument("--json", type=Path)
+    parser.add_argument("--check", action="store_true", help="check answers once without timing or taking the lock")
+    parser.add_argument("--paired", type=Path, metavar="DIR", help="compare with the Vela build in another checkout")
+    parser.add_argument("--audit", type=Path, nargs="+", metavar="FILE", help="recompute verdicts from saved samples")
+    parser.add_argument("--timeout", type=float, default=60, help="seconds allowed for one sample")
+    parser.add_argument("--strict", action="store_true", help="exit 2 unless Vela wins on CPU against every native rival")
+    args = parser.parse_args()
+    if args.audit:
+        return verdict.audit(args.audit)
+    if args.rounds < 1 or args.repeat < 1:
+        parser.error("--rounds and --repeat must be positive")
+    ctx = Context(args.work, args.scale, only_vela=bool(args.paired))
+    contexts = [ctx]
+    if args.paired:
+        contexts.insert(0, Context(args.work, args.scale, args.paired, "bin-old", True))
+    report = {"schema": 4, "rule": verdict.RULE, "scale": args.scale, "rounds": args.rounds, "passes": args.repeat,
+              "paired": bool(args.paired), "checkouts": [checkout(c.root, c.env) for c in contexts],
+              "host": host(ctx), "rows": [], "failures": []}
+    picked = []
+    for area in args.areas or sorted(p.stem for p in (HERE / "cases").glob("[a-z]*.py")):
+        try:
+            picked += [(area, c) for c in gather(area, contexts) if not args.only or args.only in c.name]
+        except Exception as error:
+            traceback.print_exc()
+            report["failures"].append({"area": area, "error": str(error)[-2000:]})
+    if not picked and not report["failures"]:
+        parser.error("no case matches")
+    if not args.check:
+        report["family"] = sum(len(verdict.pairs(list(c.commands))) for _, c in picked) or 1
+    for turn in range(args.repeat):
+        for area, group in itertools.groupby(picked, key=lambda p: p[0]):
+            for case, row in measure(ctx, [c for _, c in group], 0 if args.check else args.rounds, args.timeout):
+                if isinstance(row, Exception):
+                    print("FAIL", area, row, file=sys.stderr, flush=True)
+                    report["failures"].append({"area": area, "case": case.name, "error": str(row)[-2000:]})
+                elif args.check:
+                    counts = ", ".join(f"{n} {c / 1e6:.1f}" for n, c in row["instructions"].items())
+                    print("ok", case.name + (f"   M instructions: {counts}" if counts else ""), flush=True)
+                else:
+                    row.update(area=area, turn=turn)
+                    report["rows"].append(verdict.judge(row, report["family"], report["host"]["cores"]))
+                    verdict.show(row)
+                    if args.json:  # Keep finished cases if a later one fails.
+                        write(args.json, report)
+    if report["rows"]:
+        verdict.summary(report)
+    if report["failures"]:
+        print(f"{len(report['failures'])} failed", file=sys.stderr)
+        return 1
+    return 2 if args.strict and not args.check and not verdict.strict(report) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

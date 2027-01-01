@@ -1550,7 +1550,8 @@ fn socketCall(key: string) -> bool {
            key == "net_accept" || key == "net_port" || key == "net_peerPort" || key == "net_bind" ||
            key == "net_listen" || key == "net_listenReusable" || key == "net_connect" ||
            key == "net_cancel" || key == "net_close" || key == "net_sendTo" || key == "net_join" ||
-           key == "net_dispatch" || key == "net_spawn" || key == "net_readBatch"
+           key == "net_dispatch" || key == "net_spawn" || key == "net_readBatch" ||
+           key == "net_private_socketBegin" || key == "net_private_socketWord"
 }
 
 fn loadField(s: string, mut p: u64[], record: u64) -> u64 {
@@ -3523,7 +3524,7 @@ fn moduleName(path: string) -> string {
 
 fn constant(s: string, p: u64[], owner: u64, key: string) -> u64 {
     for i in 0..p[11597] {
-        at = 11598 + 3 * i
+        at = constantSlot(i)
         start = p[at]
         if p[at + 1] == owner && matches(s, start, key) { return at }
     }
@@ -3533,7 +3534,10 @@ fn constant(s: string, p: u64[], owner: u64, key: string) -> u64 {
 // A scalar constant holds its immediate bits. A string keeps the original
 // token offset, so all aliases and loads can share one immutable literal.
 // Only u64 has the provenance of an unsigned literal in a signed context.
-fn constantType(entry: u64) -> u64 { return 16400 + (entry - 11598) / 3 }
+// Each constant has four words behind the function bodies: its name, owner,
+// value and type.
+fn constantSlot(i: u64) -> u64 { return 365072 + 4 * i }
+fn constantType(entry: u64) -> u64 { return entry + 3 }
 
 fn loadConstant(mut p: u64[], entry: u64) -> u64 {
     t = p[constantType(entry)]
@@ -3609,11 +3613,12 @@ fn readConstant(s: string, mut p: u64[], owner: u64, emit: bool) {
         t = 7
     }
     if emit { return }
-    if p[11597] >= 128 || constant(s, p, owner, key) != 0 || reserved(key) ||
+    if p[11597] >= 1024 { reject(p, "too many constants") }
+    if constant(s, p, owner, key) != 0 || reserved(key) ||
        member(s, p, owner, key, true) != 0 || member(s, p, owner, key, false) != 0 {
         reject(p, "duplicate or invalid constant")
     }
-    at = 11598 + 3 * p[11597]
+    at = constantSlot(p[11597])
     p[at] = start
     p[at + 1] = owner
     p[at + 2] = bits
@@ -3714,8 +3719,8 @@ fn main() { compile() }
 fn sourceText(path: string) -> Result { return success(readFile(path)?) }
 
 fn compile() {
-    // One offset per function followed by the extra scalar argument types.
-    p = array(352784 + 3 * 4096)
+    // Function bodies with their extra scalar argument types, then constants.
+    p = array(constantSlot(1024))
     s = ""
     first = 1
     if arg(1) == "--darwin" {

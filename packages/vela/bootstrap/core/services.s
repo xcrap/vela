@@ -71,14 +71,18 @@ vc_directoryError: b .Freport
     mov x0, #-2
     ret
 vc_directoryOpen:
-    cmp x2, #1
+    cmp x2, #2
     b.hi .Linvalid
     directory_path
-    cmp x2, #0
+    cmp x2, #1
     mov x2, #0xc000                // O_DIRECTORY | O_NOFOLLOW
     movk x2, #8, lsl #16           // O_CLOEXEC
-    b.eq .Sopen
+    b.lo .Sopen
     orr x2, x2, #0x200000          // O_PATH for search-only components
+    b.eq .Sopen
+    // Read a file in the directory. A pipe put in its place cannot block.
+    mov x2, #0x8900                // O_NOFOLLOW | O_NONBLOCK | O_NOCTTY
+    movk x2, #8, lsl #16           // O_CLOEXEC
 .Sopen:
     mov x3, #0
     invoke 56

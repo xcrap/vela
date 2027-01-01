@@ -1,0 +1,45 @@
+// File sizes by name, and reads at scattered positions of one open file.
+import fs
+
+fn lines(text: string, mut out: stringVector) -> Result {
+    start = 0
+    for i in 0..text.len {
+        if text[i] == '\n' {
+            push(mut out, slice(text, start, i)?)
+            start = i + 1
+        }
+    }
+    return success("")
+}
+
+fn number(s: string) -> u64 {
+    n = 0
+    for c in s { n = n * 10 + c - '0' }
+    return n
+}
+
+fn main() {
+    mode = arg(1)
+    repeat = number(arg(3))
+    paths = stringVector()
+    lines(readFile(arg(2))?, mut paths)?
+    sum = 0
+    if mode == "size" {
+        for turn in 0..repeat {
+            for path in paths { sum = sum + fs.size(path)? }
+        }
+    } else {
+        buffer = heap(number(mode))
+        sum = fs.open(paths[0], mut buffer, fn[repeat](file, size, mut buffer) {
+            seed = 1
+            sum = 0
+            for turn in 0..repeat {
+                seed = seed * 6364136223846793005 + 1442695040888963407
+                count = fs.readAt(file, (seed >> 20) % (size - buffer.len), mut buffer)?
+                sum = sum + count + buffer[0] + buffer[count - 1] * 256
+            }
+            return success(sum)
+        })?
+    }
+    print(sum)
+}

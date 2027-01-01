@@ -1,0 +1,238 @@
+import regex
+import reference
+import tiny
+import scan
+
+// Answer every case of io_regex.py with each engine. The first answer goes
+// to the Rust and Python oracles. Any engine that differs adds a line.
+fn size(data: u8[], at: u64) -> u64 {
+    return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24)
+}
+
+// BEGIN ENGINE
+fn regexAnswer(pattern: string, data: u8[], starts: u8[], room: u64) -> string {
+    r = regex.build(pattern, room)
+    if !r.ok { return "invalid" }
+    p = r.value
+    out = stringVector()
+    found = regex.count(p, data)
+    push(mut out, "count " + text(found))
+    if regex.matches(p, data) != (found != 0) { push(mut out, "matches") }
+    for i in 0..starts.len / 4 {
+        m = regex.find(p, data, size(starts, i * 4))
+        if m.found { push(mut out, text(m.start) + "-" + text(m.end)) }
+        else { push(mut out, "none") }
+    }
+    spans = vector()
+    total = regex.lines(p, data, mut spans)
+    push(mut out, "lines " + text(total))
+    if regex.countLines(p, data) != total { push(mut out, "countLines") }
+    at = 0
+    for i in 0..spans.len / 2 {
+        one = regex.line(p, data, at)
+        if !one.found || one.start != spans[i * 2] || one.end != spans[i * 2 + 1] { push(mut out, "line") }
+        at = one.end + 1
+        push(mut out, text(spans[i * 2]) + "-" + text(spans[i * 2 + 1]))
+    }
+    one = regex.line(p, data, at)
+    if one.found { push(mut out, "extra line") }
+    return joinText(out, " ")
+}
+
+// Scan random text with a random table. Odd seeds also damage it, and then
+// every kernel has to notice the same trap.
+fn regexDamaged(seed: u64) {
+    r = array(1)
+    r[0] = seed * 0x9e3779b97f4a7c15 + 1
+    length = draw(mut r, 200) + draw(mut r, 2) * draw(mut r, 9000)
+    data = heap(length)
+    for i in 0..length {
+        data[i] = 'a' + draw(mut r, 4)
+        if draw(mut r, 40) == 0 { data[i] = 10 }
+    }
+    columns = 7
+    rows = 1 + draw(mut r, 5)
+    map = u32s(512)
+    for i in 0..512 { map[i] = u32(1 + (i % 256) % 5) }
+    map[266] = u32(6)
+    table = u32s(rows * columns)
+    for i in 0..table.len {
+        entry = draw(mut r, rows) * columns
+        kind = draw(mut r, 60)
+        if kind < 4 { entry = entry | 0x40000000 }
+        if kind == 4 || kind == 5 { entry = 0x80000000 | (draw(mut r, 2) << 30) }
+        if kind == 6 && seed % 8 < 4 { entry = 0x20000000 | (i / columns * columns) }
+        if kind > 6 && kind < 10 && seed % 2 == 1 { entry = (1 + draw(mut r, 1000)) << draw(mut r, 29) }
+        // An LF leads back to the first row in most tables.
+        if i % columns == 6 && seed % 10 > 1 { entry = entry & 0xc0000000 }
+        table[i] = u32(entry & 0xffffffff)
+    }
+    spot = draw(mut r, 512)
+    if seed % 14 == 1 { map[spot] = u32(draw(mut r, 1000) << 20) }
+    bits = array((length + 63) / 64 + 1)
+    filters = heap(512 - seed % 2 * draw(mut r, 300))
+    for i in 0..filters.len { filters[i] = 255 >> (draw(mut r, 2) * 7 + draw(mut r, 2)) }
+    for turn in 0..12 {
+        from = draw(mut r, length + 1)
+        stop = from + draw(mut r, length + 1 - from)
+        row = draw(mut r, rows) * columns
+        home = draw(mut r, rows + 2) * columns
+        a = regex.walk(data, from, map, table, row, home, turn % 3 == 0)
+        print(text(a.last) + " " + text(a.place))
+        b = regex.walkBack(data, stop, from, map, table, row)
+        print(text(b.last) + " " + text(b.place))
+        c = regex.walkLines(view(data, from, length - from), 0, stop - from, map, table, row)
+        print(text(c.last) + " " + text(c.place))
+        print(regex.mark(data, from, stop, map, table, mut bits))
+        sum = 0
+        for word in bits { sum = sum * 31 + word }
+        print(sum)
+        print(regex.nextBit(bits, from, stop))
+        print(regex.lineStart(data, stop, from) + regex.newline(data, from, stop))
+        size = 1 + draw(mut r, 8)
+        shape = (size << 24) | (draw(mut r, size) << 16) | (draw(mut r, size) << 8) | draw(mut r, size)
+        if seed % 2 == 1 && draw(mut r, 9) == 0 { shape = draw(mut r, 1 << 40) >> draw(mut r, 40) }
+        print(regex.candidate(data, from, stop, filters, draw(mut r, 2), shape))
+    }
+}
+
+// The end of the group of lines that one lane takes from an offset. Keep
+// this equal to the kernel, so that a case can aim at the seam.
+fn regexGroupEnd(data: u8[], from: u64) -> u64 {
+    size = (data.len - from) / 8
+    if size < 1024 { size = 1024 }
+    if size >= data.len - from { return data.len }
+    i = from + size
+    while i < data.len && data[i] != 10 { i = i + 1 }
+    if i == data.len { return i }
+    return i + 1
+}
+
+// Mark at least 64 KiB of lines, so that all six lanes are busy. One byte,
+// z, occurs once and is the only way to the damage.
+fn regexLanes(seed: u64) {
+    r = array(1)
+    r[0] = seed * 0x9e3779b97f4a7c15 + 1
+    kind = seed % 12
+    data = heap(65536 + draw(mut r, 150000))
+    for i in 0..data.len {
+        data[i] = 'a' + draw(mut r, 4)
+        if draw(mut r, 64) == 0 { data[i] = 10 }
+    }
+    spot = draw(mut r, data.len)
+    if kind == 6 || kind == 7 {
+        spot = data.len - 1 - (kind - 6)
+        data[data.len - 1] = 10
+    }
+    if kind > 8 {
+        // Aim at the last line of one of the groups.
+        end = regexGroupEnd(data, 0)
+        for i in 0..draw(mut r, 20) { if end < data.len { end = regexGroupEnd(data, end) } }
+        spot = end - 2
+        data[end - 1] = 10
+    }
+    data[spot] = 'z'
+
+    columns = 6
+    map = u32s(512)
+    for i in 0..512 { map[i] = u32(1 + i % 3) }
+    map[256 + 10] = u32(0)
+    map[256 + 'z'] = u32(4)
+    table = u32s(5 * columns)
+    for i in 0..table.len {
+        table[i] = u32(draw(mut r, 4) * columns)
+        if draw(mut r, 20) == 0 { table[i] = u32(1 << (30 + draw(mut r, 2))) }
+        if i % columns == 0 { table[i] = u32(draw(mut r, 2) << 30) }
+        // The last row only ends with its line.
+        if i >= 4 * columns { table[i] = u32(4 * columns) }
+    }
+    // Row 0 survives most lines, so that the byte is seen.
+    for i in 1..4 { table[i] = u32(0) }
+    bad = table.len + draw(mut r, 9)
+    if kind == 1 || kind == 10 { bad = (1 + draw(mut r, 31)) << 24 }
+    if kind == 2 { bad = 0x1fffffff }
+    if kind == 9 { bad = 0x40ffffff }
+    for i in 0..4 { table[i * columns + 4] = u32(bad) }
+    if kind == 3 { map[256 + 'z'] = u32(bad) }
+    if kind == 4 { map[256 + 'z'] = u32(1 << draw(mut r, 32)) }
+    if kind == 5 || kind == 11 {
+        for i in 0..4 { table[i * columns + 4] = u32(4 * columns) }
+        table[4 * columns] = u32(bad)
+    }
+    if kind == 8 { for i in 0..4 { table[i * columns + 4] = u32(0) } }
+    bits = array((data.len + 63) / 64)
+    print(regex.mark(data, 0, data.len, map, table, mut bits))
+    sum = 0
+    for word in bits { sum = sum * 31 + word }
+    print(sum)
+}
+// END ENGINE
+
+fn regexReason(pattern: string) -> string {
+    r = regex.compile(pattern)
+    if r.ok { return "valid" }
+    return r.error
+}
+
+// A number below a limit.
+fn draw(mut state: u64[], limit: u64) -> u64 {
+    x = state[0]
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    state[0] = x
+    return (x >> 20) % limit
+}
+
+fn main() {
+    if arg(1) == "damaged-regex" || arg(1) == "damaged-reference" {
+        // An odd seed on its own or a range of even ones.
+        first = scan.integer(arg(2), 0)
+        last = scan.integer(arg(3), 0)
+        seed = u64(first.value)
+        while seed <= u64(last.value) {
+            if arg(1) == "damaged-regex" { regexDamaged(seed) }
+            else { referenceDamaged(seed) }
+            seed = seed + 2
+        }
+        return
+    }
+    if arg(1) == "lanes-regex" || arg(1) == "lanes-reference" {
+        number = scan.integer(arg(2), 0)
+        if arg(1) == "lanes-regex" { regexLanes(u64(number.value)) }
+        else { referenceLanes(u64(number.value)) }
+        return
+    }
+    if arg(1) == "error" {
+        print(regexReason(arg(2)))
+        return
+    }
+    data = readBlob(arg(1))?
+    at = 0
+    answers = stringVector()
+    while at < data.len {
+        a = at + 4
+        b = a + size(data, at)
+        c = b + 4
+        d = c + size(data, b)
+        e = d + 4
+        at = e + size(data, d)
+        pattern = scan.asText(view(data, a, b - a))?
+        first = regexAnswer(pattern, view(data, c, d - c), view(data, e, at - e), 65536)
+        push(mut answers, first)
+        owned = snapshot(data, c, d - c)?
+        other = regexAnswer(pattern, owned, view(data, e, at - e), 0)
+        if other != first { push(mut answers, "! lazy " + other) }
+        other = referenceAnswer(pattern, view(data, c, d - c), view(data, e, at - e), 65536)
+        if other != first { push(mut answers, "! reference " + other) }
+        other = tinyAnswer(pattern, view(data, c, d - c), view(data, e, at - e), 0)
+        if other != first { push(mut answers, "! tiny lazy " + other) }
+        other = tinyAnswer(pattern, owned, view(data, e, at - e), 65536)
+        if other != first { push(mut answers, "! tiny " + other) }
+        if answers.len > 1000 {
+            print(joinText(answers, "\n"))
+            clear(mut answers)
+        }
+    }
+    if answers.len != 0 { print(joinText(answers, "\n")) }
+}

@@ -70,7 +70,8 @@ fn moduleName(path: string) -> string {
 }
 
 fn standard(name: string) -> bool {
-    return name == "http" || name == "linuxsys" || name == "json" || name == "net" ||
+    return name == "fs" || name == "flate" || name == "regex" || name == "batch" ||
+        name == "http" || name == "linuxsys" || name == "json" || name == "net" ||
         name == "modelcheck" || name == "taskgroup" || name == "builder" || name == "scan" || name == "hex" || name == "sqlite" || name == "ui"
 }
 
@@ -115,9 +116,13 @@ fn intern(target: string, mut modules: stringVector, mut index: dict) -> u64 {
 // imports are tracked separately from the table of already loaded modules.
 fn dependency(owner: string, name: string, mut modules: stringVector, mut index: dict) {
     alias = owner + ":" + name
-    if hasKey(index, alias) { fail("duplicate import " + name) }
+    if hasKey(index, alias) {
+        // The files that make up one bundled module each state their imports.
+        if standard(owner) { return }
+        fail("duplicate import " + name)
+    }
     target = name
-    if (owner == "~reactor" || owner == "~jobs") && name == "sockets" { target = "~sockets" }
+    if (owner == "~reactor" || owner == "~jobs" || owner == "batch") && name == "sockets" { target = "~sockets" }
     else if owner == "~reactor" && name == "jobs" { target = "~jobs" }
     else if (owner == "http" || privateModule(owner)) && name != "scan" && name != "json" &&
         name != "net" && name != "hex" && name != "linuxsys" {
@@ -191,6 +196,10 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
         filenames(root + "/packages/vela-http/src/", httpParts(), mut files)
     } else if privateModule(module) {
         push(mut files, root + "/packages/vela-http/pure/" + part(module, 1, module.len) + ".vel")
+    } else if module == "fs" {
+        filenames(runtime, "fs fs_map fs_stream fs_walk", mut files)
+    } else if module == "flate" {
+        filenames(runtime, "flate inflate checksum", mut files)
     } else if module == "linuxsys" {
         filenames(runtime, "linuxsys zero memory hostsys", mut files)
     } else if module == "json" {
@@ -199,7 +208,8 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module == "~managed" || module == "~format" || module == "~services" ||
               module == "~sockets" || module == "~reactor" || module == "~jobs" {
         push(mut files, runtime + part(module, 1, module.len) + ".vel")
-    } else if module == "modelcheck" || module == "taskgroup" || module == "builder" || module == "scan" || module == "net" {
+    } else if module == "modelcheck" || module == "taskgroup" || module == "builder" || module == "scan" || module == "net" ||
+              module == "regex" || module == "batch" {
         push(mut files, runtime + module + ".vel")
     } else if module == "ui" {
         push(mut files, root + "/packages/vela-ui/src/ui.vel")
@@ -240,6 +250,9 @@ fn managedName(key: string) -> string {
     if key == "wordCount" { return "scan.words" }
     if key == "equalBytes" { return "scan.equal" }
     if key == "findBytes" { return "scan.find" }
+    if key == "findByte" { return "scan.findByte" }
+    if key == "findLast" { return "scan.findLast" }
+    if key == "countByte" { return "scan.count" }
     if key == "lineLengths" { return "scan.lineLengths" }
     if key == "scanUtf8" { return "scan.utf8" }
     if key == "scanInteger" { return "scan.integer" }
@@ -831,7 +844,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if dependencyName == "sqlite" && meta[8] == 0 {
                 fail("sqlite." + member + " requires vx_sql, unavailable in a Vela-only build")
             }
-            if meta[target+9] != 0 && owner != "http" && !privateModule(owner) {
+            if meta[target+9] != 0 && owner != "http" && owner != "fs" && owner != "batch" && !privateModule(owner) {
                 fail("host-only kernel operation " + member)
             }
             qualified(s, i-1, spans, target, mut meta, mut edits)
@@ -840,6 +853,8 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         }
         if local && (following != '(' || hasKey(callbacks, key)) { continue }
         target = index[owner + "." + key]
+        // Directory services stay private to the runtime. Only fs may use them.
+        if target == 0 && owner == "fs" { target = index["~services." + key] }
         if following == '(' && key == "sort" { enqueue(index["~services.sortStrings"], mut meta) }
         if following == '(' && key == "files" { target = fileTarget(s, spans, i, n, index) }
         if following == '(' && key == "escapeHtml" { target = index["~managed.encodeHtml"] }
@@ -1164,6 +1179,7 @@ fn main() {
             intern("~sockets", mut modules, mut index)
             intern("~reactor", mut modules, mut index)
         }
+        if module == "fs" { intern("~services", mut modules, mut index) }
         if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
         if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }
         owner = owner + 1

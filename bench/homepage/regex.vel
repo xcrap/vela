@@ -46,7 +46,7 @@ fn block(data: u8[], left: pattern.Part, first: u64[], right: pattern.Part, last
     return success("")
 }
 
-// readBlob caps a file at 16 MiB. The local asset API pins a regular
+// readBlob caps a file at 16 MiB on Linux. The local asset API pins a regular
 // file descriptor so repeated reads refer to the same file.
 fn logSearch(file: string, expr: string) -> Result {
     length = http.assetSize(file)?

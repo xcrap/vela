@@ -1,0 +1,229 @@
+// Driven by io_stream.py, which runs it with and without the Apple kernels
+// and compares both with Python.
+import builder
+import fs
+import scan
+
+fn number(n: u64) -> u64 {
+    v = scan.integer(arg(n), 0)
+    return u64(v.value)
+}
+
+// Length, then the bytes, so splits cannot hide in the content.
+fn show(line: u8[], mut state: u64[], mut out: byteVector) -> Result<bool> {
+    push(mut out, text(line.len) + ":")
+    fs.put(mut out, line)
+    push(mut out, ";")
+    state[0] = state[0] + 1
+    if state[0] == state[1] { return success(false) }
+    if state[0] == state[2] { return failure("handler stopped") }
+    return success(true)
+}
+
+fn sum(line: u8[], mut state: u64[]) -> Result<bool> {
+    state[0] = state[0] + 1
+    state[3] = state[3] * 31 + line.len
+    for b in line { state[3] = state[3] * 31 + b }
+    if state[0] == state[1] { return success(false) }
+    if state[0] == state[2] { return failure("handler stopped") }
+    return success(true)
+}
+
+// Allocate enough in every call to make the collector run.
+fn busy(line: u8[], mut state: u64[]) -> Result<bool> {
+    spare = heap(5000)
+    spare[line.len % 5000] = 1
+    copied = scan.asText(line)
+    if copied.ok { state[3] = state[3] * 31 + copied.value.len } else { state[3] = state[3] + 1 }
+    if line.len > 2 {
+        inner = scan.asText(view(line, 1, line.len - 2))
+        if inner.ok { state[3] = state[3] * 31 + inner.value.len }
+    }
+    state[0] = state[0] + 1
+    return success(true)
+}
+
+fn report(r: Result<u64>, state: u64[]) {
+    if r.ok { print("ok " + text(r.value)) } else { print("failed " + r.error) }
+    print(text(state[0]) + " " + text(state[3]))
+}
+
+fn filled(n: u64, gap: u64) -> u8[] {
+    data = heap(n)
+    for i in 0..n {
+        data[i] = 97 + i % 26
+        if gap != 0 && i % gap == gap - 1 { data[i] = 10 }
+    }
+    return move data
+}
+
+// Direct calls with positions a program could make up.
+fn direct(mode: string) {
+    data = filled(number(2), number(3))
+    from = number(4)
+    stop = number(5)
+    cursor = array(number(6))
+    state = array(4)
+    state[1] = number(7)
+    state[2] = number(8)
+    out = byteVector()
+    if mode == "split" {
+        r = fs.streamSplit(data, from, stop, mut cursor, mut state, sum)
+        if r.ok { print(r.value) } else { print(r.error) }
+    } else if mode == "splitView" {
+        r = fs.streamSplit(view(data, number(9), number(10)), from, stop, mut cursor, mut state, sum)
+        if r.ok { print(r.value) } else { print(r.error) }
+    } else {
+        r = fs.streamEdit(data, from, stop, mut cursor, number(9), mut state, mut out, show)
+        if r.ok { print(r.value) } else { print(r.error) }
+    }
+    print(text(state[0]) + " " + text(state[3]) + " " + text(out.len))
+    for c in cursor { print(c) }
+}
+
+// Every length up to 130 at every alignment of a 64-byte block.
+fn offsets() {
+    data = heap(200)
+    for i in 0..200 {
+        data[i] = 97 + i % 26
+        if i % 9 == 4 || i % 31 == 30 { data[i] = 10 }
+    }
+    state = array(4)
+    for start in 0..64 {
+        for n in 0..131 {
+            cursor = array(2)
+            lines = state[0]
+            r = fs.streamSplit(view(data, start, n), 0, n, mut cursor, mut state, sum)
+            if !r.ok || !r.value || cursor[1] != state[0] - lines { fail("offsets") }
+            if cursor[0] != 0 && data[start + cursor[0] - 1] != 10 { fail("line start") }
+        }
+    }
+    print(state[3])
+}
+
+// Pull blocks without a handler. A line that is too long for the buffer
+// moves the contents to one of twice the size, as the guide says.
+fn pull(path: string, mut buffer: u8[], mut place: u64[], mut state: u64[]) -> Result<u64> {
+    total = 0
+    while true {
+        r = fs.nextBlock(path, mut buffer, mut place)
+        if !r.ok {
+            if r.error != path + ": line exceeds the buffer" || buffer.len > 1_000_000 { return r }
+            larger = heap(buffer.len * 2)
+            copyBytes(mut larger, 0, buffer, 0, buffer.len)
+            rest = pull(path, mut larger, mut place, mut state)?
+            return success(total + rest)
+        }
+        if r.value == 0 { return success(total) }
+        total = total + r.value
+        sum(view(buffer, 0, r.value), mut state)?
+    }
+    return success(total)
+}
+
+fn puts() {
+    data = heap(200)
+    for i in 0..200 { data[i] = (i * 7 + 1) & 255 }
+    sum = 0
+    for count in 0..131 {
+        for start in 0..64 {
+            out = byteVector()
+            for i in 0..start % 19 { push(mut out, i) }
+            before = out.len
+            fs.put(mut out, view(data, start, count))
+            if out.len != before + count { fail("length") }
+            for i in 0..before { if out[i] != i { fail("prefix") } }
+            for i in 0..count { if out[before + i] != data[start + i] { fail("byte") } }
+            sum = sum + out.len
+        }
+    }
+    all = byteVector(3)
+    for i in 0..40 { fs.put(mut all, data) }
+    for i in 0..all.len { if all[i] != data[i % 200] { fail("growth") } }
+    print(sum + all.len)
+}
+
+// Every digit count, the values beside each power and odd capacities.
+fn decimals() {
+    out = byteVector(1)
+    n = 0
+    step = 1
+    for i in 0..65 {
+        for d in 0..5 {
+            builder.appendU64(mut out, n + d - 2)
+            push(mut out, ' ')
+        }
+        n = step
+        step = step * 2
+    }
+    n = 1
+    for i in 0..20 {
+        for d in 0..3 {
+            builder.appendU64(mut out, n + d - 1)
+            push(mut out, ' ')
+        }
+        n = n * 10
+    }
+    for i in 0..12000 {
+        builder.appendU64(mut out, i * 7919)
+        push(mut out, ' ')
+        builder.appendI64(mut out, i64(0) - i64(i))
+        push(mut out, '\n')
+    }
+    done = fs.drain(mut out, 0)
+    if !done.ok { fail(done.error) }
+}
+
+fn main() {
+    mode = arg(1)
+    state = array(4)
+    if mode == "split" || mode == "splitView" || mode == "edit" { direct(mode) }
+    else if mode == "emit" {
+        out = byteVector()
+        for i in 0..number(3) { push(mut out, 97 + i % 26) }
+        code = fs.streamEmit(number(2), mut out)
+        print(text(0 - code) + " " + text(out.len))
+        if out.len > 2 { print(text(out[0]) + " " + text(out[out.len - 1])) }
+    } else if mode == "put" { puts() }
+    else if mode == "decimal" { decimals() }
+    else if mode == "offsets" { offsets() }
+    else if mode == "pull" {
+        buffer = heap(number(3))
+        place = array(number(4))
+        for i in 0..place.len { place[i] = number(5 + i) }
+        report(pull(arg(2), mut buffer, mut place, mut state), state)
+        for i in 0..place.len { if place[i] != ~0 { print(place[i]) } else { print("end") } }
+    }
+    else if mode == "drain" {
+        out = byteVector()
+        written = 0
+        for i in 0..number(2) {
+            push(mut out, text(i) + "\n")
+            written = written + fs.drain(mut out, number(3))?
+        }
+        written = written + fs.drain(mut out, 0)?
+        if written == 0 && number(2) != 0 { fail("nothing written") }
+    } else if mode == "append" {
+        out = byteVector()
+        push(mut out, arg(3))
+        r = fs.append(arg(2), mut out, number(4))
+        report(r, state)
+        print(out.len)
+    } else if mode == "copy" { report(fs.copy(arg(2), arg(3)), state) }
+    else if mode == "clone" {
+        // Descriptor 0 is the test's file. Anything refused returns ~0.
+        made = fs.streamClone(number(2), arg(3))
+        print(made <= 0x7fffffff)
+    }
+    else {
+        state[1] = number(4)
+        state[2] = number(5)
+        if mode == "lines" { report(fs.lines(arg(2), mut state, sum), state) }
+        else if mode == "busy" { report(fs.lines(arg(2), mut state, busy), state) }
+        else if mode == "blocks" { report(fs.blocks(arg(2), number(3), mut state, sum), state) }
+        else if mode == "chunks" { report(fs.chunks(arg(2), number(3), mut state, sum), state) }
+        else if mode == "editLines" { report(fs.editLines(arg(2), arg(3), mut state, show), state) }
+        else if mode == "editBlocks" { report(fs.editBlocks(arg(2), arg(3), number(6), mut state, show), state) }
+        else { fail("unknown mode") }
+    }
+}

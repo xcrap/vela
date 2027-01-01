@@ -1,0 +1,22 @@
+[workspace]
+
+[package]
+name = "inflate"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+miniz = ["flate2/rust_backend", "flate2/runtime_detection"]
+zlibrs = ["flate2/zlib-rs", "flate2/runtime_detection"]
+
+[dependencies]
+flate2 = { version = "=1.1.11", default-features = false }
+crc32fast = "1.5"
+simd-adler32 = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

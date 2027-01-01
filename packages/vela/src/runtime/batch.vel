@@ -1,0 +1,943 @@
+// Public: map, mapText, fold, foldText, cores
+// Run one named function over many items in a bounded set of worker
+// processes. Results always reach the caller in input order. Workers
+// inherit the items at fork, so only indexes and results cross over.
+//
+// Every worker answers its items in ascending order through a queue of
+// its own. The parent therefore only looks for the next item at the front
+// of its owner's queue. A full queue stops that worker, which bounds the
+// memory held for undelivered results. The worker that owes the next item
+// always finds its queue empty in the end, so the batch cannot deadlock.
+//
+// A queue lives in memory shared with the workers where a native kernel
+// offers it. Workers then claim items themselves. Everywhere else they
+// receive ranges and send results over their private channels.
+import linuxsys
+import net
+import scan
+import sockets
+
+// A reply starts with one little-endian word, its size shifted left by
+// two. Bits 0 and 1 say whether the bytes are a result or an error.
+const replied = 0
+const refused = 1
+const lost = 2
+const broken = 3
+const largest = 1_073_741_824
+
+// Bytes buffered per worker. A larger reply goes straight to its result.
+const room = 1_048_576
+const stride = 1_048_592
+
+// Words 0 and 1 hold the next unassigned item and the item count. Each
+// worker then has a record of sixteen words starting at 16. Its current
+// and following ranges cover the items it has been sent but not answered.
+const channel = 0      // descriptor plus one, or zero without a process
+const head = 1         // start of the first undelivered reply
+const parsed = 2       // end of the last complete reply
+const tail = 3         // end of the received bytes
+const from = 4
+const to = 5
+const nextFrom = 6
+const nextTo = 7
+const chunk = 8        // items in the next range
+const since = 9        // when the current range became the oldest
+const owed = 10        // one past an item that a lost worker still owes
+
+// The shared window starts with the claim cursor and, on a line of its
+// own, one past the item that the parent sleeps for. Each worker has two
+// lines from 256. It writes the end of its queue, a flag while it waits
+// for space and the place of its last skip to a new lap. The parent
+// writes the start. One claim byte per item follows at 4352 and then the
+// queues. Positions only ever grow. At most one skip is outstanding.
+const sleeping = 128
+const controls = 256
+const blocked = 8
+const landed = 16      // position after the last skip
+const skipped = 24     // bytes it left unused
+const front = 128
+const claims = 4352
+
+// Address space per queue. Only pages that hold results use memory. A
+// reply of up to half of it stays contiguous. A worker with undelivered
+// results stops before they exceed the budget. Ordinary replies start a
+// new lap after twice the budget, so they never touch the other pages.
+const ring = 67_108_864
+const budget = 8_388_608
+
+// A start of ~0 means that the reply has to be streamed. The worker
+// equals the number of workers when the caller has to run the item and
+// exceeds it when nobody did.
+struct Reply {
+    status: u64
+    worker: u64
+    start: u64
+    size: u64
+}
+
+// How a worker returns replies. Window zero sends them over the channel.
+struct Route {
+    window: u64
+    worker: u64
+    fd: u64
+    base: u64
+}
+
+// Apple Silicon reports its performance cores through a native kernel.
+// Elsewhere count the processors that Linux has online.
+fn hostCores() -> u64 {
+    online = readFile("/sys/devices/system/cpu/online")
+    if !online.ok { return 4 }
+    list = online.value
+    count = 0
+    i = 0
+    while i < list.len {
+        first = scan.integer(list, i)
+        if first.end == i { break }
+        last = first
+        i = first.end
+        if i < list.len && list[i] == '-' {
+            last = scan.integer(list, i + 1)
+            i = last.end
+        }
+        if last.value >= first.value { count = count + u64(last.value - first.value) + 1 }
+        if i == list.len || list[i] != ',' { break }
+        i = i + 1
+    }
+    if count == 0 { return 4 }
+    return count
+}
+
+fn cores() -> u64 { return hostCores() }
+
+// Native kernels serve these operations on memory shared with workers.
+// Without one there are no windows and every window number is invalid.
+fn windowOpen(size: u64) -> u64 { return 0 }
+fn windowClose(window: u64) { fail("invalid shared window") }
+fn windowLoad(window: u64, at: u64) -> u64 {
+    fail("invalid shared window")
+    return 0
+}
+fn windowStore(window: u64, at: u64, value: u64) { fail("invalid shared window") }
+fn windowSwap(window: u64, at: u64, value: u64) -> u64 {
+    fail("invalid shared window")
+    return 0
+}
+fn windowClaim(window: u64, cursor: u64, table: u64, count: u64, tag: u64) -> u64 {
+    fail("invalid shared window")
+    return 0
+}
+fn windowWrite(window: u64, at: u64, data: u8[], start: u64, count: u64) -> bool { return false }
+fn windowBlob(window: u64, at: u64, count: u64) -> Result<Blob> { return failure("invalid shared window") }
+fn windowText(window: u64, at: u64, count: u64) -> Result { return failure("invalid shared window") }
+
+fn reason(status: u64) -> string {
+    if status == lost { return "worker ended without a reply" }
+    return "invalid worker reply"
+}
+
+// Descriptors are nonblocking. Wait for one without a deadline. In a
+// worker on macOS this also notices that the parent is gone.
+fn ready(fd: u64, writing: bool) -> bool {
+    descriptor = bytes(8)
+    sockets.socketStore(mut descriptor, 0, fd)
+    descriptor[4] = 1
+    if writing { descriptor[4] = 4 }
+    delay = bytes(16)
+    while true {
+        sockets.socketStore(mut delay, 0, 1_000_000)
+        status = linuxsys.osPoll(mut descriptor, mut delay)
+        if status == 1 { return (descriptor[6] & 32) == 0 }
+        if status != 0 && status != 0 - 4 { return false }
+    }
+    return false
+}
+
+fn sendAll(fd: u64, data: u8[], count: u64) -> bool {
+    sent = 0
+    while sent < count {
+        n = sockets.socketSend(fd, data, sent, count - sent)
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 {
+            if !ready(fd, true) { return false }
+            continue
+        }
+        if n == 0 || n > count - sent { return false }
+        sent = sent + n
+    }
+    return true
+}
+
+fn readAll(fd: u64, mut data: u8[], count: u64) -> bool {
+    used = 0
+    while used < count {
+        n = linuxsys.osRead(fd, mut data, used, count - used)
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 {
+            if !ready(fd, false) { return false }
+            continue
+        }
+        if n == 0 || n > count - used { return false }
+        used = used + n
+    }
+    return true
+}
+
+fn store(mut data: u8[], at: u64, value: u64) {
+    for i in 0..8 { data[at + i] = (value >> (i * 8)) & 255 }
+}
+
+// Wake a parent that sleeps until this worker makes progress on item i.
+fn signal(route: Route, i: u64) -> bool {
+    if windowLoad(route.window, sleeping) != i + 1 { return true }
+    byte = bytes(1)
+    return sendAll(route.fd, byte, 1)
+}
+
+// Sleep until the parent sends a byte. Look again after a second in case
+// another process cleared this worker's flag. False means the parent ended.
+fn doze(fd: u64) -> bool {
+    polled = bytes(8)
+    delay = bytes(16)
+    sockets.socketStore(mut polled, 0, fd)
+    polled[4] = 1
+    sockets.socketStore(mut delay, 0, 1)
+    status = linuxsys.osPoll(mut polled, mut delay)
+    if status == 0 || status == 0 - 4 { return true }
+    byte = bytes(1)
+    return status == 1 && readAll(fd, mut byte, 1)
+}
+
+// Undelivered bytes in a queue, without the part that a skip left unused.
+fn pending(window: u64, control: u64, first: u64, tail: u64) -> u64 {
+    count = tail - first
+    if count != 0 && first < windowLoad(window, control + landed) { count = count - windowLoad(window, control + skipped) }
+    return count
+}
+
+// Wait until the queue can take `size` bytes at `tail`. Undelivered bytes
+// stay within the budget, except for a single larger reply.
+fn vacate(route: Route, i: u64, tail: u64, size: u64) -> bool {
+    window = route.window
+    control = controls + route.worker * 256
+    waiting = false
+    while true {
+        first = windowLoad(window, control + front)
+        used = pending(window, control, first, tail)
+        if tail + size - first <= ring && (used == 0 || used + size <= budget) {
+            if waiting { windowStore(window, control + blocked, 0) }
+            return true
+        }
+        // Raise the flag and look again before sleeping.
+        if !waiting {
+            windowStore(window, control + blocked, 1)
+            waiting = true
+            continue
+        }
+        if !signal(route, i) || !doze(route.fd) { return false }
+        windowStore(window, control, tail)
+        waiting = false
+    }
+    return false
+}
+
+// A reply is two words, one past its item and then its size and status,
+// followed by its bytes. A zero word sends the reader to the next lap.
+// Starting over on an empty queue keeps reusing the same warm pages.
+fn place(route: Route, i: u64, status: u64, data: u8[]) -> bool {
+    window = route.window
+    control = controls + route.worker * 256
+    tail = windowLoad(window, control)
+    size = (data.len + 31) & ~15
+    offset = tail % ring
+    contiguous = size <= ring / 2
+    if contiguous && (ring - offset < size || (size <= budget && offset + size > budget * 2) ||
+        (offset > 65536 && offset >= size && windowLoad(window, control + front) == tail)) {
+        // The skip is a reply of its own, so wait for space for its mark.
+        if !vacate(route, i, tail, 16) { return false }
+        windowStore(window, route.base + offset, 0)
+        windowStore(window, control + skipped, ring - offset)
+        tail = tail + ring - offset
+        windowStore(window, control + landed, tail)
+        windowStore(window, control, tail)
+        offset = 0
+    }
+    if contiguous {
+        if !vacate(route, i, tail, size) { return false }
+        windowStore(window, route.base + offset + 8, data.len * 4 + status)
+        if !windowWrite(window, route.base + offset + 16, data, 0, data.len) { return false }
+        windowStore(window, route.base + offset, i + 1)
+        windowStore(window, control, tail + size)
+        return signal(route, i)
+    }
+    // Send a longer reply in pieces through the same queue.
+    if !vacate(route, i, tail, 16) { return false }
+    windowStore(window, route.base + offset + 8, data.len * 4 + status)
+    windowStore(window, route.base + offset, i + 1)
+    tail = tail + 16
+    windowStore(window, control, tail)
+    sent = 0
+    while sent < data.len {
+        offset = tail % ring
+        n = data.len - sent
+        if n > 1_048_576 { n = 1_048_576 }
+        if n > ring - offset { n = ring - offset }
+        if !signal(route, i) || !vacate(route, i, tail, n) { return false }
+        if !windowWrite(window, route.base + offset, data, sent, n) { return false }
+        sent = sent + n
+        tail = tail + n
+        if sent == data.len { tail = (tail + 15) & ~15 }
+        windowStore(window, control, tail)
+    }
+    return signal(route, i)
+}
+
+// Return each reply before starting the next item. After a crash the
+// parent knows that the first unanswered item was the one running.
+fn answer(route: Route, i: u64, status: u64, data: u8[], mut frame: u8[]) -> bool {
+    if data.len > largest { return answerText(route, i, refused, "batch result exceeds 1 GiB", mut frame) }
+    if route.window != 0 { return place(route, i, status, data) }
+    store(mut frame, 0, data.len * 4 + status)
+    if data.len <= frame.len - 8 {
+        if !linuxsys.copy(mut frame, 8, data, 0, data.len) { return false }
+        return sendAll(route.fd, frame, data.len + 8)
+    }
+    return sendAll(route.fd, frame, 8) && sendAll(route.fd, data, data.len)
+}
+
+fn answerText(route: Route, i: u64, status: u64, value: string, mut frame: u8[]) -> bool {
+    raw = scan.asBytes(value)
+    body = raw.value
+    return answer(route, i, status, view(body, 0, body.len), mut frame)
+}
+
+fn perform(route: Route, i: u64, item: string, asText: bool, make: scoped fn(string) -> Result<Blob>,
+           write: scoped fn(string) -> Result, mut frame: u8[]) -> bool {
+    if asText {
+        reply = write(item)
+        if reply.ok { return answerText(route, i, replied, reply.value, mut frame) }
+        return answerText(route, i, refused, reply.error, mut frame)
+    }
+    made = make(item)
+    if !made.ok { return answerText(route, i, refused, made.error, mut frame) }
+    body = made.value
+    return answer(route, i, replied, view(body, 0, body.len), mut frame)
+}
+
+// The worker's whole life. It ends when no items are left, or as soon as
+// its parent is gone.
+fn serve(route: Route, parent: u64, items: stringVector, asText: bool, make: scoped fn(string) -> Result<Blob>,
+         write: scoped fn(string) -> Result) {
+    frame = heap(4096)
+    if route.window != 0 {
+        while sockets.osParent() == parent {
+            i = windowClaim(route.window, 0, claims, items.len, route.worker + 1)
+            if i >= items.len || !perform(route, i, items[i], asText, make, write, mut frame) { return }
+        }
+        return
+    }
+    range = bytes(16)
+    while readAll(route.fd, mut range, 16) {
+        for i in scan.little64(range, 0)..scan.little64(range, 8) {
+            if !perform(route, i, items[i], asText, make, write, mut frame) { return }
+        }
+    }
+}
+
+// The reactor only owns the channels here. Leaving its scope, or ending
+// the program in any way, closes every channel and reaps every worker.
+fn idle(mut q: Reactor, mut s: Socket, mut data: u8[], mut state: u64[], key: u64, event: u64) -> u64 {
+    return net.done()
+}
+
+fn request(fd: u64, first: u64, last: u64) {
+    range = bytes(16)
+    store(mut range, 0, first)
+    store(mut range, 8, last)
+    // A lost worker is noticed when its channel reports the end.
+    sent = sendAll(fd, range, 16)
+}
+
+fn start(mut q: Reactor, mut state: u64[], window: u64, base: u64, w: u64, items: stringVector, asText: bool,
+         make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result) -> bool {
+    parent = sockets.osPid()
+    s = net.socket()
+    role = sockets.socketBegin(mut s, false)
+    if !role.ok { return false }
+    fd = sockets.socketWord(s)
+    if role.value == 0 {
+        serve(Route(window, w, fd, base + w * ring), parent, items, asText, make, write)
+        sockets.osExit(0)
+    }
+    kept = net.schedule(mut q, mut s, w, false, ~0, 0, idle)
+    if !kept.ok { return false }
+    at = 16 + w * 16
+    state[at + channel] = fd + 1
+    state[at + chunk] = 1
+    state[at + since] = net.now()
+    if state[at + from] != state[at + to] { request(fd, state[at + from], state[at + to]) }
+    if state[at + nextFrom] != state[at + nextTo] { request(fd, state[at + nextFrom], state[at + nextTo]) }
+    return true
+}
+
+// Keep one range queued behind the running one so a worker never waits
+// for the parent. Ranges grow while they finish within a millisecond and
+// shrink to one item when they take long. Near the end they get shorter.
+fn feed(mut state: u64[], mut owner: u8[], w: u64, width: u64) {
+    at = 16 + w * 16
+    while state[at + channel] != 0 && state[at + nextFrom] == state[at + nextTo] && state[0] < state[1] {
+        count = state[at + chunk]
+        share = (state[1] - state[0]) / (width * 2) + 1
+        if count > share { count = share }
+        first = state[0]
+        last = first + count
+        state[0] = last
+        for i in first..last { owner[i] = w + 1 }
+        slot = nextFrom
+        if state[at + from] == state[at + to] {
+            slot = from
+            state[at + since] = net.now()
+        }
+        state[at + slot] = first
+        state[at + slot + 1] = last
+        request(state[at + channel] - 1, first, last)
+    }
+}
+
+// One more item of this worker has a complete reply, or never will.
+fn advance(mut state: u64[], at: u64) {
+    state[at + from] = state[at + from] + 1
+    if state[at + from] != state[at + to] { return }
+    now = net.now()
+    taken = now - state[at + since]
+    if taken == 0 && state[at + chunk] < 64 { state[at + chunk] = state[at + chunk] * 2 }
+    if taken > 3 { state[at + chunk] = 1 }
+    state[at + since] = now
+    state[at + from] = state[at + nextFrom]
+    state[at + to] = state[at + nextTo]
+    state[at + nextFrom] = 0
+    state[at + nextTo] = 0
+}
+
+// Forget a process that ended or broke the protocol. Drop its partial
+// reply and answer for the item it was running.
+fn bury(mut q: Reactor, mut state: u64[], mut buffer: u8[], w: u64) {
+    at = 16 + w * 16
+    gone = net.abort(mut q, w)
+    state[at + channel] = 0
+    state[at + tail] = state[at + parsed]
+    if state[at + from] == state[at + to] { return }
+    store(mut buffer, w * stride + state[at + parsed], lost)
+    state[at + parsed] = state[at + parsed] + 8
+    state[at + tail] = state[at + parsed]
+    advance(mut state, at)
+}
+
+// Read what one channel has, up to the end of its buffer. Return false
+// at the end of the channel or on a malformed reply.
+fn receive(mut state: u64[], mut buffer: u8[], w: u64) -> bool {
+    at = 16 + w * 16
+    base = w * stride
+    fd = state[at + channel] - 1
+    while state[at + tail] < room {
+        n = linuxsys.osRead(fd, mut buffer, base + state[at + tail], room - state[at + tail])
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 { return true }
+        if n == 0 || n > room - state[at + tail] { return false }
+        state[at + tail] = state[at + tail] + n
+        while state[at + tail] - state[at + parsed] >= 8 {
+            word = scan.little64(buffer, base + state[at + parsed])
+            if word / 4 > largest || (word & 3) > refused || state[at + from] == state[at + to] { return false }
+            if word / 4 > state[at + tail] - state[at + parsed] - 8 { break }
+            state[at + parsed] = state[at + parsed] + 8 + word / 4
+            advance(mut state, at)
+        }
+    }
+    return true
+}
+
+// Make space behind a partial reply. Moving is only worthwhile when half
+// of the buffer is free, or when this reply is the one being awaited.
+fn compact(mut state: u64[], mut buffer: u8[], w: u64, wanted: bool) {
+    at = 16 + w * 16
+    first = state[at + head]
+    if first == 0 { return }
+    count = state[at + tail] - first
+    if count != 0 {
+        if state[at + tail] < room || (!wanted && first < room / 2) { return }
+        base = w * stride
+        moved = linuxsys.moveWithin(mut buffer, base, base + first, count)
+    }
+    state[at + head] = 0
+    state[at + parsed] = state[at + parsed] - first
+    state[at + tail] = count
+}
+
+// Wait until some channel can make progress, then drain every channel
+// that is ready. The direct worker's bytes are left for the caller.
+fn pump(mut q: Reactor, mut state: u64[], mut buffer: u8[], mut owner: u8[], width: u64, direct: u64) -> Result<u64> {
+    polled = heap(width * 8)
+    delay = bytes(16)
+    for w in 0..width {
+        at = 16 + w * 16
+        fd = 0xffffffff
+        if state[at + channel] != 0 && (w == direct || state[at + tail] < room) { fd = state[at + channel] - 1 }
+        sockets.socketStore(mut polled, w * 8, fd)
+        polled[w * 8 + 4] = 1
+    }
+    while true {
+        sockets.socketStore(mut delay, 0, 1_000_000)
+        status = linuxsys.osPollMany(mut polled, width, mut delay)
+        if status == 0 || status == 0 - 4 { continue }
+        if status > width { return failure(sockets.socketError(status)) }
+        break
+    }
+    for w in 0..width {
+        if polled[w * 8 + 6] == 0 || w == direct { continue }
+        if !receive(mut state, mut buffer, w) { bury(mut q, mut state, mut buffer, w) }
+        feed(mut state, mut owner, w, width)
+    }
+    return success(0)
+}
+
+fn handBlob(i: u64, reply: Result<Blob>, fold: bool, mut totals: u64[], each: scoped fn(u64, Result<Blob>),
+            add: scoped fn(mut u64[], u64, Result<Blob>)) -> u64 {
+    if fold { add(mut totals, i, reply) } else { each(i, reply) }
+    if reply.ok { return 0 }
+    return 1
+}
+
+fn handText(i: u64, reply: Result, fold: bool, mut totals: u64[], each: scoped fn(u64, Result),
+            add: scoped fn(mut u64[], u64, Result)) -> u64 {
+    if fold { add(mut totals, i, reply) } else { each(i, reply) }
+    if reply.ok { return 0 }
+    return 1
+}
+
+fn blobReply(status: u64, data: u8[], start: u64, size: u64) -> Result<Blob> {
+    if status == replied { return snapshot(data, start, size) }
+    if status == refused {
+        message = scan.asText(view(data, start, size))
+        if message.ok { return failure(message.value) }
+    }
+    return failure(reason(status))
+}
+
+fn textReply(status: u64, data: u8[], start: u64, size: u64) -> Result {
+    if status == lost { return failure(reason(status)) }
+    value = scan.asText(view(data, start, size))
+    if value.ok && status == refused { return failure(value.value) }
+    return value
+}
+
+// The caller runs the remaining items itself when the system refuses to
+// start any process, inside a worker, or when one worker was asked for.
+fn local(i: u64, item: string, asText: bool, make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result,
+         fold: bool, mut totals: u64[], eachBlob: scoped fn(u64, Result<Blob>), eachText: scoped fn(u64, Result),
+         addBlob: scoped fn(mut u64[], u64, Result<Blob>), addText: scoped fn(mut u64[], u64, Result)) -> u64 {
+    if asText { return handText(i, write(item), fold, mut totals, eachText, addText) }
+    return handBlob(i, make(item), fold, mut totals, eachBlob, addBlob)
+}
+
+// Wait for item i. Return its complete reply in the buffer, the size of
+// one that does not fit, or no worker when the caller has to run it.
+fn await(mut q: Reactor, mut state: u64[], mut buffer: u8[], mut owner: u8[], width: u64, i: u64,
+         items: stringVector, asText: bool, make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result) -> Result<Reply> {
+    while true {
+        alive = 0
+        for w in 0..width {
+            at = 16 + w * 16
+            // Replace a lost worker while it still owes items or items remain.
+            if state[at + channel] == 0 && (state[at + from] != state[at + to] || state[0] < state[1]) {
+                if start(mut q, mut state, 0, 0, w, items, asText, make, write) { feed(mut state, mut owner, w, width) }
+            }
+            if state[at + channel] != 0 { alive = alive + 1 }
+        }
+        if owner[i] == 0 {
+            if alive == 0 {
+                state[0] = i + 1
+                return success(Reply(replied, width, 0, 0))
+            }
+        } else {
+            w = owner[i] - 1
+            at = 16 + w * 16
+            first = state[at + head]
+            if first != state[at + parsed] {
+                word = scan.little64(buffer, w * stride + first)
+                return success(Reply(word & 3, w, w * stride + first + 8, word / 4))
+            }
+            if state[at + channel] == 0 {
+                advance(mut state, at)
+                return success(Reply(replied, width, 0, 0))
+            }
+            if state[at + tail] - first >= 8 {
+                word = scan.little64(buffer, w * stride + first)
+                if word / 4 > room - 8 { return success(Reply(word & 3, w, ~0, word / 4)) }
+            }
+            compact(mut state, mut buffer, w, true)
+        }
+        pump(mut q, mut state, mut buffer, mut owner, width, width)?
+    }
+    return failure("unreachable")
+}
+
+// Copy a reply larger than the buffer directly into its own storage, and
+// keep serving the other channels while waiting for more of it.
+fn stream(mut q: Reactor, mut state: u64[], mut buffer: u8[], mut owner: u8[], width: u64, w: u64, mut out: u8[]) -> Result<bool> {
+    at = 16 + w * 16
+    got = state[at + tail] - state[at + head] - 8
+    if got > out.len || !linuxsys.copy(mut out, 0, buffer, w * stride + state[at + head] + 8, got) { return success(false) }
+    state[at + head] = 0
+    state[at + parsed] = 0
+    state[at + tail] = 0
+    while got < out.len {
+        n = linuxsys.osRead(state[at + channel] - 1, mut out, got, out.len - got)
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 {
+            pump(mut q, mut state, mut buffer, mut owner, width, w)?
+            continue
+        }
+        if n == 0 || n > out.len - got { return success(false) }
+        got = got + n
+    }
+    advance(mut state, at)
+    return success(true)
+}
+
+// Everything below reads what workers wrote to the shared window. Treat a
+// worker that left impossible positions or sizes like one that crashed.
+// Each word has one rightful writer, which states it again before it
+// sleeps. A process that overwrites others can spoil results this way but
+// cannot make the rest wait forever.
+fn claimedBy(window: u64, i: u64) -> u64 {
+    at = claims + i
+    return (windowLoad(window, at & ~7) >> ((at & 7) * 8)) & 255
+}
+
+// Release a worker's queue up to `first` and let it continue once half of
+// its budget is free or nothing is left.
+fn release(window: u64, mut state: u64[], w: u64, first: u64) {
+    at = 16 + w * 16
+    control = controls + w * 256
+    state[at + head] = first
+    windowStore(window, control + front, first)
+    if windowLoad(window, control + blocked) == 0 { return }
+    if pending(window, control, first, windowLoad(window, control)) > budget / 2 { return }
+    if windowSwap(window, control + blocked, 0) == 0 || state[at + channel] == 0 { return }
+    byte = bytes(1)
+    sent = sendAll(state[at + channel] - 1, byte, 1)
+}
+
+// Replace a lost worker, but only once every reply it left is delivered.
+// The new process takes over its queue at the start of a lap.
+fn revive(mut q: Reactor, mut state: u64[], window: u64, base: u64, w: u64, i: u64, items: stringVector, asText: bool,
+          make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result) {
+    at = 16 + w * 16
+    if i < state[at + owed] || state[2] > 64 { return }
+    for j in i..items.len {
+        tag = claimedBy(window, j)
+        if tag == 0 { break }
+        if tag == w + 1 {
+            state[at + owed] = j + 1
+            return
+        }
+    }
+    control = controls + w * 256
+    first = state[at + head]
+    tail = windowLoad(window, control)
+    if tail - first <= ring { first = tail }
+    first = (first + ring - 1) / ring * ring
+    state[at + head] = first
+    windowStore(window, control, first)
+    windowStore(window, control + front, first)
+    windowStore(window, control + blocked, 0)
+    windowStore(window, control + landed, 0)
+    // Count processes that end before they deliver anything.
+    state[2] = state[2] + 1
+    started = start(mut q, mut state, window, base, w, items, asText, make, write)
+}
+
+// Sleep until a worker signals or ends. Ended channels are closed here.
+// Look again after a second, like a waiting worker.
+fn nap(mut q: Reactor, mut state: u64[], width: u64) -> Result<u64> {
+    polled = heap(width * 8)
+    delay = bytes(16)
+    for w in 0..width {
+        fd = 0xffffffff
+        if state[16 + w * 16 + channel] != 0 { fd = state[16 + w * 16 + channel] - 1 }
+        sockets.socketStore(mut polled, w * 8, fd)
+        polled[w * 8 + 4] = 1
+    }
+    sockets.socketStore(mut delay, 0, 1)
+    status = linuxsys.osPollMany(mut polled, width, mut delay)
+    if status == 0 || status == 0 - 4 { return success(0) }
+    if status > width { return failure(sockets.socketError(status)) }
+    signals = bytes(64)
+    for w in 0..width {
+        if polled[w * 8 + 6] == 0 { continue }
+        n = linuxsys.osRead(state[16 + w * 16 + channel] - 1, mut signals, 0, 64)
+        if n == 0 - 4 || n == 0 - 11 || (n != 0 && n <= 64) { continue }
+        gone = net.abort(mut q, w)
+        state[16 + w * 16 + channel] = 0
+    }
+    return success(0)
+}
+
+// Wait for item i in the shared window.
+fn collect(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64, i: u64, items: stringVector,
+           asText: bool, make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result) -> Result<Reply> {
+    while true {
+        alive = 0
+        for w in 0..width {
+            if state[16 + w * 16 + channel] == 0 && windowLoad(window, 0) < items.len {
+                revive(mut q, mut state, window, base, w, i, items, asText, make, write)
+            }
+            if state[16 + w * 16 + channel] != 0 { alive = alive + 1 }
+        }
+        tag = claimedBy(window, i)
+        if tag == 0 && alive == 0 {
+            // No process can be started. Claim the item for the caller.
+            if windowClaim(window, 0, claims, items.len, 255) == i { return success(Reply(replied, width, 0, 0)) }
+            return success(Reply(lost, width + 1, 0, 0))
+        }
+        // The owner is always recorded before the cursor moves on.
+        if tag == 0 && windowLoad(window, 0) > i && claimedBy(window, i) == 0 {
+            return success(Reply(lost, width + 1, 0, 0))
+        }
+        windowStore(window, sleeping, i + 1)
+        if tag != 0 {
+            if tag > width { return success(Reply(lost, width + 1, 0, 0)) }
+            w = tag - 1
+            at = 16 + w * 16
+            first = state[at + head]
+            ended = state[at + channel] == 0
+            tail = windowLoad(window, controls + w * 256)
+            if tail != first {
+                offset = first % ring
+                start = base + w * ring + offset
+                mark = windowLoad(window, start)
+                word = windowLoad(window, start + 8)
+                count = tail - first
+                if count > ring { return success(Reply(broken, w, 0, 0)) }
+                if mark == 0 && count >= ring - offset {
+                    release(window, mut state, w, first + ring - offset)
+                    continue
+                }
+                size = word / 4
+                if mark != i + 1 || (word & 3) > refused || size > largest {
+                    return success(Reply(broken, w, 0, 0))
+                }
+                if size + 16 > ring / 2 { return success(Reply(word & 3, w, ~0, size)) }
+                if size + 16 > count || size + 16 > ring - offset { return success(Reply(broken, w, 0, 0)) }
+                return success(Reply(word & 3, w, start + 16, size))
+            }
+            // The end of the channel came first, so this is really all.
+            if ended { return success(Reply(lost, w, 0, 0)) }
+            windowStore(window, controls + w * 256 + front, first)
+        }
+        if tag == claimedBy(window, i) { nap(mut q, mut state, width)? }
+    }
+    return failure("unreachable")
+}
+
+// Stop a worker that broke the protocol. Its queue is unusable.
+fn expel(mut q: Reactor, mut state: u64[], w: u64) {
+    if state[16 + w * 16 + channel] == 0 { return }
+    gone = net.abort(mut q, w)
+    state[16 + w * 16 + channel] = 0
+}
+
+// Gather a reply that passes through the queue in pieces.
+fn gather(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64, i: u64, w: u64, mut out: u8[]) -> Result<bool> {
+    at = 16 + w * 16
+    control = controls + w * 256
+    release(window, mut state, w, state[at + head] + 16)
+    got = 0
+    while got < out.len {
+        windowStore(window, sleeping, i + 1)
+        ended = state[at + channel] == 0
+        first = state[at + head]
+        count = windowLoad(window, control) - first
+        if count == 0 {
+            if ended { return success(false) }
+            windowStore(window, control + front, first)
+            nap(mut q, mut state, width)?
+            continue
+        }
+        if count > ring { return success(false) }
+        if count > out.len - got { count = out.len - got }
+        if count > ring - first % ring { count = ring - first % ring }
+        piece = windowBlob(window, base + w * ring + first % ring, count)
+        if !piece.ok { return success(false) }
+        body = piece.value
+        if !linuxsys.copy(mut out, got, body, 0, count) { return success(false) }
+        got = got + count
+        next = first + count
+        if got == out.len { next = (next + 15) & ~15 }
+        release(window, mut state, w, next)
+    }
+    return success(true)
+}
+
+fn runShared(window: u64, base: u64, width: u64, items: stringVector, asText: bool, make: scoped fn(string) -> Result<Blob>,
+             write: scoped fn(string) -> Result, fold: bool, mut totals: u64[], eachBlob: scoped fn(u64, Result<Blob>),
+             eachText: scoped fn(u64, Result), addBlob: scoped fn(mut u64[], u64, Result<Blob>),
+             addText: scoped fn(mut u64[], u64, Result)) -> Result<u64> {
+    q = net.reactor()
+    state = array(16 + width * 16)
+    failed = 0
+    for i in 0..items.len {
+        reply = collect(mut q, mut state, window, base, width, i, items, asText, make, write)?
+        w = reply.worker
+        if w == width {
+            failed = failed + local(i, items[i], asText, make, write, fold, mut totals, eachBlob, eachText, addBlob, addText)
+            continue
+        }
+        status = reply.status
+        if reply.start == ~0 {
+            big = heap(reply.size)
+            size = reply.size
+            whole = gather(mut q, mut state, window, base, width, i, w, mut big)?
+            if !whole {
+                expel(mut q, mut state, w)
+                status = lost
+                size = 0
+            }
+            if asText { failed = failed + handText(i, textReply(status, big, 0, size), fold, mut totals, eachText, addText) }
+            else { failed = failed + handBlob(i, blobReply(status, big, 0, size), fold, mut totals, eachBlob, addBlob) }
+        } else if status > refused {
+            if w < width { expel(mut q, mut state, w) }
+            if asText { failed = failed + handText(i, failure(reason(status)), fold, mut totals, eachText, addText) }
+            else { failed = failed + handBlob(i, noReply(status), fold, mut totals, eachBlob, addBlob) }
+        } else {
+            next = state[16 + w * 16 + head] + ((reply.size + 31) & ~15)
+            if asText {
+                line = windowText(window, reply.start, reply.size)
+                release(window, mut state, w, next)
+                if line.ok && status == refused { line = failure(line.value) }
+                failed = failed + handText(i, line, fold, mut totals, eachText, addText)
+            } else if status == refused {
+                line = windowText(window, reply.start, reply.size)
+                release(window, mut state, w, next)
+                failed = failed + handBlob(i, refusal(line), fold, mut totals, eachBlob, addBlob)
+            } else {
+                body = windowBlob(window, reply.start, reply.size)
+                release(window, mut state, w, next)
+                failed = failed + handBlob(i, body, fold, mut totals, eachBlob, addBlob)
+            }
+        }
+        state[2] = 0
+    }
+    return success(failed)
+}
+
+fn noReply(status: u64) -> Result<Blob> { return failure(reason(status)) }
+fn refusal(message: Result) -> Result<Blob> {
+    if message.ok { return failure(message.value) }
+    return failure(message.error)
+}
+
+fn run(items: stringVector, workers: u64, shared: bool, asText: bool, make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result,
+       fold: bool, mut totals: u64[], eachBlob: scoped fn(u64, Result<Blob>), eachText: scoped fn(u64, Result),
+       addBlob: scoped fn(mut u64[], u64, Result<Blob>), addText: scoped fn(mut u64[], u64, Result)) -> Result<u64> {
+    if workers > 16 { return failure("expected 0..16 workers") }
+    width = workers
+    if width == 0 {
+        width = cores()
+        if width > 16 { width = 16 }
+        if items.len == 1 { width = 1 }
+    }
+    if width > items.len && (workers == 0 || items.len != 0) { width = items.len }
+    failed = 0
+    if workers == 1 || width == 0 || (workers == 0 && width == 1) || net.workerId() != 0 {
+        for i in 0..items.len {
+            failed = failed + local(i, items[i], asText, make, write, fold, mut totals, eachBlob, eachText, addBlob, addText)
+        }
+        return success(failed)
+    }
+    if shared {
+        base = (claims + items.len + 16383) & ~16383
+        window = windowOpen(base + width * ring)
+        if window != 0 {
+            result = runShared(window, base, width, items, asText, make, write, fold, mut totals, eachBlob, eachText, addBlob, addText)
+            windowClose(window)
+            return result
+        }
+    }
+    q = net.reactor()
+    state = array(16 + width * 16)
+    state[1] = items.len
+    owner = heap(items.len)
+    buffer = heap(width * stride)
+    for i in 0..items.len {
+        reply = await(mut q, mut state, mut buffer, mut owner, width, i, items, asText, make, write)?
+        w = reply.worker
+        if w == width {
+            failed = failed + local(i, items[i], asText, make, write, fold, mut totals, eachBlob, eachText, addBlob, addText)
+            continue
+        }
+        if reply.start == ~0 {
+            big = heap(reply.size)
+            status = reply.status
+            size = reply.size
+            whole = stream(mut q, mut state, mut buffer, mut owner, width, w, mut big)?
+            if whole { feed(mut state, mut owner, w, width) }
+            else {
+                bury(mut q, mut state, mut buffer, w)
+                state[16 + w * 16 + head] = 8
+                status = lost
+                size = 0
+            }
+            if asText { failed = failed + handText(i, textReply(status, big, 0, size), fold, mut totals, eachText, addText) }
+            else { failed = failed + handBlob(i, blobReply(status, big, 0, size), fold, mut totals, eachBlob, addBlob) }
+            continue
+        }
+        // Release the buffer space before the callback. The reply owns a copy.
+        next = reply.start + reply.size - w * stride
+        if asText {
+            line = textReply(reply.status, buffer, reply.start, reply.size)
+            state[16 + w * 16 + head] = next
+            compact(mut state, mut buffer, w, false)
+            failed = failed + handText(i, line, fold, mut totals, eachText, addText)
+        } else {
+            body = blobReply(reply.status, buffer, reply.start, reply.size)
+            state[16 + w * 16 + head] = next
+            compact(mut state, mut buffer, w, false)
+            failed = failed + handBlob(i, body, fold, mut totals, eachBlob, addBlob)
+        }
+    }
+    return success(failed)
+}
+
+// Stand in for the callbacks that a call does not use.
+fn noBlob(item: string) -> Result<Blob> { return scan.asBytes("") }
+fn noText(item: string) -> Result { return success("") }
+fn skipBlob(i: u64, reply: Result<Blob>) {}
+fn skipText(i: u64, reply: Result) {}
+fn keepBlob(mut totals: u64[], i: u64, reply: Result<Blob>) {}
+fn keepText(mut totals: u64[], i: u64, reply: Result) {}
+
+// Call work(item) in up to `workers` processes and deliver(i, reply) in
+// this one, for i = 0, 1, 2 and so on. Zero workers picks a default. One
+// runs everything here. Return the number of items that failed.
+fn map(items: stringVector, workers: u64, work: scoped fn(string) -> Result<Blob>, deliver: scoped fn(u64, Result<Blob>)) -> Result<u64> {
+    totals = array(0)
+    return run(items, workers, true, false, work, noText, false, mut totals, deliver, skipText, keepBlob, keepText)
+}
+
+fn mapText(items: stringVector, workers: u64, work: scoped fn(string) -> Result, deliver: scoped fn(u64, Result)) -> Result<u64> {
+    totals = array(0)
+    return run(items, workers, true, true, noBlob, work, false, mut totals, skipBlob, deliver, keepBlob, keepText)
+}
+
+// Lend the caller's totals to each delivery, which can then accumulate
+// counts without a mutable capture.
+fn fold(items: stringVector, workers: u64, work: scoped fn(string) -> Result<Blob>, mut totals: u64[],
+        deliver: scoped fn(mut u64[], u64, Result<Blob>)) -> Result<u64> {
+    return run(items, workers, true, false, work, noText, true, mut totals, skipBlob, skipText, deliver, keepText)
+}
+
+fn foldText(items: stringVector, workers: u64, work: scoped fn(string) -> Result, mut totals: u64[],
+            deliver: scoped fn(mut u64[], u64, Result)) -> Result<u64> {
+    return run(items, workers, true, true, noBlob, work, true, mut totals, skipBlob, skipText, keepBlob, deliver)
+}

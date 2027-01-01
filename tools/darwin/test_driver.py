@@ -203,6 +203,19 @@ class DarwinDriver(unittest.TestCase):
         listing = assembly.attach(served, [kernel])
         self.assertIn("    b .Nfind\n.Nfind_vela:\n    ret\n", listing)
         self.assertTrue(listing.endswith(".text\n.Nfind_body:\n    b .Nfind_vela\n.Nsize_body:\n    b vc_trap\n"))
+        # Redirect calls of a runtime routine, but no other line that names it.
+        kernel.write_text("// hook vc_contains .Nhas\n// hook user_9600_scan_find .Nfind\n"
+                          ".text\n.Nhas:\n    b .Nhas_body\n.Nfind:\n    b .Nfind_body\n")
+        calls = ("bl vc_contains\ncbz x0, .L1\nbl vc_contains2\nb vc_contains\n"
+                 '.ascii "bl vc_contains"\n.L1:\nbl vc_contains\n')
+        for source in (calls, calls + marker, calls + served, served, literal + marker + "bl vc_trap\n"):
+            path.write_text(source)
+            self.assertEqual(self.invoke("program", path, "vector", kernel),
+                             assembly.attach(source, [kernel]).encode())
+        linked = assembly.attach(calls + marker, [kernel])
+        self.assertTrue(linked.startswith(calls.replace("bl vc_contains\n", "bl .Nhas\n")))
+        self.assertIn(".Nhas_body:\n    b vc_contains\n", linked)
+        self.assertEqual(assembly.attach(calls, [kernel]), calls)
         path.write_text(served)
         for text in ("// no hook\n", "// hook main .Nmain\n", "// hook user_9600_scan_find Nfind\n",
                      "// hook user_9600_scan_find .Na\n// hook user_9600_scan_find .Nb\n"):
@@ -270,14 +283,24 @@ class DarwinDriver(unittest.TestCase):
         path.write_text(source)
         listing = assembly.attach(source, files)
         self.assertEqual(self.invoke("program", path, "vector", *files), listing.encode())
-        self.assertNotIn("    b vc_trap\n", listing.removeprefix(source))
+        # A kernel may trap by itself, but every entry has its function here.
+        self.assertNotIn("_body:\n    b vc_trap\n", listing)
         for path, text in texts.items():
             code = re.sub(r"//.*", "", text)
             with self.subTest(path=path.name):
                 # Darwin reserves x18 and can clear it at any time.
                 self.assertIsNone(re.search(r"\b[xw]18\b", code))
-                # Labels share one translation unit with the runtime.
-                for label in re.findall(r"^([^\s:]+):", code, re.M):
+                # Labels share one translation unit with the runtime. A macro
+                # takes the names of its labels from each use.
+                macros = {}
+                for macro, names, body in re.findall(r"^\.macro (\w+) ?([^\n]*)\n(.*?)^\.endm$", code, re.M | re.S):
+                    names = [name.split("=")[0].strip() for name in names.split(",")]
+                    macros[macro] = [names.index(label) for label in re.findall(r"^\\(\w+):", body, re.M)]
+                labels = re.findall(r"^([^\s:\\]+):", code, re.M)
+                for macro, places in macros.items():
+                    for use in re.findall(rf"^\s+{macro} (.*)$", code, re.M):
+                        labels += [use.split(",")[i].strip() for i in places]
+                for label in labels:
                     self.assertTrue(label.startswith(".N") or label.isdigit(), label)
 
     @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64",
@@ -287,18 +310,24 @@ class DarwinDriver(unittest.TestCase):
 
         The hook leaves a trap where a function was inlined or pruned."""
         programs = {
-            "stream": ("portableStream", """    state = array(16)
+            "edit": ("fs_streamEdit", """    state = array(1)
+    print(fs.editLines(arg(1), arg(2), mut state, fn[](line, mut state, mut out) {
+        fs.put(mut out, line)
+        return success(true)
+    })?)
+"""),
+            "stream": ("json_portableStream", """    state = array(16)
     a = array(64)
     b = array(64)
     c = array(64)
     print(text(json.stream(arg(1), mut state, mut a, mut b, mut c)))
 """),
-            "hash": ("hashSpans", """    a = array(2)
+            "hash": ("json_hashSpans", """    a = array(2)
     out = array(2)
     json.hashSpans(arg(1), mut a, 2, 1, 3, mut out)
     print(text(out[0]))
 """),
-            "rows": ("portableRepeats", """    fields = dict()
+            "rows": ("json_portableRepeats", """    fields = dict()
     fields["id"] = 0
     out = array(64)
     print(text(json.numericRows(arg(1), "rows", 1, mut fields, mut out)))
@@ -307,18 +336,18 @@ class DarwinDriver(unittest.TestCase):
         kernels = assembly.native_kernels()
         for name, (entry, body) in programs.items():
             source, listing = self.work / f"{name}.vel", self.work / f"{name}.s"
-            source.write_text("import json\nfn main() {\n" + body + "}\n")
+            source.write_text(f"import {entry.split('_')[0]}\nfn main() {{\n{body}}}\n")
             subprocess.run([ROOT / "vela", "asm", source, "-o", listing], cwd=ROOT, check=True, timeout=300,
                            env=dict(os.environ, VELA_DRIVER="self-hosted"))
             program = listing.read_text()
-            self.assertIn(f"\nuser_9600_json_{entry}:\n", program)
+            self.assertIn(f"\nuser_9600_{entry}:\n", program)
             for path in kernels:
                 text = re.sub(r"(?<!^)//.*", "", path.read_text(), flags=re.M)
                 hooks = dict(re.findall(r"^// hook (\w+) (\.\w+)$", text, re.M))
                 if not any(f"\n{function}:\n" in program for function in hooks):
                     continue
                 # Calls name a body that the same program has to define.
-                called = set(re.findall(r"^\s+bl (\.\w+)_body$", text, re.M))
+                called = set(re.findall(r"^\s+bl (\.\w+?)(?:_body)?$", text, re.M))
                 for function, label in hooks.items():
                     if label in called:
                         with self.subTest(program=name, function=function):

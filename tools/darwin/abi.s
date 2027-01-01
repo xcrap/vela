@@ -153,6 +153,7 @@ Labi_open_plain:
 
 // Darwin arm64 struct stat is 144 bytes. Expose just st_dev, st_ino and
 // st_mode as three words in the layout used by files.s and services.vel.
+// A lookup by name also gets st_size, at the same offset as on Linux.
 Labi_statat:
     cmp x3, #256
     b.ne Labi_invalid
@@ -164,6 +165,10 @@ Labi_statat:
     mov x2, sp
     mov w3, #32                     // AT_SYMLINK_NOFOLLOW
     bl _fstatat
+    tbnz w0, #31, Labi_error
+    ldr x9, [sp, #144]
+    ldr x10, [sp, #96]
+    str x10, [x9, #48]
     b Labi_stat_done
 Labi_stat:
     sub sp, sp, #160

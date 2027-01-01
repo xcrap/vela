@@ -1,0 +1,140 @@
+/// Streaming input and output with Blood's standard library. "std" uses its
+/// line reader with a 128 KiB buffer. "tuned" scans blocks of whole lines.
+namespace iostream
+
+const SIZE: u64 = 131_072
+
+pub fn number(d: [u8]) -> u64 {
+    assert d.len() > 0
+    let n: u64 = 0
+    for c in d {
+        assert c >= 48 && c <= 57
+        n = n * 10 + (c - 48).to_u64()
+    }
+    n
+}
+
+pub fn column(d: [u8], from: u64, to: u64) -> u64 {
+    let a = std.bytes.find_byte(d, from, to, 9) + 1
+    let b = std.bytes.find_byte(d, a, to, 9) + 1
+    let c = std.bytes.find_byte(d, b, to, 9)
+    number(d[b..c])
+}
+
+pub fn lines(path: str, each: ([u8]) -> () fails E) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.io.TooLong, E } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    let r = std.io.FdLineReader.new(move fd, path, std.io.Options { buffer_bytes: SIZE })
+    defer std.io.FdLineReader.close_quiet(move r)
+    let count: u64 = 0
+    while r.next_line_bytes()? is .Some(line) {
+        count = count + 1
+        each(line)?
+    }
+    count
+}
+
+pub fn blocks(path: str, each: ([u8]) -> () fails E) needs { std.sys.Fs } fails { std.sys.IoError, E } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let held = std.bytes.Bytes.with_capacity(2 * SIZE)
+    while true {
+        let got = std.sys.Fs.read_some_max(fd, mut held, SIZE)?
+        if got == 0 { break }
+        if std.bytes.rfind_byte(held.view_of(), 10) is .Some(i) {
+            each(held.view_range(0, i + 1))?
+            let rest = held.len() - i - 1
+            held.copy_within(0, i + 1, rest)
+            held.truncate(rest)
+        }
+    }
+    if held.len() > 0 { each(held.view_of())? }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.io.TooLong } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let tuned = a[0] == "tuned"
+        let mode = a[1]
+        let path = a[2]
+        if mode == "count" {
+            if tuned {
+                let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+                defer std.sys.Fs.close_quiet(move fd)
+                let b = std.bytes.Bytes.with_capacity(SIZE)
+                let n: u64 = 0
+                let last: u8 = 10
+                while true {
+                    b.clear()
+                    let got = std.sys.Fs.read_some_max(fd, mut b, SIZE)?
+                    if got == 0 { break }
+                    n = n + std.bytes.count_byte(b.view_of(), 10)
+                    last = b.view_of()[got - 1]
+                }
+                if last != 10 { n = n + 1 }
+                std.sys.Stdio.write_out("$n\n")?
+            } else {
+                let n = lines(path) { line => }?
+                std.sys.Stdio.write_out("$n\n")?
+            }
+        } else if mode == "sum" {
+            let sum: u64 = 0
+            if tuned {
+                blocks(path) { d =>
+                    let at: u64 = 0
+                    while at < d.len() {
+                        let end = std.bytes.find_byte(d, at, d.len(), 10)
+                        sum = sum + column(d, at, end)
+                        at = end + 1
+                    }
+                }?
+            } else {
+                let _ = lines(path) { line => sum = sum + column(line, 0, line.len()) }?
+            }
+            std.sys.Stdio.write_out("$sum\n")?
+        } else if mode == "filter" {
+            let needle = std.bytes.of_str(a[3])
+            let sink = std.sys.Fs.open(a[4], std.sys.OpenHow.Truncate)?
+            defer std.sys.Fs.close_quiet(move sink)
+            let out = std.bytes.Bytes.with_capacity(2 * SIZE)
+            let kept: u64 = 0
+            if tuned {
+                blocks(path) { d =>
+                    let at: u64 = 0
+                    while at < d.len() {
+                        let hit = std.bytes.find(d, at, d.len(), needle)
+                        if hit == d.len() { break }
+                        let start = hit
+                        while start > at && d[start - 1] != 10 { start = start - 1 }
+                        let end = std.bytes.find_byte(d, hit, d.len(), 10)
+                        out.push_bytes(d[start..end])
+                        out.push_byte(10)
+                        kept = kept + 1
+                        at = std.num.min(end + 1, d.len())
+                    }
+                    if out.len() >= SIZE { std.sys.Fs.write_all(sink, out.view_of())?; out.clear() }
+                }?
+            } else {
+                let _ = lines(path) { line =>
+                    if std.bytes.find(line, 0, line.len(), needle) < line.len() {
+                        out.push_bytes(line)
+                        out.push_byte(10)
+                        kept = kept + 1
+                        if out.len() >= SIZE { std.sys.Fs.write_all(sink, out.view_of())?; out.clear() }
+                    }
+                }?
+            }
+            std.sys.Fs.write_all(sink, out.view_of())?
+            std.sys.Stdio.write_out("$kept\n")?
+        } else if mode == "copy" {
+            let n = std.sys.Fs.copy_file_with(path, a[3], std.sys.CopyOptions {})?
+            std.sys.Stdio.write_out("$n\n")?
+        } else if mode == "emit" {
+            let count = std.num.parse_u64(path)?
+            let out = std.io.StdoutWriter.with_capacity(SIZE)
+            for i in 0..count {
+                out.write_with { b => b.push_u64(i); b.push_byte(10) }?
+            }
+            out.finish()?
+        }
+    }
+}

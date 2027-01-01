@@ -78,6 +78,14 @@ vc_bytes:
     mov x1, #2
     b .Asave
 
+// The same for 4 KiB to 1 GiB. Below 1 MiB only the padding behind the
+// last byte is cleared. From there on, return zero if no mapping is
+// available even after a collection.
+.Atry_bytes_v1:
+    stp x0, x1, [sp, #-256]!
+    mov x1, #3
+    b .Asave
+
 // Reserve a vector header and its small buffer together. x0 holds the
 // logical capacity, x9 the checked byte count. Bit 63 tags this probe
 // only until the two independent block headers have been installed.
@@ -240,7 +248,7 @@ vc_bytes:
     stp x24, x25, [sp, #192]
     stp x26, x27, [sp, #208]
     stp x28, x29, [sp, #224]
-    stp x30, x1, [sp, #240]  // word, byte or complete-overwrite request
+    stp x30, x1, [sp, #240]  // word, byte or one of two overwrite requests
 
     adds x20, x0, #32
     b.cs vc_trap
@@ -410,6 +418,14 @@ vc_bytes:
     // Clear recycled contents, including padding and old headers.
     sub x9, x20, #16
     mov x12, x0
+    ldr x11, [sp, #248]
+    cmp x11, #3
+    b.ne .Aallocate_clear
+    // The caller fills the logical bytes, so start at the last 16.
+    and x10, x10, #-16
+    add x12, x12, x10
+    sub x9, x9, x10
+.Aallocate_clear:
     bl .Azero_payload
     b .Arestore
 
@@ -606,7 +622,7 @@ vc_bytes:
     cmp x17, #8
     b.hi .Amap_open
     cmp x20, #2048, lsl #12
-    b.hi .Amap_open
+    b.hi .Amap_file
     ldr x11, [x21]
     cmp x11, #16, lsl #12
     b.hi .Amap_open
@@ -619,6 +635,31 @@ vc_bytes:
     add x11, x11, #16
     cmp x11, x12
     b.lo .Amap_match_next
+    b .Amap_open
+
+// A large file read costs more in page faults than in copying, so look
+// for the buffer of an earlier read. Nothing is cleared in this case, and
+// up to twice the size will do. Collecting an arena of at most 1/16 of
+// the request is cheap next to faulting in the whole buffer.
+.Amap_file:
+    ldr x11, [sp, #248]
+    cmp x11, #3
+    b.ne .Amap_open
+    ldr x11, [x21]
+    cmp x20, x11, lsl #4
+    b.lo .Amap_open
+    mov x11, x16
+    add x12, x16, x17, lsl #4
+.Amap_file_next:
+    ldr x13, [x11, #8]
+    cmp x13, x20
+    b.lo .Amap_file_other
+    cmp x13, x20, lsl #1
+    b.ls .Acollect
+.Amap_file_other:
+    add x11, x11, #16
+    cmp x11, x12
+    b.lo .Amap_file_next
     b .Amap_open
 
 // A map-only probe starts with x28 zero. The normal root scan already
@@ -686,8 +727,12 @@ vc_bytes:
     stur x17, [x16, #-24]
     b .Arestore
 .Amap_full:
-    cbnz x28, vc_trap
-    b .Acollect
+    cbz x28, .Acollect
+    ldr x9, [sp, #248]
+    cmp x9, #3
+    b.ne vc_trap
+    mov x0, #0
+    b .Arestore
 
 // Build the lookup index from trusted block boundaries, never from a
 // candidate pointer. A pointer may refer to a field or even to an
@@ -864,12 +909,24 @@ vc_bytes:
     tbnz x1, #0, .Alive_map
     cbnz x19, .Amap_park
     cmp x1, #2048, lsl #12
-    b.hi .Aunmap
+    b.hi .Amap_spent
     // The mark work list in x26 is now empty. Hold at most one dead
     // extent for a pending mapping of exactly the same physical size.
     cbnz x26, .Aunmap
     cmp x1, x20
     b.ne .Aunmap
+    mov x26, x0
+    b .Akeep_map
+.Amap_spent:
+    // Only a file read takes over a larger extent, as in .Amap_file.
+    ldr x13, [sp, #248]
+    cmp x13, #3
+    b.ne .Aunmap
+    cbnz x26, .Aunmap
+    cmp x1, x20
+    b.lo .Aunmap
+    cmp x1, x20, lsl #1
+    b.hi .Aunmap
     mov x26, x0
     b .Akeep_map
 .Amap_park:
@@ -1007,7 +1064,7 @@ vc_bytes:
     sub x9, x20, #16
     ldr x11, [sp, #248]
     cmp x11, #2
-    b.ne .Azero_bulk
+    b.lo .Azero_bulk
     ldr x11, [sp]
     and x11, x11, #-16
     add x12, x12, x11

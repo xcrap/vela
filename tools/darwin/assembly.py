@@ -56,7 +56,23 @@ VALUES_UTF8 = (("""    mov x2, x1
 .Vlead:
     cbz x3, .Vcopy_result
     ldrb w4, [x0], #1
-"""),)
+"""), ("""    ldur x3, [x0, #-8]
+    b .Vlead
+""", """    ldur x3, [x0, #-8]
+    cmp x3, #19
+    b.lo .Vlead
+    mov x1, x0
+    mov x2, x3
+    mov x12, #1
+    bl .Uvalidate
+    cbz x0, .Vtext_error
+    mov x2, x1
+    b .Vowned_ready
+"""))
+# services.s reads files straight into their final storage and writes them
+# with fewer calls. A write to a pipe nobody reads yet comes back here.
+READ = ((".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n"),
+        ("vc_write_file:\n", "vc_write_file:\n    b Lwrite_file\nLwrite_shared:\n"))
 # The loader reserves this name for scan.utf8. Its Vela body still handles
 # short and invalid ranges, as it does in the x86-64 linker.
 SCAN_UTF8 = "\nuser_9600_scan_utf8:\n"
@@ -75,7 +91,7 @@ SCAN_UTF8_ENTRY = SCAN_UTF8 + """    sub x11, x2, x1
 def replace(text, edits):
     for before, after in edits:
         if text.count(before) != 1:
-            raise ValueError("unexpected UTF-8 validation code in the shared runtime")
+            raise ValueError("unexpected validation or file code in the shared runtime")
         text = text.replace(before, after)
     return text
 
@@ -107,7 +123,7 @@ def runtime(profile):
     if vector_utf8(profile):
         yield UTF8.read_text()
     if profile == "hosted":
-        yield (CORE / "files.s").read_text()
+        yield replace((CORE / "files.s").read_text(), READ)
         # Shared Vela descriptors carry their length in the preceding word.
         # Export the same entry points that linux.sh supplies to Vela code.
         for line in (CORE / "linux.s").read_text().splitlines():
@@ -176,24 +192,33 @@ def shared_macros(text):
 
 
 def attach(source, kernels):
-    """Branch from each served function to its kernel and append what is used."""
+    """Branch from each served function to its kernel and append what is used.
+
+    Calls of a runtime routine such as vc_contains go to its kernel instead.
+    """
     if not kernels or "\n.Lmanaged_pair_scans:\n" not in source:
         return source
     texts = [path.read_text() for path in kernels]
     shared = [text for text in texts if shared_macros(text)]
-    plans = [(text, re.findall(r"^// hook (user_9600_\w+) (\.\w+)$", text, re.M))
+    plans = [(text, re.findall(r"^// hook (user_9600_\w+|vc_\w+) (\.\w+)$", text, re.M))
              for text in texts if text not in shared]
     targets = {name: entry for _, hooks in plans for name, entry in hooks}
     found = {name for name in targets if f"\n{name}:\n" in "\n" + source}
     source = re.sub(r"^(user_\w+):\n", lambda m: m[0] + f"    b {targets[m[1]]}\n{targets[m[1]]}_vela:\n"
                     if m[1] in found else m[0], source, flags=re.M)
-    if found:
+    calls = {name for name in targets if name.startswith("vc_") and f"\nbl {name}\n" in source}
+    source = re.sub(r"^bl (vc_\w+)$", lambda m: f"bl {targets[m[1]]}" if m[1] in calls else m[0], source, flags=re.M)
+    used = found | calls
+    if used:
         source += "".join("\n".join(apple(text)) for text in shared)
     for text, hooks in plans:
-        if any(name in found for name, _ in hooks):
+        if any(name in used for name, _ in hooks):
             source += "\n".join(apple(text)) + ".text\n"
-            source += "".join(f"{entry}_body:\n    b {entry}_vela\n" for name, entry in hooks if name in found)
-            missing = "".join(f"{entry}_body:\n" for name, entry in hooks if name not in found)
+            # A kernel of a runtime routine falls back to the routine itself.
+            source += "".join(f"{entry}_body:\n    b {name if name.startswith('vc_') else entry + '_vela'}\n"
+                              for name, entry in hooks if name in found or name.startswith("vc_"))
+            missing = "".join(f"{entry}_body:\n" for name, entry in hooks
+                              if name not in found and not name.startswith("vc_"))
             if missing:
                 source += missing + "    b vc_trap\n"
     return source

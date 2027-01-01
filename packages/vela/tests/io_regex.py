@@ -1,0 +1,315 @@
+"""Compare the regex module with the Rust regex crate and Python's re.
+
+Four builds of the engine answer each case: the module with its native
+kernels, the same with every table built during the search, a copy that only
+runs the Vela code, and a copy with tiny tables and blocks. The full answer
+covers counts, bounds from several offsets and matching lines."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+HERE = Path(__file__).resolve().parent / "io_regex"
+WORK = ROOT / ".build/io-regex"
+CASES = int(os.environ.get("REGEX_CASES", "4000"))
+SEED = int(os.environ.get("REGEX_SEED", "1"))
+
+
+def setUpModule():
+    global TOOL, RUST
+    shutil.rmtree(WORK / "src", ignore_errors=True)
+    (WORK / "src").mkdir(parents=True)
+    module = (ROOT / "packages/vela/src/runtime/regex.vel").read_text()
+    (WORK / "src/reference.vel").write_text(module)
+    for name, value in (("lazyTable", 700), ("brief", 5), ("blockBytes", 64), ("stretchBytes", 300),
+                        ("goodFilter", 2), ("smallTable", 300)):
+        module, n = re.subn(rf"const {name} = \d+", f"const {name} = {value}", module)
+        assert n == 1, name
+    (WORK / "src/tiny.vel").write_text(module)
+    main = (HERE / "cases.vel").read_text()
+    engine = main.split("// BEGIN ENGINE\n")[1].split("// END ENGINE\n")[0]
+    for name in ("reference", "tiny"):
+        main += "\n" + engine.replace("regex", name)
+    (WORK / "src/main.vel").write_text(main)
+    TOOL = WORK / "cases"
+    proc = subprocess.run([ROOT / "vela", "build", WORK / "src/main.vel", "-o", TOOL], cwd=ROOT,
+                          capture_output=True, text=True)
+    if proc.returncode:
+        raise AssertionError(proc.stdout + proc.stderr)
+    RUST = None
+    if shutil.which("cargo"):
+        proc = subprocess.run(["cargo", "build", "--offline", "--release", "--quiet"], cwd=HERE, capture_output=True,
+                              text=True, env=dict(os.environ, CARGO_TARGET_DIR=str(WORK / "cargo")))
+        if proc.returncode == 0:
+            RUST = WORK / "cargo/release/regex-oracle"
+        else:
+            print("Rust oracle unavailable:", proc.stderr.strip().splitlines()[-1:], file=sys.stderr)
+
+
+def encode(cases):
+    out = bytearray()
+    for pattern, text, starts in cases:
+        for part in (pattern.encode(), text, b"".join(struct.pack("<I", s) for s in starts)):
+            out += struct.pack("<I", len(part)) + part
+    return bytes(out)
+
+
+def ask(tool, cases, name):
+    path = WORK / f"{name}-{os.getpid()}.bin"
+    path.write_bytes(encode(cases))
+    proc = subprocess.run([tool, path], capture_output=True, timeout=600)
+    path.unlink()
+    if proc.returncode:
+        raise AssertionError(f"{tool} exited with {proc.returncode}: {proc.stderr.decode()}")
+    return proc.stdout.decode().splitlines()
+
+
+def python_answer(pattern, text, starts):
+    """re follows the same rules once $ and empty matches are mapped."""
+    source = pattern.encode().replace(rb"\z", rb"\Z")
+    if b"(?m)" not in source:
+        source = re.sub(rb"(?<!\\)\$", rb"\\Z", source)
+    compiled = re.compile(source)
+    last, at, count = None, 0, 0
+    while at <= len(text):
+        m = compiled.search(text, at)
+        if not m:
+            break
+        if m.end() == m.start() == last:
+            at += 1
+            continue
+        count, at, last = count + 1, m.end(), m.end()
+    out = [f"count {count}"]
+    for start in starts:
+        m = compiled.search(text, start)
+        out.append(f"{m.start()}-{m.end()}" if m else "none")
+    hits, at = [], 0
+    for line in text.split(b"\n") if text else []:
+        if at < len(text) and compiled.search(line):
+            hits.append(f"{at}-{at + len(line)}")
+        at += len(line) + 1
+    return " ".join(out + [f"lines {len(hits)}"] + hits)
+
+
+def expire(*_):
+    raise TimeoutError
+
+
+signal.signal(signal.SIGALRM, expire)
+
+
+class Generator:
+    def __init__(self, seed, letters):
+        self.r, self.letters, self.skipped = random.Random(seed), letters, set()
+
+    def atom(self, depth):
+        r, c = self.r, self.r.random()
+        if c < .5 or depth <= 0:
+            return r.choice(self.letters)
+        if c < .58:
+            return r.choice([r"\d", r"\w", r"\s", r"\D", r"\W", r"\S", "."])
+        if c < .72:
+            picks = "".join(r.sample(self.letters, r.randint(1, min(3, len(self.letters)))))
+            extra = r.choice(["", "a-c", r"\d", "x-z", r"\n", r"\x80-\xff"])
+            return "[" + r.choice(["", "", "^"]) + picks + extra + "]"
+        if c < .8:
+            return r.choice(["^", "$", r"\b", r"\B", r"\A", r"\z"])
+        return r.choice(["(", "(?:"]) + self.choice(depth - 1) + ")"
+
+    @staticmethod
+    def maybe_empty(atom):
+        try:
+            return bool(re.search(r"[$^]|\\[bBAz]", atom) or re.fullmatch(atom.encode(), b""))
+        except re.error:
+            return True
+
+    def chain(self, depth):
+        out = []
+        for _ in range(self.r.choice([0, 1, 1, 2, 2, 3, 4])):
+            atom = self.atom(depth)
+            if self.r.random() < .35 and atom[0] not in "^$" and atom not in (r"\b", r"\B", r"\A", r"\z"):
+                # re has its own rules for repeating something empty.
+                if atom[0] == "(" and self.maybe_empty(atom):
+                    self.nullable = True
+                low = self.r.randint(0, 3)
+                atom += self.r.choice(["*", "+", "?", "{%d}" % low, "{%d,}" % low,
+                                       "{%d,%d}" % (low, low + self.r.randint(0, 3))])
+                atom += self.r.choice(["", "", "?"])
+            out.append(atom)
+        return "".join(out)
+
+    def choice(self, depth):
+        return "|".join(self.chain(depth) for _ in range(self.r.choice([1, 1, 1, 2, 2, 3])))
+
+    def text(self, size):
+        pool = self.letters * 3 + ["\n", " ", "1", "_", "é", "z"]
+        return "".join(self.r.choice(pool) for _ in range(size)).encode()
+
+    def case(self, size=40):
+        self.nullable = False
+        pattern = self.r.choice(["", "", "", "(?m)", "(?i)", "(?s)"]) + self.choice(3)
+        if self.nullable:
+            self.skipped.add(pattern)
+        text = self.text(self.r.randint(0, size))
+        starts = [0] + [self.r.randint(0, len(text) + 1) for _ in range(2)]
+        return pattern, text, [s for s in starts if s <= len(text)]
+
+
+class Regex(unittest.TestCase):
+    def compare(self, cases, name):
+        mine = ask(TOOL, cases, name)
+        wrong = [line for line in mine if line.startswith("!")]
+        if wrong:
+            at = next(i for i, line in enumerate(mine) if line.startswith("!"))
+            self.fail(f"engines disagree on {cases[at - 1]}\n{mine[at - 1]}\n{mine[at]}\n({len(wrong)} in all)")
+        self.assertEqual(len(mine), len(cases))
+        if RUST:
+            theirs = ask(RUST, cases, name + "-rust")
+            bad = [(c, a, b) for c, a, b in zip(cases, mine, theirs) if a != b]
+            self.assertFalse(bad, f"{len(bad)} differ from Rust, first {bad[:1]}")
+        return mine
+
+    def fuzz(self, name, seed, letters, size=40, count=CASES):
+        g = Generator(f"{SEED}-{seed}", letters)
+        cases = [g.case(size) for _ in range(count)]
+        mine = self.compare(cases, name)
+        valid = python = 0
+        for case, answer in zip(cases, mine):
+            valid += answer != "invalid"
+            # re repeats the last byte of a character, not the whole of it, and
+            # never matches \\B in an empty text.
+            if answer == "invalid" or case[0] in g.skipped or re.search(r"é\)*[*+?{]|\[[^\]]*é", case[0]) or r"\B" in case[0]:
+                continue
+            try:
+                # re can take exponential time, so give up on those cases. The
+                # alarm can still go off while it is being switched off.
+                try:
+                    signal.setitimer(signal.ITIMER_REAL, .05)
+                    expected = python_answer(*case)
+                finally:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+            except (re.error, RecursionError, TimeoutError):
+                continue
+            python += 1
+            self.assertEqual(answer, expected, case)
+        self.assertGreater(valid, count * .7)
+        self.assertGreater(python, count * .3)
+
+    def test_small_alphabet(self):
+        self.fuzz("small", 1, ["a", "b"])
+
+    def test_words(self):
+        self.fuzz("words", 2, ["a", "b", "c", "foo", "bar", "é", "_", "-", " "], 120)
+
+    def test_long_texts(self):
+        """Blocks, lanes, filters and samples all need more than 2 KiB."""
+        r = random.Random(f"{SEED}-3")
+        words = ["alpha", "beta", "error", "svc-12", "ms=801", "", "x" * 300, "é", "trace=0badcafe", "q" * 5000]
+        weights = [9, 9, 3, 5, 5, 3, 1, 1, 5, .05]
+        patterns = [r"svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}", "error|cafe", "^alpha.*beta$", r"[a-f]{4}$", "^$", "x{299}",
+                    r"\bbeta\b.*\d{3}", "(?i)ERROR .*ALPHA", "zzz", "[^a-z]{7}", "(?m)^é", r"\w+ \w+ svc", "q{1000}", "a|e",
+                    r"=[^ ]*a[^ ]{6}( |$)", r"alpha\n", r"(?s)error.{1,40}é", "x+$", r"a.*b.*c.*d.*e.*f"]
+        cases = []
+        for size in (2040, 5000, 20000, 66000, 150000):
+            text = "".join("".join(w + " " for w in r.choices(words, weights, k=r.randint(0, 12)))[:-1] + "\n"
+                           for _ in range(size // 30)).encode()[:size]
+            for pattern in patterns:
+                cut = text[:size - r.randint(0, 70)]
+                cases.append((pattern, cut, [0, r.randint(0, len(cut))]))
+        self.compare(cases, "long")
+
+    def test_pathological(self):
+        """Work stays proportional to the input. Backtracking would not finish."""
+        n = 30
+        cases = [("(a*)*b", b"a" * 50000, [0]), ("(a|a)*b", b"a" * 50000, [0]), ("(a|aa)+$", b"a" * 50000 + b"b", [0]),
+                 ("(x+x+)+y", b"x" * 50000, [0]), ("a?" * n + "a" * n, b"a" * n, [0]),
+                 ("(a?){30}a{30}", b"a" * 30, [0]), ("[ab]*a[ab]{14}c", b"abbab" * 8000, [0]),
+                 ("(.*)(.*)(.*)(.*)(.*)x", b"y" * 20000, [0]), ("[ab]{1,200}c", b"ab" * 4000, [0]),
+                 ("a.*b.*c.*d", b"abc" * 9000, [0])]
+        self.compare(cases, "pathological")
+
+    def test_syntax(self):
+        for pattern, reason in {
+            "(": "missing ) at byte 0", "a)": "unmatched ) at byte 1", "[a": "missing ] at byte 0", "[]": "missing ]",
+            "*a": "nothing to repeat at byte 0", "a**": "repeat follows another repeat", "a{2": "expected a count",
+            "a{3,2}": "runs backwards", "a{1001}": "over 1000", "{": "write \\{ for a brace", "[z-a]": "runs backwards",
+            "\\": "ends after a backslash", r"\q": "unknown escape at byte 0", r"\1": "backreferences", "(?=a)": "unsupported group",
+            "(?<n>a)": "unsupported group", r"\xg0": "two hex digits", "[é]": "brackets hold single bytes",
+            "[[:nope:]]": "unknown class name", r"[a-\d]": "invalid range", "(?i": "missing )", "(?)": "empty flags",
+            "((a{1000}){1000}){1000}": "too large", "(" * 200 + ")" * 200: "nested too deeply", "a" * 20000: "longer than",
+            "".join(f"[{chr(97 + i % 26)}{chr(65 + i // 26 % 26)}{chr(33 + i // 676 % 14)}]" for i in range(1100)): "too many different",
+        }.items():
+            with self.subTest(pattern[:30]):
+                proc = subprocess.run([TOOL, "error", pattern], capture_output=True, text=True)
+                self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+                self.assertIn(reason, proc.stdout)
+        valid = ["(){1000}", "((((){1000}){1000}){1000}){1000}", "^*", "a{0}", "[]a]", "[^]a]", "[a-]", "}", "]",
+                 r"\x{41}\x41", r"[\x00-\xff]", "|", "a||b", "(|a)+", "", "(?i:A)b", "(?i-s)a", r"[\]\\]", "(?-s).", "[[:alpha:]_]"]
+        self.compare([(p, b"aAbB]}\\_\n\x00\xff", [0, 3]) for p in valid], "valid")
+        same = ask(TOOL, [(p, b"aaaa b", [0, 2]) for p in ("a{,3}", "a{0,3}")], "same")
+        self.assertEqual(same[0], same[1])
+
+
+    def test_damaged_lanes(self):
+        """A damaged row or column in any lane of the marking kernel must
+        reach the Vela body, which reports it. It must never hang."""
+        def run(job):
+            engine, seed = job
+            try:
+                proc = subprocess.run([TOOL, "lanes-" + engine, str(seed)], capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                return "no answer within 60 s"
+            return proc.returncode, proc.stdout, proc.stderr
+        seeds = range(SEED * 1200, SEED * 1200 + 180)
+        with ThreadPoolExecutor(6) as pool:
+            mine = list(pool.map(run, [("regex", n) for n in seeds]))
+            reference = list(pool.map(run, [("reference", n) for n in seeds]))
+        for seed, a, b in zip(seeds, mine, reference):
+            self.assertEqual(a, b, f"seed {seed}, kind {seed % 12}")
+        for kind in range(12):
+            # The Vela body skips a line whose row has any bit above 23, so
+            # only the other kinds trap. Kind 8 has no damage.
+            codes = {a[0] for a in reference[kind::12]}
+            self.assertEqual(codes, {0 if kind in (1, 2, 8, 9, 10) else 70}, f"kind {kind}")
+
+    def test_damaged_tables(self):
+        """Any program can pass its own tables to the helpers. Both builds
+        must print the same or trap the same."""
+        def run(engine, job):
+            proc = subprocess.run([TOOL, "damaged-" + engine, *map(str, job)], capture_output=True, text=True)
+            return proc.returncode, proc.stdout, proc.stderr
+        base = SEED * 10000
+        jobs = [(n, n + 98) for n in range(base, base + 1000, 100)] + [(n, n) for n in range(base + 1, base + 241, 2)]
+        with ThreadPoolExecutor(4) as pool:
+            mine = list(pool.map(lambda job: run("regex", job), jobs))
+            reference = list(pool.map(lambda job: run("reference", job), jobs))
+        for job, a, b in zip(jobs, mine, reference):
+            self.assertEqual(a, b, job)
+        self.assertEqual({a[0] for a in mine[:10]}, {0})
+        self.assertGreater(sum(a[0] == 70 for a in mine), 20)
+
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.uname().machine == "arm64", "needs Apple silicon")
+    def test_kernels_next_to_unmapped_pages(self):
+        kernels = (ROOT / "tools/darwin/native/regex.s").read_text()
+        names = re.findall(r"^// hook \S+ \.Nregex_(\w+)$", kernels, re.M)
+        self.assertEqual(len(names), 8)
+        for name in names:
+            # No body may run here, so each one traps.
+            kernels += f"\n.globl _kernel_{name}\n_kernel_{name}:\n    b .Nregex_{name}\n.Nregex_{name}_body:\n    brk #1\n"
+        (WORK / "kernels.s").write_text(kernels)
+        subprocess.run(["clang", "-O1", "-o", WORK / "guard", HERE / "guard.c", WORK / "kernels.s"], check=True)
+        proc = subprocess.run([WORK / "guard"], capture_output=True, text=True)
+        self.assertEqual((proc.returncode, proc.stdout), (0, "ok\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

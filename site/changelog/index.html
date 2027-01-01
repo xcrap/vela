@@ -155,6 +155,26 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-ce3c009" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/ce3c0096283cc030243c2aa7d8d6536844160447">ce3c009 ↗</a></div>
+     <h4><a href="#change-ce3c009">Read large files and walk source trees</a></h4>
+     <p>The <code>fs</code> module edits files line by line in constant memory, reads any range of a file, maps large files without copying them and walks folders in a fixed order. On a Mac, <code>readBlob</code> and <code>readFile</code> accept files up to 1 GiB.</p><a href="../docs/files.html#choose-how-to-read-a-file" class="under">Choose how to read a file <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-ed50f50" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/ed50f50f2cab8e5ae7624cc00b11c95e3fbf9d13">ed50f50 ↗</a></div>
+     <h4><a href="#change-ed50f50">Match regular expressions in linear time</a></h4>
+     <p>The <code>regex</code> module finds, counts and lists matches and matching lines. Search time grows with the size of the text for every pattern. Byte searches with <code>scan</code> also gained <code>count</code>, <code>findByte</code> and <code>findLast</code>, with NEON code on Apple Silicon.</p><a href="../docs/files.html#match-a-pattern" class="under">Match a pattern <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-124f0b7" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/124f0b740010de32c7d56258bf18b7872b90abc1">124f0b7 ↗</a></div>
+     <h4><a href="#change-124f0b7">Compress and decompress without a C library</a></h4>
+     <p>The <code>flate</code> module writes gzip, zlib and DEFLATE at levels 0 to 9. It decompresses whole buffers or streams with a size limit, and computes CRC-32 and Adler-32. All of it is written in Vela, with native code for the busiest loops on Apple Silicon.</p><a href="../docs/files.html#compress-and-decompress" class="under">Compress and decompress <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-8014feb" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/8014febe34f9929247663847899a1ff941209ef5">8014feb ↗</a></div>
+     <h4><a href="#change-8014feb">Process many files in parallel</a></h4>
+     <p><code>batch.map</code> and <code>batch.mapText</code> spread independent items over several processes and return the results in order. A worker that crashes loses only its own item.</p><a href="../docs/files.html#use-several-processes" class="under">Use several processes <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-18a354b" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/18a354bab69676902aed3dac316d45f16d23dbec">18a354b ↗</a></div>
      <h4><a href="#change-18a354b">Shared dictionary keys and fewer copies in compression</a></h4>

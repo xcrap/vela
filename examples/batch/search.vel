@@ -1,0 +1,67 @@
+// Print every line that contains a literal text, as path:line:text. Files
+// are searched in parallel and printed in the order of the listing.
+//   ./vela run examples/batch/search.vel -- TEXT DIRECTORY [WORKERS]
+import batch
+import scan
+
+// The bytes of one line, without the trailing carriage return.
+fn line(data: u8[], start: u64, stop: u64) -> string {
+    end = stop
+    if end > start && data[end - 1] == 13 { end = end - 1 }
+    value = scan.asText(view(data, start, end - start))
+    if value.ok { return value.value }
+    return "(not UTF-8)"
+}
+
+fn search(path: string, needle: string) -> Result {
+    data = readBlob(path)?
+    found = stringVector()
+    row = 1
+    start = 0
+    at = scan.find(data, 0, needle)
+    while at < data.len {
+        // Count the lines up to the match, then find the end of this one.
+        for i in start..at {
+            if data[i] == 10 {
+                row = row + 1
+                start = i + 1
+            }
+        }
+        end = at + needle.len
+        while end < data.len && data[end] != 10 { end = end + 1 }
+        push(mut found, path + ":" + text(row) + ":" + line(view(data, 0, data.len), start, end))
+        if end >= data.len { break }
+        row = row + 1
+        start = end + 1
+        at = scan.find(data, start, needle)
+    }
+    return success(joinText(found, "\n"))
+}
+
+fn show(mut totals: u64[], i: u64, reply: Result) {
+    if !reply.ok {
+        totals[1] = totals[1] + 1
+        print(reply.error)
+    } else if reply.value != "" {
+        totals[0] = totals[0] + 1
+        print(reply.value)
+    }
+}
+
+fn main() {
+    needle = arg(1)
+    if needle == "" || contains(needle, "\n") || arg(2) == "" { fail("usage: search TEXT DIRECTORY [WORKERS]") }
+    listing = files(arg(2))?
+    paths = stringVector()
+    start = 0
+    for i in 0..listing.len + 1 {
+        if i == listing.len || listing[i] == 10 {
+            if i > start { push(mut paths, slice(listing, start, i)?) }
+            start = i + 1
+        }
+    }
+    count = scan.integer(arg(3), 0)
+    totals = array(2)
+    failed = batch.foldText(paths, u64(count.value), fn[needle](path) { return search(path, needle) }, mut totals, show)?
+    print(text(totals[0]) + " of " + text(paths.len) + " files match, " + text(failed) + " unreadable")
+}

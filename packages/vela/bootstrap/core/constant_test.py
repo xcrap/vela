@@ -98,6 +98,19 @@ fn main() {
                 row = json.loads(self.invoke(ROOT / "vela", "check", self.main, "--json", status=1))
                 self.assertFalse(row["ok"])
 
+    def test_limit(self):
+        # Bundled modules declare constants too, so leave programs room.
+        names = [f"c{i}" for i in range(1024)]
+        full = "".join(f"const {name} = {i * 3}\n" for i, name in enumerate(names))
+        self.main.write_text(full + "fn main() { print(c0 + c127 + c128 + c1023) }\n")
+        self.assertEqual(self.invoke(ROOT / "vela", "run", self.main), b"3834\n")
+        for extra, message in (("const extra = 1\n", "too many constants"),
+                               ("", "duplicate or colliding declaration c1")):
+            source = full if extra else full.replace("const c900 ", "const c1 ")
+            self.main.write_text(source + extra + "fn main() {}\n")
+            row = json.loads(self.invoke(ROOT / "vela", "check", self.main, "--json", status=1))
+            self.assertEqual(row["message"], message)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,0 +1,87 @@
+import http
+import regex
+import scan
+
+// Print the lines of a file that match a pattern, or count them if the
+// third argument is "count". Reads 1 MiB at a time.
+const window = 1048576
+
+struct Totals { lines: u64, held: u64 }
+
+// Collect whole lines in out and write them in large pieces.
+fn flush(out: u8[], held: u64) -> Result {
+    if held != 0 { print(scan.asText(view(out, 0, held - 1))?) }
+    return success("")
+}
+
+fn block(p: regex.Pattern, data: u8[], counting: bool, held: u64, mut out: u8[]) -> Result<Totals> {
+    if counting { return success(Totals(regex.countLines(p, data), 0)) }
+    spans = vector()
+    total = regex.lines(p, data, mut spans)
+    used = held
+    for i in 0..total {
+        start = spans[i * 2]
+        size = spans[i * 2 + 1] - start
+        if size + 1 > out.len - used {
+            flush(out, used)?
+            used = 0
+        }
+        if size + 1 > out.len { print(scan.asText(view(data, start, size))?) }
+        else {
+            copyBytes(mut out, used, data, start, size)
+            out[used + size] = 10
+            used = used + size + 1
+        }
+    }
+    return success(Totals(total, used))
+}
+
+struct Pass { lines: u64, at: u64 }
+
+// Search with one window until the end or until a line does not fit. Every
+// read starts where a line starts, so nothing has to move. Only the
+// unfinished line at the end of a window is read twice.
+fn pass(file: string, p: regex.Pattern, counting: bool, length: u64, from: u64, size: u64) -> Result<Pass> {
+    data = heap(size)
+    out = heap(65536)
+    total = 0
+    held = 0
+    at = from
+    while at < length {
+        count = http.readAssetInto(file, at, mut data)?
+        if count == 0 { return failure("the file became shorter") }
+        cut = count
+        if at + count < length { while cut > 0 && data[cut - 1] != 10 { cut = cut - 1 } }
+        if cut == 0 { break }
+        t = block(p, view(data, 0, cut), counting, held, mut out)?
+        total = total + t.lines
+        held = t.held
+        at = at + cut
+    }
+    flush(out, held)?
+    return success(Pass(total, at))
+}
+
+fn search(file: string, p: regex.Pattern, counting: bool) -> Result<u64> {
+    length = http.assetSize(file)?
+    size = window
+    total = 0
+    at = 0
+    while at < length {
+        if size > length - at { size = length - at }
+        part = pass(file, p, counting, length, at, size)?
+        total = total + part.lines
+        at = part.at
+        size = size * 2
+    }
+    return success(total)
+}
+
+fn main() {
+    p = regex.compile(arg(2))?
+    file = http.openAsset(arg(1))?
+    found = search(file, p, arg(3) == "count")
+    http.closeAsset(file)?
+    if !found.ok { fail(found.error) }
+    if arg(3) == "count" { print(found.value) }
+}

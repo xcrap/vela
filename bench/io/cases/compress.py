@@ -1,0 +1,149 @@
+"""DEFLATE compression. Every program reads a file, writes one zlib stream and
+prints its length and CRC-32. corpus(ctx) is the shared input recipe for the
+compression, decompression and batch comparisons."""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import sys
+import zlib
+
+HERE = Path(__file__).resolve().parent
+IO = HERE.parent
+ROOT = IO.parents[1]
+MIB = 1 << 20
+LEVELS = (1, 6, 9)
+FILES = ("source", "log", "table", "events", "macho", "random", "mixed")
+DEFLATE = Path("/opt/homebrew/opt/libdeflate")
+
+
+def fixtures():
+    spec = importlib.util.spec_from_file_location("homepage_full", ROOT / "bench/homepage/full.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def compiler_tree():
+    """The pinned Blood 0.0.24 compiler sources, if a parent checkout unpacked them."""
+    for parent in (ROOT, *ROOT.parents):
+        tree = parent / ".build/homepage-blood/compiler"
+        if tree.is_dir():
+            return tree
+    return None
+
+
+def corpus(ctx):
+    """Write the deterministic corpus under ctx.data/corpus and return its
+    paths by name. Full files are at most 16 MiB, small ones at most 1 MiB.
+    The hashes are in corpus.json beside the files."""
+    top = ctx.data / "corpus"
+    record = top / "corpus.json"
+    paths = {name: top / (name + ".bin") for name in FILES}
+    if record.exists() and json.loads(record.read_text())["scale"] == ctx.scale:
+        return paths
+    shutil.rmtree(top, ignore_errors=True)
+    raw = top / "raw"
+    raw.mkdir(parents=True)
+    limit = 16 * MIB if ctx.scale == "full" else MIB
+    full = fixtures()
+    tree = compiler_tree()
+    origin = "Blood 0.0.24 compiler sources"
+    if tree is None:
+        full.source(raw / "tree")
+        tree, origin = raw / "tree", "generated source tree"
+    source = bytearray()
+    for path in sorted(p for p in tree.rglob("*") if p.is_file() and not p.is_symlink()):
+        source += path.read_bytes()
+        if len(source) >= limit:
+            break
+    full.log(raw / "log", limit // 90)
+    full.table(raw / "table")
+    full.events(raw / "events")
+    binary = Path.home() / "Library/Developer/Blood/default/blood"
+    machine = binary if binary.exists() else Path(sys.executable).resolve()
+    data = {"source": bytes(source[:limit]), "log": (raw / "log").read_bytes()[:limit],
+            "table": (raw / "table").read_bytes()[:limit], "events": (raw / "events").read_bytes()[:limit],
+            "macho": machine.read_bytes()[:limit], "random": random.Random(1951).randbytes(limit // 4)}
+    part = limit // 4
+    data["mixed"] = b"".join((data["source"][-part:], data["log"][:part // 2], data["events"][:part // 2],
+                              data["macho"][-part:], data["table"][:part // 2], data["random"][:part // 4],
+                              data["source"][:part // 4]))
+    shutil.rmtree(raw)
+    for name, body in data.items():
+        paths[name].write_bytes(body)
+    record.write_text(json.dumps({"scale": ctx.scale, "source": origin, "binary": machine.name, "files": {
+        name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()} for name, body in data.items()}},
+        indent=1) + "\n")
+    return paths
+
+
+def build_rust(ctx):
+    target = ctx.work / "cargo"
+    env = dict(ctx.env, CARGO_TARGET_DIR=str(target), RUSTFLAGS="-C target-cpu=native")
+    found = {}
+    for name, feature in (("rust-miniz", "miniz"), ("rust-zlibrs", "zlibrs")):
+        import subprocess
+        subprocess.run(["cargo", "build", "--release", "--offline", "--quiet", "--no-default-features", "--features", feature],
+                       cwd=IO / "programs/compress-rust", env=env, check=True)
+        found[name] = ctx.bin / name
+        shutil.copy2(target / "release/compress", found[name])
+    return found
+
+
+def build_blood(ctx):
+    """Blood keeps its store outside the package, so build from a copy."""
+    import subprocess
+    if not shutil.which("blood", path=ctx.env["PATH"]):
+        return {}
+    work = ctx.work / "blood-compress"
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(IO / "programs/compress-blood", work)
+    subprocess.run(["git", "init", "--quiet"], cwd=work, check=True)
+    env = dict(ctx.env, BLOOD_DB=str(ctx.work / "blood-store"), BLOOD_CPU="native")
+    subprocess.run(["blood", "build", "compress.main", "--release", "--opt", "3", "-o", ctx.bin / "blood-compress"],
+                   cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
+    return {"blood": ctx.bin / "blood-compress"}
+
+
+PROGRAMS = {}
+
+
+def build(ctx):
+    programs = {"vela": ctx.vela(IO / "programs/compress.vel", "vela-compress")}
+    programs.update(build_rust(ctx))
+    programs.update(build_blood(ctx))
+    source = IO / "programs/compress.c"
+    if DEFLATE.is_dir():
+        programs["libdeflate"] = ctx.clang(source, "libdeflate-compress", "-DLIBDEFLATE", "-I", DEFLATE / "include",
+                                           DEFLATE / "lib/libdeflate.a")
+    programs["apple-zlib"] = ctx.clang(source, "apple-compress", "-lz")
+    PROGRAMS.clear()
+    PROGRAMS.update(programs)
+    sizes = {}
+    for name, path in corpus(ctx).items():
+        body = path.read_bytes()
+        for level in LEVELS:
+            for tool, program in programs.items():
+                out = ctx.work / "stream"
+                told = ctx.run(program, level, path, out).split()
+                stream = out.read_bytes()
+                if zlib.decompress(stream) != body or told != [b"%d" % len(stream), b"%d" % zlib.crc32(stream)]:
+                    raise ValueError(f"{tool} level {level} damaged {name}")
+                sizes.setdefault(name, {}).setdefault(str(level), {})[tool] = len(stream)
+    (ctx.work / "compress-sizes.json").write_text(json.dumps(sizes, indent=1) + "\n")
+
+
+def answer(out):
+    size, crc = out.split()
+    return [int(size), int(crc)]
+
+
+def cases(ctx):
+    from harness import Case
+    return [Case(f"compress-{level}-{name}", {tool: [program, level, path] for tool, program in PROGRAMS.items()},
+                 answer, path.stat().st_size, native=("vela", "rust-miniz", "rust-zlibrs", "blood"))
+            for level in LEVELS for name, path in corpus(ctx).items()]

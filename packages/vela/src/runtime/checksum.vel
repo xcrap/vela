@@ -1,0 +1,70 @@
+// Public: crc32, adler32
+// Checksums for gzip, PNG and zlib. Both continue from a running value, so
+// crc32(b, crc32(a, 0)) covers a then b. Start crc32 at 0 and adler32 at 1.
+
+// Advance a reflected CRC-32 register by one zero byte.
+fn sumShift(value: u64) -> u64 {
+    c = value
+    for i in 0..8 { c = (c >> 1) ^ (0xedb88320 & (0 - (c & 1))) }
+    return c
+}
+
+// The CRC-32 of RFC 1952 (polynomial 0x04c11db7, reflected, inverted).
+fn crc32(data: u8[], start: u64) -> u64 {
+    c = (start & 0xffffffff) ^ 0xffffffff
+    at = 0
+    if data.len >= 64 {
+        // Slicing by eight (Kounavis and Berry, 2005). Entry 256 * k + b is
+        // the effect of byte b followed by k zero bytes. Short inputs build
+        // only the first row.
+        rows = 1
+        if data.len >= 4096 { rows = 8 }
+        table = array(rows * 256)
+        for b in 0..256 { table[b] = sumShift(b) }
+        for i in 256..table.len {
+            previous = table[i - 256]
+            table[i] = (previous >> 8) ^ table[previous & 255]
+        }
+        if rows == 8 {
+            while data.len - at >= 8 {
+                low = c ^ (data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24))
+                c = table[1792 + (low & 255)] ^ table[1536 + ((low >> 8) & 255)] ^
+                    table[1280 + ((low >> 16) & 255)] ^ table[1024 + (low >> 24)] ^
+                    table[768 + data[at + 4]] ^ table[512 + data[at + 5]] ^
+                    table[256 + data[at + 6]] ^ table[data[at + 7]]
+                at = at + 8
+            }
+        }
+        while at < data.len {
+            c = (c >> 8) ^ table[(c ^ data[at]) & 255]
+            at = at + 1
+        }
+        return c ^ 0xffffffff
+    }
+    while at < data.len {
+        c = (c >> 8) ^ sumShift((c ^ data[at]) & 255)
+        at = at + 1
+    }
+    return c ^ 0xffffffff
+}
+
+// The Adler-32 of RFC 1950. The low half sums the bytes and the high half
+// sums every intermediate low half, both modulo 65521.
+fn adler32(data: u8[], start: u64) -> u64 {
+    a = (start & 65535) % 65521
+    b = ((start >> 16) & 65535) % 65521
+    at = 0
+    while at < data.len {
+        // In 64 bits neither sum can wrap within a mebibyte.
+        stop = data.len
+        if stop - at > 1048576 { stop = at + 1048576 }
+        for i in at..stop {
+            a = a + data[i]
+            b = b + a
+        }
+        a = a % 65521
+        b = b % 65521
+        at = stop
+    }
+    return (b << 16) | a
+}

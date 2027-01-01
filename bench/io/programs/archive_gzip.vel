@@ -1,0 +1,11 @@
+import flate
+
+// archive_gzip LEVEL FILE OUTPUT
+fn main() {
+    level = 0
+    digits = arg(1)
+    for c in digits { level = level * 10 + c - '0' }
+    data = readBlob(arg(2))?
+    packed = flate.gzip(data, level)?
+    writeBlob(arg(3), packed)?
+}

@@ -1,0 +1,117 @@
+// Search the files below a path for a literal and print matching lines.
+//   grep [-n] [-c] [-l] [-H] [-e ENDINGS] [-s NAMES] PATTERN [PATH]
+// -n prints line numbers, -c counts matching lines, -l lists matching files,
+// -H leaves out hidden names, -e ".c/.h" picks endings and -s ".git/target"
+// skips names. Files come in a fixed order. Exits with 0 after a match, 1
+// without one and 2 if something could not be read.
+import builder
+import fs
+import linuxsys
+import scan
+
+enum Show { Lines, Numbered, Count, Names }
+
+const flushAt = 65536
+
+// Errors go to standard error, so that the output holds only matches.
+fn complain(message: string) {
+    note = heap(message.len)
+    for i in 0..note.len { note[i] = message[i] }
+    linuxsys.osWrite(2, note, 0, note.len)
+}
+
+// Where the line around data[at] begins, no earlier than first.
+fn lineStart(data: u8[], first: u64, at: u64) -> u64 {
+    found = scan.findLast(data, at, '\n')
+    if found >= at || found < first { return first }
+    return found + 1
+}
+
+// Most files hold no match, so look for one before anything else. Returns
+// the number of matching lines. Only out depends on the order of the files.
+fn search(path: string, data: u8[], pattern: string, show: Show, mut out: byteVector) -> u64 {
+    at = scan.find(data, 0, pattern)
+    if at >= data.len { return 0 }
+    if show == Show.Names {
+        push(mut out, path)
+        push(mut out, '\n')
+        return 1
+    }
+    if show != Show.Count && scan.findByte(data, 0, 0) < data.len {
+        push(mut out, "Binary file ")
+        push(mut out, path)
+        push(mut out, " matches\n")
+        return 1
+    }
+    found = 0
+    next = 0
+    line = 1
+    while at < data.len {
+        found = found + 1
+        stop = scan.findByte(data, at + pattern.len, '\n')
+        if show != Show.Count {
+            start = lineStart(data, next, at)
+            push(mut out, path)
+            push(mut out, ':')
+            if show == Show.Numbered {
+                line = line + scan.count(data, next, start, '\n')
+                builder.appendU64(mut out, line)
+                push(mut out, ':')
+                line = line + 1
+            }
+            fs.put(mut out, view(data, start, stop - start))
+            push(mut out, '\n')
+        }
+        next = stop + 1
+        at = scan.find(data, next, pattern)
+    }
+    if show == Show.Count {
+        push(mut out, path)
+        push(mut out, ':')
+        builder.appendU64(mut out, found)
+        push(mut out, '\n')
+    }
+    return found
+}
+
+fn main() {
+    filter = fs.every()
+    filter.errors = true
+    show = Show.Lines
+    i = 1
+    flag = arg(1)
+    while flag.len == 2 && flag[0] == '-' && flag != "--" {
+        if flag == "-n" { show = Show.Numbered }
+        else if flag == "-c" { show = Show.Count }
+        else if flag == "-l" { show = Show.Names }
+        else if flag == "-H" { filter.hidden = false }
+        else if flag == "-e" || flag == "-s" {
+            i = i + 1
+            if flag == "-e" { filter.endings = arg(i) } else { filter.skip = arg(i) }
+        } else { fail("unknown option " + flag) }
+        i = i + 1
+        flag = arg(i)
+    }
+    if flag == "--" { i = i + 1 }
+    pattern = arg(i)
+    root = arg(i + 1)
+    if pattern == "" || contains(pattern, "\n") { fail("usage: grep [-n] [-c] [-l] [-H] [-e ENDINGS] [-s NAMES] PATTERN [PATH]") }
+    if root == "" { root = "." }
+
+    // Matching lines, then the number of files and directories not read.
+    totals = array(2)
+    out = byteVector(flushAt * 2)
+    fs.contents(root, filter, mut totals, mut out, fn[pattern, show](entry, data, mut totals, mut out) {
+        if entry.error.len != 0 {
+            totals[1] = totals[1] + 1
+            complain("grep: " + entry.error + "\n")
+            return success(true)
+        }
+        totals[0] = totals[0] + search(entry.path, data, pattern, show, mut out)
+        fs.drain(mut out, flushAt)?
+        return success(true)
+    })?
+    fs.drain(mut out, 0)?
+    if totals[1] != 0 { linuxsys.osExit(2) }
+    if totals[0] == 0 { linuxsys.osExit(1) }
+}

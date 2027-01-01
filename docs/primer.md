@@ -245,5 +245,5 @@ thaw(b: Blob) -> u8[]
 
 - Imports first. `import places` loads sibling `places.vel`. Call `places.describe(x)` or `places.Island("Pico", 2351)`. No `pub` needed.
 - Declare `service fn now() -> u64` in `clock.vel`. Import `clock` and `fixed` in the entry file. Write `provide clock = fixed` above `main` to bind `clock.now()` to `fixed.now()` with the same signature.
-- Standard modules: `json` (read fields), `scan` (parsing), `hex`, `net` (sockets, workers), `http` (client, server), `sqlite` and `ui` (HTML).
-- `./vela run FILE -- a b` passes two arguments. `./vela check FILE --json` gives error codes and locations. `./vela fix FILE --write` applies exact edits. `./vela brief FILE` lists declarations and imports. Add `--module http` for all HTTP signatures. `./vela explain FILE` explains missed loop optimizations.
+- Standard modules: `json` (read fields), `scan` (parsing, byte search), `fs` (large files, directory walks), `regex`, `flate` (gzip, zlib, CRC-32), `batch` (many files in parallel), `hex`, `net` (sockets, workers), `http` (client, server), `sqlite` and `ui` (HTML).
+- `./vela run FILE -- a b` passes two arguments. `./vela check FILE --json` gives error codes and locations. `./vela fix FILE --write` applies exact edits. `./vela brief FILE` lists declarations and imports. Add `--module http` or another module for all its signatures. `./vela explain FILE` explains missed loop optimizations.

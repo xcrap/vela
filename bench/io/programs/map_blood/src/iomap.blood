@@ -1,0 +1,42 @@
+/// The Blood side of map.vel. "mmap" is a read-only map from the standard
+/// library and "read" the whole file in fresh memory.
+namespace iomap
+
+pub fn work(kind: str, data: [u8]) -> u64 {
+    let n = data.len()
+    let sum = n
+    if kind == "sum" {
+        for b in data { sum = sum + b.to_u64() }
+    } else if kind == "page" || kind == "line" {
+        let step: u64 = if kind == "page" { 4096 } else { 64 }
+        let at: u64 = 0
+        while at < n {
+            sum = sum + data[at].to_u64()
+            at = at + step
+        }
+    } else if n > 0 { sum = sum + data[n / 2].to_u64() }
+    sum
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.os.Errno } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let method = a[0]
+        let kind = a[1]
+        let repeat = std.num.parse_u64(a[2])?
+        let path = a[3]
+        let sum: u64 = 0
+        for turn in 0..repeat {
+            if method == "mmap" {
+                let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+                defer std.sys.Fs.close_quiet(move fd)
+                let map = std.sys.Fs.mmap_ro_fd(fd)?
+                sum = sum + work(kind, map.view_of())
+                std.ReadMap.close(move map)?
+            } else {
+                sum = sum + work(kind, std.sys.Fs.read(path)?)
+            }
+        }
+        std.sys.Stdio.write_out("$sum\n")?
+    }
+}

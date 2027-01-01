@@ -1,0 +1,60 @@
+namespace inflate
+
+/// Blood's standard library. Usage: inflate raw|gzip|stream|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.compress.deflate.Error, std.compress.gzip.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let input = std.sys.Fs.read(args[1])?
+        let size = std.num.parse_u64(args[2])?
+        let repeat = std.num.parse_u64(args[3])?
+        if args[0] == "crc32" {
+            let sum: u32 = 0
+            for _ in 0..repeat { sum = std.hash.crc32_from(sum, input) }
+            std.sys.Stdio.write_out("${input.len()} ${sum}\n")?
+            return
+        }
+        let out: std.Vec<u8> = []
+        if args[0] == "stream" {
+            // Pieces of 64 KiB in and out.
+            let total: u64 = 0
+            for _ in 0..repeat {
+                let decoder = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: size })
+                let at: u64 = 0
+                total = 0
+                while at < input.len() {
+                    let end = if input.len() - at > 65536 { at + 65536 } else { input.len() }
+                    while at < end {
+                        out.clear()
+                        let (read, wrote) = decoder.push_bounded(input[at..end], 65536, mut out)?
+                        at += read
+                        total += wrote
+                    }
+                }
+                while !decoder.is_finished() {
+                    out.clear()
+                    total += decoder.finish_bounded(65536, mut out)?
+                }
+            }
+            std.sys.Stdio.write_out("${total}\n")?
+            return
+        }
+        let scratch = std.compress.deflate.InflateScratch.new()
+        let options = std.compress.deflate.Options { max_out: size, size_hint: size }
+        for _ in 0..repeat {
+            out.clear()
+            if args[0] == "gzip" {
+                std.compress.gzip.decompress_into(input, size, mut out)?
+            } else {
+                std.compress.deflate.inflate_with_scratch_into(input, options, mut scratch, mut out)?
+            }
+        }
+        let h: u32 = 0
+        let at: u64 = 0
+        while at < out.len() {
+            h = h.wrapping_mul(31).wrapping_add(out[at].to_u32())
+            at += 1021
+        }
+        std.sys.Stdio.write_out("${out.len()} ${h}\n")?
+        if args.len() > 4 { std.sys.Fs.write(args[4], out)? }
+    }
+}

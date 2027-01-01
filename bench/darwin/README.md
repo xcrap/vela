@@ -79,4 +79,4 @@ Rust tools are shadowed during the Vela build, and an attempt to run one fails i
 
 - [replay_native.py](../replay_native.py) accepts standalone Apple Silicon kernel and three-row reports. Use `apps.verify_report` for Mac app reports, including older runs with skipped cases.
 - The complete 41-row suite, HTTP and TCP comparisons need native imports, which the Darwin adapter does not have.
-- Standalone `readFile` stops at 16 MiB. Blood and Rust have no such limit.
+- Standalone `readFile` and `readBlob` stop at 1 GiB. Blood and Rust have no such limit.

@@ -59,6 +59,14 @@
     .quad 5
 .Vfalse:
     .ascii "false"
+// The shared Results of vc_success, 32 bytes apart. Each payload has its
+// length word at -8 like one from vc_array.
+.p2align 3
+    .quad 2
+.Vsmall:
+    .quad 0, 0, 0
+    .quad 2
+    .quad 1, 0
 
 .text
 vc_empty:
@@ -116,6 +124,15 @@ vc_box_pair_result:
 // A string may share its immutable storage as a Blob.
 vc_as_bytes:
 vc_success:
+    // Results are immutable, so success(false), success(true) and small
+    // counts can share storage. A handler returns one for every line.
+    cmp x0, #1
+    b.hi .Vboxed
+    adrp x9, .Vsmall
+    add x9, x9, :lo12:.Vsmall
+    add x0, x9, x0, lsl #5
+    ret
+.Vboxed:
     mov x1, #0
 .Vresult:
     stp x0, x1, [sp, #-32]!

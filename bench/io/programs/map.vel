@@ -1,0 +1,38 @@
+// map.vel METHOD WORK REPEAT PATH: open a file again and again. "page" adds
+// one byte in every 4 KiB, "line" one in every 64 and "sum" all of them.
+// "one" looks at a single byte in the middle.
+import fs
+
+fn open(method: string, path: string) -> Result<Blob> {
+    if method == "map" { return fs.map(path) }
+    if method == "sparse" { return fs.mapSparse(path) }
+    return readBlob(path)
+}
+
+fn work(kind: string, data: u8[]) -> u64 {
+    sum = data.len
+    if kind == "sum" {
+        for b in data { sum = sum + b }
+    } else if kind == "page" {
+        for i in 0..(data.len + 4095) / 4096 { sum = sum + data[i * 4096] }
+    } else if kind == "line" {
+        for i in 0..(data.len + 63) / 64 { sum = sum + data[i * 64] }
+    } else if data.len != 0 { sum = sum + data[data.len / 2] }
+    return sum
+}
+
+fn main() {
+    repeat = count(arg(3))
+    sum = 0
+    for i in 0..repeat {
+        data = open(arg(1), arg(4))?
+        sum = sum + work(arg(2), data)
+    }
+    print(sum)
+}
+
+fn count(digits: string) -> u64 {
+    n = 0
+    for c in digits { n = n * 10 + c - '0' }
+    return n
+}

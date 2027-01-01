@@ -1,0 +1,63 @@
+/// Whole-file reads and writes with Blood's standard library.
+namespace iofile
+
+pub fn sample(data: [u8]) -> u64 {
+    let n = data.len()
+    if n == 0 { return 1 }
+    n + data[0].to_u64() + data[n / 2].to_u64() * 256 + data[n - 1].to_u64() * 65536
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let mode = a[0]
+        let repeat = std.num.parse_u64(a[2])?
+        let paths = std.sys.Fs.read_text(a[1])?.lines()
+        let sum: u64 = 0
+        for turn in 0..repeat {
+            for path in paths {
+                if mode == "std" {
+                    let data = std.sys.Fs.read(path)?
+                    sum = sum + sample(data)
+                } else if mode == "text" {
+                    let t = std.sys.Fs.read_text(path)?
+                    sum = sum + t.len() + t.byte(t.len() / 2).to_u64()
+                } else if mode == "write" && turn == 0 {
+                    let body = std.sys.Fs.read(path)?
+                    for k in 0..repeat { std.sys.Fs.write(a[3], body)? }
+                    sum = sum + sample(std.sys.Fs.read(a[3])?)
+                }
+            }
+        }
+        if mode == "size" {
+            for turn in 0..repeat {
+                for path in paths { sum = sum + std.sys.Fs.stat(path)?.len }
+            }
+        } else if mode != "std" && mode != "text" && mode != "write" && mode != "reuse" {
+            let want = std.num.parse_u64(mode)?
+            let fd = std.sys.Fs.open(paths[0], std.sys.OpenHow.Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let size = std.sys.Fs.size(fd)?
+            let into = std.bytes.Bytes.new()
+            let seed: u64 = 1
+            for turn in 0..repeat {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                into.clear()
+                let count = std.sys.Fs.read_at(fd, (seed >> 20) % (size - want), want, mut into)?
+                let data = into.view_of()
+                sum = sum + count + data[0].to_u64() + data[count - 1].to_u64() * 256
+            }
+        }
+        if mode == "reuse" {
+            let into = std.bytes.Bytes.new()
+            for turn in 0..repeat {
+                for path in paths {
+                    into.clear()
+                    std.sys.Fs.read_into(path, mut into)?
+                    sum = sum + sample(into.view_of())
+                }
+            }
+        }
+        std.sys.Stdio.write_out("$sum\n")?
+    }
+}

@@ -1,0 +1,75 @@
+/// The Blood rival of search.vel, with std.bytes.find and find_byte.
+namespace search
+
+pub struct Total { count: u64, sum: u64 }
+
+pub fn every(d: [u8], needle: [u8]) -> Total {
+    let n = d.len()
+    loop (at: u64 = std.bytes.find(d, 0, n, needle), count: u64 = 0, sum: u64 = 0) {
+        if at >= n {
+            break Total { count: count, sum: sum }
+        } else {
+            continue(std.bytes.find(d, at + needle.len(), n, needle), count + 1, sum + at)
+        }
+    }
+}
+
+pub fn lines(d: [u8], needle: [u8]) -> Total {
+    let n = d.len()
+    loop (at: u64 = std.bytes.find(d, 0, n, needle), count: u64 = 0, sum: u64 = 0) {
+        if at >= n {
+            break Total { count: count, sum: sum }
+        } else {
+            let end = std.bytes.find_byte(d, at + needle.len(), n, '\n')
+            continue(std.bytes.find(d, end, n, needle), count + 1, sum + at)
+        }
+    }
+}
+
+pub fn blocks(d: [u8], needle: [u8], size: u64) -> Total {
+    let count: u64 = 0
+    let sum: u64 = 0
+    for i in 0..d.len() / size {
+        let end = (i + 1) * size
+        let at = std.bytes.find(d, i * size, end, needle)
+        if at < end {
+            count = count + 1
+            sum = sum + at
+        }
+    }
+    Total { count: count, sum: sum }
+}
+
+pub fn repeated(d: [u8], size: u64) -> Total {
+    let count: u64 = 0
+    let sum: u64 = 0
+    for i in 1..d.len() / size {
+        if std.bytes.eq(d[(i - 1) * size..i * size], d[i * size..(i + 1) * size]) {
+            count = count + 1
+            sum = sum + i
+        }
+    }
+    Total { count: count, sum: sum }
+}
+
+pub fn has(d: [u8], needle: [u8]) -> Total {
+    Total { count: if std.bytes.find(d, 0, d.len(), needle) < d.len() { 1 } else { 0 }, sum: 0 }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let mode = a[0]
+        let data = std.sys.Fs.read(a[1])?
+        let needle = std.bytes.of_str(a[2]).view_of()
+        let size = std.num.parse_u64(a[4])?
+        let count: u64 = 0
+        let sum: u64 = 0
+        for turn in 0..std.num.parse_u64(a[3])? {
+            let t = if mode == "every" { every(data, needle) } else if mode == "lines" { lines(data, needle) } else if mode == "count" { Total { count: std.bytes.count_byte(data, '\n'), sum: 0 } } else if mode == "repeated" { repeated(data, size) } else if mode == "contains" { has(data, needle) } else { blocks(data, needle, size) }
+            count = count + t.count
+            sum = sum + t.sum
+        }
+        std.sys.Stdio.write_out("$count $sum\n")?
+    }
+}

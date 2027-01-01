@@ -22,7 +22,7 @@ project_imports() (
         imports=$(grep -aEo -m 128 '^[[:blank:]]*import[[:blank:]]+[a-zA-Z_][a-zA-Z_0-9]*' <"$file") || [ "$?" = 1 ] || exit 1
         for name in $imports; do
             case "$name" in
-                import|net|json|linuxsys|ui|scan|builder|hex|modelcheck|taskgroup) continue ;;
+                import|net|json|linuxsys|ui|scan|builder|hex|modelcheck|taskgroup|fs|flate|regex|batch) continue ;;
                 sqlite) echo sqlite; exit 0 ;;
                 http) continue ;;
             esac

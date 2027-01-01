@@ -103,6 +103,10 @@ After a function body changes, the standalone compiler can [reuse checks for unc
 | [Network I/O](docs/network.md) | Use nonblocking TCP and UDP sockets, partial reads, deadlines and [worker processes](examples/net/workers.vel). |
 | [Model checking](docs/modelcheck.md) | Find and replay the shortest path to a [double booking](examples/double_booking.vel). |
 | [Property testing](examples/properties/README.md) | Generate action sequences, shrink a failing sequence and replay it. |
+| [Large files](docs/streams.md) | Edit a file line by line in constant memory, [map it](docs/map.md) or [walk a source tree](docs/walk.md). |
+| [Searching](docs/search.md) | Find bytes and text, or match [regular expressions](docs/regex.md) in linear time. |
+| [Compression](docs/deflate.md) | Write gzip, zlib and DEFLATE at levels 0 to 9 and [decompress](docs/inflate.md) them with a size limit. |
+| [Parallel batches](docs/batch.md) | Run one function over many files in bounded worker processes, as in the [search](examples/batch/search.vel) and [checksum](examples/batch/checksums.vel) examples. |
 | [Task groups](docs/taskgroup.md) | [Collect results or race tasks](examples/async/race.vel) with a shared deadline and cleanup for cancelled work. |
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
 | [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |

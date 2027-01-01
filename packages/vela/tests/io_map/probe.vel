@@ -1,0 +1,191 @@
+// Driven by ../io_map.py. The first argument selects a scenario.
+import fs
+import hex
+import scan
+
+fn load(path: string) -> Result<Blob> {
+    if arg(1) == "sparse" || arg(2) == "sparse" { return fs.mapSparse(path) }
+    return fs.map(path)
+}
+
+// Print before waiting, so the test can change the file in between.
+fn pause(word: string) -> Result {
+    print(word)
+    return readFile("/dev/stdin")
+}
+
+fn count(digits: string) -> u64 {
+    n = 0
+    for c in digits { n = n * 10 + c - '0' }
+    return n
+}
+
+fn checksum(data: u8[]) -> u64 {
+    sum = data.len
+    for b in data { sum = sum * 31 + b }
+    return sum
+}
+
+// Copy each listed file to its partner, or print the error.
+fn copies() {
+    i = 2
+    while arg(i) != "" {
+        r = load(arg(i))
+        if r.ok {
+            w = writeBlob(arg(i + 1), r.value)
+            if w.ok { print("ok") } else { print("write " + w.error) }
+        } else { print("error " + r.error) }
+        i = i + 2
+    }
+}
+
+// Collect often, and ask for buffers of the sizes the collector recycles
+// while old mappings die. A buffer must always start out zeroed.
+fn churn(path: string, rounds: u64) -> Result {
+    kept = fs.map(path)?
+    want = checksum(kept)
+    for i in 0..rounds {
+        r = fs.map(path)?
+        if r.len != kept.len || r[i % r.len] != kept[i % r.len] { return failure("bytes changed") }
+        size = 1_048_576 + (i % 40) * 65_536
+        buffer = heap(size)
+        for j in 0..size / 4096 {
+            if buffer[j * 4096] != 0 { return failure("dirty buffer") }
+            buffer[j * 4096] = 255
+        }
+        if buffer[size - 1] != 0 { return failure("dirty end") }
+        buffer[size - 1] = 255
+    }
+    if checksum(kept) != want { return failure("kept mapping changed") }
+    return success("")
+}
+
+// Hold mappings in live frames until the budget refuses one.
+fn nest(path: string, depth: u64) -> u64 {
+    r = fs.map(path)
+    if !r.ok {
+        print(r.error)
+        buffer = heap(67_108_864)
+        buffer[67_108_863] = 1
+        return buffer[67_108_863] - 1
+    }
+    data = r.value
+    inner = nest(path, depth + 1)
+    return inner + 1 + data[0] - data[0]
+}
+
+// Every frame holds a mapping or a buffer while the ones below it collect.
+// Half of the frames drop a mapping first, which leaves holes in the table.
+fn mix(path: string, other: string, depth: u64) -> Result<u64> {
+    if depth == 0 { return success(0) }
+    if depth % 2 == 0 {
+        gone = fs.map(other)?
+        if gone.len == 0 { return failure("empty") }
+    }
+    data = fs.map(path)?
+    before = checksum(view(data, depth * 4096, 9000))
+    buffer = heap(1_100_000 + depth * 70_000)
+    buffer[depth] = 77
+    inner = mix(path, other, depth - 1)?
+    if checksum(view(data, depth * 4096, 9000)) != before { return failure("mapping changed") }
+    if buffer[depth] != 77 || buffer[depth + 1] != 0 { return failure("buffer changed") }
+    return success(inner + 1)
+}
+
+fn uses(path: string, other: string) -> Result {
+    data = fs.map(path)?
+    plain = readBlob(path)?
+    if data != plain { return failure("equality") }
+    for i in 0..40 {
+        // Keep only views and garbage alive across collections.
+        junk = heap(4_194_304)
+        junk[i] = 1
+        at = i * 26_003
+        if checksum(view(data, at, 5000)) != checksum(view(plain, at, 5000)) { return failure("view") }
+    }
+    if scan.find(data, 0, "needle at the end") != scan.find(plain, 0, "needle at the end") { return failure("find") }
+    if hex.encode(data) != hex.encode(plain) { return failure("hex") }
+    part = snapshot(data, 16_000, 1_000_000)?
+    again = snapshot(plain, 16_000, 1_000_000)?
+    if part != again { return failure("snapshot") }
+    copy = thaw(data)
+    copy[0] = copy[0] ^ 1
+    if data[0] != plain[0] || checksum(data) != checksum(plain) { return failure("thaw") }
+    writeBlob(other, data)?
+    return success("")
+}
+
+fn main() {
+    mode = arg(1)
+    if mode == "map" || mode == "sparse" { copies() }
+    if mode == "hold" {
+        data = fs.map(arg(2))?
+        pause("mapped")?
+        writeBlob(arg(3), data)?
+        print(checksum(data))
+    }
+    if mode == "touch" {
+        data = fs.mapSparse(arg(2))?
+        pause("mapped")?
+        print(checksum(data))
+    }
+    if mode == "write" {
+        data = fs.mapSparse(arg(2))?
+        pause("mapped")?
+        r = writeBlob(arg(3), data)
+        if r.ok { print("ok") } else { print(r.error) }
+    }
+    if mode == "churn" { print("ok" + churn(arg(2), 6000)?) }
+    if mode == "nest" { print(nest(arg(2), 0)) }
+    if mode == "uses" { print("ok" + uses(arg(2), arg(3))?) }
+    if mode == "mix" {
+        for i in 0..6 { print(mix(arg(2), arg(3), 60)?) }
+    }
+    if mode == "dead" {
+        for i in 0..1000 {
+            data = fs.map(arg(2))?
+            if data[i] != 121 { fail("bytes changed") }
+        }
+        pause("mapped")?
+    }
+    if mode == "live" {
+        // A large heap makes collections rare. Nothing may be lost or kept.
+        kept = stringVector()
+        for i in 0..300_000 { push(mut kept, "item " + text(i)) }
+        for i in 0..count(arg(3)) {
+            data = fs.map(arg(2))?
+            if data[i * 600] != 121 { fail("bytes changed") }
+        }
+        for i in 0..kept.len { if kept[i] != "item " + text(i) { fail("string changed") } }
+        pause("mapped")?
+    }
+    if mode == "itself" {
+        data = fs.map(arg(2))?
+        before = checksum(data)
+        writeBlob(arg(2), data)?
+        again = fs.map(arg(2))?
+        if again != data { fail("file changed") }
+        writeFile(arg(2), "short")?
+        if checksum(data) != before || checksum(again) != before { fail("mapping changed") }
+        last = fs.map(arg(2))?
+        print(last.len)
+    }
+    if mode == "index" {
+        data = fs.map(arg(2))?
+        print(data[data.len])
+    }
+    if mode == "length" {
+        // arg() cannot carry every path, so build long ones here.
+        for n in 0..5000 {
+            if n < 3 || (n > 1020 && n < 1060) || n > 4090 {
+                name = ""
+                for i in 0..n / 50 { name = name + "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw/" }
+                while name.len < n { name = name + "x" }
+                r = load(name)
+                q = readBlob(name)
+                if r.ok || q.ok || r.error != q.error { print("differs at " + text(n) + ": " + r.error + " " + q.error) }
+            }
+        }
+        print("ok")
+    }
+}
