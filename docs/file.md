@@ -42,6 +42,14 @@ The file number belongs to `use`. After `fs.open` returns, it can name another f
 
 ## Access hints
 
-A fresh read of a 256 MiB file that was not in memory took the same time with `F_RDADVISE` and `F_NOCACHE` as without them on an M4 Pro, so the module offers no hints. See [the benchmark](../bench/io/cases/file.py).
+The module offers no read-ahead hints. On an M4 Pro, two passes of nine reads each of a 256 MiB file that was not in memory took these median times.
+
+| Read | Elapsed | CPU |
+| --- | --- | --- |
+| Without a hint | 41 ms | 36 to 38 ms |
+| `F_NOCACHE` | 43 to 44 ms | 37 to 38 ms |
+| `F_RDADVISE` | 51 to 57 ms | 37 to 38 ms |
+
+## Tests
 
 Run `python3.12 packages/vela/tests/io_file.py` for the tests.
