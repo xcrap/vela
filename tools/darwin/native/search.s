@@ -100,6 +100,14 @@
     fmov w11, s0
 .endm
 
+// What only candidates in a short range need. See .Npair_start for x8.
+.macro find_short
+    lsl x8, x5, #2
+    sub x8, x8, #1024
+    adrp x1, .Nbits
+    ldr q19, [x1, :lo12:.Nbits]
+.endm
+
 // The low half of x11 holds candidates from x5, the high half from x7.
 .macro find_halves width, low
     mov x6, x11
@@ -375,11 +383,11 @@
     add x0, x2, x4
     ld1r {v17.16b}, [x0]
 .Npair_start:
-    adrp x1, .Nbits
-    ldr q19, [x1, :lo12:.Nbits]
     sub x0, x6, x5
     cmp x0, #63
     b.lo .Npair_short
+    adrp x1, .Nbits
+    ldr q19, [x1, :lo12:.Nbits]
     // Long needles may compare 1024 bytes in vain, and then four more for
     // each start passed. x8 holds the bytes compared plus four times the
     // first address less the allowance, so that it never exceeds 4 * start.
@@ -485,26 +493,28 @@
 // x0 + 1 starts, fewer than 64. Cover 32 or more with two ranges of 32, and
 // 16 or more with two ranges of 16. The second may overlap the first.
 .Npair_short:
-    fmov d18, x7
-    lsl x8, x5, #2
-    sub x8, x8, #1024
     cmp x0, #31
     b.lo .Npair_fewer
-    sub x7, x6, #31
+    sub x1, x6, #31
     add x11, x5, x16
-    add x12, x7, x16
+    add x12, x1, x16
     add x13, x5, x4
-    add x14, x7, x4
+    add x14, x1, x4
     ldp q0, q1, [x11]
     ldp q2, q3, [x12]
     ldp q4, q5, [x13]
     ldp q6, q7, [x14]
+    fmov d18, x7
+    sub x7, x6, #31
     find_both
     find_any
     cbz x11, .Npair_none
+    find_short
     find_bits
     find_halves 32, 0xffffffff
 .Npair_fewer:
+    fmov d18, x7
+    find_short
     cmp x0, #15
     b.lo .Npair_few
     sub x7, x6, #15
