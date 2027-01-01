@@ -16,7 +16,7 @@ static uint64_t (*const kernels[])(void) = {KERNELS};
 #undef K
 #define K(name) #name,
 static const char *const names[] = {KERNELS};
-enum { COUNT = sizeof kernels / sizeof *kernels, WORDS = 97136, PAGE = 16384, MARK = 0x5ca1ab1e };
+enum { COUNT = sizeof kernels / sizeof *kernels, WORDS = 98328, PAGE = 16384, MARK = 0x5ca1ab1e };
 
 // What a body label does here: report that the kernel declined.
 uint64_t handed_over(void) { return MARK; }
@@ -158,12 +158,32 @@ int main(void) {
             memcpy(args, codes, sizeof args);
             for (uint64_t k = 0; k < args[2]; k++) work[args[1] + k] = draw() % 4 ? draw() >> (20 + draw() % 39) : 0;
         }
+        // Lengths of codes, and a header made from runs.
+        for (int k = 0; k < 320; k++) work[2880 + k] = draw() % 3 ? draw() % 16 : 0;
+        for (int k = 3200; k < 3219; k++) work[k] = draw() % 8;
+        if (!strcmp(names[target], "packZero")) {
+            uint64_t start = draw() % WORDS, ranges[] = {(uint64_t)work, start, start + draw() % (WORDS + 1 - start) % 200};
+            memcpy(args, ranges, sizeof ranges);
+        }
+        if (!strcmp(names[target], "packMerge")) {
+            uint64_t ranges[] = {(uint64_t)work, 16 + 320 * (draw() % 3), 16 + 320 * (draw() % 3), draw() % 3};
+            if (draw() % 8 == 0) ranges[1 + draw() % 2] = WORDS - 320;
+            memcpy(args, ranges, sizeof ranges);
+        }
+        if (!strcmp(names[target], "packMeasure") || !strcmp(names[target], "packTables")) { args[0] = (uint64_t)work; args[1] = draw() & 1 ? 2880 : 97136; }
+        if (!strcmp(names[target], "packRuns")) { args[0] = (uint64_t)work; args[1] = 257 + draw() % 32; args[2] = draw() % 33; }
+        if (!strcmp(names[target], "packHeader")) {
+            uint64_t runs = draw() & 1 ? 320 : draw() % 321;
+            for (uint64_t k = 0; k < runs; k++) { uint64_t s = draw() % 19; work[29232 + k] = s | (s < 16 ? 0 : draw() % (s == 16 ? 4 : s == 17 ? 8 : 128)) << 8; }
+            args[0] = (uint64_t)outs[r]; args[1] = (uint64_t)work; args[2] = draw() % 131072; args[3] = runs;
+            if (r == 0 && draw() & 1) work[0] = rooms[0] - 590 - draw() % 20;
+        }
         if (!strcmp(names[target], "packWrite")) { args[1] = (uint64_t)outs[r]; args[2] = (uint64_t)work; args[3] = from; args[4] = first; args[5] = work[4]; }
         // Forge words anywhere a kernel reads, its length, or an argument.
         if (draw() % 4) {
-            static const int starts[] = {0, 656, 0, 12800, 12800, 29200, 80752, 45600, 976, 1536, 4608, 16}, spans[] = {6, 320, 6, 40, 400, 400, 16384, 400, 576, 547, 8192, 320};
+            static const int starts[] = {0, 656, 0, 12800, 12800, 29200, 80752, 45600, 976, 1536, 4608, 16, 2880, 29232}, spans[] = {6, 320, 6, 40, 400, 400, 16384, 400, 576, 547, 8192, 320, 340, 320};
             for (int n = draw() % 4; n >= 0; n--) {
-                int k = draw() % 12;
+                int k = draw() % 14;
                 uint64_t *word = work + starts[k] + draw() % spans[k];
                 forged[forgeries] = word;
                 was[forgeries++] = *word;

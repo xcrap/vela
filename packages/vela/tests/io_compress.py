@@ -507,6 +507,12 @@ def hostile():
         "packPrice": "packPrice(mut work)",
         "packLengths": "packLengths(mut work, a, b, c, d)",
         "packWrite": "packWrite(data, mut out, mut work, a, b, c)",
+        "packZero": "packZero(mut work, a, b)",
+        "packMerge": "packMerge(mut work, a, b, c)",
+        "packMeasure": "packMeasure(work, a)",
+        "packTables": "packTables(mut work, a)",
+        "packRuns": "packRuns(mut work, a, b)",
+        "packHeader": "packHeader(mut out, mut work, a, b)",
     }
     body = ""
     for name, _ in HOOKS:
@@ -514,7 +520,7 @@ def hostile():
         body += f'    if name == "{name}" {{\n'
         for module, test in (("flate", "kernel"), ("plain", "!kernel")):
             line = f"{module}.{call}"
-            line = f"result = {line}" if name == "packEntropy" else line
+            line = f"result = {line}" if name in ("packEntropy", "packMeasure", "packRuns") else line
             body += f"        if {test} {{ {line} }}\n"
         body += "    }\n"
     return """import flate
@@ -563,6 +569,9 @@ fn area(mut seed: u64[], k: u64) -> u64 {
     if k == 5 { return 16 + x % 320 }
     if k == 6 { return 656 + x % 320 }
     if k == 7 { return 29200 + x % 1000 }
+    if k == 9 { return 2880 + x % 340 }
+    if k == 10 { return 97136 + x % 320 }
+    if k == 11 { return 29200 + x % 120 }
     if k == 8 { return 80752 + x % 16384 }
     return 1536 + x % 547
 }
@@ -589,7 +598,7 @@ fn main() {
     room = flate.bound(size)
     if draw(mut seed) % 3 == 0 { room = draw(mut seed) % 400 }
     out = heap(room)
-    words = 97136
+    words = 98328
     if draw(mut seed) % 30 == 0 { words = draw(mut seed) % words }
     if draw(mut seed) % 30 == 0 { words = draw(mut seed) % 1600 }
     work = array(words)
@@ -599,7 +608,7 @@ fn main() {
     if b > 16384 { b = 16384 }
     c = 1 << (draw(mut seed) % 3)
     d = 8 * (draw(mut seed) % 2)
-    if work.len == 97136 {
+    if work.len == 98328 {
         plain.packReset(mut work)
         work[3] = a
         level = 1
@@ -614,7 +623,7 @@ fn main() {
             for i in 0..320 { work[336 + i] = work[16 + i] + draw(mut seed) % 2 }
             plain.packLengths(mut work, 336, 286, 14, 0)
             plain.packLengths(mut work, 336 + 288, 30, 14, 288)
-            plain.packTables(mut work)
+            plain.packTables(mut work, 2880)
         }
         last = work[4]
         if name == "packSearch" { plain.packIndex(data, mut work, a, b, c, d) }
@@ -641,6 +650,29 @@ fn main() {
         if name == "packEntropy" { a = 16
             b = 336 }
         if name == "packLiterals" { b = a + b }
+        if name == "packZero" {
+            a = draw(mut seed) % 98328
+            b = a + draw(mut seed) % (98329 - a)
+        }
+        if name == "packMerge" {
+            a = 16 + 320 * (draw(mut seed) % 3)
+            b = 16 + 320 * (draw(mut seed) % 3)
+            if draw(mut seed) % 4 == 0 { b = a + draw(mut seed) % 12 }
+            c = draw(mut seed) % 3
+        }
+        if name == "packMeasure" || name == "packTables" {
+            a = 2880
+            if draw(mut seed) % 2 == 0 { a = 97136 }
+        }
+        if name == "packRuns" {
+            a = 257 + draw(mut seed) % 30
+            b = 1 + draw(mut seed) % 30
+        }
+        if name == "packHeader" {
+            b = plain.packRuns(mut work, 257 + draw(mut seed) % 30, 1 + draw(mut seed) % 30)
+            plain.packLengths(mut work, 29200, 19, 7, 320)
+            a = draw(mut seed) % 131072
+        }
         if name == "packLengths" {
             a = 336
             b = 288
@@ -668,9 +700,9 @@ fn main() {
     }
     // Damage: a few words where this helper reads, or an argument.
     harm = draw(mut seed) % 8
-    if harm > 1 && work.len == 97136 {
+    if harm > 1 && work.len == 98328 {
         for i in 0..1 + draw(mut seed) % 3 {
-            k = draw(mut seed) % 10
+            k = draw(mut seed) % 13
             at = area(mut seed, k)
             if draw(mut seed) & 1 == 0 { work[at] = nasty(mut seed) } else { work[at] = work[at] ^ (1 << (draw(mut seed) % 64)) }
         }
@@ -687,7 +719,7 @@ fn main() {
     result = 0
 """ + body + """    // Everything a call may change, except output past the end it reports.
     hash = result
-    for i in 0..work.len { if work.len != 97136 || ((i < 78688 || i >= 80752) && (name != "packLengths" || i < 3220 || i >= 4608)) { hash = (hash ^ work[i]) * 0x100000001b3 + (hash >> 29) } }
+    for i in 0..work.len { if work.len != 98328 || ((i < 78688 || i >= 80752) && (i < 3220 || i >= 4608)) { hash = (hash ^ work[i]) * 0x100000001b3 + (hash >> 29) } }
     n = 0
     if work.len != 0 { n = work[0] }
     if n > out.len { n = out.len }

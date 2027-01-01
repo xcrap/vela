@@ -17,11 +17,19 @@
 // hook user_9600_flate_packChoose .Ndeflate_choose
 // hook user_9600_flate_packLengths .Ndeflate_sizes
 // hook user_9600_flate_packWrite .Ndeflate_write
+// hook user_9600_flate_packZero .Ndeflate_zero
+// hook user_9600_flate_packMerge .Ndeflate_merge
+// hook user_9600_flate_packMeasure .Ndeflate_measure
+// hook user_9600_flate_packTables .Ndeflate_tables
+// hook user_9600_flate_packRuns .Ndeflate_runs
+// hook user_9600_flate_packHeader .Ndeflate_header
 
-.equ PACK_WORDS, 97136
+.equ PACK_WORDS, 98328
+.equ PACK_PLAIN, 97136 * 8
 .equ PACK_CURSOR, 3 * 8
 .equ PACK_SEQUENCES, 4 * 8
 .equ PACK_TALLY, 16 * 8
+.equ PACK_BLOCK, 336 * 8
 .equ PACK_MODEL, 656 * 8
 .equ PACK_PRICES, 976 * 8
 .equ PACK_CODES, 1536 * 8
@@ -2211,3 +2219,541 @@
     ldp x0, x1, [sp], #96
     cbnz x16, .Ndeflate_write_leave
     ret
+
+// packZero(work, from, to)
+.Ndeflate_zero_leave:
+    b .Ndeflate_zero_body
+.p2align 4
+.Ndeflate_zero:
+    tbnz x0, #63, .Ndeflate_zero_leave
+    ldur x9, [x0, #-8]
+    cmp x2, x9
+    b.hi .Ndeflate_zero_leave
+    cmp x1, x2
+    b.hi .Ndeflate_zero_leave
+    sub x2, x2, x1
+    add x0, x0, x1, lsl #3
+    movi v0.2d, #0
+    subs x2, x2, #16
+    b.lo 2f
+1:  stp q0, q0, [x0]
+    stp q0, q0, [x0, #32]
+    stp q0, q0, [x0, #64]
+    stp q0, q0, [x0, #96]
+    add x0, x0, #128
+    subs x2, x2, #16
+    b.hs 1b
+2:  adds x2, x2, #16
+    b.eq 4f
+3:  str xzr, [x0], #8
+    subs x2, x2, #1
+    b.ne 3b
+4:  ret
+
+// Leave for \body unless the 320 words at \at lie in the array \work. The
+// address goes to \to. Changes x9.
+.macro DCOUNTS to, work, at, body
+    ldur x9, [\work, #-8]
+    subs x9, x9, #320
+    b.lo \body
+    cmp \at, x9
+    b.hi \body
+    add \to, \work, \at, lsl #3
+.endm
+
+// packMerge(work, to, from, shift)
+.Ndeflate_merge_leave:
+    b .Ndeflate_merge_body
+.p2align 4
+.Ndeflate_merge:
+    tbnz x0, #63, .Ndeflate_merge_leave
+    cmp x3, #63
+    b.hi .Ndeflate_merge_leave
+    DCOUNTS x4, x0, x1, .Ndeflate_merge_leave
+    DCOUNTS x5, x0, x2, .Ndeflate_merge_leave
+    sub x9, x1, x2                  // groups of eight must not overlap
+    add x9, x9, #7
+    cmp x9, #15
+    b.lo .Ndeflate_merge_leave
+    neg x9, x3
+    dup v16.2d, x9
+    mov w9, #40
+1:  ldp q0, q1, [x4]
+    ldp q2, q3, [x4, #32]
+    ldp q4, q5, [x5], #32
+    ldp q6, q7, [x5], #32
+    ushl v0.2d, v0.2d, v16.2d
+    ushl v1.2d, v1.2d, v16.2d
+    ushl v2.2d, v2.2d, v16.2d
+    ushl v3.2d, v3.2d, v16.2d
+    add v0.2d, v0.2d, v4.2d
+    add v1.2d, v1.2d, v5.2d
+    add v2.2d, v2.2d, v6.2d
+    add v3.2d, v3.2d, v7.2d
+    stp q0, q1, [x4], #32
+    stp q2, q3, [x4], #32
+    subs w9, w9, #1
+    b.ne 1b
+    ret
+
+// packMeasure(work, from)
+// Counts and lengths below 2^32, whose products fit 64 bits. Sums wrap.
+.Ndeflate_measure_leave:
+    b .Ndeflate_measure_body
+.p2align 4
+.Ndeflate_measure:
+    DWORK x0, x9, x10, .Ndeflate_measure_leave
+    DCOUNTS x4, x0, x1, .Ndeflate_measure_leave
+    add x5, x0, #PACK_BLOCK
+    movi v16.2d, #0
+    movi v17.2d, #0
+    movi v18.2d, #0
+    mov w9, #40
+1:  ldp q0, q1, [x4], #32
+    ldp q2, q3, [x4], #32
+    ldp q4, q5, [x5], #32
+    ldp q6, q7, [x5], #32
+    uzp1 v20.4s, v0.4s, v1.4s
+    uzp1 v21.4s, v2.4s, v3.4s
+    uzp1 v22.4s, v4.4s, v5.4s
+    uzp1 v23.4s, v6.4s, v7.4s
+    orr v0.16b, v0.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    orr v4.16b, v4.16b, v5.16b
+    orr v6.16b, v6.16b, v7.16b
+    orr v0.16b, v0.16b, v2.16b
+    orr v4.16b, v4.16b, v6.16b
+    orr v0.16b, v0.16b, v4.16b
+    orr v18.16b, v18.16b, v0.16b
+    umlal v16.2d, v20.2s, v22.2s
+    umlal2 v17.2d, v20.4s, v22.4s
+    umlal v16.2d, v21.2s, v23.2s
+    umlal2 v17.2d, v21.4s, v23.4s
+    subs w9, w9, #1
+    b.ne 1b
+    uzp2 v18.4s, v18.4s, v18.4s     // the upper halves of all words
+    fmov x9, d18
+    cbnz x9, .Ndeflate_measure_leave
+    add v16.2d, v16.2d, v17.2d
+    addp d16, v16.2d
+    fmov x0, d16
+    ret
+
+// packTables(work, from)
+// Canonical codes for the lengths in packSizes or packPlain, in two passes:
+// count the lengths, then hand out codes in order. x6 points at the next code
+// for each length. Code zero is never handed out, so a symbol without a code
+// uses the slot of length zero and then drops the result.
+.macro DSYMBOL to
+    ldr x9, [x3], #8
+    ldr w10, [x6, x9, lsl #2]
+    add w11, w10, #1
+    str w11, [x6, x9, lsl #2]
+    rbit w10, w10
+    neg w11, w9
+    lsr w10, w10, w11               // the first bits of the reversed code
+    cmp w9, #0
+    csel w10, w10, wzr, ne
+    orr x10, x9, x10, lsl #8
+    str x10, [\to], #8
+.endm
+
+// Count \n lengths at x3 and turn the counts into first codes.
+.macro DFIRST n
+    stp q0, q0, [x6]
+    stp q0, q0, [x6, #32]
+    mov x4, x3
+    mov w5, #\n
+1:  ldp x9, x10, [x4], #16
+    ldr w11, [x6, x9, lsl #2]
+    add w11, w11, #1
+    str w11, [x6, x9, lsl #2]
+    ldr w11, [x6, x10, lsl #2]
+    add w11, w11, #1
+    str w11, [x6, x10, lsl #2]
+    subs w5, w5, #2
+    b.ne 1b
+    mov w9, #0
+    str wzr, [x6]
+    mov w10, #0                     // how many codes have the length before
+    mov x4, x6
+    mov w5, #15
+1:  ldr w11, [x4, #4]!
+    add w9, w9, w10
+    lsl w9, w9, #1
+    mov w10, w11
+    str w9, [x4]
+    subs w5, w5, #1
+    b.ne 1b
+.endm
+
+.Ndeflate_tables_leave:
+    b .Ndeflate_tables_body
+.p2align 4
+.Ndeflate_tables:
+    DWORK x0, x9, x10, .Ndeflate_tables_leave
+    mov w9, #(PACK_SIZES / 8)
+    movz w10, #((PACK_PLAIN / 8) & 0xffff)
+    movk w10, #((PACK_PLAIN / 8) >> 16), lsl #16
+    cmp x1, x9
+    ccmp x1, x10, #4, ne
+    b.ne .Ndeflate_tables_leave
+    add x3, x0, x1, lsl #3
+    mov x4, x3
+    movi v1.2d, #0
+    mov w5, #80
+1:  ldp q2, q3, [x4], #32
+    orr v1.16b, v1.16b, v2.16b
+    orr v1.16b, v1.16b, v3.16b
+    subs w5, w5, #1
+    b.ne 1b
+    fmov x9, d1
+    umov x10, v1.d[1]
+    orr x9, x9, x10
+    cmp x9, #15
+    b.hi .Ndeflate_tables_leave
+    movi v0.2d, #0
+    sub sp, sp, #320                // 16 next codes, then 32 codes
+    mov x6, sp
+    add x1, x0, #PACK_CODES
+    DFIRST 288
+    mov w5, #128
+2:  DSYMBOL x1
+    DSYMBOL x1
+    subs w5, w5, #1
+    b.ne 2b
+    add x7, sp, #64
+    mov w5, #16
+3:  DSYMBOL x7
+    DSYMBOL x7
+    subs w5, w5, #1
+    b.ne 3b
+    // The end of the block, then 29 slots of lengths. Each length after the
+    // first of its slot adds one to the extra bits, which follow the code.
+    add x7, sp, #64
+    ldr x9, [x7], #8
+    str x9, [x1], #24               // now at length 3
+    adrp x8, .Ndeflate_extra
+    add x8, x8, :lo12:.Ndeflate_extra
+    mov w5, #28
+4:  ldr x9, [x7], #8
+    ldrh w10, [x8], #2
+    lsr w10, w10, #6
+    and x11, x9, #255
+    add x9, x9, x10
+    add x11, x11, #8
+    mov x12, #1
+    lsl x11, x12, x11
+    lsl x12, x12, x10
+5:  str x9, [x1], #8
+    add x9, x9, x11
+    subs x12, x12, #1
+    b.ne 5b
+    subs w5, w5, #1
+    b.ne 4b
+    ldr x9, [x7]                    // length 258 has a slot of its own
+    str x9, [x1, #-8]
+    // Distances.
+    DFIRST 30
+    add x8, x8, #8                  // behind the unused slots of lengths
+    mov w5, #30
+6:  add x7, sp, #64
+    DSYMBOL x7
+    ldrh w9, [x8], #2
+    lsr w9, w9, #6
+    and x11, x10, #255
+    lsr x10, x10, #8
+    orr x11, x11, x9, lsl #8
+    orr x11, x11, x10, lsl #16
+    str x11, [x1], #8
+    subs w5, w5, #1
+    b.ne 6b
+    add sp, sp, #320
+    ret
+
+// packRuns(work, literals, distances)
+// All lengths become bytes on the stack, those of distances behind the last
+// literal, with a byte after the end that matches nothing. Equal bytes are
+// then counted 16 at a time. x7 points at the next run.
+.Ndeflate_runs_leave:
+    b .Ndeflate_runs_body
+.p2align 4
+.Ndeflate_runs:
+    DWORK x0, x9, x10, .Ndeflate_runs_leave
+    cmp x1, #288
+    b.hi .Ndeflate_runs_leave
+    cmp x2, #32
+    b.hi .Ndeflate_runs_leave
+    adds x3, x1, x2
+    b.eq .Ndeflate_runs_leave
+    DAREA x5, x0, PACK_SIZES
+    DAREA x4, x0, PACK_COSTS
+    sub sp, sp, #352
+    mov x6, sp
+    movi v22.2d, #0
+    mov w7, #20
+1:  ldp q0, q1, [x5], #32
+    ldp q2, q3, [x5], #32
+    ldp q4, q5, [x5], #32
+    ldp q6, q7, [x5], #32
+    uqxtn v16.2s, v0.2d
+    uqxtn2 v16.4s, v1.2d
+    uqxtn v17.2s, v2.2d
+    uqxtn2 v17.4s, v3.2d
+    uqxtn v18.2s, v4.2d
+    uqxtn2 v18.4s, v5.2d
+    uqxtn v19.2s, v6.2d
+    uqxtn2 v19.4s, v7.2d
+    uqxtn v16.4h, v16.4s
+    uqxtn2 v16.8h, v17.4s
+    uqxtn v18.4h, v18.4s
+    uqxtn2 v18.8h, v19.4s
+    uqxtn v16.8b, v16.8h
+    uqxtn2 v16.16b, v18.8h
+    str q16, [x6], #16
+    umax v22.16b, v22.16b, v16.16b
+    subs w7, w7, #1
+    b.ne 1b
+    umaxv b22, v22.16b
+    fmov w9, s22
+    cmp w9, #15
+    b.hi 9f
+    ldp q0, q1, [sp, #288]
+    mov x5, sp
+    add x6, x5, x1
+    stp q0, q1, [x6]
+    add x6, x5, x3
+    mov w9, #255
+    strb w9, [x6]
+    movi v0.2d, #0
+    stp q0, q0, [x4]
+    stp q0, q0, [x4, #32]
+    stp q0, q0, [x4, #64]
+    stp q0, q0, [x4, #96]
+    stp xzr, xzr, [x4, #128]
+    str xzr, [x4, #144]
+    add x7, x4, #32 * 8
+2:  ldrb w9, [x5]
+    dup v0.16b, w9
+    mov x11, #0
+3:  ldr q1, [x5]
+    cmeq v1.16b, v1.16b, v0.16b
+    shrn v1.8b, v1.8h, #4
+    fmov x10, d1
+    mvn x10, x10
+    rbit x10, x10
+    clz x10, x10
+    lsr x10, x10, #2
+    add x5, x5, x10
+    add x11, x11, x10
+    cmp x10, #16
+    b.eq 3b
+    mov x12, #0                     // times the value itself is written
+    cbz w9, 5f
+    str x9, [x7], #8
+    sub x11, x11, #1
+    mov x12, #1
+4:  cmp x11, #3
+    b.lo 7f
+    mov x10, #6
+    cmp x11, x10
+    csel x10, x11, x10, lo
+    sub x11, x11, x10
+    sub x10, x10, #3
+    lsl x10, x10, #8
+    orr x10, x10, #16
+    str x10, [x7], #8
+    ldr x10, [x4, #128]
+    add x10, x10, #1
+    str x10, [x4, #128]
+    b 4b
+5:  cmp x11, #11
+    b.lo 6f
+    mov x10, #138
+    cmp x11, x10
+    csel x10, x11, x10, lo
+    sub x11, x11, x10
+    sub x10, x10, #11
+    lsl x10, x10, #8
+    mov x13, #18
+    orr x10, x10, x13
+    str x10, [x7], #8
+    ldr x10, [x4, #144]
+    add x10, x10, #1
+    str x10, [x4, #144]
+    b 5b
+6:  cmp x11, #3
+    b.lo 7f
+    sub x10, x11, #3
+    lsl x10, x10, #8
+    mov x13, #17
+    orr x10, x10, x13
+    str x10, [x7], #8
+    ldr x10, [x4, #136]
+    add x10, x10, #1
+    str x10, [x4, #136]
+    mov x11, #0
+7:  add x12, x12, x11
+    cbz x11, 8f
+    str x9, [x7], #8
+    subs x11, x11, #1
+    b.eq 8f
+    str x9, [x7], #8
+8:  ldr x10, [x4, x9, lsl #3]
+    add x10, x10, x12
+    str x10, [x4, x9, lsl #3]
+    cmp x5, x6
+    b.lo 2b
+    add sp, sp, #352
+    sub x0, x7, x4
+    lsr x0, x0, #3
+    sub x0, x0, #32
+    ret
+9:  add sp, sp, #352
+    b .Ndeflate_runs_body
+
+// packHeader(out, work, start, runs)
+// The longest header takes 7 + 17 + 57 + 320 * 14 bits. x8 points at the next
+// output byte, x12 holds x13 pending bits. A run that packRuns cannot produce
+// leaves for the body before the state of the stream has changed.
+.section .rodata
+.Ndeflate_order:
+    .byte 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
+.p2align 4
+.text
+
+.macro DBITS value, count
+    lsl x15, \value, x13
+    orr x12, x12, x15
+    add x13, x13, \count
+    str x12, [x8]
+    lsr x15, x13, #3
+    add x8, x8, x15
+    lsl x15, x15, #3
+    lsr x12, x12, x15
+    and x13, x13, #7
+.endm
+
+.Ndeflate_header_leave:
+    b .Ndeflate_header_body
+.p2align 4
+.Ndeflate_header:
+    DWORK x1, x9, x10, .Ndeflate_header_leave
+    tbnz x0, #63, .Ndeflate_header_leave
+    ldur x9, [x0, #-8]
+    ldp x8, x12, [x1]
+    ldr x13, [x1, #16]
+    subs x9, x9, x8
+    b.lo .Ndeflate_header_leave
+    cmp x9, #600
+    b.lo .Ndeflate_header_leave
+    cmp x13, #7
+    b.hi .Ndeflate_header_leave
+    lsr x9, x12, x13
+    cbnz x9, .Ndeflate_header_leave
+    lsr x5, x2, #13
+    cmp x5, #15
+    b.hi .Ndeflate_header_leave
+    cmp x3, #320
+    b.hi .Ndeflate_header_leave
+    add x5, x5, #4                  // lengths of codes for lengths
+    mov x6, x3
+    add x8, x0, x8
+    DAREA x14, x1, (PACK_SIZES + 320 * 8)
+    // Codes for 19 lengths, in 32 bits each: size, then size with extra bits,
+    // then the code.
+    sub sp, sp, #128                // 8 next codes, 19 codes
+    stp xzr, xzr, [sp]
+    stp xzr, xzr, [sp, #16]
+    mov x4, sp
+    mov x7, x14
+    mov w9, #19
+1:  ldr x10, [x7], #8
+    cmp x10, #7
+    b.hi 8f
+    ldr w11, [x4, x10, lsl #2]
+    add w11, w11, #1
+    str w11, [x4, x10, lsl #2]
+    subs w9, w9, #1
+    b.ne 1b
+    str wzr, [sp]
+    mov w10, #0
+    mov w11, #0
+    mov x7, sp
+    mov w9, #7
+2:  ldr w15, [x7, #4]!
+    add w10, w10, w11
+    lsl w10, w10, #1
+    mov w11, w15
+    str w10, [x7]
+    subs w9, w9, #1
+    b.ne 2b
+    add x7, sp, #32
+    mov x10, x14
+    mov w9, #0
+3:  ldr x11, [x10], #8
+    ldr w15, [x4, x11, lsl #2]
+    add w16, w15, #1
+    str w16, [x4, x11, lsl #2]
+    rbit w15, w15
+    neg w16, w11
+    lsr w15, w15, w16
+    cmp w11, #0
+    csel w15, w15, wzr, ne
+    orr w16, w11, w11, lsl #8
+    orr w16, w16, w15, lsl #16
+    str w16, [x7], #4
+    add w9, w9, #1
+    cmp w9, #19
+    b.ne 3b
+    ldp w9, w10, [sp, #32 + 16 * 4]
+    ldr w11, [sp, #32 + 18 * 4]
+    add w9, w9, #2 << 8
+    add w10, w10, #3 << 8
+    add w11, w11, #7 << 8
+    stp w9, w10, [sp, #32 + 16 * 4]
+    str w11, [sp, #32 + 18 * 4]
+    add x4, sp, #32
+    mov x9, #17
+    DBITS x2, x9
+    // The lengths themselves, in two parts of at most ten.
+    adrp x7, .Ndeflate_order
+    add x7, x7, :lo12:.Ndeflate_order
+4:  mov x10, #0
+    mov x11, #0
+5:  ldrb w9, [x7], #1
+    ldr x9, [x14, x9, lsl #3]
+    lsl x9, x9, x11
+    orr x10, x10, x9
+    add x11, x11, #3
+    subs x5, x5, #1
+    b.eq 6f
+    cmp x11, #30
+    b.ne 5b
+6:  DBITS x10, x11
+    cbnz x5, 4b
+    DAREA x7, x1, (PACK_COSTS + 32 * 8)
+    cbz x6, 9f
+7:  ldr x9, [x7], #8
+    and x10, x9, #255
+    cmp x10, #18
+    b.hi 8f
+    ldr w11, [x4, x10, lsl #2]
+    lsr x9, x9, #8
+    and w10, w11, #255              // size
+    ubfx w14, w11, #8, #8           // and with extra bits
+    sub w16, w14, w10
+    lsr x17, x9, x16
+    cbnz x17, 8f
+    lsl x9, x9, x10
+    orr x9, x9, x11, lsr #16
+    DBITS x9, x14
+    subs x6, x6, #1
+    b.ne 7b
+9:  add sp, sp, #128
+    sub x8, x8, x0
+    stp x8, x12, [x1]
+    str x13, [x1, #16]
+    ret
+8:  add sp, sp, #128
+    b .Ndeflate_header_body
