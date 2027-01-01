@@ -30,12 +30,13 @@ def cases(ctx):
 """ % PY
 # Runs compare.py's main with this folder's cases and lock.
 DRIVER = """
-import sys, pathlib
+import os, sys, pathlib
 sys.path.insert(0, sys.argv[1])
 import compare, harness
 here = pathlib.Path(sys.argv[2])
 harness.HERE, harness.LOCK, compare.ROOT = here, str(here / "lock"), here
 harness.HERE.joinpath(".build").mkdir(exist_ok=True)
+harness.priority = lambda: {"nice": int(os.environ.get("TEST_NICE", 0))}
 compare.OUT = here / "results"
 compare.SECTIONS = {"one": ("One", "tiny", lambda n: n < "case 4"), "two": ("Two", "tiny", lambda n: n >= "case 4")}
 compare.RIVALS = {"one": ("rust", "blood"), "two": ("rust", "blood")}
@@ -67,7 +68,7 @@ class Base(unittest.TestCase):
         """Raw files of two passes over one section, each a list of rows."""
         top = {"schema": 6, "scale": "full", "rounds": 24, "rule": verdict.RULE, "section": "one",
                "checkout": {"path": "VELA", "commit": "c0", "modified": [], "vela": "vela 1"},
-               "host": {"cores": 14, "fast_cores": 10, "cpu": "M", "macos": "1", "power": "AC", "tools": {"rustc": "1"}}}
+               "host": {"cores": 14, "fast_cores": 10, "cpu": "M", "macos": "1", "power": "AC", "priority": {"nice": 0}, "tools": {"rustc": "1"}}}
         for turn, rows in enumerate((first, second), 1):
             report = dict(json.loads(json.dumps(top)), complete=True, planned=[r["case"] for r in rows], failures=[], rows=rows, **{"pass": turn})
             report.update(changes if turn == 2 else {})
@@ -165,6 +166,16 @@ class Trust(Base):
         rebuilt["programs"]["vela"] = {"bytes": 1, "sha256": "another"}
         self.assertIn("used other programs", self.problem([row(FAST, SLOW)], [rebuilt]))
 
+    def test_a_lowered_priority(self):
+        host = {"cores": 14, "fast_cores": 10, "cpu": "M", "macos": "1", "power": "AC", "priority": {"nice": 5}, "tools": {"rustc": "1"}}
+        self.assertIn("host.priority.nice", self.problem([row(FAST, SLOW)], [row(FAST, SLOW)], host=host))
+        for path in self.out.glob("raw/*/*.json"):  # Both passes, so that they agree.
+            path.write_text(path.read_text().replace('"nice": 0', '"nice": 5'))
+        _, wrong, text = self.gathered()
+        self.assertEqual(wrong, ["everything ran with nice 5"])
+        self.assertIn("Do not quote them", text)
+        self.assertIn("- Priority of the harness and every program: nice 5", text)
+
     def test_dropped_rounds(self):
         short = row(FAST, SLOW)
         short["samples"]["vela"] = {k: v[:-1] for k, v in short["samples"]["vela"].items()}
@@ -194,8 +205,9 @@ class Running(Base):
     def command(self, action, *rest):
         return [PY, "-B", "-c", DRIVER, str(Path(compare.__file__).parent), str(self.out), action, "--out", str(self.results), "--group", "2", *rest]
 
-    def run_it(self, action="dry", *rest):
-        done = subprocess.run(self.command(action, *rest), capture_output=True, text=True, timeout=120)
+    def run_it(self, action="dry", *rest, nice=0):
+        done = subprocess.run(self.command(action, *rest), capture_output=True, text=True, timeout=120,
+                              env=dict(os.environ, TEST_NICE=str(nice)))
         return done.returncode, done.stdout + done.stderr
 
     def saved(self):
@@ -281,6 +293,19 @@ class Running(Base):
         cases.write_text(good)
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual(len(self.saved()["pass-1", "one"]["rows"]), 4)
+
+    def test_only_a_dry_run_goes_on_at_a_lowered_priority(self):
+        code, text = self.run_it("run", nice=5)
+        self.assertEqual(code, 3, text)
+        self.assertIn("not timing anything: this process has nice 5", text)
+        self.assertEqual(self.saved(), {})
+        code, text = self.run_it(nice=5)
+        self.assertEqual(code, 0, text)
+        self.assertIn("warning: this process has nice 5", text)
+        self.assertEqual({r["host"]["priority"]["nice"] for r in self.saved().values()}, {5})
+        code, text = self.run_it()
+        self.assertEqual(code, 3, text)
+        self.assertIn("Changed: host.priority.nice", text)
 
     def test_a_missing_rival_stops_the_run(self):
         cases = self.out / "cases/tiny.py"

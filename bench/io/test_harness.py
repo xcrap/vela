@@ -473,8 +473,70 @@ class Audits(unittest.TestCase):
         self.assertEqual(verdict.replay(dict(self.report, **finished)), [])
 
 
+NORMAL = {"nice": 0, "background": False, "qos": "user interactive", "disk": "default"}
+
+
+class Priority(Base):
+    """Programs inherit a lowered priority, so nothing may be timed with one.
+    These tests start real processes, since the tests themselves may run at nice 5."""
+    def state(self, *prefix, inherited=False):
+        """What a process started like this finds, or a program that it samples."""
+        ask = "import json, harness; print(json.dumps(harness.priority()))"
+        if inherited:
+            out = str(self.ctx.work / "state")
+            ask = (f"import os, sys, harness; harness.sample([sys.executable, '-B', '-c', {ask!r}], dict(os.environ), {out!r}); "
+                   f"print(open({out!r}).read())")
+        done = subprocess.run([*prefix, PY, "-B", "-c", ask], cwd=Path(harness.__file__).parent, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_nice_is_seen_and_inherited(self):
+        for inherited in (False, True):
+            state = self.state("nice", "-n", "5", inherited=inherited)
+            self.assertEqual(state["nice"], os.nice(0) + 5)
+            self.assertIn(f"nice {os.nice(0) + 5}", verdict.lowered(state))
+
+    @unittest.skipUnless(harness.DARWIN, "macOS")
+    def test_every_taskpolicy_is_seen_and_inherited(self):
+        for options, text in ((("-b",), "the background state"), (("-c", "utility"), "the utility QoS class"),
+                              (("-c", "background"), "the background QoS class"), (("-d", "throttle"), "the throttle disk policy")):
+            for inherited in (False, True):
+                with self.subTest(options=options, inherited=inherited):
+                    self.assertIn(text, verdict.lowered(self.state("taskpolicy", *options, inherited=inherited)))
+
+    def test_zsh_lowers_what_it_starts_in_the_background(self):
+        if not Path("/bin/zsh").exists():
+            self.skipTest("no zsh")
+        ask = f"cd {Path(harness.__file__).parent}; {PY} -B -c 'import harness; print(harness.priority()[\"nice\"])' & wait"
+        for setup, more in (("", 5), ("setopt nobgnice; ", 0)):
+            done = subprocess.run(["/bin/zsh", "-fc", setup + ask], capture_output=True, text=True)
+            self.assertEqual(done.stdout.strip(), str(os.nice(0) + more), done.stderr)
+
+    def test_a_normal_process_is_fine(self):
+        self.assertEqual(verdict.lowered(NORMAL), "")
+        self.assertEqual(verdict.lowered({"nice": 0}), "")
+        self.assertIn("nice -5", verdict.lowered({"nice": -5}))
+
+    def test_programs_that_time_refuse_to_start(self):
+        folder = Path(harness.__file__).parent
+        for name, arguments in (("harness.py", ["file"]), ("map_cold.py", ["--only", "none"]), ("compare.py", ["run", "--out", self.dir.name + "/out"])):
+            with self.subTest(name):
+                done = subprocess.run(["nice", "-n", "5", PY, "-B", folder / name, *arguments], capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("not timing anything: this process has nice", done.stderr)
+                self.assertIn("setopt nobgnice", done.stderr)
+                self.assertEqual(done.stdout, "")
+        self.assertFalse(Path(self.dir.name, "out").exists())
+
+
 class Whole(Base):
     """Drive main() over a small area, including a paired run and the audit."""
+    def setUp(self):
+        super().setUp()
+        patch = unittest.mock.patch.object(harness, "priority", lambda: NORMAL)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     AREA = """
 from harness import Case
 def build(ctx): pass
@@ -507,6 +569,7 @@ def cases(ctx):
         self.assertEqual([f.get("case") for f in report["failures"]], ["bad"])  # It came after the last row.
         self.assertEqual(len(report["rows"][0]["programs"]["vela"]["sha256"]), 64)
         self.assertIn("python", report["host"]["tools"])
+        self.assertEqual(report["host"]["priority"], NORMAL)
         code, text = self.main("tiny", "--only", "five", "--rounds", 2, "--repeat", 2, "--json", path, "--work", self.ctx.work)
         self.assertEqual(code, 0, text)
         code, text = self.main("--audit", path)
@@ -532,6 +595,7 @@ def cases(ctx):
 """ % (PY, PY, str(mark)))
         run = subprocess.Popen([PY, "-B", "-c", "import sys, pathlib, harness\n"
                                 "harness.LOCK, harness.HERE = sys.argv.pop(1), pathlib.Path(sys.argv.pop(1))\n"
+                                "harness.priority = lambda: {'nice': 0}\n"
                                 "sys.exit(harness.main())", harness.LOCK, folder, "tiny", "--rounds", "2", "--json", path,
                                 "--work", self.ctx.work], cwd=Path(harness.__file__).parent,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -594,6 +658,32 @@ def cases(ctx):
     def test_check_saves_nothing_and_says_so(self):
         with self.assertRaises(SystemExit):
             self.main("tiny", "--check", "--json", Path(self.dir.name, "out.json"))
+
+    def test_a_lowered_priority_stops_timing_but_not_checking(self):
+        path = Path(self.dir.name, "out.json")
+        with unittest.mock.patch.object(harness, "priority", lambda: dict(NORMAL, nice=5)):
+            code, text = self.main("tiny", "--only", "five", "--rounds", 2, "--json", path, "--work", self.ctx.work)
+            self.assertEqual(code, 3)
+            self.assertIn("nice 5", text)
+            self.assertFalse(path.exists())
+            code, text = self.main("tiny", "--check", "--only", "five", "--work", self.ctx.work)
+        self.assertEqual(code, 0, text)
+        self.assertIn("warning: this process has nice 5", text)
+        self.assertIn("ok five", text)
+
+    def test_the_audit_names_a_lowered_priority(self):
+        path = Path(self.dir.name, "out.json")
+        self.main("tiny", "--only", "five", "--rounds", 2, "--json", path, "--work", self.ctx.work)
+        report = json.loads(path.read_text())
+        self.assertEqual(report["scale"], "full")
+        report["host"]["priority"]["nice"] = 5
+        path.write_text(json.dumps(report))
+        code, text = self.main("--audit", path)
+        self.assertEqual(code, 1)
+        self.assertIn("everything ran with nice 5", text)
+        del report["host"]["priority"]
+        path.write_text(json.dumps(report))
+        self.assertIn("does not record its priority", self.main("--audit", path)[1])
 
     def test_check_and_paired(self):
         code, text = self.main("tiny", "--check", "--only", "five", "--work", self.ctx.work)

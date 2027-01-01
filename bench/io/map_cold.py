@@ -50,6 +50,8 @@ def main():
     parser.add_argument("--only", help="run sizes whose name contains this text")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if reason := harness.held_back():
+        sys.exit("not timing anything: " + reason)
     ctx = harness.Context(args.work, "full")
     area = harness.load("map")
     if not (ctx.bin / "map_blood").exists():

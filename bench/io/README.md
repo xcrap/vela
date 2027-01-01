@@ -20,7 +20,7 @@ The harness rewrites its report after every case, so a run that stops early leav
 
 ## The complete comparison
 
-`compare.py run` measures every area and writes `bench/results/v0.9-mac-io`. It needs a checkout without changes and a quiet machine, and about two hours. Start it with `caffeinate -i` so that the Mac stays awake. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
+`compare.py run` measures every area and writes `bench/results/v0.9-mac-io`. It needs a checkout without changes and a quiet machine, and about two hours. Start it with `caffeinate -i` so that the Mac stays awake, and not with `&` from zsh, which lowers its priority. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
 
 A row whose two passes disagree is called undecided and stays that way. Do not repeat a pass until it agrees.
 
@@ -34,6 +34,7 @@ The files in `raw` hold every sample, the load average of each round, hashes of 
 - Wall time runs from the spawn to the exit.
 - Each round runs every implementation once. Over a full set of rounds, each one takes each position, and follows each other one, equally often.
 - The harness holds `/tmp/vela-benchmark.lock` for less than 8 seconds at a time. It plans for 7 seconds. A hold always includes at least one round, and on a busy machine that round alone can take longer, so the report counts the holds over 8 seconds. A round never spans two holds, and every case uses at least two. Never wrap the harness in another program that holds this lock.
+- Programs inherit the priority of the harness. zsh starts a command with `&` at nice 5, and `taskpolicy` can lower the QoS class or the disk policy. The harness reads all of these and refuses to time anything unless they are normal. It records them in every report. Start a run in the foreground or from bash, or run `setopt nobgnice` first.
 - Exact outputs and checks marked `stdout_only` are verified after the lock is released. Other checks run inside the hold.
 
 ## Verdicts

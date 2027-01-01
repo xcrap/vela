@@ -149,6 +149,18 @@ def summary(report, out=print):
         out(f"{rounds} rounds cannot reach significance over {report['family']} comparisons. Use more rounds.")
 
 
+def lowered(state):
+    """What holds back a process in this state from harness.priority(), or ""."""
+    wrong = [f"nice {state['nice']}"] if state.get("nice") else []
+    if state.get("background"):
+        wrong.append("the background state of taskpolicy -b")
+    if state.get("qos") in ("utility", "background", "maintenance"):
+        wrong.append(f"the {state['qos']} QoS class")
+    if state.get("disk") in ("throttle", "utility", "standard"):
+        wrong.append(f"the {state['disk']} disk policy")
+    return " and ".join(wrong)
+
+
 def replay(report):
     """Recompute everything a report claims. Returns the inconsistencies."""
     wrong = []
@@ -163,6 +175,8 @@ def replay(report):
         wrong.append("the report used a different rule")
     if report["failures"]:
         wrong.append(f"{len(report['failures'])} cases failed while measuring")
+    if report.get("scale") == "full" and lowered(report["host"].get("priority", {})):
+        wrong.append(f"everything ran with {lowered(report['host']['priority'])}")
     for row in report["rows"]:
         name = f"{row['area']}: {row['case']}"
         names = list(row["samples"])
@@ -204,6 +218,8 @@ def audit(paths):
         print(f"{path}: " + ("consistent" if not wrong else "; ".join(wrong)))
         if report.get("schema") in (3, 4):
             print("  this version does not record whether the run finished, so count its rows and passes")
+        if "priority" not in report["host"]:
+            print("  this version does not record its priority. If it was started with & from zsh, that was nice 5")
         for area in report.get("empty", []):
             print(f"  {area} had no cases, so this report says nothing about it")
         for tree in report.get("checkouts", []):

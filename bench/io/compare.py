@@ -342,6 +342,7 @@ def summary(report, wrong, missing):
             "- These results say nothing about Linux or other processors.", ""]
     out += ["## Machine and versions", "", f"- {tree['vela']}, commit {tree['commit']}",
             f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, on {host['power'].split(chr(39))[1] if chr(39) in host['power'] else host['power']}",
+            "- Priority of the harness and every program: " + ", ".join(f"{k} {'yes' if v is True else 'no' if v is False else v}" for k, v in host["priority"].items()),
             *[f"- {name}: {version}" for name, version in host["tools"].items() if version],
             f"- Load average in {len(loads):,} rounds: median {statistics.median(loads):.1f}, highest {max(loads):.1f}. The raw files have it for each round.",
             f"- The timing lock was held {len(holds):,} times, for at most {max(holds.values()):.1f} s. Holds over the agreed {HOLD} s: {sum(h > HOLD for h in holds.values())}.",
@@ -430,6 +431,10 @@ def main():
             return 1 if wrong else 0
         if args.action == "report":
             return write_report(out, work, scale)
+        if reason := harness.held_back():
+            if args.action == "run":
+                raise Stop("not timing anything: " + reason)
+            print("warning: " + reason, file=sys.stderr, flush=True)
         work.mkdir(parents=True, exist_ok=True)
         with open(work / "running", "a") as mine:
             try:

@@ -520,12 +520,32 @@ def host(ctx):
     return {"platform": platform.platform(), "macos": first("sw_vers", "-productVersion"),
             "cpu": first("sysctl", "-n", "machdep.cpu.brand_string"), "cores": os.cpu_count(),
             "fast_cores": int(first("sysctl", "-n", "hw.perflevel0.physicalcpu") or 0),
-            "power": first("pmset", "-g", "batt"),
+            "power": first("pmset", "-g", "batt"), "priority": priority(),
             "tools": {"rustc": first("rustc", "-V"), "cargo": first("cargo", "-V"), "blood": first("blood", "--version"),
                       "clang": first("/usr/bin/clang", "--version"), "ripgrep": first("rg", "--version"),
                       "bsd grep": first("/usr/bin/grep", "--version"),
                       "libdeflate-gzip": first("/opt/homebrew/opt/libdeflate/bin/libdeflate-gzip", "-V"),
                       "gzip": first("/usr/bin/gzip", "--version"), "python": platform.python_version()}}
+
+
+def priority():
+    """How the system schedules this process. Every program started from here
+    inherits all of it. zsh starts commands with & at nice 5."""
+    found = {"nice": os.nice(0)}
+    if DARWIN:
+        classes = {0x21: "user interactive", 0x19: "user initiated", 0x15: "default", 0x11: "utility", 9: "background", 5: "maintenance"}
+        disk = ("default", "important", "passive", "throttle", "utility", "standard")
+        policy = libc.getiopolicy_np(0, 0)  # IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS
+        found.update(background=libc.getpriority(4, 0) == 1,  # PRIO_DARWIN_PROCESS
+                     qos=classes.get(libc.qos_class_self(), "unspecified"), disk=disk[policy] if 0 <= policy < len(disk) else str(policy))
+    return found
+
+
+def held_back():
+    """Why nothing should be timed from this process, or ""."""
+    wrong = verdict.lowered(priority())
+    return wrong and (f"this process has {wrong}, and so has every program it starts. That slows some programs more than others. "
+                      "Start the run in the foreground or from bash. Before starting it with & from zsh, run: setopt nobgnice")
 
 
 def homepage(part):
@@ -619,6 +639,10 @@ def main():
         parser.error("--rounds and --repeat must be positive")
     if args.check and args.json:
         parser.error("--check measures nothing to save")
+    if reason := held_back():
+        print(("warning: " if args.check else "not timing anything: ") + reason, file=sys.stderr)
+        if not args.check:
+            return 3
     ctx = Context(args.work, args.scale, only_vela=bool(args.paired))
     contexts = [ctx]
     if args.paired:
