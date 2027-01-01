@@ -50,7 +50,9 @@ Pass the number of worker processes, up to 16.
 
 Worker processes start one after another and stop being added once every item is taken. Each worker takes the next item when it is free, so a large file occupies one worker while the others continue with small ones.
 
-Starting processes has a cost. On a busy M4 Pro, hashing 200 files of about 2 KB was faster with one worker, 600 files took about the same time either way, and 10,000 files took about half the time with the default. As a rule of thumb, pass `1` when all the items together need less than about 20 ms. Also pass `1` when the results are about as large as the inputs and cost little to make. Copying them back takes longer than reading the files directly.
+Starting processes has a cost. On a busy M4 Pro, hashing 100 files of about 2 KB was faster with one worker, 200 to 300 files took about the same time either way, and 600 files were a little faster with the default. 10,000 files took about a fifth of the time. As a rule of thumb, pass `1` when all the items together need less than about 15 ms. Also pass `1` when the results are about as large as the inputs and cost little to make. Copying them back takes longer than reading the files directly.
+
+macOS gives worker processes much less time than threads when the program itself runs at a lower priority on a busy machine. In zsh that includes every command started with `&`. Run `setopt no_bg_nice` before you time a batch that way.
 
 `work` runs in a copy of the program made when the worker started. It sees everything that existed then. Changes that it makes to memory are lost, and only its result returns. Changes to files and other external state persist. A `batch` call inside a worker runs its items in that worker, because workers cannot start processes. They share the limit of 16 live processes with [background jobs](jobs.md) and [task groups](taskgroup.md). If no process can be started, the caller runs the remaining items itself.
 
