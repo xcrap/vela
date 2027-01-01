@@ -13,7 +13,8 @@ complete  a whole process with one repetition: start, inputs, copies, work and
 A full comparison takes long and other work shares the machine. --plan runs
 every program once without the lock, estimates the time and splits the work
 into parts. Each part is measured on its own with the same binaries and
-report.py joins them.
+report.py joins them. Repeating the second command continues after the last
+finished part.
 
     python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/plan.json
     python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/plan.json --json .build/parts
@@ -23,6 +24,7 @@ This report is separate from bench/run.py and its strict CPU gate.
 """
 import argparse
 import datetime
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -54,16 +56,17 @@ def units(options):
 
 def blank(options, built):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    return {"kind": "vela-gpu-comparison", "format": 2, "started": now, "machine": build.machine(),
+    return {"kind": "vela-gpu-comparison", "format": 3, "started": now, "machine": build.machine(),
             "toolchains": built["toolchains"], "revision": built["revision"], "rounds": options.rounds,
             "large_rounds": options.large_rounds, "cold_starts": options.cold, "load_before": os.getloadavg(),
             "domains": {}}
 
 
 def collect(options, built, folder, chosen, work, turn=None):
-    """Measure the chosen units. Without a turn run each program only once."""
+    """Measure (domain, workload, size, pieces). Without a turn only compare
+    the checksums of one run per program."""
     result = blank(options, built)
-    for domain, name, size in chosen:
+    for domain, name, size, wanted in chosen:
         plan = listing(domain)[name]
         kept = built["domains"][domain]
         programs = build.programs(folder / domain, kept["sha256"], os.cpu_count(), plan)
@@ -72,12 +75,12 @@ def collect(options, built, folder, chosen, work, turn=None):
             entry["workloads"].append({"workload": name, "about": plan["about"],
                                        "reps": options.reps or plan["reps"], "rows": []})
         if turn:
-            row = measure.measure(programs, name, size, plan, options, turn, work)
+            row = measure.measure(programs, name, size, plan, options, turn, work, wanted)
         else:
             row = measure.check(programs, name, size, plan)
         entry["workloads"][-1]["rows"].append(row)
         print(f"{domain}/{name} at {size}: " + (f"REJECTED, {row['rejected']}" if "rejected" in row else
-              "same checksum in " + ", ".join(sorted({r["program"] for r in row["complete"]}))))
+              "same checksum in " + ", ".join(sorted({r["program"] for r in report.runs_of(row)}))))
     if turn:
         turn.close()
     held = turn.held if turn else []
@@ -103,31 +106,37 @@ def unloaded(run):
 
 
 def estimate(row, plan, size, options):
-    """Seconds under the lock that measuring this size will take."""
-    large = size in plan.get("large", [])
-    count = options.large_rounds if large else options.rounds
-    total = 0
-    for run in row["complete"]:
-        process = unloaded(run)
-        sample = process * min(1, run["samples"][0]["wall_ns"] / run["process_ns"])
-        total += count * process
-        if not large:
-            total += count * (process + ((options.reps or plan["reps"]) - 1) * sample)
-        if options.cold and size == min(plan["sizes"]) and run["program"] in build.KERNELS:
-            total += 2 * options.cold * process
-    return total
+    """(kind, rounds, seconds per round) for the pieces of this size."""
+    found = []
+    for kind, _, count in measure.pieces(plan, size, options):
+        seconds = 0
+        for run in row["complete"]:
+            process = unloaded(run)
+            if kind == "cold":
+                seconds += 2 * process * run["program"].startswith(tuple(build.KERNELS))
+                continue
+            sample = process * min(1, run["samples"][0]["wall_ns"] / run["process_ns"])
+            seconds += process + ((options.reps or plan["reps"]) - 1) * sample * (kind == "warm")
+        found.append((kind, count, seconds))
+    return found
 
 
 def split(costs, limit):
-    """Group units in order into parts below the limit. A long one is alone."""
-    parts, total = [], limit
-    for unit, seconds in costs:
-        if total + seconds > limit:
-            parts.append({"seconds": 0, "units": []})
-            total = 0
-        parts[-1]["units"].append(list(unit))
-        parts[-1]["seconds"] = round(parts[-1]["seconds"] + seconds, 1)
-        total += seconds
+    """Group (size, kind, rounds, seconds per round) into parts of at most the
+    limit. Only what does not fit into a part of its own is split by rounds."""
+    parts, room = [], 0
+    for place, kind, count, each in costs:
+        first = 0
+        while first < count:
+            left = count - first
+            if left * each > room:
+                parts.append({"seconds": 0, "pieces": []})
+                room = limit
+            take = left if left * each <= room else max(1, int(room / each))
+            parts[-1]["pieces"].append([*place, kind, first, take])
+            parts[-1]["seconds"] = round(parts[-1]["seconds"] + take * each, 1)
+            room -= take * each
+            first += take
     return parts
 
 
@@ -143,9 +152,11 @@ def options_from(arguments):
     parser.add_argument("--binaries", type=Path, help="build here once and reuse the programs afterwards")
     parser.add_argument("--check", action="store_true", help="build and compare checksums without timing")
     parser.add_argument("--plan", type=Path, metavar="FILE", help="estimate the time and write the parts")
-    parser.add_argument("--part-seconds", type=int, default=180, help="longest planned time under the lock")
+    parser.add_argument("--part-seconds", type=int, default=90, help="longest planned time of a part")
     parser.add_argument("--parts", type=Path, metavar="FILE", help="measure the parts that have no report yet")
     parser.add_argument("--part", action="append", type=int, help="measure only this part, counted from 1")
+    parser.add_argument("--repeat-above", type=float, metavar="LOAD",
+                        help="also repeat the parts in which the load average was higher")
     parser.add_argument("--json", type=Path, help="a new report file, or a folder with --parts")
     options = parser.parse_args(arguments)
     # Six wins in six rounds is the smallest run that can pass the sign test.
@@ -170,22 +181,45 @@ def write(path, value):
 
 
 def plan_parts(options, built, folder, work):
-    found = collect(options, built, folder, units(options), work)
+    found = collect(options, built, folder, [(*unit, None) for unit in units(options)], work)
     costs = []
     for domain, entry in found["domains"].items():
         for result in entry["workloads"]:
             plan = listing(domain)[result["workload"]]
-            costs += [((domain, result["workload"], row["size"]), estimate(row, plan, row["size"], options))
-                      for row in result["rows"] if "rejected" not in row]
+            for row in result["rows"]:
+                if "rejected" not in row:
+                    place = domain, result["workload"], row["size"]
+                    costs += [(place, *cost) for cost in estimate(row, plan, row["size"], options)]
     parts = split(costs, options.part_seconds)
     write(options.plan, {"revision": built["revision"], "rounds": options.rounds, "cold": options.cold,
                          "large_rounds": options.large_rounds, "reps": options.reps, "parts": parts})
     for number, part in enumerate(parts, 1):
-        print(f"part {number}: {part['seconds']:.0f} s, " + ", ".join(f"{d}/{w} at {s}" for d, w, s in part["units"]))
+        print(f"part {number}: {part['seconds']:.0f} s, " + ", ".join(
+            f"{domain}/{name} at {size} {kind} {first + 1}-{first + count}"
+            for domain, name, size, kind, first, count in part["pieces"]))
     total = sum(part["seconds"] for part in parts)
     print(f"{len(parts)} parts, about {total / 60:.0f} minutes under the lock, "
           f"longest {max((p['seconds'] for p in parts), default=0):.0f} s")
     return 1 if failed(found) else 0
+
+
+def grouped(pieces):
+    """Join neighbouring pieces of one size."""
+    found = []
+    for domain, name, size, *piece in pieces:
+        if not found or found[-1][:3] != (domain, name, size):
+            found.append((domain, name, size, []))
+        found[-1][3].append(piece)
+    return found
+
+
+def set_aside(target):
+    """Keep a disturbed report under a name that the tables do not read."""
+    number = 1
+    while (other := target.with_suffix(f".disturbed-{number}")).exists():
+        number += 1
+    target.rename(other)
+    return other
 
 
 def run_parts(options, built, folder, work):
@@ -194,16 +228,31 @@ def run_parts(options, built, folder, work):
         raise Rejected("the plan belongs to other binaries")
     for name in ("rounds", "cold", "large_rounds", "reps"):
         setattr(options, name, plan[name])
+    options.json.mkdir(parents=True, exist_ok=True)
+    with open(options.json / "lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Rejected(f"another run is writing its parts to {options.json}") from None
+        return measured_parts(options, built, folder, work, plan["parts"])
+
+
+def measured_parts(options, built, folder, work, parts):
     bad = False
-    for number, part in enumerate(plan["parts"], 1):
+    for number, part in enumerate(parts, 1):
         target = options.json / f"part-{number:02}.json"
-        if target.exists() or (options.part and number not in options.part):
+        if options.part and number not in options.part:
             continue
+        if target.exists():
+            load = report.highest_load(json.loads(target.read_text()))
+            if options.repeat_above is None or load <= options.repeat_above:
+                continue
+            print(f"{target}: repeated, its load average reached {load:.1f}. The old one is {set_aside(target)}")
         turn = measure.Turn(measure.LOCK, held=[])
-        found = collect(options, built, folder, [tuple(unit) for unit in part["units"]], work, turn)
+        found = collect(options, built, folder, grouped(part["pieces"]), work, turn)
         write(target, found)
         print(f"{target}: {found['lock_s']:.0f} s under the lock in {found['lock_periods']} periods, "
-              f"planned {part['seconds']:.0f} s")
+              f"planned {part['seconds']:.0f} s, load average up to {report.highest_load(found):.1f}")
         bad = bad or failed(found)
     return 1 if bad else 0
 
@@ -221,7 +270,7 @@ def main(arguments=None):
             if options.plan:
                 return plan_parts(options, built, folder, work)
             turn = None if options.check else measure.Turn(measure.LOCK, held=[])
-            found = collect(options, built, folder, units(options), work, turn)
+            found = collect(options, built, folder, [(*unit, None) for unit in units(options)], work, turn)
         except Rejected as error:
             print(error, file=sys.stderr)
             return 1

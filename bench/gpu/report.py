@@ -40,6 +40,18 @@ def compare(ours, theirs):
     return {"verdict": verdict, "time_over_rival": ratio, "faster": faster, "slower": slower, "p": p}
 
 
+KINDS = ("cold", "complete", "warm")
+
+
+def runs_of(row):
+    return [run for kind in KINDS for run in row.get(kind, [])]
+
+
+def highest_load(report):
+    return max((run["load"] for _, result in workloads(report) for row in result["rows"] for run in runs_of(row)),
+               default=0)
+
+
 def by_program(runs, value):
     found = {}
     for run in sorted(runs, key=lambda r: r["round"]):
@@ -223,9 +235,36 @@ def places(report):
     for title, result in workloads(report):
         rows = [r for r in result["rows"] if "rejected" not in r]
         if rows:
-            ran = {r["program"]: r["samples"][0]["places"] for r in reversed(rows[-1]["complete"])}
+            ran = {r["program"]: r["samples"][0]["places"] for r in reversed(runs_of(rows[-1]))}
             lines += [f"- {title} at {rows[-1]['size']}, {name}: " + ", ".join(f"{p} ({n}x)" for p, n in found.items())
                       for name, found in sorted(ran.items()) if found and name != "vela-auto"]
+    return lines
+
+
+def gaps(report):
+    """Sizes with fewer rounds than the plan, for example from missing parts."""
+    lines = []
+    for title, result in workloads(report):
+        for row in result["rows"]:
+            if "rejected" in row:
+                continue
+            wanted = report["large_rounds"] if row["large"] else report["rounds"]
+            for kind in ("complete",) if row["large"] else ("complete", "warm"):
+                count = len({run["round"] for run in row.get(kind, [])})
+                if count < wanted:
+                    lines.append(f"- {title} at {row['size']}: {count} of {wanted} {kind} rounds")
+    return lines
+
+
+def disturbances(report):
+    """Sizes that were measured while the machine had other work to do."""
+    limit = report["machine"]["cores"]
+    lines = []
+    for title, result in workloads(report):
+        for row in result["rows"]:
+            loads = [run["load"] for run in runs_of(row)]
+            if loads and max(loads) > limit:
+                lines.append(f"- {title} at {row['size']}: load average {min(loads):.1f} to {max(loads):.1f}")
     return lines
 
 
@@ -241,7 +280,9 @@ def render(report, subjects=("vela-gpu", "vela-auto")):
     lines = [f"{facts['cpu']}, {facts['cores']} cores, macOS {facts['os']}, commit {report['revision']['commit'][:12]}"
              + ("" if report["revision"]["clean"] else " with local changes")
              + f", load average {report['load_before'][0]:.1f} to {report['load_after'][0]:.1f}.", "", RULE, ""]
-    sections = [("Not measured", rejections(report)), ("What ran on the device", places(report)),
+    sections = [("Not measured", rejections(report) + gaps(report)),
+                (f"Measured while the load average was above {facts['cores']}", disturbances(report)),
+                ("What ran on the device", places(report)),
                 ("Cold start, whole process", cold_table(report))]
     for ours in subjects:
         for kind, text in (("complete", "Complete process with one repetition"), ("warm", "One warm repetition")):
@@ -254,6 +295,30 @@ def render(report, subjects=("vela-gpu", "vela-auto")):
         if body:
             lines += [f"## {title}", "", *body, ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def joined_rows(rows):
+    """Merge the pieces of each size."""
+    found = {}
+    for row in rows:
+        size = row["size"]
+        kept = found.get(size)
+        if kept and "rejected" in kept:
+            continue
+        if not kept or "rejected" in row:
+            found[size] = row
+            continue
+        if kept["checksum"] != row["checksum"]:
+            raise ValueError(f"at {size} has different checksums in two parts")
+        merged = dict(kept)
+        for kind in KINDS:
+            if kind in row:
+                merged[kind] = kept.get(kind, []) + row[kind]
+                if len({run["round"] for run in kept.get(kind, [])} | {run["round"] for run in row[kind]}) < \
+                        sum(len({run["round"] for run in part.get(kind, [])}) for part in (kept, row)):
+                    raise ValueError(f"at {size} has the same {kind} rounds in two parts")
+        found[size] = merged
+    return [found[size] for size in sorted(found)]
 
 
 def combine(reports):
@@ -275,9 +340,10 @@ def combine(reports):
                 if not same:
                     kept["workloads"].append({**result, "rows": list(result["rows"])})
                     continue
-                if {r["size"] for r in same[0]["rows"]} & {r["size"] for r in result["rows"]}:
-                    raise ValueError(f"two parts measured the same size of {domain}/{result['workload']}")
-                same[0]["rows"] = sorted(same[0]["rows"] + result["rows"], key=lambda r: r["size"])
+                try:
+                    same[0]["rows"] = joined_rows(same[0]["rows"] + result["rows"])
+                except ValueError as error:
+                    raise ValueError(f"{domain}/{result['workload']} {error}") from None
     return joined
 
 

@@ -1,5 +1,6 @@
 """Build every implementation of a domain and describe the machine."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import hashlib
 import json
 import os
@@ -102,7 +103,16 @@ def build_domain(domain, folder):
 
 
 def prepare(folder, domains):
-    """Build the domains, or reuse what an earlier part of the plan built."""
+    """Build the domains, or reuse what an earlier run built there."""
+    with open(folder / "lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Rejected(f"another run is building in {folder}") from None
+        return prepared(folder, domains)
+
+
+def prepared(folder, domains):
     record = folder / "builds.json"
     if record.exists():
         known = json.loads(record.read_text())
@@ -114,6 +124,8 @@ def prepare(folder, domains):
         if absent:
             raise Rejected(f"{folder} holds no {', '.join(absent)} programs, use a fresh folder")
         return known
+    if any((folder / domain).exists() for domain in domains):
+        raise Rejected(f"{folder} holds an unfinished build, use a fresh folder")
     found = {"revision": revision(), "toolchains": toolchains(),
              "domains": {domain: build_domain(domain, folder / domain) for domain in domains}}
     record.write_text(json.dumps(found, indent=1) + "\n")

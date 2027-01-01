@@ -85,21 +85,30 @@ class Agreement:
         return result
 
 
-def rounds(programs, workload, size, reps, count, agreement, turn, rng):
-    """Run every program once per round. Return the raw runs.
+def order(programs, key, number):
+    """The order of the programs in one round.
 
-    Every second round reverses the random order of the one before, so each
-    program runs before every other one as often as after it.
+    Every second round reverses the one before, so each program runs before
+    every other one as often as after it. The order depends only on the number
+    of the round, so that a plan can be measured in pieces.
     """
-    runs, order = [], []
-    for number in range(count):
-        order = order[::-1] if number % 2 else rng.sample(programs, len(programs))
+    found = random.Random(f"{SEED} {key} {number // 2}").sample(programs, len(programs))
+    return found[::-1] if number % 2 else found
+
+
+def timed(agreement, program, workload, size, reps, **facts):
+    """One process with the load average just before it."""
+    load = os.getloadavg()[0]
+    return {"program": program.name, **facts, "load": load, **agreement.run(program, workload, size, reps)}
+
+
+def rounds(programs, workload, size, reps, numbers, agreement, turn):
+    """Run every program once per round. Return the raw runs."""
+    runs = []
+    for number in numbers:
         with turn:
-            for position, program in enumerate(order):
-                load = os.getloadavg()[0]
-                result = agreement.run(program, workload, size, reps)
-                runs.append({"program": program.name, "round": number, "position": position,
-                             "load": load, **result})
+            for position, program in enumerate(order(programs, f"{workload} {size} {reps}", number)):
+                runs.append(timed(agreement, program, workload, size, reps, round=number, position=position))
     return runs
 
 
@@ -115,14 +124,14 @@ def prime(program):
     raise Rejected(f"{program.name} accepted an unknown workload")
 
 
-def cold_starts(programs, workload, size, count, agreement, turn, rng, work):
+def cold_starts(programs, workload, size, numbers, agreement, turn, work):
     """Start fresh copies of each device program with unseen kernel names."""
     runs = []
     devices = [p for p in programs if p.evidence in build.KERNELS]
-    for number in range(count):
+    for number in numbers:
         turn.close()
         copies = []
-        for program in rng.sample(devices, len(devices)):
+        for program in order(devices, f"{workload} {size} cold", number):
             path = build.salted(program.command[0], work / f"cold-{program.name}-{number}",
                                 build.KERNELS[program.evidence])
             copies.append(type(program)(program.name, [path, *program.command[1:]], program.evidence,
@@ -131,10 +140,8 @@ def cold_starts(programs, workload, size, count, agreement, turn, rng, work):
         with turn:
             for position, fresh in enumerate(copies):
                 for cache in ("cleared", "filled"):
-                    load = os.getloadavg()[0]
-                    result = agreement.run(fresh, workload, size, 1)
-                    runs.append({"program": fresh.name, "round": number, "position": position,
-                                 "cache": cache, "load": load, **result})
+                    runs.append(timed(agreement, fresh, workload, size, 1, round=number, position=position,
+                                      cache=cache))
         for fresh in copies:
             Path(fresh.command[0]).unlink()
     return runs
@@ -146,22 +153,30 @@ def chosen(programs, omitted):
     return [p for p in programs if p.name not in left], left
 
 
-def measure(programs, workload, size, plan, options, turn, work):
-    """Measure one size. Return its raw runs, or the reason to reject it."""
-    rng = random.Random(f"{SEED} {workload} {size}")
-    agreement = Agreement()
-    programs, left = chosen(programs, plan.get("omit", {}).get(str(size), {}))
+def pieces(plan, size, options):
+    """What to measure at one size as (kind, first round, number of rounds)."""
     large = size in plan.get("large", [])
     count = options.large_rounds if large else options.rounds
-    row = {"size": size, "large": large, "omitted": left}
+    cold = [("cold", 0, options.cold)] if options.cold and size == min(plan["sizes"]) else []
+    # A large size answers one question, whether a whole process gains.
+    return cold + [("complete", 0, count)] + ([] if large else [("warm", 0, count)])
+
+
+def measure(programs, workload, size, plan, options, turn, work, wanted=None):
+    """Measure one size or some pieces of it. Return the raw runs, or the
+    reason to reject it."""
+    agreement = Agreement()
+    programs, left = chosen(programs, plan.get("omit", {}).get(str(size), {}))
+    row = {"size": size, "large": size in plan.get("large", []), "omitted": left}
     try:
-        if options.cold and size == min(plan["sizes"]):
-            row["cold"] = cold_starts(programs, workload, size, options.cold, agreement, turn, rng, work)
-        row["complete"] = rounds(programs, workload, size, 1, count, agreement, turn, rng)
-        # A large size answers one question, whether a whole process gains.
-        if not large:
-            row["warm"] = rounds(programs, workload, size, options.reps or plan["reps"], count,
-                                 agreement, turn, rng)
+        for kind, first, count in wanted or pieces(plan, size, options):
+            numbers = range(first, first + count)
+            if kind == "cold":
+                runs = cold_starts(programs, workload, size, numbers, agreement, turn, work)
+            else:
+                reps = 1 if kind == "complete" else options.reps or plan["reps"]
+                runs = rounds(programs, workload, size, reps, numbers, agreement, turn)
+            row.setdefault(kind, []).extend(runs)
     except Rejected as error:
         turn.close()
         return {"size": size, "rejected": str(error)}

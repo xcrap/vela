@@ -16,7 +16,6 @@ import contextlib
 import fcntl
 import json
 from pathlib import Path
-import random
 import statistics
 import subprocess
 import sys
@@ -81,8 +80,7 @@ def compared(options, domain, name, reps, folder):
     for program in programs:
         measure.prime(program)
     turn = measure.Turn(measure.LOCK, held=[])
-    runs = measure.rounds(programs, name, options.size, reps, options.rounds, measure.Agreement(), turn,
-                          random.Random(measure.SEED))
+    runs = measure.rounds(programs, name, options.size, reps, range(options.rounds), measure.Agreement(), turn)
     turn.close()
     if [build.digest(program.command[0]) for program in programs] != hashes:
         raise Rejected("the programs changed while they were measured")
