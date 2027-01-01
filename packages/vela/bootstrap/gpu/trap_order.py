@@ -24,8 +24,8 @@ SET = {"trap": re.compile(r"\btrap \|= "), "low": re.compile(r"\blow = min\(")}
 PASSED = re.compile(r"[(,] ?((?:trap|low)(?:, low)?)\)")
 TESTS = {"trap != 0": {"trap", "spent"}, "low < vela_enough": {"low"}}
 GUARDS = {"trap == 0": {"trap", "spent"}, "low >= vela_enough": {"low"}}
-TURN = re.compile(r"vela_turn\(\d+, left\)")
-SPAN = re.compile(r" = vela_span\(.*, \d+, left\)")
+TURN = re.compile(r"vela_turn\([1-9]\d*, left\)")
+SPAN = re.compile(r" = vela_span\(.*, [1-9]\d*, left\)")
 SPENT = "if (left == 0) trap |= 16u;"
 FUNCTION = re.compile(r"^(kernel void|static \w+) (vela_k\d+|quick_k\d+|q?\d*f?_\w+)\(([^{]*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 DECLARED = re.compile(r"(const )?(ulong|long|uint|int|float|bool|uchar) \w+ = .*;")

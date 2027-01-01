@@ -133,6 +133,7 @@ class Reader(unittest.TestCase):
                 "trap in the first copy of a body": TURN + "{\nv_x = vela_load(v_a, v_x, len_a, trap);\n}\nif (v_x > 3ul) {\nbreak;\n}\n{\nv_out[v_x] = 2ul;\n}\n" + SPENT + "vela_report(fault, trap);\n",
                 "trap in the condition of a loop": "while (trap == 0 && v_x < vela_load(v_a, v_x, len_a, trap)) {\nv_out[v_i] = 1ul;\n}\nvela_report(fault, trap);\n",
                 "turn that costs nothing": "while (v_x < 3ul) {\nv_x = v_x + 1ul;\n}\n" + STORE,
+                "turn for nothing": TURN.replace("5", "0") + "v_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
                 "guard without a turn": TURN.replace("vela_turn(5, left)", "trap == 0") + "v_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
                 "turn behind another condition": TURN.replace("vela_turn(5, left) && v_x < 3ul", "v_x < 3ul && vela_turn(5, left)") + "v_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
                 "no test after the last turn": TURN + "v_x = v_x + 1ul;\n" + SPENT + STORE + "vela_report(fault, trap);\n",
