@@ -52,7 +52,7 @@ Start with `h = 14695981039346656037`. For every output element in index order c
 
 Rust and Blood must keep the output of every repetition alive, for example with `std::hint::black_box`, so that no repetition can be removed.
 
-Hand-written Metal must round like the CPU. Compile with `MTLMathModeSafe` and put `#pragma METAL fp contract(off)` at the top of the shader source. Safe math alone still fuses `x * y + z` into one rounding.
+Hand-written Metal must round like the CPU. Compile with `MTLMathModeSafe` and put `#pragma METAL fp contract(off)` at the top of the shader source. Safe math alone still fuses `x * y + z` into one rounding. The runner passes `-ffp-contract=off` to Clang, because the C code around the kernel has the same problem.
 
 ## Evidence of device execution
 

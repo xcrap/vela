@@ -17,7 +17,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RUST_FLAGS = ["-C", "opt-level=3", "-C", "target-cpu=native"]
 BLOOD_FLAGS = ["--release", "--opt", "3"]
-METAL_FLAGS = ["-O3", "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation"]
+# The C code around a kernel must round like the other programs as well.
+METAL_FLAGS = ["-ffp-contract=off", "-O3", "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation"]
 BLOOD = Path.home() / "Library/Developer/Blood/bin/blood"
 # Kernel names as they occur in the shader source and in the tables that look
 # them up. Generated names always have a number. A Metal program may keep the
