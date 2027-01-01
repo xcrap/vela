@@ -155,6 +155,11 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-2733d4b" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/2733d4bf1639e6bc5d06b1d88812e979445310e5">2733d4b ↗</a></div>
+     <h4><a href="#change-2733d4b">Batch string appends and reuse large buffers</a></h4>
+     <p>On x86-64, Vela can append a repeated literal in 16-byte chunks and write compact JSON events directly into a caller’s buffer. The hex encoder can reuse large allocations once the collector confirms they’re free.</p><a href="../benchmarks/#repeat" class="under">Compare ten workloads on one CPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-fbdaf50" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/fbdaf507725197ac72c8be414e10886dc4c739b6">fbdaf50 ↗</a></div>
      <h4><a href="#change-fbdaf50">Scan bytes and decimal digits in parallel</a></h4>

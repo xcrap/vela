@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-rivals")
+CURRENT = REPORTS.with_name("v0.9-linux-scans")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -547,24 +547,46 @@ def native_table(full, repeat):
     require(report["samples_per_process"] == 5 and len(report["cases"]) == 41, "full suite")
     require(sha256(full).hexdigest() == repeat["full_sha256"], "repeat source")
     require(len(repeat["cases"]) == 10 and repeat["cases"].keys() <= report["cases"].keys(), "repeat suite")
+    for key, case in repeat["cases"].items():
+        require(case["checksum"] == report["cases"][key]["checksum"], key)
+    return "\n".join([
+        '<div class="rivals" id="speed">',
+        elapsed_table(report["cases"], 1, "All 41 elapsed medians in milliseconds"),
+        '</div>',
+        '<details class="rivals" id="repeat"><summary>Repeat on one CPU · 10 workloads</summary>',
+        '<p>The same three programs ran in each order twice on one logical CPU. '
+        'The gap compares Vela with the faster rival in this repeat. '
+        'Select a workload to see its time in the full run.</p>',
+        elapsed_table(repeat["cases"], 2, "One CPU elapsed medians in milliseconds"),
+        '</details>',
+    ])
+
+
+def elapsed_table(cases, rotations, caption):
+    """Rank each schedule independently against the faster rival on each row."""
     rankings = []
-    for name, case in report["cases"].items():
-        values = native_medians(case)
+    for name, case in cases.items():
+        values = native_medians(case, rotations)
         ns = case["median_ns"]
         gap = ns["vela"] / min(ns["blood"], ns["rust"]) - 1
         rankings.append((gap, name, values))
     # Preserve the old section fragments as links to the relevant workloads.
     targets = {"bytes_find_any": "search", "alloc_churn_mixed": "memory", "arena_alloc_20k": "array-reuse",
                "f64_parse_and_fmt": "parsing"}
-    out = ['<div class="rivals" id="speed"><div class="rival-scroll" tabindex="0" '
-           'role="region" aria-label="All 41 elapsed medians in milliseconds">',
+    out = [f'<div class="rival-scroll" tabindex="0" role="region" aria-label="{caption}">',
            '<table><thead><tr><th scope="col">Workload</th>'
            '<th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th>'
            '<th scope="col">Vela gap</th></tr></thead><tbody>']
     for gap, name, values in sorted(rankings, reverse=True):
         result = "behind" if gap > 0 else "ahead" if gap < 0 else "tied"
-        out.append(f'<tr id="{escape(targets.get(name, name))}" data-result="{result}">'
-                   f'<th scope="row">{escape(name)}</th>')
+        anchor = escape(targets.get(name, name))
+        if rotations == 1:
+            row = f'<tr id="{anchor}" data-result="{result}">'
+            title = escape(name)
+        else:
+            row = '<tr>'
+            title = f'<a href="#{anchor}">{escape(name)}</a>'
+        out.append(f'{row}<th scope="row">{title}</th>')
         for value in values:
             tag = "strong" if value == min(values) else "span"
             out.append(f'<td><{tag} style="--extent:{100 * value/max(values):.2f}%">'
@@ -573,14 +595,7 @@ def native_table(full, repeat):
         sign = "+" if gap > 0 else "−"
         label = sign + delta if gap else "Equal"
         out.append(f'<td>{label}</td></tr>')
-    out.append('</tbody></table></div></div>')
-    extra = []
-    for key, case in repeat["cases"].items():
-        require(case["checksum"] == report["cases"][key]["checksum"], key)
-        extra.append((key, {"rivals": native_medians(case, rotations=2)}))
-    out.append(rival_table(extra, title="Repeat on one CPU · 10 workloads", anchor=' id="repeat"',
-                           note="The same Vela, Blood and Rust binaries ran in each order twice. "
-                                "Times are median elapsed milliseconds. "))
+    out.append('</tbody></table></div>')
     return "\n".join(out)
 
 

@@ -121,9 +121,9 @@ footer a:last-child{margin-left:auto}
 #rival-picker{align-self:center;flex-wrap:wrap}
 #speed tr:target{outline:2px solid;outline-offset:-2px}
 #speed tr{scroll-margin-top:30vh}
-#speed tbody tr:hover{background:#14141208}
-#speed th:first-child{width:28%;overflow-wrap:anywhere}
-#speed td{width:18%}
+:is(#speed,#repeat) tbody tr:hover{background:#14141208}
+:is(#speed,#repeat) th:first-child{width:28%;overflow-wrap:anywhere}
+:is(#speed,#repeat) td{width:18%}
 #repeat p{font-size:14px;margin-bottom:16px}
 .rivals{border-top:1px solid var(--ink)}
 .rivals summary{cursor:pointer;font-weight:550;letter-spacing:-.025em;padding-block:16px;width:fit-content}
@@ -144,7 +144,7 @@ footer a:last-child{margin-left:auto}
  .rivals td>*{padding-inline:3px}
  #rival-picker button{font-size:11px;padding:10px 8px}
  .rivals th:first-child{overflow-wrap:anywhere}
- #speed th:first-child{width:24%}
- #speed th,#speed td{font-size:clamp(9px,2.4vw,11px);padding-left:2px}
- #speed td>*{padding-inline:1px}
+ :is(#speed,#repeat) th:first-child{width:24%}
+ :is(#speed,#repeat) th,:is(#speed,#repeat) td{font-size:clamp(9px,2.4vw,11px);padding-left:2px}
+ :is(#speed,#repeat) td>*{padding-inline:1px}
 }

@@ -28,6 +28,16 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(board.count('data-result="behind"'), sum(x > 0 for x in gaps))
         self.assertEqual(board.count('data-result="tied"'), gaps.count(0))
         self.assertEqual(board.count('<th scope="row">'), 41 + 10)
+        self.assertEqual(board.count('Vela gap</th>'), 2)
+        second = board.split('id="repeat"', 1)[1]
+        for name, row in repeat["cases"].items():
+            ns = row["median_ns"]
+            gap = ns["vela"] / min(ns["blood"], ns["rust"]) - 1
+            label = f"{abs(gap):.1%}" if abs(gap) >= .0005 else "&lt;0.1%"
+            expected = ("+" if gap > 0 else "−") + label if gap else "Equal"
+            target, values = second.split(f'">{name}</a>', 1)
+            self.assertIn(f'<td>{expected}</td>', values.split('</tr>', 1)[0])
+            self.assertIn('id="' + target.rsplit('href="#', 1)[1] + '"', board)
         with self.assertRaises(ValueError):
             charts.native_table(full + b" ", repeat)
         next(iter(repeat["cases"].values()))["checksum"] = "changed"
