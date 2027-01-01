@@ -7,12 +7,24 @@ fn append(mut out: byteVector, value: string) {
     push(mut out, value)
 }
 
+// A private local holds the digits on the stack, without an allocation.
+fn appendLong(mut out: byteVector, value: u64) {
+    digits = text(value)
+    for i in 0..digits.len { push(mut out, digits[i]) }
+}
+
 // Write decimal digits directly into the vector.
 fn appendU64(mut out: byteVector, value: u64) {
-    // At most 20 digits. Emit the prefix first, with one division per step.
-    prefix = value / 10
-    if prefix != 0 { appendU64(mut out, prefix) }
-    push(mut out, '0' + (value - prefix * 10))
+    // Short numbers cost less than a call to the formatter.
+    if value < 10 {
+        push(mut out, '0' + value)
+    } else if value < 100 {
+        tens = value / 10
+        push(mut out, '0' + tens)
+        push(mut out, '0' + (value - tens * 10))
+    } else {
+        appendLong(mut out, value)
+    }
 }
 
 // Write signed decimal, including the minimum i64.

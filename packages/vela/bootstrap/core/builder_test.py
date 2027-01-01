@@ -1,5 +1,6 @@
 """Check the standard UTF-8 builder through the selected Vela driver."""
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -76,6 +77,36 @@ fn main() {
         expected = "".join(f"{n} {signed(n)} {signed(-n)}\n" for n in values)
         expected += f"{2**64 - 1} {-2**63} {2**63 - 1}\n"
         self.assertEqual(self.invoke("run"), expected)
+
+    def test_integers_at_width_changes(self):
+        values = [0, 9, 10, 99, 100, 2**63 - 1, 2**63, 2**64 - 1]
+        calls = "".join(f"""    builder.appendU64(mut out, {n})
+    push(mut out, ' ')
+    builder.appendI64(mut out, i64({n}))
+    push(mut out, '\\n')
+""" for n in values)
+        # Start without storage, so that digits also arrive during growth.
+        self.source.write_text("import builder\nfn main() {\n    out = byteVector()\n" + calls +
+                               "    print(builder.finish(out)?)\n}\n")
+        expected = "".join(f"{n} {n - 2**64 if n >= 2**63 else n}\n" for n in values)
+        self.assertEqual(self.invoke("run"), expected + "\n")
+
+    def test_integers_use_the_stack(self):
+        # Every target starts from this listing. vc_local_number writes to a
+        # slot of its caller, the other formatter allocates a string.
+        self.source.write_text("""import builder
+fn main() {
+    out = byteVector()
+    builder.appendI64(mut out, -12)
+    print(builder.finish(out)?)
+}
+""")
+        listing = self.invoke("asm")
+        calls = set()
+        for name in ("appendU64", "appendLong"):
+            body = re.search(r"(?ms)^user_9600_builder_" + name + r":\n(.*?)^(?:user_\w+|vc_main):", listing)[1]
+            calls.update(line.split()[1] for line in body.splitlines() if line.startswith("bl "))
+        self.assertEqual(calls, {"user_9600_builder_appendLong", "vc_local_number", "vc_push_byte"})
 
     def test_invalid_bytes(self):
         self.source.write_text("""import builder
