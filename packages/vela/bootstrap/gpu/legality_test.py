@@ -474,6 +474,18 @@ for i in 0..out.len {
     for j in 0..3 { sum = sum * q + a[i + k * j] }
     out[i] = sum
 }""", runs(0) + runs(1, 300, device=False)),
+    "trap in the first branch before the store": ("""
+for i in 0..out.len {
+    t = q
+    if i % 400 == 399 { t = a[i + k] } else { t = t * u32(3) }
+    out[i] = t
+}""", runs(0) + runs(1, device=False)),
+    "trap in the last branch before the store": ("""
+for i in 0..out.len {
+    t = q
+    if i % 400 != 399 { t = t * u32(3) } else { t = a[i + k] }
+    out[i] = t
+}""", runs(0) + runs(1, device=False)),
     "trap before continue": ("""
 for i in 0..n {
     t = a[i + 101]
