@@ -128,7 +128,15 @@ entry _vx_ext_osOpen
     mov x2, #0x80000                 // CLOEXEC
     mov x3, #0
     invoke 56                        // openat
-6:  cmp x1, #3
+6:  cmp x1, #5                       // input file: follow links, never wait
+    b.ne 7f
+    mov x9, #0
+    mov x1, x0
+    mov x0, #-100                    // AT_FDCWD
+    mov x2, #0x800
+    movk x2, #8, lsl #16             // NONBLOCK | CLOEXEC
+    b 1f
+7:  cmp x1, #3
     b.hi .Linvalid
     mov x9, x1
     mov x1, x0

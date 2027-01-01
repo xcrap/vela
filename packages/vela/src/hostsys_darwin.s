@@ -700,7 +700,13 @@ hos_entry _vx_ext_osOpen
     b.ne 6f
     mov x1, #0x1000000               // CLOEXEC
     hos_invoke 5
-6:  cmp x1, #3
+6:  cmp x1, #5                       // input file: follow links, never wait
+    b.ne 7f
+    mov x9, #0
+    mov x1, #4                       // NONBLOCK
+    movk x1, #0x100, lsl #16         // CLOEXEC
+    b 1f
+7:  cmp x1, #3
     b.hi Lhos_invalid
     mov x9, x1
     mov x1, #0x104                   // NOFOLLOW | NONBLOCK
