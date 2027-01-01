@@ -262,7 +262,7 @@ class Particles(unittest.TestCase):
                 actual, trace = self.dump(binary, work, count, steps, env=env)
                 self.same(work, count, actual, expected)
                 for place in PLACES[work]:
-                    lines = re.findall(rf"^vela-gpu: dispatch .*\bplace={place}\b.*\bgpu_ns=([0-9]+)", trace, re.M)
+                    lines = re.findall(rf"^vela-gpu: (?:dispatch|batch) .*\bplace={place}\b.*\bgpu_ns=([0-9]+)", trace, re.M)
                     if count:
                         self.assertEqual(len(lines), steps, f"{place}: {trace[-1500:]}")
                         self.assertTrue(all(map(int, lines)), "a completed command buffer has a duration")
@@ -279,12 +279,13 @@ class Particles(unittest.TestCase):
                                                 trace, re.M)), 8, trace[-1500:])
 
     def test_step_loops_on_the_device(self):
-        # main.vel reads nothing between steps, so these dispatches may be
-        # grouped. `tumble` holds its step loop, the others call one loop per step.
+        # main.vel reads nothing between steps, so each step loop is one batch.
+        # `tumble` holds its step loop, the others call one or two functions per step.
         if not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
             self.skipTest("this checkout has no GPU planner yet")
         binary = self.build("main", "--with-gpu", suffix="-gpu")
-        for work, count in (("drift", 3001), ("bodies", 257), ("tumble", 3001)):
+        for work, count, place, loops in (("drift", 3001, "fall", 1), ("bodies", 257, "orbit", 2),
+                                          ("tumble", 3001, "particles_tumble", 1)):
             for steps in (0, 1, 2, 3, 100):
                 with self.subTest(work=work, steps=steps):
                     _, sum_, _ = self.oracle(work, count, steps)
@@ -293,6 +294,9 @@ class Particles(unittest.TestCase):
                     self.assertEqual(result.stdout, f"{work} {count} particles {steps} steps checksum {sum_}\n",
                                      result.stderr[-1500:])
                     self.assertNotIn("vela-gpu: fallback", result.stderr)
+                    batches = re.findall(r"^vela-gpu: batch place=(\S+) steps=(\d+) dispatches=(\d+) gpu_ns=[1-9]",
+                                         result.stderr, re.M)
+                    self.assertEqual(batches, [(place, str(steps), str(steps * loops))] if steps else [])
 
 
 if __name__ == "__main__":

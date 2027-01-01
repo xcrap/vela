@@ -1,9 +1,10 @@
 // Loops over time steps for batch_test.py, which compares an ordinary build of
 // this file with one made with --with-gpu.
 //
-//     batch_program SCENARIO N STEPS AT
+//     batch_program SCENARIO N STEPS AT WARM
 //
 // N is the number of elements. AT is the step in which a scenario goes wrong.
+// WARM is the number of harmless runs before it.
 // A scenario that survives prints a checksum over the exact bits of each array.
 import scan
 
@@ -298,7 +299,7 @@ fn sameTwice(mut x: f32[], mut v: f32[], steps: u64) {
     for step in 0..steps {
         combine(x, x, mut v)
         glide(v, mut x)
-        for i in 0..x.len { x[i] = x[i] * f32(0.25) }
+        for i in 0..x.len { x[i] = x[i] * f32(0.25) + f32(0.5) }
     }
 }
 
@@ -333,11 +334,93 @@ fn mixed(mut b: u8[], mut c: u64[], steps: u64) {
     }
 }
 
+// Ways to leave a step or the step loop that depend on numbers only.
+
+fn breakAt(mut x: f32[], mut v: f32[], steps: u64, at: u64) {
+    for step in 0..steps {
+        for i in 0..x.len { v[i] = v[i] * f32(0.75) - x[i] * f32(0.03125) }
+        if step == at { break }
+        for i in 0..x.len { x[i] = x[i] + v[i] }
+    }
+}
+
+fn skipAt(mut x: f32[], mut v: f32[], steps: u64, at: u64) {
+    for step in 0..steps {
+        for i in 0..x.len { v[i] = v[i] * f32(0.75) - x[i] * f32(0.03125) }
+        if step == at || step % 3 == 1 { continue }
+        for i in 0..x.len { x[i] = x[i] + v[i] }
+    }
+}
+
+fn returnAt(mut x: f32[], mut v: f32[], steps: u64, at: u64) {
+    for step in 0..steps {
+        for i in 0..x.len { v[i] = v[i] * f32(0.75) - x[i] * f32(0.03125) }
+        if step == at { return }
+        for i in 0..x.len { x[i] = x[i] + v[i] }
+    }
+}
+
+fn halfStep(mut x: f32[], mut v: f32[], step: u64, at: u64) {
+    if step % 4 == 3 { return }
+    for i in 0..x.len { v[i] = v[i] * f32(0.75) - x[i] * f32(0.03125) }
+    if step == at { return }
+    for i in 0..x.len { x[i] = x[i] + v[i] }
+}
+
+fn leaveCall(mut x: f32[], mut v: f32[], steps: u64, at: u64) {
+    for step in 0..steps { halfStep(mut x, mut v, step, at) }
+}
+
+// A step function that calls others, and a range that starts after zero.
+
+fn wholeStep(mut x: f32[], mut v: f32[], gain: f32) {
+    kick(x, mut v, gain)
+    glide(v, mut x)
+}
+
+fn deepCall(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 5..steps + 2 { wholeStep(mut x, mut v, f32(0.75)) }
+}
+
+// Reads one owner through two parameters, which may overlap.
+fn twoSources(a: f32[], b: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..v.len { v[i] = v[i] * f32(0.5) + a[i] * b[i] }
+        for i in 0..v.len { v[i] = v[i] + b[i] * f32(0.25) }
+    }
+}
+
+// A store that leaves the array in step AT, after stores that were fine.
+fn storePast(mut a: u32[], mut b: u32[], n: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..b.len { b[i] = b[i] + u32(step) }
+        for i in 0..n { a[i + step] = b[i] ^ u32(i) }
+    }
+}
+
+// A step that fails in the second call, when the loop of the first has run.
+fn unequal(mut x: f32[], mut v: f32[], other: f32[], steps: u64, at: u64) {
+    for step in 0..steps {
+        kick(x, mut v, f32(0.75))
+        if step == at { glide(other, mut x) } else { glide(v, mut x) }
+    }
+}
+
+// One batch goes wrong, and the next ones must not notice.
+fn recover(mut x: f32[], mut v: f32[], steps: u64) {
+    callFade(mut x, mut v, steps)
+    showFloats("faded x", x)
+    fillFloats(mut x, mut v)
+    callFade(mut x, mut v, 3)
+    showFloats("x again", x)
+    callSteps(mut x, mut v, steps, f32(0.75))
+}
+
 fn floatScenario(name: string, n: u64, steps: u64, at: u64) {
     x = f32s(n)
     v = f32s(n)
     fillFloats(mut x, mut v)
-    fading = contains(name, "fade") && n > 0
+    fading = (contains(name, "fade") || name == "recover") && n > 0
     if fading {
         // 2^(AT - 126), which is subnormal after AT + 1 halvings.
         v[n / 2] = f32FromBits(u32((at + 1) << 23))
@@ -367,6 +450,22 @@ fn floatScenario(name: string, n: u64, steps: u64, at: u64) {
         x[0] = f32(3.0)
         callSteps(mut x, mut v, steps, f32(0.5))
     }
+    if name == "breakAt" { breakAt(mut x, mut v, steps, at) }
+    if name == "skipAt" { skipAt(mut x, mut v, steps, at) }
+    if name == "returnAt" { returnAt(mut x, mut v, steps, at) }
+    if name == "leaveCall" { leaveCall(mut x, mut v, steps, at) }
+    if name == "deepCall" { deepCall(mut x, mut v, steps) }
+    if name == "sameSource" { twoSources(x, x, mut v, steps) }
+    if name == "overlap" {
+        part = f32s(n - 7)
+        twoSources(view(x, 0, n - 7), view(x, 7, n - 7), mut part, steps)
+        showFloats("part", part)
+    }
+    if name == "unequal" {
+        other = f32s(n + 1)
+        unequal(mut x, mut v, other, steps, at)
+    }
+    if name == "recover" { recover(mut x, mut v, steps) }
     if name == "phases" {
         a = u32s(n)
         phases(mut v, mut a, steps)
@@ -416,6 +515,11 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
         fillWords(mut a, 13, 5)
         reach(a, mut q, steps)
     }
+    if name == "storePast" {
+        a = u32s(n + at - 1)
+        storePast(mut a, mut q, n, steps)
+        showWords("a", a)
+    }
     if name == "twoTraps" {
         a = u32s(n + at - 1)
         w[n - 1] = u32(at + 1)
@@ -451,12 +555,19 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
     showWords("q", q)
 }
 
-fn main() {
-    name = arg(1)
-    floats = " inline call fadeInline fadeCall fadeStopInline fadeStopCall readBetween stopEarly printBetween clock groups nested sameTwice fromView fresh twice phases "
+fn run(name: string, n: u64, steps: u64, at: u64) {
+    floats = " inline call fadeInline fadeCall fadeStopInline fadeStopCall readBetween stopEarly printBetween clock groups nested sameTwice fromView fresh twice phases breakAt skipAt returnAt leaveCall deepCall sameSource overlap unequal recover "
     if contains(floats, " " + name + " ") {
-        floatScenario(name, number(2), number(3), number(4))
+        floatScenario(name, n, steps, at)
     } else {
-        wordScenario(name, number(2), number(3), number(4))
+        wordScenario(name, n, steps, at)
     }
+}
+
+fn main() {
+    // Nothing goes wrong in these, because step 31 is never reached. They give
+    // the shaders time to compile, which the default mode does not wait for.
+    for turn in 0..number(5) { run(arg(1), number(2), 20, 31) }
+    print("start")
+    run(arg(1), number(2), number(3), number(4))
 }
