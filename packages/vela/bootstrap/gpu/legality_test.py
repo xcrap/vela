@@ -625,6 +625,10 @@ for i in 0..n {
     if z == f32(0.0) { out[i] = q }
 }""", CPU),
     "f32 chain through functions": ("for i in 0..n { y = raise(f[i])\n if y < x { f[i] = -y + raise(x) } }", CPU),
+    "root of a negative number in place": ("for mut e in f { e = sqrt(e) }", CPU),
+    "product too small in place": ("""
+f[390] = f32FromBits(u32(0x10000000))
+for mut e in f { e = e * e }""", CPU),
     "sign of zero": ("for i in 0..n { y = f[i] * f32(0.0)\n f[i] = -y\n big[i] = u64(f32Bits(y)) + 1 }", device()),
 }
 
