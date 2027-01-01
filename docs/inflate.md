@@ -78,7 +78,7 @@ fn main() {
 - The new bytes lie from `step.start` up to `step.stop`. Use them before the next call.
 - `step.read` bytes of the piece were consumed. Pass the rest again. When `step.stop` equals `out.len`, more output may be waiting even if all input was read.
 - `step.done` reports the end of a stream with a valid checksum. For gzip, more input after that starts another member. The caller decides what an input that ends without `done` means.
-- The state is a word array whose layout is private. A program that changes it gets unspecified output or a failure, but no access outside the buffers.
+- The state is a word array whose layout is private. A program that changes it gets unspecified output, a failure or a failed bounds check. The call still ends and stays inside the buffers.
 
 ## Checksums
 

@@ -4,6 +4,7 @@ from pathlib import Path
 import platform
 import random
 import re
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -274,6 +275,60 @@ def fixed_text(items):
     return bytes(out)
 
 
+# Decodes twice from each changed state in the file. A record holds 510 table
+# entries, a flag that uses them, and how many pairs of index and value follow.
+FORGED = """import MODULE
+
+fn word(data: u8[], at: u64) -> u64 {
+    value = 0
+    for i in 0..8 { value = value | (data[at + i] << (8 * i)) }
+    return value
+}
+
+fn main() {
+    records = readBlob(arg(1))?
+    out = heap(70000)
+    at = 0
+    while at < records.len {
+        state = MODULE.decoder(MODULE.Format.Raw)
+        if word(records, at + 4080) != 0 {
+            for i in 720..state.len { state[i] = word(records, at + i % 510 * 8) }
+        }
+        pairs = word(records, at + 4088)
+        for i in 0..pairs { state[word(records, at + 4096 + 16 * i)] = word(records, at + 4104 + 16 * i) }
+        for turn in 0..2 {
+            r = MODULE.decode(mut state, view(records, at, 4096), mut out)
+            if r.ok {
+                step = r.value
+                if step.read > 4096 || step.start > step.stop || step.stop > out.len { fail("impossible step") }
+            }
+        }
+        at = at + 4096 + 16 * pairs
+    }
+    print("ok")
+}
+"""
+
+
+def forged_state(rng):
+    """A decoder state that no stream can produce."""
+    def value():
+        return rng.choice((rng.randrange(260), rng.randrange(70001), 1 << rng.randrange(64), -1 - rng.randrange(400),
+                           rng.getrandbits(64))) & (1 << 64) - 1
+
+    def entry():
+        bits = rng.choice((0, 0, 1, 5, 11, 15, rng.randrange(64)))
+        kind = rng.choice((0, 0, 0, rng.randrange(1, 259), 509, 510, 511))
+        base = rng.choice((0, 1, 2, 16, 258, rng.randrange(32768)))
+        extra = 63 - rng.choice((0, 0, 13, rng.randrange(64)))
+        return bits | rng.randrange(4) << 6 | extra << 8 | rng.randrange(4) << 14 | kind << 16 | base << 25 | rng.getrandbits(24) << 40
+    entries = [entry() for _ in range(rng.choice((1, 510)))]
+    pairs = {1: rng.choice((2, 2, 2, 3, 4, rng.randrange(18)))}
+    pairs.update((i, value()) for i in range(2, 20) if rng.random() < .3)
+    pairs.update((rng.randrange(24, 720), value()) for _ in range(rng.randrange(8)))
+    return (entries * 510)[:510], rng.random() < .8, pairs
+
+
 class Decompression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -479,6 +534,33 @@ class Decompression(unittest.TestCase):
             self.assertEqual(data[0] >> 1 & 3, 1)
             made.append((0, data))
         self.assertEqual(self.agree(made), 3 * len(made))
+
+    def test_forged_states(self):
+        """A changed state gives any output, a failure or a failed bounds check, and the call ends."""
+        empty, zero = [0] * 510, 63 << 8
+        states = [
+            # A length and a distance without bits or bytes, for ever.
+            ([64 | zero] * 510, True, {1: 2, 5: 8, **{i: zero | 1 << 25 for i in range(2768, 4816)}}),
+            # Literals without bits.
+            ([zero | 1 << 14] * 510, True, {1: 2}),
+            # Bit counts that wrap or that no word can hold.
+            (empty, False, {1: 2, 3: (1 << 64) - 1}),
+            (empty, False, {1: 14, 3: 1 << 63, 11: (1 << 64) - 1}),
+        ]
+        rng = random.Random(12)
+        states += [forged_state(rng) for _ in range(200)]
+        for module in ("flate", "plain"):
+            source, program = self.work / f"{module}_forged.vel", self.work / f"{module}_forged"
+            source.write_text(FORGED.replace("MODULE", module))
+            run(ROOT / "vela", "build", source, "-o", program)
+            for i, (entries, used, pairs) in enumerate(states):
+                path = self.work / "state"
+                path.write_bytes(struct.pack(f"<510Q2Q{2 * len(pairs)}Q", *entries, used, len(pairs),
+                                             *(word for pair in pairs.items() for word in pair)))
+                with self.subTest(module=module, state=i):
+                    done = subprocess.run([program, path], capture_output=True, timeout=30)
+                    self.assertIn(done.returncode, (0, 70) if i > 3 else (0,), done.stderr)
+                    self.assertEqual(done.stdout, b"ok\n" * (done.returncode == 0))
 
     def test_large_buffers(self):
         # One file read is limited to 16 MiB, so the program joins the parts.

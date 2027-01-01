@@ -251,6 +251,8 @@ fn inflateNext(mut s: u64[], data: u8[], distances: bool) -> u64 {
     while true {
         entry = s[table + (s[inflateBits] & 2047)]
         if (entry >> 16) & 511 == 509 { entry = inflateSearch(s, distances) }
+        // Only a state that the caller changed has entries without bits.
+        if entry != 0 && entry & 63 == 0 { return 15 | 0x1fe3f00 }
         if entry != 0 && (entry & 63) <= s[inflateCount] { return entry }
         if !inflateNeed(mut s, data, s[inflateCount] + 1) { return 0 }
     }
@@ -295,7 +297,7 @@ fn inflateFast(mut s: u64[], data: u8[], mut out: u8[]) {
         if (entry >> 16) & 511 != 0 { break }
         extra = 63 - ((entry >> 8) & 63)
         distance = ((entry >> 25) & 32767) + ((rest >> ((entry & 63) - extra)) & ((1 << extra) - 1))
-        if distance > to - begin || length > 258 { break }
+        if distance > to - begin || length == 0 || length > 258 { break }
         bits = rest >> (entry & 63)
         count = count - width - (entry & 63)
         for i in to..to + length { out[i] = out[i - distance] }
@@ -559,7 +561,7 @@ fn inflateClose(mut s: u64[], data: u8[], out: u8[]) -> u64 {
 
 // Advance until the stream ends or a buffer does, and say which.
 fn inflateRun(mut s: u64[], data: u8[], mut out: u8[]) -> u64 {
-    if s.len < inflateWords || s[inflateFormat] > 2 { return 21 }
+    if s.len < inflateWords || s[inflateFormat] > 2 || s[inflateCount] > 63 { return 21 }
     while true {
         phase = s[inflatePhase]
         status = inflateGo
