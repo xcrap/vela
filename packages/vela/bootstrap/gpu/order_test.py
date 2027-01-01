@@ -159,6 +159,18 @@ class Reader(unittest.TestCase):
             with self.subTest(name):
                 self.assertRaises(trap_order.Unknown, self.problems, body)
 
+    def test_what_a_function_shares_with_its_caller(self):
+        # An argument may have trapped, so the loop has a guard.
+        turn = TURN.replace("&& ", "&& trap == 0 && ")
+
+        def function(words):
+            return f"static ulong f_g(ulong v_x, {words})\n{{\n    {turn}        v_x = v_x + 1ul;\n    }}\n    {SPENT[2:]}    return v_x;\n}}\n"
+
+        self.assertEqual(trap_order.problems(function("thread uint &left, thread uint &trap")), [])
+        for words in ("uint left, thread uint &trap", "thread uint &left, uint trap"):
+            with self.subTest(words):
+                self.assertRaises(trap_order.Unknown, trap_order.problems, function(words))
+
 
 @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
 class Generated(unittest.TestCase):

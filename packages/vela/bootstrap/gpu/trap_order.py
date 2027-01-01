@@ -217,7 +217,10 @@ def noted(text, harmless):
 def read(source):
     """A Reader for each kernel and function of a Metal source."""
     found, harmless = [], set()
-    for head, name, _, body in FUNCTION.findall(source):
+    for head, name, parameters, body in FUNCTION.findall(source):
+        # A copy would give each call a budget of its own.
+        if re.search(r"(?<!thread )\buint (&?left|trap)\b", parameters):
+            raise Unknown(f"{name}: what a function spends or finds is lost: {parameters}")
         kind = "kernel" if head.startswith("kernel") else "quick" if name.startswith("quick_k") else "function"
         found.append(Reader(name, kind, body, harmless))
         # A function may take trap only to end its loops early. Every function
