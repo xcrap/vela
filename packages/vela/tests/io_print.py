@@ -79,7 +79,8 @@ class Print(unittest.TestCase):
     @unittest.skipUnless(DARWIN, "Linux sends the line feed separately")
     def test_whole_lines(self):
         """Lines from processes that share a pipe or a file stay whole."""
-        words = [c * 101 for c in "abcdefgh"]
+        # 511 bytes and the line feed fill the 512 that a pipe takes at once.
+        words = [c * 511 for c in "abcdefgh"]
         want = Counter(words * 1500 + [""])
         path = self.work / "shared"
         with path.open("ab") as f:
