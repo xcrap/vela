@@ -12,8 +12,6 @@ USAGE = "usage: ledger PATH"
 RECORD = re.compile(rb"[+-]?[0-9]{1,18}")
 MIN, MAX = -(2**63), 2**63 - 1
 NINES = 10**18 - 1
-# The hosted runtime reads into a fixed buffer of this size.
-INPUT_LIMIT = 16 * 1024 * 1024
 
 
 def report(entries, credits, debits, net):
@@ -136,8 +134,10 @@ def large_inputs():
     for size in (2**20 - 1, 2**20, 2**20 + 1):
         count = (size + 1) // 2
         yield f"{size} bytes", (b"1\n" * count)[:size], report(count, count, 0, count)
-    count = INPUT_LIMIT // 2
-    yield "16 MiB", b"3\n" * count, report(count, count, 0, 3 * count)
+    # Standalone programs once stopped at 16 MiB.
+    for size in (2**24, 2**24 + 1, 20_000_000):
+        count = (size + 1) // 2
+        yield f"{size} bytes", (b"3\n" * count)[:size], report(count, count, 0, 3 * count)
 
 
 def run(exe, *args, stdin=None):
@@ -179,13 +179,6 @@ def check_ledger(binaries, work):
         path.write_bytes(data)
         for language, exe in binaries.items():
             expect(language, run(exe, path), stdout, None, label)
-        count += 1
-    # One byte beyond the limit has to fail instead of truncating the file.
-    # The rivals have no such limit, so this case is for Vela only.
-    if "vela" in binaries:
-        with path.open("ab") as stream:
-            stream.write(b"3")
-        expect("vela", run(binaries["vela"], path), None, f"{path}: File too large", "16 MiB and one byte")
         count += 1
     # A pipe has no size and returns short reads. The primer documents it.
     data = b"-125\r\n+25\n" * 30_000

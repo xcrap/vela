@@ -29,6 +29,25 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
                 }
             }
         }
+        if mode == "size" {
+            for turn in 0..repeat {
+                for path in paths { sum = sum + std.sys.Fs.stat(path)?.len }
+            }
+        } else if mode != "std" && mode != "text" && mode != "write" && mode != "reuse" {
+            let want = std.num.parse_u64(mode)?
+            let fd = std.sys.Fs.open(paths[0], std.sys.OpenHow.Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let size = std.sys.Fs.size(fd)?
+            let into = std.bytes.Bytes.new()
+            let seed: u64 = 1
+            for turn in 0..repeat {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                into.clear()
+                let count = std.sys.Fs.read_at(fd, (seed >> 20) % (size - want), want, mut into)?
+                let data = into.view_of()
+                sum = sum + count + data[0].to_u64() + data[count - 1].to_u64() * 256
+            }
+        }
         if mode == "reuse" {
             let into = std.bytes.Bytes.new()
             for turn in 0..repeat {

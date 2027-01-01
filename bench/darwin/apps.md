@@ -76,7 +76,9 @@ The most recent record is still live when a collection starts. It sits at the to
 
 `readFile` fills a static buffer, validates it in `vc_as_text`, then copies it. The scalar loop took six instructions per ASCII byte. [utf8.s](../../tools/darwin/utf8.s) now validates ranges of 19 bytes or more on macOS. The extra buffer and the copy remain.
 
-The static buffer also limits input to 16 MiB. Larger files fail with `File too large`. The reference compiler, Blood and Rust have no such limit.
+The static buffer also limited input to 16 MiB. The reference compiler, Blood and Rust have no such limit.
+
+**Done.** [services.s](../../tools/darwin/services.s) now reads a regular file of up to 1 GiB straight into its final storage and validates it there. See [whole files and ranges](../../docs/file.md).
 
 **Proposal.** For a regular file, allocate its size plus one byte, read and validate in place, and return that allocation.
 **Preconditions.** `fstat` reports a regular file, and the probe byte confirms that it did not grow.

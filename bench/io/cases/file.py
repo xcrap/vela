@@ -1,4 +1,4 @@
-"""Whole-file reads and writes, from thousands of small files to 1 GiB."""
+"""Whole-file reads and writes, from thousands of small files to 1 GiB, file sizes and reads at a position."""
 import os
 from pathlib import Path
 import random
@@ -21,6 +21,8 @@ def text(rng, size):
 def build(ctx):
     ctx.vela(HERE / "file.vel", "file_vela")
     ctx.rust(HERE / "file.rs", "file_rust")
+    ctx.vela(HERE / "file_at.vel", "file_at_vela")
+    ctx.rust(HERE / "file_at.rs", "file_at_rust")
     # Blood keeps its store outside the sources.
     home = ctx.work / "blood-file"
     shutil.rmtree(home, ignore_errors=True)
@@ -67,6 +69,19 @@ def middle(data):
     return len(data) + data[len(data) // 2]
 
 
+def scattered(path, count, repeat):
+    """The same positions as file_at, read with Python."""
+    seed, total, top = 1, 0, (1 << 64) - 1
+    with open(path, "rb") as file:
+        size = os.fstat(file.fileno()).st_size
+        for _ in range(repeat):
+            seed = seed * 6364136223846793005 + 1442695040888963407 & top
+            at = (seed >> 20) % (size - count)
+            first, last = os.pread(file.fileno(), 1, at), os.pread(file.fileno(), 1, at + count - 1)
+            total += count + first[0] + last[0] * 256
+    return total
+
+
 def expected(paths, answer, repeat):
     """Compute an answer on first use, so a selected case reads only its files."""
     known = []
@@ -86,7 +101,7 @@ REPEAT = {"small": 8, "64KB": 4000, "1MB": 1000, "16MB": 50, "119MB": 6, "256MB"
 def cases(ctx):
     vela, rust, blood = (ctx.bin / f"file_{n}" for n in ("vela", "rust", "blood"))
     found = []
-    native = ("vela", "rust std", "rust pread", "blood std", "rust reused", "blood reused")
+    native = ("vela", "rust std", "rust pread", "blood std", "rust reused", "blood reused", "vela held")
     for name, paths in fixtures(ctx).items():
         repeat = REPEAT[name] if ctx.scale == "full" else 2
         total = sum(p.stat().st_size for p in paths) * repeat
@@ -94,7 +109,7 @@ def cases(ctx):
         found.append(Case(f"read {name}", {
             "vela": [vela, "read", *rest], "rust std": [rust, "std", *rest], "rust pread": [rust, "pread", *rest],
             "blood std": [blood, "std", *rest], "rust reused": [rust, "reuse", *rest],
-            "blood reused": [blood, "reuse", *rest],
+            "blood reused": [blood, "reuse", *rest], "vela held": [vela, "held", *rest],
         }, expected(paths, sample, repeat), total, native))
         found.append(Case(f"text {name}", {
             "vela": [vela, "text", *rest], "rust std": [rust, "text", *rest], "rust pread": [rust, "textpread", *rest],
@@ -107,6 +122,23 @@ def cases(ctx):
                 "vela": [vela, "write", *rest], "rust std": [rust, "write", *rest],
                 "rust pread": [rust, "pwrite", *rest], "blood std": [blood, "write", *rest],
             }, expected(paths, sample, 1), paths[0].stat().st_size * turns, native))
+    groups = fixtures(ctx)
+    at = {"vela": ctx.bin / "file_at_vela", "rust std": ctx.bin / "file_at_rust", "blood std": blood}
+    repeat = 50 if ctx.scale == "full" else 2
+    rest = (ctx.data / "small.list", repeat)
+    found.append(Case("size small", {name: [app, "size", *rest] for name, app in at.items()},
+                      lambda out: int(out) == sum(p.stat().st_size for p in groups["small"]) * repeat, 0, native))
+    for count, turns in ((4 * KB, 200_000), (64 * KB, 20_000), (MB, 1000)):
+        turns = turns if ctx.scale == "full" else 200
+        rest = (ctx.data / "16MB.list", turns)
+        answer = []
+
+        def check(out, count=count, turns=turns, answer=answer):
+            if not answer:
+                answer.append(scattered(groups["16MB"][0], count, turns))
+            return int(out) == answer[0]
+        found.append(Case(f"at {count // KB}KB", {name: [app, str(count), *rest] for name, app in at.items()},
+                          check, count * turns, native))
     for case in found:
         case.stdout_only = True
     return found
