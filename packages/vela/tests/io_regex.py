@@ -189,13 +189,15 @@ class Regex(unittest.TestCase):
             if answer == "invalid" or case[0] in g.skipped or re.search(r"é\)*[*+?{]|\[[^\]]*é", case[0]) or r"\B" in case[0]:
                 continue
             try:
-                # re can take exponential time, so give up on those cases.
-                signal.setitimer(signal.ITIMER_REAL, .05)
-                expected = python_answer(*case)
+                # re can take exponential time, so give up on those cases. The
+                # alarm can still go off while it is being switched off.
+                try:
+                    signal.setitimer(signal.ITIMER_REAL, .05)
+                    expected = python_answer(*case)
+                finally:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
             except (re.error, RecursionError, TimeoutError):
                 continue
-            finally:
-                signal.setitimer(signal.ITIMER_REAL, 0)
             python += 1
             self.assertEqual(answer, expected, case)
         self.assertGreater(valid, count * .7)
