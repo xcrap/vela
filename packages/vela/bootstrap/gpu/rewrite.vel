@@ -9,7 +9,7 @@ import typing
 // One kernel occupies eleven words of sites: the first and last byte of its
 // loop, then words for the work, the start and end of both ranges, and the
 // conditions that keep it on the CPU, its record in plans, and the word for
-// the condition that the range is empty. The last one is zero for a loop,
+// the condition that the outer range is empty. The last one is zero for a loop,
 // one for the BEGIN of a batch, which has its whole condition in place of
 // the guards, and two for an END, which has nothing else.
 fn siteWords() -> u64 { return 11 }
@@ -50,7 +50,8 @@ fn call(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: 
 }
 
 // What stands for a kernel in a copy of a step loop, see batch.vel. An empty
-// range is skipped, because its guards could fail without need.
+// outer range is skipped, because the loop would evaluate nothing at all and
+// its guards could fail without need. No other loop may be skipped.
 fn step(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: u64, total: string) -> string {
     at = k * siteWords()
     empty = words[sites[at+9]]

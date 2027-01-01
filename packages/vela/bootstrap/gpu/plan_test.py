@@ -691,6 +691,94 @@ fn plain(mut x: f32[]) { x[0] = f32(1.0) }
         self.assertEqual(plan.rewritten.decode().count("extern fn vx_gpu_"), 7 + 2)
 
 
+class Skipped(Case):
+    """What a loop evaluates on the CPU must not get lost when a kernel has nothing to do.
+
+    Each case is a loop beside a large one, within a step loop that becomes a
+    batch and on its own. zero and two hold 0 and 2, and a has four elements."""
+
+    CASES = {
+        # Rows are left, so the CPU evaluates what stands between the headers.
+        "trap before empty columns": "for y in 0..100 { t = a[y] + u32(1)\n for x in 0..zero { out[y * zero + x] = t * u32(3) } }",
+        "trap before reversed columns": "for y in 0..100 { t = a[y] + u32(1)\n for x in 5..two { out[y * two + x] = t * u32(3) } }",
+        "conversion before empty columns": "for y in 0..100 { t = u32(4294967200 + y)\n for x in 0..zero { out[y * zero + x] = t * u32(3) } }",
+        "division before empty columns": "for y in 0..100 { t = u32(1) / a[y & 3]\n for x in 0..zero { out[y * zero + x] = t * u32(3) } }",
+        "trap in the last row": "for y in 0..5 { t = a[y] + u32(1)\n for x in 0..zero { out[y * zero + x] = t * u32(3) } }",
+        "trap in a called function": "nest(a, zero, mut out)",
+        "empty columns without a trap": "for y in 0..100 { t = a[y & 3] + u32(1)\n for x in 0..zero { out[y * zero + x] = t * u32(3) } }",
+        # Nothing at all is evaluated.
+        "no rows": "for y in 0..zero { t = a[y + 9] + u32(1)\n for x in 0..100 { out[y * 100 + x] = t * u32(3) } }",
+        "reversed rows": "for y in 5..two { t = a[y + 9] + u32(1)\n for x in 0..100 { out[y * 100 + x] = t * u32(3) } }",
+        "no rows and no columns": "for y in 0..zero { t = a[y + 9] + u32(1)\n for x in 0..zero { out[y * zero + x] = t * u32(3) } }",
+        "no iterations": "for i in 9..two { out[i] = a[i] * u32(3) }",
+        # These nests have one dimension, and a thread runs the inner loop.
+        "trap in the inner range": "for y in 0..100 { t = u32(y)\n for x in 0..u64(a[y]) { out[y] = out[y] + t * u32(3) } }",
+        "columns empty in some rows": "for y in 0..100 { t = a[y / 20] + u32(1)\n for x in 0..(y & 1) * zero { out[y] = out[y] + t * u32(3) } }",
+        "store before empty columns": "for y in 0..100 { out[y] = a[y] * u32(5)\n for x in 0..zero { out[y] = out[y] * u32(3) } }",
+        "store that cannot fit": "for y in 0..100 { small[y] = u64(a[y & 3]) + 200 + y\n for x in 0..zero { small[y] = 1 } }",
+        # The range itself traps before any iteration.
+        "trap in a range": "for i in 0..u64(a[two + 2]) { out[i] = a[i] * u32(3) }",
+        "division in a range": "for i in 0..100 / zero { out[i] = out[i] * u32(3) }",
+        "trap in the outer range": "for y in 0..u64(a[two + 2]) { for x in 0..zero { out[y * zero + x] = u32(x) * u32(3) } }",
+        # The estimate of the work names the same values as the range.
+        "estimate with a zero": "for y in 0..100 { s = u32(0)\n for x in 0..zero * two { s = s + a[x] * u32(3) }\n out[y] = a[y] + s * u32(2) }",
+        "zero stride": "for i in 0..100 { out[i * zero] = a[i] * u32(3) }",
+    }
+    LOST = list(CASES)[:6]
+    TOP = """fn nest(a: u32[], columns: u64, mut out: u32[]) {
+    for y in 0..100 {
+        t = a[y] + u32(1)
+        for x in 0..columns { out[y * columns + x] = t * u32(3) }
+    }
+}
+"""
+
+    def program(self, steps):
+        text = self.TOP + "fn work(name: string, zero: u64, two: u64, mut a: u32[], mut small: u8[], mut out: u32[]) {\n"
+        for name, loop in self.CASES.items():
+            big = f"for i in 0..out.len {{ out[i] = out[i] * u32(3) + u32(i & 7) }}\n{loop}"
+            if steps:
+                big = f"for step in 0..30 {{\n{big}\n}}"
+            text += f'if name == "{name}" {{\n{big}\n}}\n'
+        return text + ("}\nfn main() {\n a = u32s(4)\n small = bytes(100)\n out = u32s(4000000)\n zero = u64(a[0])\n"
+                       " work(arg(1), zero, zero + 2, mut a, mut small, mut out)\n print(u64(out[9]) + u64(small[9]))\n}\n")
+
+    def test_batches_give_up(self):
+        # Without a device: only empty rows may skip a kernel.
+        plan = self.plan(self.program(True))
+        offers = [line.strip() for line in plan.rewritten.decode().splitlines() if "!vx_gpu_" in line and line.endswith("{ return 0 }")]
+        self.assertGreater(len(offers), len(self.CASES))
+        for offer in offers:
+            skipped = re.match(r"if !\((.*?)\) && \(", offer)
+            self.assertNotIn("||", skipped[1] if skipped else "")
+        for start in ("if zero == 0 || ", "if two <= 5 || ", "if !(zero == 0) && (zero == 0 || ", "if !(two <= 5) && ("):
+            self.assertTrue(any(offer.startswith(start) for offer in offers), start)
+
+    def test_same_ending_as_the_cpu(self):
+        for steps in (True, False):
+            source = self.work / f"steps{steps}.vel"
+            source.write_text(self.program(steps))
+            built = []
+            for flag in ((), ("--with-gpu",)):
+                built.append(self.work / f"steps{steps}{len(flag)}")
+                done = subprocess.run([ROOT / "vela", "build", source, *flag, "-o", built[-1]], capture_output=True, text=True, env=environment())
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            missing = missing_device(built[1])
+            if missing:
+                self.skipTest(missing)
+            for name in self.CASES:
+                want = subprocess.run([built[0], name], capture_output=True, text=True, timeout=120, env=environment())
+                if name in self.LOST:
+                    self.assertEqual(want.returncode, 70, name)
+                for mode in (None, "force"):
+                    settings = {**environment(), "VELA_GPU_TRACE": "1", **({"VELA_GPU": mode} if mode else {})}
+                    with self.subTest(name, steps=steps, mode=mode):
+                        got = subprocess.run([built[1], name], capture_output=True, text=True, timeout=120, env=settings)
+                        errors = re.sub(r"^vela-gpu: .*\n", "", got.stderr, flags=re.M)
+                        self.assertEqual((got.stdout, errors, got.returncode), (want.stdout, want.stderr, want.returncode))
+                        self.assertIn("vela-gpu: ", got.stderr)
+
+
 class Text(Case):
     def test_text_that_looks_like_loops(self):
         plan = self.plan("""

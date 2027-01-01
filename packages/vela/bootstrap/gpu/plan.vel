@@ -198,13 +198,15 @@ fn attempt(
         return "has only " + steps + " iterations"
     }
     work = indices.product(h, steps, cost.spelling(h, body))
+    // Without rows the loop evaluates nothing, so a batch may skip it. With
+    // rows but no columns it still evaluates what stands between the headers,
+    // which might trap. So that is a check, and a batch gives up on it.
     nothing = empty(start, end)
-    if inner != 0 {
-        columns = empty(innerStart, innerEnd)
-        if nothing != "" && columns != "" { nothing = nothing + " || " }
-        nothing = nothing + columns
-    }
     checks = ""
+    if inner != 0 {
+        checks = empty(innerStart, innerEnd)
+        if checks != "" { checks = checks + " || " }
+    }
     for i in 0..guards.len { checks = checks + guards[i] + " || " }
 
     record = plans[1]
