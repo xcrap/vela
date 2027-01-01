@@ -23,10 +23,10 @@ fn typeSpelling(t: u64) -> string {
     return "f32[]"
 }
 
-fn condition(words: stringVector, plans: u64[], sites: u64[], k: u64) -> string {
+fn condition(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: u64) -> string {
     at = k * siteWords()
     record = sites[at+8]
-    s = words[sites[at+7]] + "!vx_gpu_" + text(k) + "(" + words[sites[at+2]] + ", " +
+    s = words[sites[at+7]] + "!vx_gpu_" + text(k) + "(" + h.work + "(" + words[sites[at+2]] + "), " +
         words[sites[at+3]] + ", " + words[sites[at+4]]
     if plans[record+4] == 2 { s = s + ", " + words[sites[at+5]] + ", " + words[sites[at+6]] }
     count = plans[record+7]
@@ -58,7 +58,9 @@ fn declaration(plans: u64[], sites: u64[], k: u64) -> string {
 fn helpers(h: indices.Helpers) -> string {
     return "fn " + h.span + "(a: u64, b: u64) -> u64 {\n    if b > a { return b - a }\n    return 0\n}\n" +
         "fn " + h.plus + "(a: u64, b: u64) -> u64 {\n    if a > ~0 - b { return ~0 }\n    return a + b\n}\n" +
-        "fn " + h.times + "(a: u64, b: u64) -> u64 {\n    if b != 0 && a > ~0 / b { return ~0 }\n    return a * b\n}\n"
+        "fn " + h.times + "(a: u64, b: u64) -> u64 {\n    if b != 0 && a > ~0 / b { return ~0 }\n    return a * b\n}\n" +
+        // The bridge ignores estimates from 2^63 on.
+        "fn " + h.work + "(a: u64) -> u64 {\n    if a > 1 << 62 { return 1 << 62 }\n    return a\n}\n"
 }
 
 fn rewritten(
@@ -71,7 +73,7 @@ fn rewritten(
         start = sites[k*siteWords()]
         end = sites[k*siteWords()+1]
         push(mut pieces, program.part(source, at, start))
-        push(mut pieces, "if " + condition(words, plans, sites, k) + " { ")
+        push(mut pieces, "if " + condition(h, words, plans, sites, k) + " { ")
         push(mut pieces, program.part(source, start, end))
         push(mut pieces, " }")
         at = end

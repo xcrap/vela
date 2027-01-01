@@ -46,7 +46,7 @@ fn main() {
     }
 
     h = indices.Helpers(helper(mut words, mut ids, "gpuTimes"), helper(mut words, mut ids, "gpuPlus"),
-        helper(mut words, mut ids, "gpuSpan"))
+        helper(mut words, mut ids, "gpuSpan"), helper(mut words, mut ids, "gpuWork"))
     plans = array(plan.planRoom())
     sites = array(plan.kernelLimit() * rewrite.siteWords())
     lines = stringVector()
