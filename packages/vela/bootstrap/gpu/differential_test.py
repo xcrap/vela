@@ -276,18 +276,20 @@ def sweep(seeds, modes, jobs=3, reduce=True, report=say):
     return failed, total
 
 
-def gpu_ready():
-    """Say why the GPU cannot be compared, or return nothing."""
+def missing_device():
+    """Say why there is no GPU to compare with, or return nothing.
+
+    Only a machine without a Metal device may skip these tests. A failed
+    build or a refused loop is an error of the compiler or the bridge."""
     source = "fn f(a: u32[], mut b: u32[]) {\n    for i in 0..a.len { b[i] = a[i] + u32(1) }\n}\nfn main() {\n    a = u32s(5000)\n    b = u32s(5000)\n    f(a, mut b)\n    print(b[4999])\n}\n"
     with tempfile.TemporaryDirectory() as directory:
-        try:
-            program, _ = build(source, Path(directory) / "gpu", gpu=True)
-        except BuildError as error:
-            return str(error).strip()
+        program, _ = build(source, Path(directory) / "gpu", gpu=True)
         environment = dict(os.environ, VELA_GPU="force", VELA_GPU_TRACE="1")
         done = subprocess.run([program], capture_output=True, text=True, timeout=60, env=environment)
-        if "vela-gpu: dispatch" not in done.stderr:
-            return f"a trivial loop was not dispatched: {done.stderr.strip()}"
+    if "reason=device" in done.stderr:
+        return "no Metal device"
+    if "vela-gpu: dispatch" not in done.stderr:
+        raise AssertionError(f"a trivial loop was not dispatched: {done.stderr.strip()}")
     return None
 
 
@@ -298,7 +300,7 @@ class Differential(unittest.TestCase):
         self.assertGreater(total["cases"], 100)
 
     def test_gpu_agrees_with_cpu(self):
-        reason = gpu_ready()
+        reason = missing_device()
         if reason:
             self.skipTest(reason)
         failed, total = sweep(range(100, 124), ("gpu",), report=lambda text: None)
@@ -309,7 +311,8 @@ class Differential(unittest.TestCase):
 # What the device runs of hostile_program.vel, by function. A smaller number
 # means lost coverage. A larger one means that a guard let an unsafe call pass.
 HOSTILE = {
-    "indices": (0, {"twist": 29, "octets": 29, "wrapped": 29, "strided": 58, "folded": 29, "rows": 67}),
+    "indices": (0, {"twist": 29, "octets": 29, "wrapped": 29, "strided": 58, "folded": 29, "rows": 67,
+                    "still": 58, "overlap": 0, "mirror": 0, "follow": 0}),
     "batches": (0, {"steps": 10}),
     "stop": (1, {"steps": 9}),
     "stale": (0, {"spin": 3, "halve": 0, "stale": 0}),
@@ -319,7 +322,7 @@ HOSTILE = {
 
 class Hostile(unittest.TestCase):
     def test_fixed_programs(self):
-        reason = gpu_ready()
+        reason = missing_device()
         if reason:
             self.skipTest(reason)
         source = (HERE / "hostile_program.vel").read_text()
@@ -364,9 +367,9 @@ def main():
         return 0
     modes = ("c",) if options.cpu else ("c", "gpu") if options.all else ("gpu",)
     if "gpu" in modes:
-        reason = gpu_ready()
+        reason = missing_device()
         if reason:
-            print(f"The GPU is not available: {reason}", file=sys.stderr)
+            print(reason, file=sys.stderr)
             return 2
     failed, _ = sweep(seeds, modes, options.jobs, not options.no_shrink)
     return 1 if failed else 0

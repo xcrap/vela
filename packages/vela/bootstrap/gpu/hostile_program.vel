@@ -51,6 +51,29 @@ fn folded(mut o: u32[], n: u64, k: u64) {
     }
 }
 
+// With k = 0 the last iteration decides.
+fn still(mut o: u32[], n: u64, k: u64) {
+    for i in 0..n { o[i*k] = u32(i & 0xffffff) }
+}
+
+// None of these three may leave the CPU. Neighbors share an element, two
+// halves meet in the middle, and a load sees what an earlier iteration stored.
+fn overlap(mut o: u32[], n: u64) {
+    for i in 0..n {
+        o[2*i] = u32(i & 0xffff)
+        o[2*i+2] = u32(i & 0xff) + u32(70000)
+    }
+}
+fn mirror(mut o: u32[], n: u64) {
+    for i in 0..n {
+        o[i] = u32(i & 0xffff)
+        o[n-1-i] = u32(i & 0xff) + u32(70000)
+    }
+}
+fn follow(mut o: u32[], n: u64) {
+    for i in 1..n { o[i] = o[i-1] * u32(3) + u32(i & 0xff) }
+}
+
 // Rows overlap if they are wider than their distance.
 fn rows(mut o: u32[], h: u64, v: u64, w: u64) {
     for i in 0..h {
@@ -164,6 +187,18 @@ fn indices() {
             if k == 63 { folded(mut s, m, 1 << k) }
             show("folded", s)
         }
+        for k in 0..3 {
+            s = u32s(m*k+1)
+            still(mut s, m, k)
+            show("still", s)
+        }
+        both = u32s(2*m+1)
+        overlap(mut both, m)
+        show("overlap", both)
+        mirror(mut both, m)
+        show("mirror", both)
+        follow(mut both, m)
+        show("follow", both)
         for w in 0..5 {
             s = u32s(m*w+n+3)
             rows(mut s, m, n & 3, w)
