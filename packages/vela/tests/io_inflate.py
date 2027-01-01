@@ -43,10 +43,18 @@ class Checksums(unittest.TestCase):
     def test_kernels_beside_unmapped_pages(self):
         source = self.work / "kernel.s"
         source.write_text(apple_syntax(NATIVE / "checksum.s") + "".join(
-            f".globl _kernel_{name}\n.p2align 2\n_kernel_{name}:\n    b .N{name}\n.N{name}_body:\n    brk #1\n"
+            f".globl _kernel_{name}\n.p2align 2\n_kernel_{name}:\n    b .Nsum_{name}\n.Nsum_{name}_body:\n    brk #1\n"
             for name in ("crc32", "adler32")))
         run("/usr/bin/clang", "-O2", HERE / "io_checksum.c", source, "-lz", "-o", self.work / "kernel")
         self.assertEqual(run(self.work / "kernel"), b"ok 3\n")
+
+    @unittest.skipUnless(APPLE, "kernels exist only on Apple Silicon")
+    def test_decoder_kernel_on_forged_states(self):
+        source = self.work / "decoder.s"
+        source.write_text(apple_syntax(NATIVE / "inflate.s") +
+                          ".globl _kernel_inflate\n.p2align 2\n_kernel_inflate:\n    b .Ninflate\n.Ninflate_body:\n    mov x0, #1\n    ret\n")
+        run("/usr/bin/clang", "-O2", HERE / "io_inflate.c", source, "-lz", "-o", self.work / "decoder")
+        self.assertEqual(run(self.work / "decoder", timeout=250), b"ok 1 1 1\n")
 
     def test_bodies_kernels_and_zlib_agree(self):
         # No hook names this copy, so it always runs the Vela bodies.
@@ -211,6 +219,57 @@ def dictionary_text(rng, size):
     while len(out) < size:
         out += rng.choice(words) if rng.random() < 0.97 else bytes([rng.randrange(256)]) * rng.randrange(400)
     return bytes(out[:size])
+
+
+LENGTHS = [(n, 0) for n in range(3, 11)] + [((4 + k << x) + 3, x) for x in range(1, 6) for k in range(4)] + [(258, 0)]
+DISTANCES = [(n, 0) for n in range(1, 5)] + [((2 + k << x) + 1, x) for x in range(1, 14) for k in range(2)]
+
+
+def fixed_block(items):
+    """One final block of fixed codes. An item is a literal and length symbol,
+    or (length symbol, its extra bits, distance symbol, its extra bits)."""
+    bits = [1, 1, 0]
+
+    def code(value, width):
+        bits.extend(value >> i & 1 for i in reversed(range(width)))
+
+    def symbol(n):
+        # RFC 1951, 3.2.6. Symbols 286 and 287 have codes that must not occur.
+        if n < 144:
+            code(0x30 + n, 8)
+        elif n < 256:
+            code(0x190 + n - 144, 9)
+        elif n < 280:
+            code(n - 256, 7)
+        else:
+            code(0xc0 + n - 280, 8)
+
+    for item in items:
+        if isinstance(item, int):
+            symbol(item)
+            continue
+        length, more, distance, far = item
+        symbol(length)
+        bits.extend(more >> i & 1 for i in range(LENGTHS[length - 257][1]))
+        code(distance, 5)
+        if distance < 30:
+            bits.extend(far >> i & 1 for i in range(DISTANCES[distance][1]))
+    bits += [0] * (-len(bits) % 8)
+    return bytes(sum(bit << k for k, bit in enumerate(bits[i:i + 8])) for i in range(0, len(bits), 8))
+
+
+def fixed_text(items):
+    out = bytearray()
+    for item in items:
+        if isinstance(item, int):
+            if item < 256:
+                out.append(item)
+            continue
+        length, more, distance, far = item
+        back = DISTANCES[distance][0] + far
+        for _ in range(LENGTHS[length - 257][0] + more):
+            out.append(out[-back])
+    return bytes(out)
 
 
 class Decompression(unittest.TestCase):
@@ -379,6 +438,45 @@ class Decompression(unittest.TestCase):
         stream = pack(body, form=2)
         for size in (0, 1, 2**32 - 1, len(body) * 2):
             self.assertEqual(self.decode([(2, 1 << 29, stream[:-4] + size.to_bytes(4, "little"))]), ["length mismatch"])
+
+    def test_fixed_codes(self):
+        rng = random.Random(286)
+        # Short inputs stay in the Vela code. The kernel takes the longer ones
+        # and joins table entries for the longest.
+        tails = [[rng.randrange(256) for _ in range(n)] + [256] for n in (0, 900, 4000)]
+        good, bad = [], []
+        for tail in tails:
+            good += [[value] * 3 + tail for value in range(256)]
+            good.append(rng.sample(range(256), 256) + tail)
+            good.append([rng.choice((142, 143, 144, 145, 255, 0)) for _ in range(900)] + tail)
+            start = [rng.randrange(256) for _ in range(300)]
+            for symbol in range(257, 286):
+                top = (1 << LENGTHS[symbol - 257][1]) - 1
+                good += [start + [(symbol, more, rng.randrange(14), 0)] + tail for more in {0, top}]
+            far = start + [(285, 0, 0, 0)] * 130
+            for symbol in range(30):
+                top = (1 << DISTANCES[symbol][1]) - 1
+                good += [far + [(rng.randrange(257, 286), 0, symbol, more), 143, 144] + tail for more in {0, top}]
+            for lead in range(12):
+                before = start + [rng.choice((7, 200)) for _ in range(lead)]
+                bad += [before + [symbol] + tail for symbol in (286, 287)]
+                bad += [before + [(symbol, 0, distance, 0)] + tail for symbol in (257, 264, 279, 280, 285) for distance in (30, 31)]
+        streams = [fixed_block(items) for items in good]
+        for items, data in zip(good, streams):
+            self.assertEqual(reference(0, data), fixed_text(items))
+        self.assertEqual(self.agree([(0, data) for data in streams]), 3 * len(streams))
+        wrong = [fixed_block(items) for items in bad]
+        self.assertEqual({reference(0, data) for data in wrong}, {None})
+        self.assertEqual(set(self.decode([(kind, 1 << 20 if kind < 6 else 0, data) for data in wrong for kind in (0, 3, 6)])),
+                         {"invalid symbol"})
+        # zlib may prefer a stored block even when asked for fixed codes.
+        made = []
+        for body in (bytes(range(256)) * 4, bytes(range(256)) * 60, bytes(rng.choices((143, 144), k=9000)),
+                     *(bytes([value, value ^ 1]) * 400 + bytes(rng.choices(b"ab", k=3000)) for value in range(256))):
+            data = pack(body, 6, 0, zlib.Z_FIXED)
+            self.assertEqual(data[0] >> 1 & 3, 1)
+            made.append((0, data))
+        self.assertEqual(self.agree(made), 3 * len(made))
 
     def test_large_buffers(self):
         # One file read is limited to 16 MiB, so the program joins the parts.

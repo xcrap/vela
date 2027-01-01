@@ -1,0 +1,115 @@
+// Runs the decompression kernel directly on states that no decoder produces.
+// The state, the input and the output each end beside an unmapped page, so a
+// stray access faults. Results are not checked here. io_inflate.py does that
+// against zlib. This checks that the kernel stays within its arguments, makes
+// progress, keeps its state usable and refuses what it cannot handle.
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <zlib.h>
+// The stub behind the kernel's fallback returns 1. The kernel keeps x0.
+uint64_t kernel_inflate(uint64_t *state, const void *data, uint8_t *out);
+enum { WORDS = 6864, PHASE = 1, BITS, COUNT, IN, OUT, BEGIN, FINAL, LENGTH = 11, FIXED = 18, JOINED, TABLES = 720 };
+static uint64_t cell[4];
+static uint64_t seed = 88172645463325252u;
+static uint64_t next(void) { seed ^= seed << 13; seed ^= seed >> 7; return seed ^= seed << 17; }
+static void need(int ok, const char *what) { if (!ok) { printf("%s\n", what); exit(1); } }
+
+static uint8_t *guarded(size_t size) {
+    size_t page = 16384, room = (size + 2 * page - 1) / page * page;
+    uint8_t *map = mmap(0, room + 2 * page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    need(map != MAP_FAILED && !mprotect(map, page, PROT_NONE) && !mprotect(map + page + room, page, PROT_NONE), "mmap");
+    return map + page + room;
+}
+static const void *view(const uint8_t *p, uint64_t n) {
+    cell[0] = n; cell[1] = (uint64_t)p; cell[2] = 0;
+    return (const void *)((uint64_t)(cell + 1) | 1ull << 63);
+}
+// Entries close to real ones reach further than random words do.
+static uint64_t entry(void) {
+    static const uint64_t odd[] = {0, 0x3f00, 0x7f00, 0x1fd0000, 0x1fe3f01, 0x1ff3f07, ~0ull, 0x40, 0xff3f00};
+    uint64_t r = next(), extra = next() % 14, bits = next() % 16;
+    switch (r % 8) {
+    case 0: return next();
+    case 1: return odd[next() % 9];
+    case 2: case 3: return bits | 0x7f00 | next() << 40;
+    case 4: case 5: return (bits + extra) | (r >> 8 & 1) << 6 | (63 - extra) << 8 | (next() & 32767) << 25;
+    case 6: return bits | 64 | 0x3f00 | (next() % 300) << 25;
+    default: return (bits + extra) | (63 - extra) << 8 | (next() % 4) << 14 | (next() % 512) << 16 | (next() % 700) << 25 | next() << 40;
+    }
+}
+int main(void) {
+    enum { INPUT = 9000, OUTPUT = 70000 };
+    uint64_t *state = (uint64_t *)guarded((WORDS + 1) * 8) - WORDS;
+    uint8_t *in_end = guarded(INPUT), *out_end = guarded(OUTPUT + 8), *copy = malloc(OUTPUT), *plain = malloc(INPUT * 8), *real[24];
+    uint64_t *old = malloc(WORDS * 8);
+    for (int i = 0; i < 24; i++) {
+        for (size_t k = 0; k < INPUT * 8; k++) plain[k] = i % 3 ? "the quick brown fox "[next() % (2 + i % 18)] : k < 9000 ? next() : plain[k - 1 - i * 300];
+        real[i] = calloc(INPUT * 9, 1);
+        z_stream z = {0};
+        need(!deflateInit2(&z, 1 + i % 9, 8, -15, 8, i % 4 == 3 ? Z_FIXED : 0), "deflateInit2");
+        z.next_in = plain; z.avail_in = INPUT * 8; z.next_out = real[i]; z.avail_out = INPUT * 9;
+        need(deflate(&z, Z_FINISH) == Z_STREAM_END, "deflate");
+        deflateEnd(&z);
+    }
+    long ran = 0, refused = 0, moved = 0;
+    for (int turn = 0; turn < 60000; turn++) {
+        alarm(20);
+        size_t n = next() % 4 ? next() % 600 : next() % INPUT, m = next() % 4 ? 640 + next() % 2000 : next() % OUTPUT;
+        m &= ~7ull;  // the length word before the output is aligned
+        uint8_t *in = in_end - n, *out = out_end - m;
+        for (size_t i = 0; i < n; i++) in[i] = next();
+        int kind = turn % 6;
+        if (kind < 3 && n > 100) {  // a real stream, cut off and then damaged
+            memcpy(in, real[next() % 24], n);
+            for (int i = next() % 4; i > 0; i--) in[next() % (next() % 2 ? n : 90)] ^= 1 << next() % 8;
+        }
+        for (size_t i = 0; i < m; i++) out[i] = copy[i] = next();
+        ((uint64_t *)out)[-1] = m;
+        memset(state, 0, WORDS * 8);
+        state[-1] = WORDS;
+        state[PHASE] = kind < 3 ? 5 : 2;
+        if (kind >= 3) {
+            for (int i = 20; i < WORDS; i++) state[i] = kind == 3 ? next() : entry();
+            if (kind == 5) for (int i = 368; i < TABLES; i++) state[i] = next() % 20;
+            state[COUNT] = next() % 57; state[BITS] = next(); state[FIXED] = next() % 3; state[JOINED] = next() % 3;
+            state[LENGTH] = next();
+            state[IN] = next() % (n + 1) / (1 + next() % 8);
+            state[OUT] = next() % (m + 1) / (1 + next() % 8);
+            state[BEGIN] = state[OUT] / (1 + next() % 3);
+        }
+        const void *data = view(in, n);
+        int bad = turn % 16 == 7 ? 1 + next() % 9 : 0;
+        uint64_t *s = state; uint8_t *to = out;
+        if (bad == 1) state[COUNT] = 57 + (next() >> next() % 64);
+        if (bad == 2) state[IN] = n + 1 + (next() >> (1 + next() % 60));
+        if (bad == 3) state[OUT] = m + 1 + (next() >> (1 + next() % 60));
+        if (bad == 4) state[BEGIN] = state[OUT] + 1 + (next() >> (1 + next() % 60));
+        if (bad == 5) state[PHASE] = next() % 2 ? 0 : 6 + next();
+        if (bad == 6) state[-1] = next() % WORDS;
+        if (bad == 7) s = (uint64_t *)((uint64_t)state | 1ull << 63);
+        if (bad == 8) to = (uint8_t *)((uint64_t)out | 1ull << 63);
+        if (bad == 9) { cell[1] = (uint64_t)out; cell[0] = m; }
+        if (bad && state[PHASE] == 5 && bad == 5) state[PHASE] = 9;
+        memcpy(old, state, WORDS * 8);
+        uint64_t start = state[OUT];
+        if (kernel_inflate(s, data, to) == 1) {
+            refused++;
+            need(!memcmp(old, state, WORDS * 8) && !memcmp(copy, out, m), "a refused call changed its arguments");
+            continue;
+        }
+        need(!bad, "accepted a bad argument");
+        ran++;
+        moved += state[OUT] - start;
+        need(state[IN] <= n && state[OUT] <= m && state[OUT] >= start, "position out of range");
+        need(state[COUNT] < 64 && (state[COUNT] < 8 || state[IN] == 0), "whole bytes left in the bit buffer");
+        need(!(state[BITS] >> state[COUNT]), "stray bits above the count");
+        need(state[PHASE] == 2 || state[PHASE] == 3 || state[PHASE] == 5, "unknown phase");
+        need(!memcmp(copy, out, start), "changed earlier output");
+        for (int i = 0; i < 18; i++) if (i == 0 || i == BEGIN || (i > 7 && i != LENGTH)) need(state[i] == old[i], "changed a state word it does not own");
+    }
+    printf("ok %d %d %d\n", ran > 30000, refused > 3000, moved > 10000000);
+}
