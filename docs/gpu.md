@@ -85,7 +85,7 @@ The CPU result is the definition. The device must produce the same bits or its r
 
 - Integers wrap as on the CPU. Bounds, division by zero and conversions are checked on the device. When a check fails the device result is thrown away and the original loop runs on the CPU, so the program stops exactly as an ordinary build does.
 - `f32` addition, multiplication, division and `sqrt` round like the CPU. Multiplication and addition are never fused into one rounding.
-- Apple GPUs replace subnormal numbers with zero and do not keep the bits of a NaN. A loop that meets either one is repeated on the CPU. A simulation whose values fade towards zero can pay for both. The [particles guide](../examples/gpu/particles/README.md#speeds-that-fade-away) shows how to avoid that.
+- Apple GPUs replace subnormal numbers with zero and do not keep the bits of a NaN. A loop that meets either one is repeated on the CPU. A simulation whose values fade towards zero can pay for both. The [particles guide](../examples/gpu/particles/README.md#speeds-that-fade-away) shows how to avoid that. Without `VELA_GPU`, such a loop is also offered less often. Each discarded result in a row doubles the number of calls that go straight to the CPU, and one success ends the pause.
 
 ## Controls and evidence
 
@@ -105,7 +105,7 @@ vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 
 A dispatch line is printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
 
-Without `VELA_GPU`, a short program often ends before its shader is ready and then runs entirely on the CPU. The example above does.
+Without `VELA_GPU`, a loop waits for its shader only for a fraction of the time that the CPU would need. A short program such as the example above can therefore end without using the device.
 
 ## What a dispatch costs
 
@@ -113,7 +113,7 @@ These numbers come from separate Metal programs on one M4 Pro, not from Vela. Th
 
 | Step | Time |
 | --- | --- |
-| Find the device, once per process | 30 to 60 ms |
+| Find the device, once per process | 12 to 15 ms, more on a busy Mac |
 | Compile a small shader the first time | 45 to 65 ms |
 | Load the same shader from the macOS cache in a later process | 1 to 4 ms |
 | Submit work to a prepared shader and wait for it | about 0.3 ms |

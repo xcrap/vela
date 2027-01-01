@@ -62,7 +62,7 @@ The Metal program prints one line per command buffer, after it has completed, on
 metal: dispatch kernel=blur place=blur n=1048576 gpu_ns=210000 wall_ns=480000 zero_copy=2 copied_bytes=0
 ```
 
-`gpu_ns` is `GPUEndTime - GPUStartTime` of the command buffer.
+`gpu_ns` is `GPUEndTime - GPUStartTime` of the command buffer. When Vela runs the loops of several steps in one command buffer, it prints one `batch` line with `steps=` and `dispatches=` in place of `kernel=` and `n=`. The runner rejects a device sample if a loop or a batch in it fell back.
 
 Every kernel function in the Metal program has a name that starts with `bench_`, and the shader source is plain ASCII. For a cold start the runner copies the executable, replaces that prefix (`vela_k` in Vela programs) with random letters of the same length and signs the copy again. macOS keys its shader cache by the generated code, so the copy compiles from nothing while the caches of all other programs stay as they are.
 

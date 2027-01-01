@@ -75,19 +75,22 @@ def parse(output, reps, evidence):
                 summary = rest.partition(" ")[2]
             # Input preparation may use the device too. Only work between
             # `begin` and `sample` belongs to a repetition.
-            if current is None or kind not in ("dispatch", "fallback"):
+            if current is None or kind not in ("dispatch", "batch", "fallback"):
                 continue
             if kind == "fallback":
                 current["fallbacks"].append(fields(line).get("reason", "unknown"))
                 continue
             values = fields(line)
             gpu = whole(values, "gpu_ns", line)
-            if gpu == 0:
-                raise Rejected(f"dispatch without device time: {line}")
-            current["dispatches"] += 1
+            # A batch is one command buffer with the loops of several steps.
+            count = whole(values, "dispatches", line) if kind == "batch" else 1
+            if gpu == 0 or count == 0:
+                raise Rejected(f"{kind} without device time: {line}")
+            current["dispatches"] += count
             # One small loop on the device does not mean that the main loop
             # ran there. Keep the names so that a reader can tell.
-            place = f"{values.get('place', '?')} n={values.get('n', '?')}"
+            size = "steps" if kind == "batch" else "n"
+            place = f"{values.get('place', '?')} {size}={values.get(size, '?')}"
             current["places"][place] = current["places"].get(place, 0) + 1
             current["gpu_ns"] += gpu
             current["copied_bytes"] += whole(values, "copied_bytes", line)

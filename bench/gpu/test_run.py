@@ -135,6 +135,16 @@ class Protocol(unittest.TestCase):
         self.assertEqual(got["checksum"], 11)
         self.assertEqual(got["trace_summary"], "device=M dispatches=6")
 
+    def test_a_batch_counts_all_its_dispatches(self):
+        batch = "vela-gpu: batch place=scene steps=50 dispatches=100 gpu_ns=70 wall_ns=90 zero_copy=2 copied_bytes=8"
+        sample, = parse(text("begin", batch, DISPATCH, "sample 200", "checksum 1"), 1, "vela-gpu")["samples"]
+        self.assertEqual((sample["dispatches"], sample["gpu_ns"]), (101, 110))
+        self.assertEqual(sample["places"], {"scene steps=50": 1, "fill n=8": 1})
+        self.reject("batch without device time", ["begin", batch.replace("=100", "=0"), "sample 200", "checksum 1"])
+        # The loops of a failed batch run again one by one, so its time is no measurement.
+        failed = "vela-gpu: fallback kernel=batch place=scene reason=command code=1"
+        self.reject("fell back to the CPU: command", ["begin", failed, DISPATCH, "sample 200", "checksum 1"])
+
     def test_missing_evidence(self):
         self.reject("repetition 1 has no trace line", ["begin", "sample 200", "checksum 1"])
         # A dispatch during input preparation proves nothing about the work.

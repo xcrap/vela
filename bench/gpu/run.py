@@ -36,7 +36,7 @@ import report
 from protocol import Rejected
 
 DOMAINS = ("matrix", "image", "particles")
-START = 0.05  # seconds to find the device, which use no CPU time of the process
+START = 0.015  # seconds to find the device, which use no CPU time of the process
 
 
 def listing(domain):
