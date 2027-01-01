@@ -507,6 +507,34 @@ class Generator:
         del self.scope[mark:]
         return [["each", x, array["name"], True, body]]
 
+    def steps(self, outputs):
+        """Loops inside a loop over time steps, as in a simulation.
+
+        A later loop may read at any index what an earlier one has written."""
+        r = self.random
+        self.cost = max(self.cost, 4)
+        mark = len(self.scope)
+        turn = self.name("turn")
+        self.scope.append((turn, "u64", "scalar"))
+        body = []
+        if self.chance(0.3):
+            phase = self.name("phase")
+            body.append(["let", phase, binary(r.choice("+*"), var("u64", turn), const("u64", r.randint(1, 9)))])
+            self.scope.append((phase, "u64", "scalar"))
+        for _ in range(r.choice((1, 1, 2, 2, 3))):
+            body += self.loop(r.sample(outputs, r.randint(1, len(outputs))))
+        when = ["cmp", "bool", "==", var("u64", turn), const("u64", r.randint(0, 5))]
+        if self.chance(0.12):
+            self.insert(body, ["if", when, [["fail", "stopped"]], []])
+        if self.chance(0.12):
+            seen = r.choice(outputs)
+            read = ["load", ELEMENT[seen["element"]], seen["name"], const("u64", r.randint(0, 2))]
+            self.insert(body, ["report", ["bits", "u32", read] if seen["element"] == "f32" else read])
+        if self.chance(0.08):
+            self.insert(body, ["if", when, [["break"]], []])
+        del self.scope[mark:]
+        return [["for", turn, const("u64", r.choice((0, 0, 1))), const("u64", r.choice((0, 1, 2, 3, 4, 6))), body]]
+
     def kernel(self, number):
         r = self.random
         self.cost = 1
@@ -516,21 +544,14 @@ class Generator:
             self.arrays.append({"name": f"a{k}", "element": r.choice(self.elements), "mutable": False, "store": None,
                                 "length": r.choice(("hv", "hv", "5")) if self.grid else r.choice(("n", "n", "n+3", "2n+1", "5")), "view": self.chance(0.3)})
         outputs = []
-        for k in range(r.choice((1, 1, 1, 2))):
+        for k in range(r.choice((1, 1, 2, 2, 3))):
             outputs.append({"name": f"o{k}", "element": r.choice(self.elements), "mutable": True, "store": None, "length": None, "view": False})
         self.arrays += outputs
         # z64 is the signed scalar as u64, so it is usually enormous.
         self.scope = [(name, t, "scalar") for name, t in SCALARS + FIELDS]
         body = [["let", "z64", ["cast", "u64", var("i64", "z")]]]
         for _ in range(r.choice((1, 1, 2))):
-            if self.chance(0.12):
-                # The same loop several times, as in a simulation.
-                turn = self.name("turn")
-                self.scope.append((turn, "u64", "scalar"))
-                body.append(["for", turn, const("u64", 0), const("u64", r.randint(2, 4)), self.loop(outputs)])
-                self.scope.pop()
-            else:
-                body += self.loop(outputs)
+            body += self.steps(outputs) if self.chance(0.25) else self.loop(outputs)
         for array in outputs:
             array["length"] = array["length"] or "n"  # no loop stored to it
         inputs = [a for a in self.arrays if not a["mutable"]]
@@ -673,6 +694,8 @@ def vela_block(body, depth):
         elif kind == "report":
             value = vela_expr(s[1])
             out.append(f"{pad}print({'u64(' + value + ')' if s[1][1] == 'u32' else value})")
+        elif kind == "fail":
+            out.append(f'{pad}fail("{s[1]}")')
         else:
             out.append(pad + kind)
     return out
@@ -1020,6 +1043,8 @@ class C:
                 self.line(f"return {self.expr(s[1])};")
             elif kind == "report":
                 self.line(f'printf("%" PRIu64 "\\n", (uint64_t){self.expr(s[1])});')
+            elif kind == "fail":
+                self.line(f'fflush(stdout); fputs("{s[1]}\\n", stderr); _Exit(1);')
             else:
                 self.line(kind + ";")
 
