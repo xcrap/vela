@@ -67,7 +67,7 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
 static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
@@ -77,8 +77,9 @@ const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END },
     { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0 },
     { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
+    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED },
 };
-const uint64_t vela_gpu_kernel_count = 8;
+const uint64_t vela_gpu_kernel_count = 9;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -177,14 +178,14 @@ static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
 }
 
 // Work that the estimate does not show, as in a loop without a known end.
-static void run_spin(uint64_t n, uint64_t most, uint64_t work) {
+static void run_spin(uint64_t kernel, uint64_t n, uint64_t most, uint64_t work) {
     uint32_t *out = array(n, 4), *want = array(n, 4);
     for (uint64_t i = 0; i < n; i++) {
         uint64_t turns = most * (i < n / 2 ? i : n - i) / (n / 2);
         want[i] = (uint32_t)i;
         for (uint64_t k = 0; k < turns * turns / most; k++) want[i] = want[i] * 1664525u + 1013904223u;
     }
-    if (!OFFER(SPIN, work, 0, n, most, ADDRESS(out))) memcpy(out, want, n * 4);
+    if (!OFFER(kernel, work, 0, n, most, ADDRESS(out))) memcpy(out, want, n * 4);
     check("spin", n, out, want, n * 4);
     release(out, 4); release(want, 4);
 }
@@ -311,7 +312,11 @@ int main(int argc, char **argv) {
         run_batch(1000, 100, 0, FINE);
     } else if (!strcmp(what, "batch")) { run_batch(5000, 300, 0, FINE); run_batch(5000, 300, 0, FINE);
     } else if (!strcmp(what, "spin")) {
-        for (int i = 0; i < 3; i++) run_spin(200000, 500, 200000 * 16);
+        for (int i = 0; i < 3; i++) run_spin(SPIN, 200000, 500, 200000 * 16);
+    } else if (!strcmp(what, "first")) {
+        // The same loop and estimate, first without a promise and then with one.
+        run_spin(SPIN, 200000, 100, value);
+        run_spin(BOUNDED, 200000, 100, value);
     } else if (!strcmp(what, "grows")) {
         // The first loops end almost at once. That must not count as no time
         // at all, or the last one would seem to need none either.

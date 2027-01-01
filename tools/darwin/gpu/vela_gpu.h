@@ -21,6 +21,7 @@ enum {
     VELA_GPU_MAY_FAULT = 1, // the shader can write the fault word
     VELA_GPU_BEGIN = 2,     // opens a batch, has no shader
     VELA_GPU_END = 4,       // closes a batch, has no shader
+    VELA_GPU_BOUNDED = 16,  // the work estimate is an upper bound for the loop
 };
 
 // A batch runs the offered loops of a whole step loop without waiting after

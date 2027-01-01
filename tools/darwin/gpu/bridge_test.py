@@ -166,6 +166,16 @@ class Bridge(unittest.TestCase):
         self.run_case("spin", mode="require")
         self.assertNotIn("pieces", self.of("dispatch")[-1])
 
+    def test_only_a_bounded_estimate_starts_a_loop_whole(self):
+        # An estimate without the promise may be far too low. With it, one
+        # above the limit still says nothing about the time.
+        for work, whole in ((100_000_000, True), (40_000_000_000, False)):
+            with self.subTest(work=work):
+                self.run_case("first", work, mode="require")
+                plain, bounded = self.of("dispatch")
+                self.assertGreater(int(plain.get("pieces", 1)), 2)
+                self.assertEqual("pieces" not in bounded, whole)
+
     def test_a_failure_in_a_later_piece_restores_everything(self):
         few = {"mode": "force", "program": "failing", "VELA_GPU_PIECE_NS": "1000"}
         self.run_case("late", **few)
