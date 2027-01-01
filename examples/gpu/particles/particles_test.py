@@ -16,8 +16,10 @@ COUNTS = (0, 1, 2, 63, 64, 65)
 SAMPLES = (("drift", 20011, 6), ("bodies", 1031, 3), ("tumble", 20011, 6))
 LANES = {"drift": ["x", "y", "z", "vx", "vy", "vz"], "tumble": ["x", "y", "vx", "vy"]}
 LANES["bodies"] = LANES["drift"]
-# The functions that hold each simulation. A device run must show all of them.
-PLACES = {"drift": ["drift"], "bodies": ["attract", "advance"], "tumble": ["tumble"]}
+# The functions that hold each simulation, with the module in front as in the
+# flattened program. A device run must show all of them.
+PLACES = {"drift": ["particles_drift"], "bodies": ["particles_attract", "particles_advance"],
+          "tumble": ["particles_tumble"]}
 
 # Writes the complete state after every step. The wind and the factor for the
 # sideways speeds at the start arrive as f32 bits.
@@ -245,6 +247,17 @@ class Particles(unittest.TestCase):
                     if count:
                         self.assertEqual(len(lines), steps, f"{place}: {trace[-1500:]}")
                         self.assertTrue(all(map(int, lines)), "a completed command buffer has a duration")
+
+        # A lost subnormal must send the step back to the CPU with intact inputs.
+        for fade in (1e-19, 1e-39):
+            with self.subTest(fade=fade):
+                air = (0.0, 0.0, fade)
+                expected, _, _ = self.oracle("drift", 300, 8, *air)
+                actual, trace = self.dump(binary, "drift", 300, 8, air,
+                                          env={"VELA_GPU": "force", "VELA_GPU_TRACE": "1"})
+                self.same("drift", 300, actual, expected)
+                self.assertEqual(len(re.findall(r"^vela-gpu: fallback .*place=particles_drift .*reason=fault code=4",
+                                                trace, re.M)), 8, trace[-1500:])
 
 
 if __name__ == "__main__":
