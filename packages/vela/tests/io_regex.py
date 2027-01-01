@@ -363,6 +363,21 @@ class Edges(Checks):
             codes = {a[0] for a in reference[kind::12]}
             self.assertEqual(codes, {0 if kind in (1, 2, 8, 9, 10) else 70}, f"kind {kind}")
 
+    def test_hostile_steps(self):
+        """One wrong offset, row or table entry for walkTo. Both builds must
+        print the same or trap the same."""
+        def run(job):
+            proc = subprocess.run([TOOL, "steps-" + job[0], str(job[1])], capture_output=True, text=True, timeout=60)
+            return proc.returncode, proc.stdout, proc.stderr
+        seeds = range(SEED * 2100, SEED * 2100 + 210)
+        with ThreadPoolExecutor(6) as pool:
+            mine = list(pool.map(run, [("regex", n) for n in seeds]))
+            reference = list(pool.map(run, [("reference", n) for n in seeds]))
+        for seed, a, b in zip(seeds, mine, reference):
+            self.assertEqual(a, b, f"seed {seed}, kind {seed % 7}")
+        for kind in range(7):
+            self.assertIn(70 if kind != 1 else 0, {a[0] for a in reference[kind::7]}, f"kind {kind}")
+
     def test_damaged_tables(self):
         """Any program can pass its own tables to the helpers. Both builds
         must print the same or trap the same."""

@@ -98,6 +98,53 @@ fn regexDamaged(seed: u64) {
     }
 }
 
+fn regexCopy(from: u32[]) -> u32[] {
+    out = u32s(from.len)
+    for i in 0..from.len { out[i] = from[i] }
+    return move out
+}
+
+// Walk to an offset many times with a real table whose entries change, and
+// then once with one argument, or the whole table, that may be out of range.
+fn regexSteps(seed: u64) {
+    made = regex.compile("a[bc]+d|(ab|cd){2,5}e|b[^c]*c")
+    p = made.value
+    r = array(1)
+    r[0] = seed * 0x9e3779b97f4a7c15 + 1
+    rows = p.next.len / p.columns
+    table = regexCopy(p.next)
+    data = heap(1 + draw(mut r, 300))
+    for i in 0..data.len {
+        data[i] = 'a' + draw(mut r, 6)
+    }
+    sum = 0
+    for turn in 0..300 {
+        if turn > 100 {
+            flags = 0
+            if draw(mut r, 3) == 0 { flags = draw(mut r, 8) }
+            table[draw(mut r, table.len)] = u32((flags << 29) | (draw(mut r, rows) * p.columns))
+        }
+        data[draw(mut r, data.len)] = draw(mut r, 256)
+        from = draw(mut r, data.len + 1)
+        w = regex.walkTo(data, from, from + draw(mut r, data.len + 1 - from), p.map, table, draw(mut r, rows) * p.columns)
+        sum = (sum * 31 + w.last) * 31 + w.place
+    }
+    print(sum)
+    from = draw(mut r, data.len + 1)
+    stop = data.len
+    first = draw(mut r, rows) * p.columns
+    kind = seed % 7
+    if kind == 0 { stop = data.len + 1 + draw(mut r, 3) }
+    if kind == 1 { from = stop + draw(mut r, 40) }
+    if kind == 2 { first = table.len - 1 + draw(mut r, 3) }
+    if kind == 3 { first = 1 << draw(mut r, 64) }
+    if kind == 4 { stop = 1 << draw(mut r, 64) }
+    if kind == 5 { for i in 0..200 { table[draw(mut r, table.len)] = u32(draw(mut r, 1 << 32)) } }
+    if kind == 6 { for i in 0..table.len { table[i] = u32(table.len - 1 + draw(mut r, 3)) } }
+    w = regex.walkTo(data, from, stop, p.map, table, first)
+    print(text(w.last) + " " + text(w.place))
+}
+
 // The end of the group of lines that one lane takes from an offset. Keep
 // this equal to the kernel, so that a case can aim at the seam.
 fn regexGroupEnd(data: u8[], from: u64) -> u64 {
@@ -203,6 +250,12 @@ fn main() {
         number = scan.integer(arg(2), 0)
         if arg(1) == "lanes-regex" { regexLanes(u64(number.value)) }
         else { referenceLanes(u64(number.value)) }
+        return
+    }
+    if arg(1) == "steps-regex" || arg(1) == "steps-reference" {
+        number = scan.integer(arg(2), 0)
+        if arg(1) == "steps-regex" { regexSteps(u64(number.value)) }
+        else { referenceSteps(u64(number.value)) }
         return
     }
     if arg(1) == "count-regex" || arg(1) == "count-reference" || arg(1) == "count-tiny" {
