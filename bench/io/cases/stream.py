@@ -100,7 +100,7 @@ def cases(ctx):
             "blood std": [blood, "std", "count", path], "blood tuned": [blood, "tuned", "count", path],
             "wc -l": ["/usr/bin/wc", "-l", path],
         }, lambda data, count=count: (int(data.split()[0]) + 1 if b"/" in data else int(data)) == count or 1 / 0, size, native))
-    copies = 32 if full else 2
+    copies = 8 if full else 2
     path = ctx.data / "stream.tsv"
     size = repeated(path, tsv, copies)
     total = sum(int(line.split(b"\t")[2]) for line in tsv.splitlines()) * copies
