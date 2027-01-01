@@ -288,15 +288,19 @@ class Edges(Checks):
         # Longer than what the count remembers of one search.
         # In the second pattern searches from odd and even offsets are in
         # different rows.
+        # With two checkpoints tiny still reads much of the text again, so it
+        # gets only the short ones.
         for pattern, size, tail, expected in (
+                ("a[^z]*z|a", 9000, b"", 9000), ("a[^z]*z|a", 9000, b"z" + b"ba" * 900, 1 + 900),
+                ("a(aa)*z|a", 9001, b"z" + b"ba" * 900, 1 + 900), ("a(aa)*z|a", 9000, b"z", 2),
+                ("a(a{40})*z|a", 9000, b"", 9000), ("a(a{40})*z|a", 41 * 200 + 7, b"z" + b"ba" * 900, 7 + 900),
                 ("a[^z]*z|a", 70000, b"", 70000), ("a[^z]*z|a", 400000, b"", 400000),
                 ("a[^z]*z|a", 400000, b"z" + b"ba" * 50000, 1 + 50000), ("a(aa)*z|a", 400000, b"", 400000),
                 ("a(aa)*z|a", 200001, b"z" + b"ba" * 50000, 1 + 50000), ("a(aa)*z|a", 200000, b"z", 2),
                 ("a(a{40})*z|a", 100000, b"", 100000), ("a(a{40})*z|a", 41 * 2000 + 7, b"z" + b"ba" * 9000, 7 + 9000)):
             (WORK / "far.txt").write_bytes(b"a" * size + tail)
             for engine in ("regex", "reference", "tiny"):
-                # With two checkpoints tiny reads far too much here.
-                if engine == "tiny" and "{40}" in pattern:
+                if engine == "tiny" and size > 9001:
                     continue
                 proc = subprocess.run([TOOL, "count-" + engine, pattern, WORK / "far.txt"], capture_output=True,
                                       text=True, timeout=100)
