@@ -10,6 +10,8 @@
 // hook user_9600_flate_packSearch .Ndeflate_search
 // hook user_9600_flate_packEntropy .Ndeflate_entropy
 // hook user_9600_flate_packGreedy .Ndeflate_greedy
+// hook user_9600_flate_packLiterals .Ndeflate_literals
+// hook user_9600_flate_packPrice .Ndeflate_price
 // hook user_9600_flate_packChoose .Ndeflate_choose
 // hook user_9600_flate_packLengths .Ndeflate_sizes
 // hook user_9600_flate_packWrite .Ndeflate_write
@@ -18,6 +20,7 @@
 .equ PACK_CURSOR, 3 * 8
 .equ PACK_SEQUENCES, 4 * 8
 .equ PACK_TALLY, 16 * 8
+.equ PACK_MODEL, 656 * 8
 .equ PACK_PRICES, 976 * 8
 .equ PACK_CODES, 1536 * 8
 .equ PACK_SIZES, 2880 * 8
@@ -569,7 +572,7 @@
 .endm
 
 // Count the literals from \from up to \to, in groups of four while they last.
-// x10 points at the counts. Uses x9, x15, x16, x17 and x19.
+// x10 points at the counts. Uses x9, x15, x16, x17 and x14.
 .macro DLITERALS from, to
     sub \to, \to, \from
     subs \to, \to, #4
@@ -579,16 +582,16 @@
     ubfx x16, x9, #8, #8
     ubfx x17, x9, #16, #8
     lsr x9, x9, #24
-    DCOUNT x10, x15, x19
-    DCOUNT x10, x16, x19
-    DCOUNT x10, x17, x19
-    DCOUNT x10, x9, x19
+    DCOUNT x10, x15, x14
+    DCOUNT x10, x16, x14
+    DCOUNT x10, x17, x14
+    DCOUNT x10, x9, x14
     subs \to, \to, #4
     b.hs 61b
 62: adds \to, \to, #4
     b.eq 64f
 63: ldrb w9, [\from], #1
-    DCOUNT x10, x9, x19
+    DCOUNT x10, x9, x14
     subs \to, \to, #1
     b.ne 63b
 64:
@@ -943,6 +946,159 @@
     ldr x4, [sp, #32]
     ldp x0, x1, [sp], #144
     cbnz x5, .Ndeflate_greedy_leave
+    ret
+
+// packLiterals(data, work, from, to)
+.Ndeflate_literals_leave:
+    b .Ndeflate_literals_body
+.p2align 4
+.Ndeflate_literals:
+    DWORK x1, x9, x10, .Ndeflate_literals_leave
+    DBYTES x0, x6, x7
+    cmp x3, x7
+    b.hi .Ndeflate_literals_leave
+    cmp x2, x3
+    b.hi .Ndeflate_literals_leave
+    add x10, x1, #PACK_TALLY
+    add x5, x6, x2
+    add x6, x6, x3
+    DLITERALS x5, x6
+    ret
+
+// packPrice(work)
+// Prices of four symbols at a time, in the fixed-point logarithms of
+// packEntropy. Lengths get theirs through the slot they share. Counts below
+// 2^22 keep the sums below 2^31.
+.section .rodata
+.p2align 4
+.Ndeflate_extra:                    // extra bits of the slots, in units of 64
+    .hword 0, 0, 0, 0, 0, 0, 0, 0, 64, 64, 64, 64, 128, 128, 128, 128
+    .hword 192, 192, 192, 192, 256, 256, 256, 256, 320, 320, 320, 320, 0, 0, 0, 0
+    .hword 0, 0, 0, 0, 64, 64, 128, 128, 192, 192, 256, 256, 320, 320, 384, 384
+    .hword 448, 448, 512, 512, 576, 576, 640, 640, 704, 704, 768, 768, 832, 832, 896, 896
+.text
+
+// Prices of the counts in \count, given the logarithm of their sum in v24.
+.macro DCHARGE count, result
+    DLOG \count, v5
+    cmeq v6.4s, \count\().4s, #0
+    sub v5.4s, v24.4s, v5.4s
+    bit v5.16b, v25.16b, v6.16b     // the most for an unseen symbol
+    smax v5.4s, v5.4s, v26.4s
+    smin \result\().4s, v5.4s, v27.4s
+.endm
+
+// The logarithm of one more than the sum of \n counts at \from, in v24.
+.macro DTOTAL from, n
+    movi v2.2d, #0
+    mov w9, #(\n / 2)
+1:  ldr q0, [\from], #16
+    orr v22.16b, v22.16b, v0.16b
+    add v2.2d, v2.2d, v0.2d
+    subs w9, w9, #1
+    b.ne 1b
+    addp d2, v2.2d
+    fmov x9, d2
+    add x9, x9, #1
+    dup v4.4s, w9
+    DLOG v4, v24
+    add v25.4s, v24.4s, v23.4s
+.endm
+
+.Ndeflate_price_leave:
+    b .Ndeflate_price_body
+.p2align 4
+.Ndeflate_price:
+    DWORK x0, x9, x10, .Ndeflate_price_leave
+    movi v28.4s, #31
+    movi v29.4s, #1
+    movi v30.4s, #4, lsl #8
+    movi v31.4s, #22
+    movi v23.4s, #64
+    movi v26.4s, #48
+    movi v27.4s, #3, lsl #8
+    orr v27.4s, #128                // 896
+    movi v22.2d, #0
+    DAREA x1, x0, PACK_MODEL
+    DAREA x2, x0, PACK_PRICES
+    DAREA x3, x0, PACK_SCRATCH
+    add x4, x1, #288 * 8
+    mov x5, x4
+    DTOTAL x5, 30
+    mov v17.16b, v24.16b
+    mov v18.16b, v25.16b
+    mov x5, x1
+    DTOTAL x5, 286
+    ushr v22.2d, v22.2d, #22
+    umaxv s22, v22.4s
+    fmov w9, s22
+    cbnz w9, .Ndeflate_price_leave
+    mov x5, x2
+    mov w9, #64
+1:  ldp q0, q1, [x1], #32
+    uzp1 v4.4s, v0.4s, v1.4s
+    DCHARGE v4, v5
+    ushll v0.2d, v5.2s, #25
+    ushll2 v1.2d, v5.4s, #25
+    stp q0, q1, [x5], #32
+    subs w9, w9, #1
+    b.ne 1b
+    mov x9, #0x2000000000000000
+    stp x9, x9, [x5]
+    stp x9, x9, [x5, #16]
+    add x5, x5, #32
+    // 29 slots of lengths, after the end of the block.
+    adrp x10, .Ndeflate_extra
+    add x10, x10, :lo12:.Ndeflate_extra
+    add x1, x1, #8
+    mov x6, x3
+    mov w9, #7
+1:  ldp q0, q1, [x1], #32
+    uzp1 v4.4s, v0.4s, v1.4s
+    DCHARGE v4, v5
+    ldr d0, [x10], #8
+    uaddw v5.4s, v5.4s, v0.4h
+    str q5, [x6], #16
+    subs w9, w9, #1
+    b.ne 1b
+    ldr d4, [x1]                    // slot 28 has no extra bits
+    DCHARGE v4, v5
+    str s5, [x6]
+    adrp x6, .Ndeflate_lengths
+    add x6, x6, :lo12:.Ndeflate_lengths
+    add x6, x6, #3
+    mov w9, #128
+1:  ldrb w7, [x6], #1
+    ldrb w8, [x6], #1
+    ldr w7, [x3, x7, lsl #2]
+    ldr w8, [x3, x8, lsl #2]
+    lsl x7, x7, #25
+    lsl x8, x8, #25
+    stp x7, x8, [x5], #16
+    subs w9, w9, #1
+    b.ne 1b
+    // Thirty distances.
+    mov v24.16b, v17.16b
+    mov v25.16b, v18.16b
+    add x10, x10, #8
+    mov w9, #7
+1:  ldp q0, q1, [x4], #32
+    uzp1 v4.4s, v0.4s, v1.4s
+    DCHARGE v4, v5
+    ldr d0, [x10], #8
+    uaddw v5.4s, v5.4s, v0.4h
+    ushll v0.2d, v5.2s, #25
+    ushll2 v1.2d, v5.4s, #25
+    stp q0, q1, [x5], #32
+    subs w9, w9, #1
+    b.ne 1b
+    ldr q0, [x4]
+    xtn v4.2s, v0.2d
+    DCHARGE v4, v5
+    ldr d0, [x10]
+    uaddw v5.4s, v5.4s, v0.4h
+    ushll v0.2d, v5.2s, #25
+    str q0, [x5]
     ret
 
 // packChoose(data, work, from, count, stride)

@@ -143,6 +143,11 @@ int main(void) {
         if (target == greedy && draw() % 4 == 0) work[4] = 32768 - draw() % 6;
         uint64_t args[6] = {data, (uint64_t)work, from, count, stride, 8 * (draw() & 1)};
         if (!strcmp(names[target], "packEntropy")) { args[0] = (uint64_t)work; args[1] = 16; args[2] = 336; }
+        if (!strcmp(names[target], "packLiterals")) args[3] = from + count;
+        if (!strcmp(names[target], "packPrice")) {
+            args[0] = (uint64_t)work;
+            for (int k = 0; k < 320; k++) work[656 + k] = draw() % 3 ? draw() >> (37 + draw() % 22) : 0;
+        }
         if (!strcmp(names[target], "packLengths")) {
             int few = draw() & 1;
             uint64_t codes[] = {(uint64_t)work, few ? 29200 : 336, few ? 19 : 288, few ? 7 : 14, few ? 320 : 0, 0};
@@ -152,7 +157,7 @@ int main(void) {
         if (!strcmp(names[target], "packWrite")) { args[1] = (uint64_t)outs[r]; args[2] = (uint64_t)work; args[3] = from; args[4] = first; args[5] = work[4]; }
         // Forge words anywhere a kernel reads, its length, or an argument.
         if (draw() % 4) {
-            static const int starts[] = {0, 0, 0, 12800, 12800, 12800, 45600, 976, 1536, 4608, 16}, spans[] = {6, 6, 6, 40, 400, 400, 400, 576, 547, 8192, 320};
+            static const int starts[] = {0, 656, 0, 12800, 12800, 12800, 45600, 976, 1536, 4608, 16}, spans[] = {6, 320, 6, 40, 400, 400, 400, 576, 547, 8192, 320};
             for (int n = draw() % 4; n >= 0; n--) {
                 int k = draw() % 11;
                 uint64_t *word = work + starts[k] + draw() % spans[k];

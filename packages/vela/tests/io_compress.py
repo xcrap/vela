@@ -436,6 +436,8 @@ def hostile():
         "packGreedy": "packGreedy(data, mut work, a, b, c)",
         "packChoose": "packChoose(data, mut work, a, b, c)",
         "packEntropy": "packEntropy(work, a, b)",
+        "packLiterals": "packLiterals(data, mut work, a, b)",
+        "packPrice": "packPrice(mut work)",
         "packLengths": "packLengths(mut work, a, b, c, d)",
         "packWrite": "packWrite(data, mut out, mut work, a, b, c)",
     }
@@ -492,6 +494,7 @@ fn area(mut seed: u64[], k: u64) -> u64 {
     if k == 3 { return 976 + x % 576 }
     if k == 4 { return 4608 + x % 8192 }
     if k == 5 { return 16 + x % 320 }
+    if k == 6 { return 656 + x % 320 }
     return 1536 + x % 547
 }
 
@@ -553,6 +556,7 @@ fn main() {
             c = last }
         if name == "packEntropy" { a = 16
             b = 336 }
+        if name == "packLiterals" { b = a + b }
         if name == "packLengths" {
             a = 336
             b = 288

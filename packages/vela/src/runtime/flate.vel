@@ -21,6 +21,7 @@ const packCursor = 3       // input position after the last sequence
 const packSequences = 4    // end of the sequence list
 const packReady = 5        // the constant tables below are filled in
 const packShift = 6        // 8 to index three bytes, 0 for four
+const packDull = 7         // the last segment had next to no matches
 const packTally = 16       // 288 literal and length counts, 32 distances
 const packBlock = 336      // the same for the whole block
 const packModel = 656      // recent counts, from which prices are made
@@ -122,6 +123,7 @@ fn packReset(mut work: u64[]) {
     for i in packRows..packFound { work[i] = 0 }
     for i in 0..packReady { work[i] = 0 }
     work[packShift] = 0
+    work[packDull] = 0
     for i in packTally..packPrices { work[i] = 0 }
     if work[packReady] == 1 { return }
     for i in 3..259 { work[packLengthSlot + i] = packLengthIndex(i) }
@@ -232,11 +234,16 @@ fn packSearch(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
 // ---------------------------------------------------------------------------
 // Parsing
 
+// Count the input bytes from..to as literals.
+fn packLiterals(data: u8[], mut work: u64[], from: u64, to: u64) {
+    for i in from..to { work[packTally + data[i]] = work[packTally + data[i]] + 1 }
+}
+
 // A sequence is a distance, a match length << 16 and the number of literals
 // before the match << 32. Length zero ends a run of literals.
 fn packEmit(data: u8[], mut work: u64[], start: u64, length: u64, far: u64) {
     at = work[packCursor]
-    for i in at..start { work[packTally + data[i]] = work[packTally + data[i]] + 1 }
+    packLiterals(data, mut work, at, start)
     list = work[packSequences]
     work[packList + list] = far | (length << 16) | ((start - at) << 32)
     work[packSequences] = list + 1
@@ -799,8 +806,25 @@ fn packFinish(data: u8[], mut out: u8[], mut work: u64[], from: u64, to: u64, fi
     return true
 }
 
-// Parse one segment and leave its symbol counts at packTally.
+// Parse one segment and leave its symbol counts at packTally. After a segment
+// with next to no matches, look for some in the first 2 KiB of this one. If
+// there are none, take the rest as literals without searching it.
 fn packParse(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
+    for i in packTally..packBlock { work[i] = 0 }
+    first = work[packSequences]
+    trial = count
+    if work[packDull] != 0 && count > 2048 { trial = 2048 }
+    packPart(data, mut work, from, trial, level)
+    if trial != count {
+        if work[packSequences] > first + 1 {
+            packPart(data, mut work, from + trial, count - trial, level)
+        } else { packEmit(data, mut work, from + count, 0, 0) }
+    }
+    work[packDull] = 0
+    if work[packSequences] < first + 1 + count / 2048 { work[packDull] = 1 }
+}
+
+fn packPart(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
     stride = 2
     if level < 2 { stride = 4 }
     if level > 5 { stride = 1 }
@@ -808,7 +832,6 @@ fn packParse(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
     if data.len - from >= 16 { searched = data.len - from - 15 }
     if searched > count { searched = count }
     packIndex(data, mut work, from, searched, stride, work[packShift])
-    for i in packTally..packBlock { work[i] = 0 }
     if level < 5 {
         packGreedy(data, mut work, from, count, stride)
         return
