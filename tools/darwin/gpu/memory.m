@@ -120,7 +120,7 @@ bool vela_gpu_memory_bind(const struct vela_gpu_array *arrays, size_t count,
     return true;
 }
 
-// Let the device save large arrays. It copies about five times as fast as
+// Let the device save large arrays. It copies about four times as fast as
 // one CPU core. A command buffer of its own shows later that the snapshot
 // was complete even if the kernel failed. Metal runs the kernel after it,
 // because both use the same buffer.
