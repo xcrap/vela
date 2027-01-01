@@ -1,0 +1,197 @@
+// Recognize a loop that only combines values into an integer from outside,
+// as in total = total + a[i] or if x > best { best = x }.
+//
+// Addition modulo 2^64 or 2^32, the bitwise operations, minimum and maximum
+// give the same result in any order, so the device may combine the values of
+// all iterations as it likes. Each thread starts its own copy of the local at
+// the identity of the operation and runs the unchanged statement on it. This
+// is right only if nothing else in the loop can see the value, so the number
+// of places that name the local has to match the recognized statements.
+// A sum of f32 or f64 is never accepted, because rounding depends on the order.
+//
+// c[14] is the number of reductions. Each has four words at c[16..], the
+// binding, the operation as in README.md, its type and the places seen in
+// recognized statements. c[15] is one while reductions are allowed.
+import indices
+import program
+import tree
+import typing
+
+// Off until shader.vel can write such kernels.
+fn ready() -> bool { return false }
+
+fn smallest() -> u64 { return 5 }
+fn largest() -> u64 { return 6 }
+
+fn start() -> u64 { return 16 }
+fn limit() -> u64 { return 8 }
+
+// Operations that may follow each other in one chain have the same number.
+fn operation(op: u64) -> u64 {
+    if op == '+' || op == '-' { return 1 }
+    if op == '|' { return 2 }
+    if op == '^' { return 3 }
+    if op == '&' { return 4 }
+    return 0
+}
+
+fn names(nodes: u64[], links: u64[], n: u64, g: u64) -> bool {
+    return indices.kindAt(nodes, n) == tree.kindVar() && links[n] == g
+}
+
+// The operation if n is g combined with other values, and zero otherwise.
+// g may stand on the right side of every operator but a subtraction. Another
+// g among the other values is found later by counting.
+fn chain(nodes: u64[], links: u64[], n: u64, g: u64) -> u64 {
+    if indices.kindAt(nodes, n) != tree.kindBinary() { return 0 }
+    op = indices.operatorAt(nodes, n)
+    own = operation(op)
+    if own == 0 { return 0 }
+    left = nodes[n*5+2]
+    right = nodes[n*5+3]
+    if names(nodes, links, left, g) || (op != '-' && names(nodes, links, right, g)) { return own }
+    if chain(nodes, links, left, g) == own { return own }
+    if op != '-' && chain(nodes, links, right, g) == own { return own }
+    return 0
+}
+
+// Two expressions with the same text, evaluated one after the other.
+fn alike(nodes: u64[], links: u64[], x: u64, y: u64) -> bool {
+    if x == 0 || y == 0 { return x == y }
+    if nodes[x*5] != nodes[y*5] || links[x] != links[y] { return false }
+    kind = indices.kindAt(nodes, x)
+    if kind == tree.kindNum() || kind == tree.kindBool() || kind == tree.kindFloat() { return nodes[x*5+2] == nodes[y*5+2] }
+    if kind == tree.kindBinary() {
+        return alike(nodes, links, nodes[x*5+2], nodes[y*5+2]) && alike(nodes, links, nodes[x*5+3], nodes[y*5+3])
+    }
+    if nodes[x*5+2] != nodes[y*5+2] { return false }
+    if kind == tree.kindVar() || kind == tree.kindLen() { return true }
+    if kind == tree.kindUnary() || kind == tree.kindIndex() { return alike(nodes, links, nodes[x*5+3], nodes[y*5+3]) }
+    if kind != tree.kindCall() { return false }
+    first = nodes[x*5+3]
+    second = nodes[y*5+3]
+    while first != 0 && second != 0 {
+        if !alike(nodes, links, first, second) { return false }
+        first = nodes[first*5+4]
+        second = nodes[second*5+4]
+    }
+    return first == second
+}
+
+// The value offered by `if x > best { best = x }` for the variable g, or zero.
+// The operation is smallest or largest.
+struct Choice {
+    variable: u64
+    operation: u64
+    test: u64
+    offered: u64
+    assigned: u64
+}
+
+fn choice(nodes: u64[], links: u64[], b: u64[], c: u64[], n: u64) -> Choice {
+    none = Choice(0, 0, 0, 0, 0)
+    test = nodes[n*5+3]
+    if indices.kindAt(nodes, n) != tree.kindIf() || indices.kindAt(nodes, test) != tree.kindBinary() { return none }
+    body = nodes[test*5+4]
+    if body == 0 || nodes[body*5+4] != 0 || indices.kindAt(nodes, body) != tree.kindBlock() { return none }
+    only = nodes[body*5+3]
+    if only == 0 || nodes[only*5+4] != 0 || indices.kindAt(nodes, only) != tree.kindAssign() { return none }
+    g = links[only]
+    if g == 0 || indices.inside(b, c, g) { return none }
+    op = indices.operatorAt(nodes, test)
+    larger = op == '>' || op == '>' | ('=' << 8)
+    if !larger && op != '<' && op != '<' | ('=' << 8) { return none }
+    value = nodes[test*5+2]
+    if names(nodes, links, value, g) {
+        value = nodes[test*5+3]
+        larger = !larger
+    } else if !names(nodes, links, nodes[test*5+3], g) { return none }
+    if !alike(nodes, links, value, nodes[only*5+3]) { return none }
+    if larger { return Choice(g, largest(), test, value, nodes[only*5+3]) }
+    return Choice(g, smallest(), test, value, nodes[only*5+3])
+}
+
+fn known(c: u64[], g: u64) -> bool {
+    for i in 0..c[14] {
+        if c[start()+4*i] == g { return true }
+    }
+    return false
+}
+
+// Note one recognized statement. Each names g twice, once to read it and
+// once to assign it.
+fn add(words: stringVector, b: u64[], mut c: u64[], g: u64, op: u64) -> string {
+    name = words[b[g+4]]
+    t = b[g+1]
+    if t == 3 || t == 25 {
+        if op < smallest() { return "adds up " + typing.typeName(t) + " values in " + name + ", and their sum depends on the order" }
+        return "compares " + typing.typeName(t) + " values with " + name + ", which the device can do only for integers"
+    }
+    if !typing.integer(t) { return assigned(name) }
+    if t == 2 && op >= smallest() {
+        return "compares i64 values with " + name + ", which the device can do only for u32, or for u64 values below 2^32"
+    }
+    // The variable of a loop over an array stores to the array, and a field
+    // belongs to its record.
+    if b[g+3] & ~typing.reassigned() != 0 { return assigned(name) }
+    for i in 0..c[14] {
+        at = start() + 4 * i
+        if c[at] != g { continue }
+        if c[at+1] != op { return "combines values into " + name + " in two different ways" }
+        c[at+3] = c[at+3] + 2
+        return ""
+    }
+    if c[14] >= limit() { return "combines values into too many variables" }
+    at = start() + 4 * c[14]
+    c[at] = g
+    c[at+1] = op
+    c[at+2] = t
+    c[at+3] = 2
+    c[14] = c[14] + 1
+    return ""
+}
+
+fn assigned(name: string) -> string {
+    return "assigns " + name + ", which is declared outside the loop, so an iteration can depend on the one before"
+}
+
+// After the whole body is known: does the loop name a reduced variable
+// anywhere else, its own header included?
+fn alone(words: stringVector, nodes: u64[], links: u64[], b: u64[], c: u64[], from: u64, to: u64) -> string {
+    for i in 0..c[14] {
+        g = c[start()+4*i]
+        places = 0
+        for n in from..to {
+            kind = indices.kindAt(nodes, n)
+            // The link of a call is a function, which has other numbers.
+            if links[n] != g || kind == tree.kindCall() || nodes[n*5+1] < c[0] || nodes[n*5+1] >= c[1] { continue }
+            places = places + 1
+        }
+        if places != c[start()+4*i+3] {
+            return "uses " + words[b[g+4]] + " while combining values into it, so an iteration can depend on the one before"
+        }
+    }
+    return ""
+}
+
+// The value that changes nothing. Slots start with it, see README.md.
+fn identity(op: u64, t: u64) -> string {
+    if op != 4 && op != smallest() { return "0" }
+    if t == 24 { return "4294967295" }
+    return "~0"
+}
+
+// The statement that combines a slot with the variable after a dispatch. The
+// upper half of a slot has no meaning for u32.
+fn combined(name: string, op: u64, t: u64, slot: string) -> string {
+    value = slot
+    if t == 2 { value = "i64(" + slot + ")" }
+    if t == 24 { value = "u32(" + slot + " & 4294967295)" }
+    if op == smallest() { return "if " + value + " < " + name + " { " + name + " = " + value + " }" }
+    if op == largest() { return "if " + value + " > " + name + " { " + name + " = " + value + " }" }
+    sign = " + "
+    if op == 2 { sign = " | " }
+    if op == 3 { sign = " ^ " }
+    if op == 4 { sign = " & " }
+    return name + " = " + name + sign + value
+}

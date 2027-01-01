@@ -31,7 +31,9 @@ def environment():
 def without_wrappers(text):
     """Undo everything but the added braces without trusting any offset."""
     tail = [m.start() for m in re.finditer(r"\nfn gpuSpan\d+\(a: u64, b: u64\)", text)]
-    return WRAPPER.sub("", text[:tail[-1]])
+    text = re.sub(r"\ngpuTotals\d+ = array\(\d+\)\n(gpuTotals\d+\[\d+\] = \S+\n)*", "", text[:tail[-1]])
+    text = re.sub(r" \} else \{\n(.*\bgpuTotals\d+\[.*\n)+\}", " }", text)
+    return WRAPPER.sub("", text)
 
 
 def same_except_braces(new, old, count):
@@ -777,6 +779,233 @@ class Skipped(Case):
                         errors = re.sub(r"^vela-gpu: .*\n", "", got.stderr, flags=re.M)
                         self.assertEqual((got.stdout, errors, got.returncode), (want.stdout, want.stderr, want.returncode))
                         self.assertIn("vela-gpu: ", got.stderr)
+
+
+READY = "fn ready() -> bool { return true }" in (Path(__file__).resolve().parent / "reduce.vel").read_text()
+IDENTITY = {1: 0, 2: 0, 3: 0, 4: ~0, 5: ~0, 6: 0}
+
+
+def imitated(plan):
+    """Replace every kernel by a Vela function that does what README.md asks of the device.
+
+    One thread runs per iteration, the last one first. Each starts its own
+    variables at the identity and combines them with the slots at its end."""
+    text = plan.rewritten.decode()
+    declarations = {m[1]: m[2] for m in re.finditer(r"^extern fn vx_gpu_(\d+)\((.*)\) -> bool\n", text, re.M)}
+    text = re.sub(r"^extern fn .*\n", "", text, flags=re.M)
+    # The package loader adds its own functions again.
+    text = re.sub(r"^fn scan_coreSigned.*?^(?=fn gpuSpan)", "", text, flags=re.M | re.S)
+    for m in plan.report:
+        if m[2] != "accepted":
+            continue
+        k, start = m[3][6:], int(m[1])
+        loop = plan.source[start:].decode()
+        header = re.match(r"for (mut )?(\w+) in ([^{]*?) ?\{", loop)
+        depth, end = 0, header.end() - 1
+        while True:
+            depth += {"{": 1, "}": -1}.get(loop[end], 0)
+            end += 1
+            if depth == 0:
+                break
+        body, variable = loop[header.end():end - 1], header[2]
+        call = text[text.index(f"!vx_gpu_{k}("):]
+        call = call[call.index("(") + 1:call.index(") { for ")]
+        types = [part.rsplit(": ", 1)[1] for part in declarations[k].split(", ")]
+        names = call.split(", ")[-(len(types) - 3):]
+        slots = re.search(r"gpuTotals\d+", call)
+        parameters = ["a0: u64", "a1: u64", "a2: u64"] + [f"{name}: {kind}" for name, kind in zip(names, types[3:])]
+        before, after = "", ""
+        if slots:
+            merged = text[text.index(f"!vx_gpu_{k}("):]
+            merged = merged[merged.index(" } else {\n") + 10:]
+            for j, line in enumerate(merged[:merged.index("\n}")].splitlines()):
+                # total = total + u32(gpuTotals7[0] & 4294967295), or a choice
+                name = re.match(r"(?:if .* \{ )?(\w+) = ", line)[1]
+                sign = re.match(r"\w+ = \w+ (.) ", line)
+                least = re.match(r"if .* < ", line)
+                kind = "u32" if "u32(" in line else "i64" if "i64(" in line else "u64"
+                first = "~0" if least or sign and sign[1] == "&" else "0"
+                if kind == "u32" and first == "~0":
+                    first = "4294967295"
+                before += f"{name} = {kind}({first})\n"
+                value, slot = f"u64({name})", f"{slots[0]}[{j}]"
+                if sign:
+                    after += f"{slot} = {slot} {sign[1]} {value}\n"
+                else:
+                    after += f"if {value} {'<' if least else '>'} {slot} {{ {slot} = {value} }}\n"
+        inside = f"for {variable} in a1 + thread..a1 + thread + 1 {{{body}}}"
+        if " in " in header[0] and ".." not in header[3]:
+            inside = f"{variable} = {header[3]}[a1 + thread]\nfor once in 0..1 {{{body}}}"
+        text += (f"fn vx_gpu_{k}({', '.join(parameters)}) -> bool {{\nfor backwards in 0..a2 - a1 {{\nthread = a2 - a1 - 1 - backwards\n"
+                 f"{before}{inside}\n{after}}}\nreturn true\n}}\n")
+    return text
+
+
+@unittest.skipUnless(READY, "the shader does not combine values yet")
+class Reduction(Case):
+    """Loops that combine values into integers from outside."""
+
+    PARAMETERS = "a: u32[], w: u64[], f: f32[], n: u64, k: u64, mut out: u32[], start: u64"
+    TOP = "fn mixed(x: u64) -> u64 { return x * 2654435761 + (x >> 7) }"
+
+    def reduced(self, before, loop, after=""):
+        return self.body(loop + "\n" + after, parameters=self.PARAMETERS, before=before, top=self.TOP)
+
+    # The start value, its loop, and how to print the result.
+    LOOPS = {
+        "sum": ("t = start", "for i in 0..n { t = t + w[i] * 3 }", "t"),
+        "elements": ("t = start", "for x in w { t = t + x * 3 }", "t"),
+        "u32 sum": ("t = u32(start & 4294967295)", "for i in 0..n { t = t + a[i] * u32(3) }", "u64(t)"),
+        "i64 sum": ("t = i64(start)", "for i in 0..n { t = t + i64(w[i]) * 3 }", "t"),
+        "i64 difference": ("t = i64(start)", "for i in 0..n { t = t - i64(w[i]) + 2 }", "t"),
+        "u32 difference": ("t = u32(start & 4294967295)", "for i in 0..n { t = t - a[i] }", "u64(t)"),
+        "chain": ("t = start", "for i in 0..n { t = t + w[i] - u64(a[i]) + i }", "t"),
+        "right side": ("t = start", "for i in 0..n { t = w[i] + t }", "t"),
+        "or": ("t = start", "for i in 0..n { t = t | (w[i] & 1048560) }", "t"),
+        "xor": ("t = start", "for i in 0..n { t = t ^ mixed(w[i]) }", "t"),
+        "and": ("t = start", "for i in 0..n { t = t & (w[i] | 65535) }", "t"),
+        "u32 and": ("t = u32(start & 4294967295)", "for i in 0..n { t = t & (a[i] | u32(255)) }", "u64(t)"),
+        "i64 and": ("t = i64(start)", "for i in 0..n { t = t & (i64(w[i]) | 255) }", "t"),
+        "u32 max": ("t = u32(start & 4294967295)", "for i in 0..n { if a[i] > t { t = a[i] } }", "u64(t)"),
+        "u32 min": ("t = u32(start & 4294967295)", "for i in 0..n { if a[i] < t { t = a[i] } }", "u64(t)"),
+        "other order": ("t = u32(start & 4294967295)", "for i in 0..n { if t <= a[i] { t = a[i] } }", "u64(t)"),
+        "u64 min": ("t = start", "for i in 0..n { x = u64(a[i]) + 1 & 4294967295\n if x < t { t = x } }", "t"),
+        "u64 max": ("t = start", "for i in 0..n { x = w[i] % 1000003\n if t < x { t = x } }", "t"),
+        "u64 min of few": ("t = start", "for i in 0..n { if w[i] & 1023 == 5 { if u64(a[i]) < t { t = u64(a[i]) } } }", "t"),
+        "none": ("t = start", "for i in 0..n { if w[i] == 1 { if u64(a[i]) / 2 < t { t = u64(a[i]) / 2 } } }", "t"),
+        "count": ("t = start", "for i in 0..n { if a[i] & u32(3) != u32(1) { continue }\n t = t + 1 }", "t"),
+        "nested": ("t = start", "for i in 0..n { for j in 0..3 { if j == 2 { break }\n t = t + w[i] * j } }", "t"),
+        "two places": ("t = start", "for i in 0..n { if i & 1 == 0 { t = t + w[i] } else { t = t - i } }", "t"),
+        "several": ("t = start\nu = u32(7)\nv = u32(9)", "for i in 0..n { t = t + w[i]\n if a[i] > u { u = a[i] }\n v = v ^ a[i] }", "t + u64(u) * 3 + u64(v)"),
+        "with a store": ("t = start", "for i in 0..n { out[i] = a[i] + u32(1)\n t = t + w[i] }", "t + u64(out[n / 2])"),
+    }
+
+    def program(self, name):
+        before, loop, result = self.LOOPS[name]
+        return (f"{self.TOP}\nfn work({self.PARAMETERS}) {{\n{before}\n{loop}\nprint({result})\n}}\n"
+                "fn main() {\n for size in 1..4 {\n n = size * size * 300\n a = u32s(n)\n w = array(n)\n f = f32s(n)\n out = u32s(n)\n x = 88172645463325252\n"
+                " i = 0\n while i < n {\n x = x ^ (x << 13)\n x = x ^ (x >> 7)\n x = x ^ (x << 17)\n w[i] = x\n a[i] = u32(x >> 30 & 4294967295)\n i = i + 1 }\n"
+                " work(a, w, f, n, 3, mut out, 0)\n work(a, w, f, n, 3, mut out, 12345678901)\n work(a, w, f, n, 3, mut out, ~0)\n"
+                " work(a, w, f, 0, 3, mut out, 4294967296 * size) }\n}\n")
+
+    def output(self, text):
+        source, binary = self.work / "run.vel", self.work / f"run{len(list(self.work.iterdir()))}"
+        source.write_text(text)
+        done = subprocess.run([ROOT / "vela", "build", source, "-o", binary], capture_output=True, text=True, env=environment())
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + text)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        return ran.stdout
+
+    def test_same_result_in_another_order(self):
+        for name in self.LOOPS:
+            if name == "with a store":
+                continue
+            with self.subTest(name):
+                source = self.program(name)
+                plan = self.check(self.bundle(source))
+                mine = [loop for loop in plan.loops if loop[0] == "work" and loop[1] != "inner"]
+                self.assertEqual([loop[1] for loop in mine], ["accepted"], plan.loops)
+                self.assertEqual(self.output(imitated(plan)), self.output(source))
+
+    def test_refused(self):
+        uses = "uses t while combining values into it, so an iteration can depend on the one before"
+        order = "assigns t, which is declared outside the loop, so an iteration can depend on the one before"
+        u64, u32, f32 = "t = start", "t = u32(1)", "t = f32(0.0)"
+        for before, body, reason in (
+            (u32, "if a[i] > t { t = a[i] } else { out[i] = u32(1) }", order),
+            (u32, "if a[i] > t { t = a[i]\n out[i] = u32(1) }", order),
+            (u32 + "\nm = 0", "if a[i] > t { t = a[i]\n m = m + 1 }", order),
+            (u32, "if out[i] > t { out[i] = u32(0)\n t = out[i] }", order),
+            (u32, "if a[i] > t { t = a[i] + u32(1) }", order),
+            (u32, "if a[i] > t { t = a[k] }", order),
+            (u32, "if a[i] > t && i > k { t = a[i] }", order),
+            (u32, "if !(a[i] < t) { t = a[i] }", order),
+            (u32, "if a[i] != t { t = a[i] }", order),
+            (u32, "if a[i] > u32(3) { t = a[i] }", order),
+            (u64, "t = w[i] - t", order),
+            (u64, "t = t * 3 + w[i]", order),
+            (u64, "t = (t ^ w[i]) + 1", order),
+            (u64, "t = w[i]", order),
+            (u64, "t = t << 1", order),
+            (u64, "t = t + t", uses),
+            (u64, "t = t + mixed(t)", uses),
+            (u64, "t = t + (w[i] - t)", uses),
+            (u64, "t = t + 1\n out[i] = a[t % n]", uses),
+            (u64, "t = t + w[i]\n out[i] = u32(t & 7)", uses),
+            (u64, "out[i] = u32(t & 7)\n t = t + w[i]", uses),
+            (u64, "t = t + w[i]\n for j in 0..t { out[i] = out[i] + u32(1) }", order),
+            (u64, "while t < k { t = t + 1 }", uses),
+            (u64, "if t > k { out[i] = u32(1) }\n t = t + 1", uses),
+            (u64, "x = t\n t = t + x", uses),
+            (u64, "t = t + 1\n if u64(a[i]) < t { t = u64(a[i]) }", "combines values into t in two different ways"),
+            (u64, "t = t + 1\n t = t ^ w[i]", "combines values into t in two different ways"),
+            (u64 + "\nu = start", "t = t + u\n u = u + w[i]", uses.replace("t while", "u while")),
+            (u64, "if w[i] < t { t = w[i] }", "certain to be below 2^32"),
+            (u64, "x = u64(a[i]) - 1\n if x < t { t = x }", "certain to be below 2^32"),
+            (u64, "if u64(a[i]) + 1 > t { t = u64(a[i]) + 1 }", "certain to be below 2^32"),
+            ("t = i64(3)", "if i64(w[i]) > t { t = i64(w[i]) }", "compares i64 values with t"),
+            (f32, "t = t + f[i]", "adds up f32 values in t, and their sum depends on the order"),
+            (f32, "if f[i] > t { t = f[i] }", "compares f32 values with t, which the device can do only for integers"),
+            ("t = 0.5", "t = t + 1.5", "adds up f64 values in t"),
+            ("t = false", "if a[i] == u32(3) { t = true }", order),
+        ):
+            with self.subTest(body=body):
+                plan = self.reduced(before, f"for i in 0..n {{ {body} }}", "print(t)")
+                self.assertEqual(plan.loops[0][1], "refused", plan.loops)
+                self.assertIn(reason, plan.loops[0][2])
+        plan = self.reduced("t = start", "for i in 0..t { t = t + w[i] }")
+        self.assertIn(uses, plan.loops[0][2])
+
+    def test_grid(self):
+        # Before the inner loop every thread of a row would add the value again.
+        plan = self.reduced("t = start", "for y in 0..n { t = t + w[y]\n for x in 0..k { out[y * k + x] = a[x] * u32(3) } }", "print(t)")
+        self.assertNotIn("two dimensions", plan.loops[0][2])
+        plan = self.reduced("t = start", "for y in 0..n { for x in 0..k { t = t + u64(a[y * k + x]) } }", "print(t)")
+        self.assertEqual(plan.loops[0][1:], ("accepted", "two dimensions"))
+
+    def test_element_of_a_loop(self):
+        # Each assignment to x also stores to the array.
+        plan = self.reduced("d = array(n)", "for mut x in d { for i in 0..n { x = x + w[i] }\n print(k) }")
+        self.assertEqual(plan.loops[1][1], "refused", plan.loops)
+
+    def test_slots(self):
+        plan = self.reduced("t = start\nu = u32(7)", "for i in 0..n { t = t & w[i]\n if a[i] < u { u = a[i] } }", "print(t)\nprint(u)")
+        text = re.sub(r"(gpuTotals)\d+", r"\1", plan.rewritten.decode())
+        self.assertIn("\ngpuTotals = array(2)\ngpuTotals[0] = ~0\ngpuTotals[1] = 4294967295\nif n == 0 || ", text)
+        self.assertIn(" } else {\nt = t & gpuTotals[0]\nif u32(gpuTotals[1] & 4294967295) < u { u = u32(gpuTotals[1] & 4294967295) }\n}", text)
+        self.assertRegex(text, r"w, a, mut gpuTotals\) \{ for i|a, w, mut gpuTotals\) \{ for i")
+
+    def test_batch_waits_for_the_value(self):
+        plan = self.reduced("t = start", "for step in 0..k { for i in 0..n { t = t + w[i] }\n for i in 0..n { out[i] = a[i] + u32(1) } }", "print(t)")
+        self.assertIn("waits for the device in every step, because it needs the value of t in every step", plan.loops[0][2])
+
+
+ROUNDED = "fn roundingReady() -> bool { return true }" in (Path(__file__).resolve().parent / "legal.vel").read_text()
+
+
+class Rounding(Case):
+    """One f64 operation that is rounded to f32 at once equals the f32 operation."""
+
+    def decision(self, value):
+        plan = self.body(f"for i in 0..n {{ r[i] = {value} }}", parameters="n: u64, d: f64, f: f32[], g: f32[], k: u32[], mut r: f32[]")
+        return plan.loops[0][1:]
+
+    @unittest.skipUnless(ROUNDED, "the shader does not write such operations yet")
+    def test_accepted(self):
+        for value in ("f32(f64(f[i]) * f64(g[i]))", "f32(f64(f[i]) + 0.5)", "f32(3.0 / f64(f[i]))", "f32(sqrt(f64(f[i])))",
+                      "f32(f64(f[i] * f[i]) - f64(g[i]))", "f32(f64(f[i]) - 0.0)", "f32(f64(f32(f64(f[i]) * 0.25)) + f64(g[i]))"):
+            with self.subTest(value):
+                self.assertEqual(self.decision(value)[0], "accepted")
+
+    def test_refused(self):
+        for value in ("f32(f64(f[i]) * f64(g[i]) + f64(f[i]))", "f32(f64(f[i]) * 0.1)", "f32(f64(f[i]) * d)", "f32(f64(u64(k[i])) * f64(f[i]))",
+                      "f32(f64(i) / f64(f[i]))", "f32(sqrt(f64(f[i]) + 1.0))", "f32(f64(f[i]) * 1e-40)", "f32(f64(f[i]) * 1e300)",
+                      "f32(f64(f[i]) + 16777217.0)", "f32(f64(f[i]) * f64(g[i]) * 2.0)"):
+            with self.subTest(value):
+                decision, reason = self.decision(value)
+                self.assertEqual(decision, "refused")
+                self.assertIn("calculates with f64", reason)
 
 
 class Text(Case):

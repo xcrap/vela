@@ -1,9 +1,12 @@
 // Write the program with every selected loop wrapped in a call to the
 // bridge. Nothing else changes, so all other bytes come from the source.
-// Wrappers only add text to existing lines. Everything new of its own
-// follows at the end of the program.
+// Wrappers only add text to existing lines, except for a loop that combines
+// values into outer variables. It gets lines of its own before and after for
+// the slots described in README.md. All other new text follows at the end of
+// the program.
 import indices
 import program
+import reduce
 import typing
 
 // One kernel occupies eleven words of sites: the first and last byte of its
@@ -65,6 +68,39 @@ fn step(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: 
     return "if " + failed + " { return 0 }"
 }
 
+// The place of the number of reductions of a kernel, see plan.vel.
+fn reductions(plans: u64[], record: u64) -> u64 {
+    count = plans[record+7]
+    return record + 9 + 4 * count + plans[record+8]
+}
+
+// Declare the slots right before the condition of a loop with reductions.
+// A statement begins on a line of its own.
+fn slots(words: stringVector, plans: u64[], record: u64) -> string {
+    at = reductions(plans, record)
+    if plans[at] == 0 { return "" }
+    name = words[plans[at-1]]
+    s = "\n" + name + " = array(" + text(plans[at]) + ")\n"
+    for j in 0..plans[at] {
+        first = reduce.identity(plans[at+3+3*j], plans[at+2+3*j])
+        if first != "0" { s = s + name + "[" + text(j) + "] = " + first + "\n" }
+    }
+    return s
+}
+
+// What follows the loop. The slots count only if the device ran.
+fn results(words: stringVector, plans: u64[], record: u64) -> string {
+    at = reductions(plans, record)
+    if plans[at] == 0 { return " }" }
+    name = words[plans[at-1]]
+    s = " } else {\n"
+    for j in 0..plans[at] {
+        r = at + 1 + 3 * j
+        s = s + reduce.combined(words[plans[r]], plans[r+2], plans[r+1], name + "[" + text(j) + "]") + "\n"
+    }
+    return s + "}"
+}
+
 fn declaration(plans: u64[], sites: u64[], k: u64) -> string {
     record = sites[k*siteWords()+8]
     s = "extern fn vx_gpu_" + text(k) + "(a0: u64, a1: u64, a2: u64"
@@ -118,9 +154,10 @@ fn rewritten(
         last = next
         site = found / 2 * siteWords()
         if found & 1 == 1 {
-            push(mut pieces, " }")
+            push(mut pieces, results(words, plans, sites[site+8]))
             continue
         }
+        push(mut pieces, slots(words, plans, sites[site+8]))
         condition = words[sites[site+7]]
         if sites[site+10] == 0 {
             empty = words[sites[site+9]]

@@ -26,6 +26,7 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `indices.vel` | Proofs about index values inside one loop |
 | `forms.vel` | The constant distance between two index expressions |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
+| `reduce.vel` | Loops that combine values into outer integers, switched off until `shader.vel` can write them |
 | `cost.vel` | The work estimate as a Vela expression |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |

@@ -24,6 +24,7 @@
 import forms
 import indices
 import program
+import reduce
 import tree
 import typing
 
@@ -34,6 +35,10 @@ fn writeAccess() -> u64 { return 2 }
 fn inBounds() -> u64 { return 1 << 32 }
 fn divisorProved() -> u64 { return 1 << 33 }
 fn valueProved() -> u64 { return 1 << 34 }
+fn roundedTwice() -> u64 { return 1 << 37 }
+
+// Off until shader.vel can write such an operation.
+fn roundingReady() -> bool { return false }
 
 fn nameOf(words: stringVector, b: u64[], g: u64) -> string { return words[b[g+4]] }
 
@@ -101,7 +106,7 @@ fn expression(
             if b[g+1] == 0 { return "uses " + nameOf(words, b, g) + ", whose type has no device form" }
             return "uses " + nameOf(words, b, g) + ", which is " + typing.typeName(b[g+1])
         }
-        if indices.inside(b, c, g) { return "" }
+        if indices.inside(b, c, g) || reduce.known(c, g) { return "" }
         return argument(words, b, mut c, g, 0)
     }
     if kind == tree.kindLen() {
@@ -168,6 +173,34 @@ fn through(
     return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
 }
 
+// One operation on exact f32 values in f64 that is rounded to f32 at once,
+// such as f32(f64(a) * f64(b)), gives the same bits as the f32 operation,
+// because f64 has more than twice the digits. That holds for + - * / and
+// sqrt, but not for two operations in a row.
+fn rounded(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], n: u64) -> bool {
+    at = n * 5
+    kind = indices.kindAt(nodes, n)
+    if kind == tree.kindCall() {
+        return links[n] == 0 && words[nodes[at+2]] == "sqrt" && single(words, nodes, kinds, links, nodes[at+3])
+    }
+    if kind != tree.kindBinary() { return false }
+    op = indices.operatorAt(nodes, n)
+    if op != '+' && op != '-' && op != '*' && op != '/' { return false }
+    return single(words, nodes, kinds, links, nodes[at+2]) && single(words, nodes, kinds, links, nodes[at+3])
+}
+
+// f64(x) of an f32, or a literal that a normal f32 or zero holds exactly.
+fn single(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], n: u64) -> bool {
+    at = n * 5
+    if indices.kindAt(nodes, n) == tree.kindFloat() {
+        bits = nodes[at+2]
+        scale = (bits >> 52) & 2047
+        return bits << 1 == 0 || (scale >= 897 && scale <= 1150 && bits & 0x1fffffff == 0)
+    }
+    return indices.kindAt(nodes, n) == tree.kindCall() && links[n] == 0 && words[nodes[at+2]] == "f64" &&
+        kinds[nodes[at+3]] & 255 == 25
+}
+
 fn called(
     words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
 ) -> string {
@@ -203,11 +236,29 @@ fn called(
         return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
     }
     c[10] = c[10] + 1
+    if key == "f32" && roundingReady() && rounded(words, nodes, kinds, links, first) {
+        kinds[n] = kinds[n] | roundedTwice()
+        left = nodes[first*5+3]
+        if indices.kindAt(nodes, first) == tree.kindBinary() {
+            left = nodes[first*5+2]
+            problem = operand(words, mut d, nodes, mut kinds, links, b, mut c, nodes[first*5+3])
+            if problem != "" { return problem }
+        }
+        return operand(words, mut d, nodes, mut kinds, links, b, mut c, left)
+    }
     if kinds[first] & 255 == 3 { return through(words, mut d, nodes, mut kinds, links, b, mut c, key, first) }
     if key == "u32" && indices.top(words, nodes, kinds, links, b, c, first, 6) <= 0xffffffff {
         kinds[n] = kinds[n] | valueProved()
     }
     return expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
+}
+
+// The f32 inside an operand that single accepts.
+fn operand(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
+) -> string {
+    if indices.kindAt(nodes, n) == tree.kindFloat() { return "" }
+    return expression(words, mut d, nodes, mut kinds, links, b, mut c, nodes[n*5+3])
 }
 
 // A function can run on the device if it takes and returns scalars, touches
@@ -277,6 +328,10 @@ fn statement(
         }
         return access(words, b, mut c, g, first, writeAccess())
     }
+    if kind == tree.kindIf() && c[15] == 1 {
+        pick = reduce.choice(nodes, links, b, c, n)
+        if pick.variable != 0 { return choice(words, mut d, nodes, mut kinds, links, b, mut c, n, pick) }
+    }
     if kind == tree.kindIf() || kind == tree.kindWhile() {
         problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
         if problem != "" { return problem }
@@ -335,7 +390,12 @@ fn assignment(
     if g == 0 { return "assigns " + words[nodes[n*5+2]] }
     name = nameOf(words, b, g)
     if !indices.inside(b, c, g) {
-        return "assigns " + name + ", which is declared outside the loop, so an iteration can depend on the one before"
+        op = 0
+        if c[15] == 1 { op = reduce.chain(nodes, links, value, g) }
+        if op == 0 { return reduce.assigned(name) }
+        problem = combined(words, nodes, b, mut c, g, op, n)
+        if problem != "" { return problem }
+        return expression(words, mut d, nodes, mut kinds, links, b, mut c, value)
     }
     if c[2] == 2 && b[g+2] < c[11] && nodes[n*5+1] > c[11] {
         return "updates " + name + " from one step of the inner loop to the next"
@@ -363,6 +423,32 @@ fn assignment(
         return argument(words, b, mut c, owner, writeAccess())
     }
     return ""
+}
+
+// A statement that combines a value into the variable g from outside. Every
+// thread of a kernel with two dimensions repeats what comes before the inner
+// loop, which would combine it too often.
+fn combined(
+    words: stringVector, nodes: u64[], b: u64[], mut c: u64[], g: u64, op: u64, n: u64
+) -> string {
+    if c[2] == 2 && nodes[n*5+1] < c[11] { return reduce.assigned(nameOf(words, b, g)) }
+    return reduce.add(words, b, mut c, g, op)
+}
+
+// if x > best { best = x }
+fn choice(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64,
+    pick: reduce.Choice
+) -> string {
+    g = pick.variable
+    problem = combined(words, nodes, b, mut c, g, pick.operation, n)
+    if problem != "" { return problem }
+    if b[g+1] == 1 && indices.top(words, nodes, kinds, links, b, c, pick.offered, 6) > 0xffffffff {
+        return "compares u64 values with " + nameOf(words, b, g) + ", which the device can do only if they are certain to be below 2^32"
+    }
+    problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, pick.test)
+    if problem != "" { return problem }
+    return expression(words, mut d, nodes, mut kinds, links, b, mut c, pick.assigned)
 }
 
 // Judge the stores once the whole body is known.
@@ -415,6 +501,6 @@ fn stores(
         problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, below + above, name, mut guards)
         if problem != "" { return problem }
     }
-    if written == 0 { return "stores nothing outside the loop" }
+    if written == 0 && c[14] == 0 { return "stores nothing outside the loop" }
     return ""
 }
