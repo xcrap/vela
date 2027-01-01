@@ -186,6 +186,9 @@ fn statement(
         if plans[spellings+count] != 0 { return "needs the value of " + words[plans[spellings+count+1]] + " in every step" }
         for i in 0..count {
             if !isArray(plans[r+10+3*i]) { continue }
+            if plans[spellings+i] & rewrite.stringMark() != 0 {
+                return "uses " + words[plans[spellings+i] & ~rewrite.stringMark()] + ", which is a string"
+            }
             problem = uses(words, d, b, mut v, mut free, f, plans[spellings+i], plans[r+11+3*i] & 3)
             if problem != "" { return problem }
         }

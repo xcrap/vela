@@ -70,11 +70,11 @@ Larger programs are in [matrix](../examples/gpu/matrix/main.vel), [image](../exa
 
 The planner looks at counted `for i in a..b` loops, alone or as two nested ones, and at loops over the elements of an array such as `for mut x in data`. It runs after the ordinary check has accepted the program. It uses only the meaning of the loop, never its name, file or input.
 
-- The arrays are `u8[]`, `u32[]`, `f32[]` or `u64[]`.
+- The arrays are `u8[]`, `u32[]`, `f32[]` or `u64[]`. A loop can also read the bytes and the length of a `string`, for example to count the lines of a text. In a [group of steps](#loops-over-time-steps) only its length is available, through a local variable.
 - Every iteration stores to its own elements, and no iteration reads an element that another one stores. The planner must be able to prove this from the indices.
 - An iteration may combine a value into an integer variable from outside the loop, as in `total = total + a[i]` or `if x > best { best = x }`, if the loop names that variable nowhere else. This works for sums and differences, for `&`, `|` and `^`, and for the smallest or largest `u32`. A `u64` minimum or maximum needs values that are certain to be below 2^32, such as `w[i] >> 40`. A sum of `f32` values stays on the CPU, because its rounding depends on the order.
 - An iteration may contain further loops, conditions and calls to small functions. It may not use `break` or `return` to leave the offered loop.
-- An iteration creates no array and uses no text, files, callbacks or enums. It can read a number from a record.
+- An iteration creates no array or text and uses no files, callbacks or enums. It can read a number from a record.
 - There is no `f64` arithmetic, which Apple GPUs do not have. Converting an integer with `f32(f64(i))` is allowed.
 - The loop calculates something. A loop that only moves values stays on the CPU, and so does one with a known count below 64.
 

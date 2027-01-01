@@ -49,7 +49,8 @@
 //        scalars as above, 8 u64[], 9 u8[], 26 u32[] or 27 f32[].
 //   then F offsets in d, with every function after the ones it calls
 //   then A words with the spelling of each argument in the source, which
-//        only rewrite.vel and batch.vel read
+//        only rewrite.vel and batch.vel read. rewrite.stringMark() in one
+//        says that the u8[] is a string.
 //   then R, the number of reductions, and for each its name, its type and
 //        the operation, both described under Reductions in README.md. With
 //        any of them the last argument is the hidden array of slots.
@@ -256,7 +257,9 @@ fn attempt(
     used = calls(d, nodes, kinds, c[0], c[1], d[f+8], lastNode(d, f), mut plans, first, used)
     plans[record+8] = used - first
     for i in 0..c[7] {
-        plans[used] = b[c[indices.argumentStart()+3*i]+4]
+        g = c[indices.argumentStart()+3*i]
+        plans[used] = b[g+4]
+        if b[g+1] == 5 { plans[used] = b[g+4] | rewrite.stringMark() }
         used = used + 1
     }
     if totals != 0 {

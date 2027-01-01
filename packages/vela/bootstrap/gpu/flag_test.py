@@ -231,14 +231,16 @@ class CompilerMode(Case):
         body = "fn main() { print(1) }\n"
         good = "extern fn vx_gpu_%s(%s) -> bool\n"
         base = "a: u64, b: u64, c: u64"
-        kinds = "d: u64, e: i64, f: u32, g: f32, h: bool, i: u8[], mut j: u32[], k: f32[], mut l: u64[]"
+        kinds = "d: u64, e: i64, f: u32, g: f32, h: bool, i: u8[], mut j: u32[], k: f32[], mut l: u64[], m: string"
         for name, extra in (("0", ""), ("9999", ", " + kinds)):
             self.compile(body + good % (name, base + extra))
         for name in ("", "00", "01", "x", "1x", "10000"):
             self.assertIn("reserved GPU kernel name", self.compile(body + good % (name, base), 1).stderr)
-        for kind in ("string", "f64", "f64[]", "Blob", "vector", "dict"):
+        for kind in ("f64", "f64[]", "Blob", "vector", "dict"):
             done = self.compile(body + good % ("0", f"{base}, d: {kind}"), 1)
             self.assertIn("unsupported GPU kernel argument d", done.stderr)
+        # A kernel reads a string and never changes it.
+        self.assertIn("expected mutable array", self.compile(body + good % ("0", f"{base}, mut d: string"), 1).stderr)
         for line in ("extern fn vx_gpu_0(a: u64, b: u64) -> bool\n", "extern fn vx_gpu_0(%s) -> u64\n" % base,
                      "extern fn vx_gpu_0(%s)\n" % base):
             self.assertIn("invalid GPU kernel signature", self.compile(body + line, 1).stderr)

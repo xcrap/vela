@@ -37,6 +37,9 @@ fn widthOf(t: u64) -> u64 {
     return 0
 }
 
+// Set in the spelling of an argument, see plan.vel.
+fn stringMark() -> u64 { return 1 << 32 }
+
 fn call(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: u64) -> string {
     at = k * siteWords()
     record = sites[at+8]
@@ -47,7 +50,7 @@ fn call(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: 
     for i in 0..count {
         s = s + ", "
         if plans[record+11+3*i] & 2 != 0 { s = s + "mut " }
-        s = s + words[plans[spellings+i]]
+        s = s + words[plans[spellings+i] & ~stringMark()]
     }
     return s + ")"
 }
@@ -97,6 +100,7 @@ fn results(words: stringVector, plans: u64[], record: u64) -> string {
 
 fn declaration(plans: u64[], sites: u64[], k: u64) -> string {
     record = sites[k*siteWords()+8]
+    spellings = record + 9 + 3 * plans[record+7] + plans[record+8]
     s = "extern fn vx_gpu_" + text(k) + "(a0: u64, a1: u64, a2: u64"
     n = 3
     if plans[record+4] == 2 {
@@ -106,7 +110,9 @@ fn declaration(plans: u64[], sites: u64[], k: u64) -> string {
     for i in 0..plans[record+7] {
         s = s + ", "
         if plans[record+11+3*i] & 2 != 0 { s = s + "mut " }
-        s = s + "a" + text(n + i) + ": " + typeSpelling(plans[record+10+3*i])
+        s = s + "a" + text(n + i) + ": "
+        if plans[spellings+i] & stringMark() != 0 { s = s + "string" }
+        else { s = s + typeSpelling(plans[record+10+3*i]) }
     }
     return s + ") -> bool\n"
 }

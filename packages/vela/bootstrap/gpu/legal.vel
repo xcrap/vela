@@ -21,6 +21,10 @@
 //   access list holds it as an access to data.
 //
 // There are no globals, and no operation resizes an array.
+//
+// A string has the layout of u8[], with its length in the word before the
+// first byte. No statement can store into it, so a kernel reads its bytes as
+// a u8[] that nothing else changes.
 import forms
 import indices
 import program
@@ -54,6 +58,7 @@ fn argument(words: stringVector, b: u64[], mut c: u64[], g: u64, access: u64) ->
     at = indices.argumentStart() + 3 * c[7]
     c[at] = g
     c[at+1] = b[g+1] & 255
+    if c[at+1] == 5 { c[at+1] = 9 }
     c[at+2] = access
     c[7] = c[7] + 1
     return ""
@@ -71,16 +76,19 @@ fn access(
     return argument(words, b, mut c, g, mode)
 }
 
-// The array must come from outside the loop and have a device type.
+// The array or string must come from outside the loop and have a device type.
 fn usable(words: stringVector, d: u64[], b: u64[], c: u64[], g: u64, name: u64) -> string {
     if g == 0 { return "uses " + words[name] + ", which has no device form" }
     t = b[g+1]
-    if t != 8 && t != 9 && t != 26 && t != 27 {
+    if t != 5 && t != 8 && t != 9 && t != 26 && t != 27 {
         if t == 0 { return "uses " + nameOf(words, b, g) + ", whose type has no device form" }
         return "uses " + nameOf(words, b, g) + ", which is " + typing.typeName(t)
     }
     if c[0] == 0 { return "uses the array " + nameOf(words, b, g) }
-    if indices.inside(b, c, g) { return "creates the array " + nameOf(words, b, g) + " in each iteration" }
+    if indices.inside(b, c, g) {
+        if t == 5 { return "creates " + nameOf(words, b, g) + ", which is a string" }
+        return "creates the array " + nameOf(words, b, g) + " in each iteration"
+    }
     return ""
 }
 
@@ -317,6 +325,7 @@ fn statement(
         g = links[n]
         problem = usable(words, d, b, c, g, nodes[at+2])
         if problem != "" { return problem }
+        if b[g+1] == 5 { return "stores into " + nameOf(words, b, g) + ", which is a string" }
         problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
         if problem != "" { return problem }
         value = nodes[first*5+4]
@@ -423,6 +432,7 @@ fn assignment(
         loop = b[g+5]
         source = nodes[nodes[loop*5+3]*5+4]
         owner = links[source]
+        if b[owner+1] == 5 { return "stores into " + nameOf(words, b, owner) + ", which is a string" }
         if b[owner+1] != 9 || indices.top(words, nodes, kinds, links, b, c, value, 6) <= 255 {
             kinds[n] = kinds[n] | valueProved()
         }

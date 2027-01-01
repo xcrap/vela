@@ -209,7 +209,7 @@ fn top(
     if depth == 0 || (t != 1 && t != 24) { return most }
     kind = kindAt(nodes, n)
     if kind == tree.kindNum() { return nodes[at+2] }
-    if kind == tree.kindIndex() && links[n] != 0 && b[links[n]+1] & 255 == 9 { return 255 }
+    if kind == tree.kindIndex() && links[n] != 0 && (b[links[n]+1] & 255 == 9 || b[links[n]+1] == 5) { return 255 }
     if kind == tree.kindVar() && links[n] != 0 {
         g = links[n]
         if b[g+3] != typing.loopVariable() || b[g+5] == 0 { return most }
@@ -217,7 +217,7 @@ fn top(
         first = nodes[loop*5+3]
         other = nodes[first*5+4]
         if kindAt(nodes, loop) == tree.kindEach() {
-            if kinds[other] & 255 == 9 { return 255 }
+            if kinds[other] & 255 == 9 || kinds[other] & 255 == 5 { return 255 }
             return most
         }
         end = top(words, nodes, kinds, links, b, c, other, depth - 1)
@@ -274,7 +274,8 @@ fn literalOf(words: stringVector, nodes: u64[], links: u64[], n: u64) -> u64 {
     return literalOf(words, nodes, links, nodes[n*5+3])
 }
 
-// A range from zero to data.len, or a loop over data, proves data[i].
+// A range from zero to data.len proves data[i]. The length of a string is a
+// variable of its own, whose binding names the string.
 fn withinRange(nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], array: u64, index: u64) -> bool {
     question(mut c)
     n = resolved(nodes, links, b, c, index)
@@ -284,6 +285,11 @@ fn withinRange(nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
     loop = b[g+5]
     if kindAt(nodes, loop) != tree.kindRange() { return false }
     end = resolved(nodes, links, b, c, nodes[nodes[loop*5+3]*5+4])
+    if b[array+1] == 5 {
+        part = links[end]
+        return kindAt(nodes, end) == tree.kindVar() && part != 0 && b[part+3] & typing.fieldBinding() != 0 &&
+            b[part+5] == array
+    }
     return kindAt(nodes, end) == tree.kindLen() && links[end] == array
 }
 

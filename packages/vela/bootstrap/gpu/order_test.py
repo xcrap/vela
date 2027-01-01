@@ -257,6 +257,15 @@ class Generated(unittest.TestCase):
         self.assertEqual(source.count("} while (false);"), kernels)
         self.read("combined values", source)
 
+    def test_bytes_of_strings(self):
+        loops = plan_test.Bytes.LOOPS
+        path = self.work / "strings.vel"
+        path.write_text("\n".join(f"fn work{at}({plan_test.Bytes.PARAMETERS}) {{\n{before}\n{loop}\nprint({result})\n}}"
+                                  for at, (before, loop, result) in enumerate(loops)) + "\nfn main() { print(1) }\n")
+        source = self.source(path)
+        self.assertEqual(source.count("kernel void "), len(loops))
+        self.read("bytes of strings", source)
+
     def test_random_programs(self):
         first, _, last = os.environ.get("ORDER_SEEDS", "1-60").partition("-")
         seeds = range(int(first), int(last or first) + 1)

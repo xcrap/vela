@@ -475,7 +475,7 @@ class Refused(Case):
                 self.assertNotEqual(plan.loops[0][1], "accepted", plan.loops)
                 self.assertFalse(re.search("!vx_gpu_\\d+[^\n]*for x in w", plan.rewritten.decode()))
         self.refused("stores nothing", "for x in a { y = x * u32(3) }")
-        self.refused("uses name, which is a string", "for x in name { out[k] = u32(x) + u32(1) }",
+        self.refused("several iterations store to the same element of out", "for x in name { out[k] = u32(x) + u32(1) }",
                      parameters="name: string, k: u64, mut out: u32[]")
 
     def test_two_dimensional_conflicts(self):
@@ -498,7 +498,6 @@ class Refused(Case):
             "creates the array t in each iteration": "t = u32s(4)\n out[i] = t[0] + u32(1)",
             "creates p, which is a record": "p = Pair(i, i)\n out[i] = u32(p.x)",
             "creates s, which is a string": 's = "x"\n out[i] = u32(s.len)',
-            "uses name, which is a string": "out[i] = u32(name[i & 1])",
             "uses v, which is a vector": "out[i] = u32(v[i])",
             "uses d, which is a dict": 'out[i] = u32(d[text(i)])',
             "calculates x with f64": "x = f64(i) * 0.5\n out[i] = u32(u64(x))",
@@ -1182,8 +1181,6 @@ class Lengths(Case):
             ("assigns s, which is declared outside", 'for i in 0..n { s = s + "x"\n out[i] = a[i] + u32(s.len) }', "s = name"),
             ("creates s, which is a string", "for i in 0..n { s = text(i)\n out[i] = a[i] + u32(s.len) }", ""),
             ("uses names, which is a vector", "for i in 0..n { out[i] = a[i] + u32(names.len) }", ""),
-            ("uses name, which is a string", "for i in 0..n { out[i] = a[i] + u32(name[i % name.len]) }", ""),
-            ("uses name, which is a string", "for i in 0..name.len { out[i] = u32(name[i]) + u32(3) }", ""),
         ):
             with self.subTest(loop):
                 plan = self.lengths(loop, before)
@@ -1238,6 +1235,187 @@ fn main() {{
         # Most loops run for most lengths. A zero stride stays on the CPU.
         if not mac().reason:
             self.assertGreater(len(re.findall(r"dispatch kernel=\w+ place=work", got.stderr)), 20, got.stderr)
+
+
+class Bytes(Case):
+    """A loop may read the bytes of a string like those of a u8[]."""
+
+    PARAMETERS = "name: string, other: string, names: stringVector, n: u64, start: u64, mut out: u32[]"
+    # The start values, the loop and the result.
+    LOOPS = (
+        ("t = start", "for i in 0..name.len { if name[i] == 101 { t = t + 1 } }", "t"),
+        ("t = start", "for c in name { t = t + c * c }", "t"),
+        ("t = start", "for i in 1..name.len { if name[i] == 32 && name[i - 1] != 32 { t = t + 1 } }", "t"),
+        ("m = u32(start & 255)", "for i in 0..name.len { if u32(name[i]) > m { m = u32(name[i]) } }", "u64(m)"),
+        ("t = start", "if name.len == other.len { for i in 0..name.len { if name[i] != other[i] { t = t + 1 } } }", "t"),
+        ("", "for i in 0..name.len { out[i] = u32(name[i]) * u32(3) + u32(i) }", "u64(out[0])"),
+        ("", "if name.len > 0 { for i in 0..n { out[i] = u32(name[i % name.len]) * u32(7) + u32(5) } }", "u64(out[n - 1])"),
+    )
+
+    def read(self, loop, before="", after=""):
+        return self.body(loop + "\n" + after, parameters=self.PARAMETERS, before=before)
+
+    def test_accepted(self):
+        for before, loop, result in self.LOOPS:
+            with self.subTest(loop):
+                plan = self.read(loop, before, f"print({result})")
+                self.assertEqual(plan.kernels, 1, plan.loops)
+                self.assertRegex(plan.rewritten.decode(), r"extern fn vx_gpu_0\(.*, a\d+: string\b")
+                self.assertNotRegex(plan.rewritten.decode(), r"mut a\d+: string")
+
+    def test_checks(self):
+        # The length of the same string proves an index. Another one does not.
+        self.assertNotIn(b"trap |= 1u", self.read("for i in 0..name.len { out[i % n] = u32(0)\n}\nfor i in 0..name.len { out[0] = u32(0) }\n"
+                                                  "for i in 0..name.len { t = t + u64(name[i]) * 3 }", "t = start", "print(t)").assembly.split(b"kernel void")[-1])
+        for loop in ("for i in 0..other.len { t = t + name[i] * 3 }", "for i in 0..n { t = t + name[i] * 3 }", "for i in 0..name.len { t = t + name[i + 1] * 3 }"):
+            with self.subTest(loop):
+                plan = self.read(loop, "t = start", "print(t)")
+                self.assertEqual(plan.kernels, 1, plan.loops)
+                self.assertRegex(plan.assembly, rb"trap \|= 1u|, trap\)")
+
+    def test_refused(self):
+        for reason, loop, before in (
+            ("creates s, which is a string", "for i in 0..n { s = text(i)\n out[i] = u32(s[0]) + u32(3) }", ""),
+            ("assigns s, which is declared outside", 'for i in 0..n { out[i] = u32(s[0]) + u32(3)\n s = s + "x" }', "s = name"),
+            ("creates s, which is a string", "for i in 0..n { s = names[i]\n out[i] = u32(s[0]) + u32(3) }", ""),
+        ):
+            with self.subTest(loop):
+                plan = self.read(loop, before)
+                self.assertEqual(plan.kernels, 0, plan.loops)
+                self.assertIn(reason, plan.loops[0][2])
+        plan = self.read("for step in 0..9 { for i in 0..n { out[i] = out[i] * u32(3) + u32(name[i]) } }")
+        self.assertIn("uses name, which is a string", plan.loops[0][2])
+
+    def test_same_result_as_the_cpu(self):
+        work = "\n".join(f"fn work{at}({self.PARAMETERS}) {{\n{before}\n{loop}\nprint({result})\n}}" for at, (before, loop, result) in enumerate(self.LOOPS))
+        calls = "\n".join(f"work{at}(name, other, names, 500, start, mut out)" for at in range(len(self.LOOPS)))
+        source = self.work / "bytes.vel"
+        source.write_text(f"""
+{work}
+fn all(name: string, other: string, start: u64) {{
+    names = stringVector()
+    out = u32s(200000)
+    {calls}
+    sum = 0
+    for i in 0..out.len {{ sum = sum * 31 + u64(out[i]) }}
+    print(sum)
+}}
+// The loop is the last place that needs the string.
+fn last(n: u64) -> u64 {{
+    s = text(n) + " bytes, made here, " + text(n * 7)
+    t = 0
+    for i in 0..s.len {{ t = t + s[i] * (i + 1) }}
+    return t
+}}
+fn main() {{
+    all("", "x", 0)
+    all("a literal, seen by the device", "a Literal, seen By the device", 3)
+    all("grüße", "", 18446744073709551615)
+    word = "the quick  brown fox e"
+    turn = 0
+    while turn < 13 {{
+        word = word + word
+        turn = turn + 1
+        // Both sides of the size from which memory is not copied.
+        if turn > 10 {{ all(word, word + "", turn) }}
+    }}
+    for k in 0..5 {{ print(last(k * 1234567)) }}
+    // The program cannot write to these pages, so they are copied at any size.
+    big = "{"The quick brown fox. " * 5000}"
+    t = 0
+    for i in 0..big.len {{ t = t + big[i] * (i + 1) }}
+    print(t)
+}}
+""", encoding="utf-8")
+        built = []
+        for flag in ((), ("--with-gpu",)):
+            built.append(self.work / f"bytes{len(flag)}")
+            done = subprocess.run([ROOT / "vela", "build", source, *flag, "-o", built[-1]], capture_output=True, text=True, env=environment())
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        want = subprocess.run([built[0]], capture_output=True, text=True, env=environment())
+        self.assertEqual((want.returncode, len(want.stdout.split())), (0, 6 * (len(self.LOOPS) + 1) + 6), want.stderr)
+        for mode in ("off", "force"):
+            got = subprocess.run([built[1]], capture_output=True, text=True, env={**environment(), "VELA_GPU": mode, "VELA_GPU_TRACE": "1"})
+            self.assertEqual((got.returncode, got.stdout), (0, want.stdout), got.stderr)
+        if not mac().reason:
+            self.assertNotIn("reason=", got.stderr)
+            # An empty string has no iterations, and strings of different lengths are not compared.
+            self.assertEqual(len(re.findall(r"dispatch kernel=\w+ place=(?:work\d|last)", got.stderr)), 5 * len(self.LOOPS) - 1 + 5, got.stderr)
+            self.assertRegex(got.stderr, r"place=work0 n=180224 .* zero_copy=1 ")
+            self.assertRegex(got.stderr, r"place=main n=105000 .* zero_copy=0 copied_bytes=105008")
+
+    # s = s + x extends s where it stands if there is room behind it, also
+    # while an older string still uses the same memory.
+    GROWING = """import scan
+fn show(s: string) {
+    out = u32s(s.len)
+    for i in 0..out.len { out[i] = u32(s[i]) * u32(7) + u32(i) }
+    sum = 0
+    i = 0
+    while i < out.len {
+        sum = (sum * 31 + u64(out[i])) & 1152921504606846975
+        i = i + 1
+    }
+    print(text(s.len) + " " + text(sum))
+}
+fn grown(r: u64) -> string {
+    b = heap(3001)
+    i = 0
+    while i < b.len {
+        b[i] = 97 + (i * 7 + r) % 26
+        i = i + 1
+    }
+    made = scan.asText(freeze(b))
+    return made.value
+}
+fn main() {
+    s = ""
+    for r in 0..40 {
+        s = s + grown(r)
+        show(s)
+    }
+    kept = s
+    for r in 0..20 {
+        s = s + "x"
+        show(s)
+        show(kept)
+        part = slice(s, r * 500, s.len - r * 300)?
+        show(part)
+        kept = kept + part
+    }
+    show(text(18446744073709551615))
+    words = stringVector()
+    push(mut words, "one of several strings")
+    push(mut words, s)
+    for word in words { show(word) }
+    b = heap(70000)
+    i = 0
+    while i < b.len {
+        b[i] = 65 + i % 26
+        i = i + 1
+    }
+    whole = freeze(b)
+    show(scan.asText(whole)?)
+    show(scan.asText(whole)?)
+}
+"""
+
+    def test_growing_strings(self):
+        source = self.work / "growing.vel"
+        source.write_text(self.GROWING)
+        built = []
+        for flag in ((), ("--with-gpu",)):
+            built.append(self.work / f"growing{len(flag)}")
+            done = subprocess.run([ROOT / "vela", "build", source, *flag, "-o", built[-1]], capture_output=True, text=True, env=environment())
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        want = subprocess.run([built[0]], capture_output=True, text=True, env=environment())
+        self.assertEqual((want.returncode, len(want.stdout.splitlines())), (0, 40 + 3 * 20 + 1 + 2 + 2), want.stderr)
+        got = subprocess.run([built[1]], capture_output=True, text=True, env={**environment(), "VELA_GPU": "force", "VELA_GPU_TRACE": "1"})
+        self.assertEqual((got.returncode, got.stdout), (0, want.stdout), got.stderr)
+        if not mac().reason:
+            self.assertNotIn("reason=", got.stderr)
+            self.assertEqual(len(re.findall(r"dispatch kernel=\w+ place=show", got.stderr)), 40 + 3 * 20 + 1 + 2 + 2, got.stderr)
+            self.assertRegex(got.stderr, r"place=show .* zero_copy=[12]")
 
 
 class Text(Case):
