@@ -18,7 +18,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent / "io_regex"
-WORK = ROOT / ".build/io-regex"
+# Each class can run as a part of its own, next to the others.
+PART = "-".join(a.split(".")[0] for a in sys.argv[1:] if not a.startswith("-")) or "all"
+WORK = ROOT / ".build/io-regex" / PART
+CARGO = ROOT / ".build/io-regex/cargo"
 CASES = int(os.environ.get("REGEX_CASES", "4000"))
 SEED = int(os.environ.get("REGEX_SEED", "1"))
 
@@ -47,9 +50,9 @@ def setUpModule():
     RUST = None
     if shutil.which("cargo"):
         proc = subprocess.run(["cargo", "build", "--offline", "--release", "--quiet"], cwd=HERE, capture_output=True,
-                              text=True, env=dict(os.environ, CARGO_TARGET_DIR=str(WORK / "cargo")))
+                              text=True, env=dict(os.environ, CARGO_TARGET_DIR=str(CARGO)))
         if proc.returncode == 0:
-            RUST = WORK / "cargo/release/regex-oracle"
+            RUST = CARGO / "release/regex-oracle"
         else:
             print("Rust oracle unavailable:", proc.stderr.strip().splitlines()[-1:], file=sys.stderr)
 
@@ -63,13 +66,27 @@ def encode(cases):
 
 
 def ask(tool, cases, name):
-    path = WORK / f"{name}-{os.getpid()}.bin"
-    path.write_bytes(encode(cases))
-    proc = subprocess.run([tool, path], capture_output=True, timeout=600)
-    path.unlink()
-    if proc.returncode:
-        raise AssertionError(f"{tool} exited with {proc.returncode}: {proc.stderr.decode()}")
-    return proc.stdout.decode().splitlines()
+    """Answers in order. Six processes share the cases."""
+    def one(first):
+        path = WORK / f"{name}-{first}.bin"
+        path.write_bytes(encode(cases[first::6]))
+        proc = subprocess.run([tool, path], capture_output=True, timeout=250)
+        path.unlink()
+        if proc.returncode:
+            raise AssertionError(f"{tool} exited with {proc.returncode}: {proc.stderr.decode()}")
+        lines, kept = proc.stdout.decode().splitlines(), []
+        for line in lines:
+            # An engine that disagrees adds a line that begins with !.
+            if line.startswith("!"):
+                kept[-1] += "\n" + line
+            else:
+                kept.append(line)
+        return kept
+    answers = [None] * len(cases)
+    with ThreadPoolExecutor(6) as pool:
+        for first, part in enumerate(pool.map(one, range(min(6, len(cases))))):
+            answers[first::6] = part
+    return answers
 
 
 def python_answer(pattern, text, starts):
@@ -163,13 +180,12 @@ class Generator:
         return pattern, text, [s for s in starts if s <= len(text)]
 
 
-class Regex(unittest.TestCase):
+class Checks(unittest.TestCase):
     def compare(self, cases, name):
         mine = ask(TOOL, cases, name)
-        wrong = [line for line in mine if line.startswith("!")]
+        wrong = [(case, line) for case, line in zip(cases, mine) if "\n!" in line]
         if wrong:
-            at = next(i for i, line in enumerate(mine) if line.startswith("!"))
-            self.fail(f"engines disagree on {cases[at - 1]}\n{mine[at - 1]}\n{mine[at]}\n({len(wrong)} in all)")
+            self.fail(f"engines disagree on {wrong[0][0]}\n{wrong[0][1]}\n({len(wrong)} in all)")
         self.assertEqual(len(mine), len(cases))
         if RUST:
             theirs = ask(RUST, cases, name + "-rust")
@@ -203,6 +219,8 @@ class Regex(unittest.TestCase):
         self.assertGreater(valid, count * .7)
         self.assertGreater(python, count * .3)
 
+
+class Search(Checks):
     def test_small_alphabet(self):
         self.fuzz("small", 1, ["a", "b"])
 
@@ -226,6 +244,8 @@ class Regex(unittest.TestCase):
                 cases.append((pattern, cut, [0, r.randint(0, len(cut))]))
         self.compare(cases, "long")
 
+
+class Edges(Checks):
     def test_pathological(self):
         """Work stays proportional to the input. Backtracking would not finish."""
         n = 30
@@ -309,6 +329,33 @@ class Regex(unittest.TestCase):
         subprocess.run(["clang", "-O1", "-o", WORK / "guard", HERE / "guard.c", WORK / "kernels.s"], check=True)
         proc = subprocess.run([WORK / "guard"], capture_output=True, text=True)
         self.assertEqual((proc.returncode, proc.stdout), (0, "ok\n"))
+
+
+    def test_guide(self):
+        """Run the programs of docs/regex.md as they are printed there."""
+        programs = re.findall(r"```vela\n(import .*?)```", (ROOT / "docs/regex.md").read_text(), re.S)
+        self.assertEqual(len(programs), 2)
+        users = WORK / "users.txt"
+        users.write_text("id=1 user=ana\nid=2\nid=3 user=rui\n")
+        self.assertEqual(self.guide(programs[0], "find"), "5 to 13\n24 to 32\n2\n")
+        if "fn nextBlock(" not in (ROOT / "packages/vela/src/runtime/fs_stream.vel").read_text():
+            self.skipTest("fs.nextBlock is not here yet")
+        self.assertEqual(self.guide(programs[1], "stream", "user=r", users), "id=3 user=rui\n")
+        # Blocks of 1 MiB cut this text in the middle of lines.
+        text = b"".join(b"line %d %s\n" % (i, b"x" * (i % 90)) for i in range(60000)) + b"line 777"
+        users.write_bytes(text)
+        expected = b"\n".join(line for line in text.split(b"\n") if re.search(rb"7{3}|x{88}$", line)) + b"\n"
+        self.assertEqual(self.guide(None, "stream", "7{3}|x{88}$", users).encode(), expected)
+        with users.open("rb") as pipe:
+            piped = subprocess.run([WORK / "stream", "7{3}|x{88}$", "/dev/stdin"], stdin=pipe, capture_output=True)
+        self.assertEqual(piped.stdout, expected)
+
+    def guide(self, source, name, *args):
+        if source:
+            (WORK / f"{name}.vel").write_text(source)
+            subprocess.run([ROOT / "vela", "build", WORK / f"{name}.vel", "-o", WORK / name], cwd=ROOT,
+                           capture_output=True, check=True)
+        return subprocess.run([WORK / name, *args], cwd=WORK, capture_output=True, text=True, check=True).stdout
 
 
 if __name__ == "__main__":
