@@ -376,7 +376,11 @@ fn packGreedy(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
     k = 0
     while true {
         cursor = work[packCursor]
-        if cursor > from && k * stride < cursor - from { k = (cursor - from + stride - 1) / stride }
+        if cursor > from && k * stride < cursor - from {
+            // Without a sum that could wrap, and never back to an earlier search.
+            next = (cursor - from - 1) / stride + 1
+            if next > k { k = next }
+        }
         if k >= searches || from + k * stride >= data.len { break }
         score = i64(0)
         start = 0
@@ -538,6 +542,8 @@ fn packEntropy(work: u64[], a: u64, b: u64) -> u64 {
 // packSizes + to. At least two symbols get a code, so that every code is
 // complete.
 fn packLengths(mut work: u64[], from: u64, n: u64, limit: u64, to: u64) {
+    // More would write their weights over the parents in packTree.
+    if n > 288 { fail("too many code lengths") }
     m = 0
     for i in 0..n {
         work[packSizes + to + i] = 0

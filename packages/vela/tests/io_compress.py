@@ -179,7 +179,7 @@ class Compression(unittest.TestCase):
         sums = (RUNTIME / "checksum.vel").read_text()
         body = (RUNTIME / "flate.vel").read_text()
         (cls.work / "plain.vel").write_text(body + "\n" + re.sub(r"(?m)^(// Public.*|import .*)\n", "", sums))
-        for name in ("streams", "pieces", "large", "hostile"):
+        for name in ("streams", "pieces", "large", "forged", "hostile"):
             if name == "hostile" and not APPLE:
                 continue
             (cls.work / f"{name}.vel").write_text(PROGRAMS[name])
@@ -305,6 +305,16 @@ class Compression(unittest.TestCase):
                     follows.update(zip(kinds, kinds[1:]))
                 self.assertEqual(follows, {(a, b) for a in range(3) for b in range(3)})
 
+    def test_forged_state_cannot_keep_a_helper_running(self):
+        # Each of these once ran forever, or would with a looser check.
+        lengths = "too many code lengths\n"
+        cases = {"greedy": (0, ""), "part": (0, ""), "lengths": (1, lengths), "fibonacci": (1, lengths)}
+        for module in ("flate", "plain"):
+            for name, want in cases.items():
+                done = subprocess.run([self.work / "forged", module, name], capture_output=True, text=True, timeout=60)
+                self.assertEqual((done.returncode, done.stderr), want, (module, name))
+                self.assertEqual(done.stdout, "" if want[0] else "ended\n", (module, name))
+
     @unittest.skipUnless(APPLE, "kernels exist only on Apple Silicon")
     def test_hostile_arguments_reach_the_bodies(self):
         # Each case corrupts the arguments and the workspace, then runs in
@@ -319,7 +329,9 @@ class Compression(unittest.TestCase):
             for mode in ("kernel", "body"):
                 done = subprocess.run([self.work / "hostile", mode, name, str(seed)], capture_output=True, text=True, timeout=60)
                 got.append((done.returncode, done.stdout, re.sub(r"[\w./]*(flate|plain)\.vel:\d+:\d+", "", done.stderr)))
-            self.assertIn(got[1][0], (0, 70), case)
+            self.assertIn(got[1][0], (0, 1, 70), case)
+            if got[1][0] == 1:
+                self.assertEqual(got[1][2], "too many code lengths\n", case)
             self.assertEqual(got[0], got[1], case)
             return name, got[0][0]
         with ThreadPoolExecutor(6) as pool:
@@ -730,6 +742,45 @@ fn main() {
 """
 
 
+PROGRAMS["forged"] = """import flate
+import plain
+
+// Usage: forged MODULE CASE. Ordinary arguments with a workspace that no
+// public call could leave behind, or more symbols than packTree has room for.
+fn main() {
+    name = arg(2)
+    bytes = heap(200)
+    for i in 0..200 { bytes[i] = i }
+    data = snapshot(bytes, 0, 200)?
+    work = flate.workspace()
+    for i in 0..400 { work[46000 + i] = 1 }
+    if arg(1) == "flate" {
+        flate.packReset(mut work)
+        work[3] = ~0
+        if name == "greedy" { flate.packGreedy(data, mut work, 0, 200, 4) }
+        if name == "part" { flate.packPart(data, mut work, 0, 200, 3) }
+        if name == "lengths" { flate.packLengths(mut work, 46000, 400, 40, 0) }
+        if name == "fibonacci" {
+            work[46001] = 2
+            for i in 2..289 { work[46000 + i] = (work[46000 + i - 1] + work[46000 + i - 2]) % 1000000007 }
+            flate.packLengths(mut work, 46000, 289, 14, 0)
+        }
+    }
+    if arg(1) == "plain" {
+        plain.packReset(mut work)
+        work[3] = ~0
+        if name == "greedy" { plain.packGreedy(data, mut work, 0, 200, 4) }
+        if name == "part" { plain.packPart(data, mut work, 0, 200, 3) }
+        if name == "lengths" { plain.packLengths(mut work, 46000, 400, 40, 0) }
+        if name == "fibonacci" {
+            work[46001] = 2
+            for i in 2..289 { work[46000 + i] = (work[46000 + i - 1] + work[46000 + i - 2]) % 1000000007 }
+            plain.packLengths(mut work, 46000, 289, 14, 0)
+        }
+    }
+    print("ended")
+}
+"""
 PROGRAMS["hostile"] = hostile() if APPLE else ""
 
 if __name__ == "__main__":
