@@ -1,0 +1,218 @@
+// Fixed programs at the edges of the planner's rules. differential_test.py
+// runs them in every mode. Random programs seldom get here.
+
+// Loads and stores of neighbors in one iteration, in an order that matters.
+fn twist(mut o: u32[], a: u32[], n: u64, k: u64) {
+    for i in 0..n {
+        o[2*i] = a[i]
+        x = o[2*i]
+        o[2*i+1] = x * u32(3)
+        if x > u32(1000) { o[2*i] = o[2*i+1] ^ x }
+        for j in 0..k {
+            o[2*i+1] = o[2*i+1] * u32(5) + o[2*i]
+            o[2*i] = o[2*i] + u32(j)
+        }
+        o[2*i] = o[2*i] + o[2*i+1]
+    }
+}
+
+// Bytes of one word that different threads write.
+fn octets(mut o: u8[], a: u32[], n: u64) {
+    for i in 0..n {
+        v = u64(a[i])
+        o[3*i+1] = (v >> 3) & 255
+        o[3*i] = v & 255
+        if v & 8 != 0 { o[3*i+2] = (o[3*i] + o[3*i+1]) & 255 }
+    }
+}
+
+// An offset near 2^64 wraps back into the array.
+fn wrapped(mut o: u64[], n: u64, big: u64) {
+    for i in 0..n {
+        p = (i << 2) + big
+        o[p - 1] = i * 7
+        o[p + 2] = o[p - 1] + 1
+        o[p] = o[p + 2] ^ i
+    }
+}
+
+// Two iterations share an element if k is 0, 1 or 2.
+fn strided(mut o: u32[], n: u64, k: u64) {
+    for i in 0..n {
+        o[i*k] = u32(i & 0xffff)
+        o[i*k+2] = u32(i & 0xff) + u32(9)
+    }
+}
+
+// With k = 2^63 every even i means element 0, and no index is too large.
+fn folded(mut o: u32[], n: u64, k: u64) {
+    for i in 0..n {
+        if i & 1 == 0 { o[i*k] = u32(i & 0xffff) }
+    }
+}
+
+// Rows overlap if they are wider than their distance.
+fn rows(mut o: u32[], h: u64, v: u64, w: u64) {
+    for i in 0..h {
+        for j in 0..v { o[i*w+j] = u32((i * 1000 + j) & 0xffff) }
+    }
+}
+
+// Roles through two levels of calls, and every way to leave one early.
+fn add(a: u32[], mut b: u32[], k: u32) {
+    // A brace } in a comment { and a quote "
+    for i in 0..b.len { b[i] = b[i] * u32(3) + a[i] + k }
+}
+fn swap(mut a: u32[], mut b: u32[], step: u64) {
+    if step == 3 { return }
+    if step % 2 == 0 {
+        add(a, mut b, u32(step & 255))
+        if step == 4 { return }
+        add(b, mut a, u32(1))
+    } else {
+        add(
+            b, // the other way round )
+            mut a,
+            u32(7)
+        )
+    }
+}
+fn guarded(mut a: u32[], mut c: u32[], step: u64, stop: u64) {
+    if a.len < c.len { fail("short") } else if step == stop {
+        k = step * 2
+        fail("stop {" + text(k))
+    }
+    for i in 0..c.len { c[i] = c[i] + u32(i & 7) }
+}
+fn steps(mut a: u32[], mut b: u32[], mut c: u32[], count: u64, stop: u64) {
+    for step in 1..count {
+        if step == 2 { continue }
+        if step == 11 { break }
+        phase = f64(step) * 0.5
+        bias = f32(phase)
+        swap(mut a, mut b, step)
+        guarded(mut b, mut c, step, stop)
+        for i in 0..a.len - step { a[i] = a[i] ^ f32Bits(bias) }
+        for i in step..b.len { b[i] = b[i] + a[i] }
+    }
+}
+
+// A loop takes its bound from a value that the loop before could not store.
+fn halve(mut v: f32[], mut c: u32[]) {
+    for i in 0..v.len {
+        v[i] = v[i] * f32(0.5)
+        c[i] = u32(i & 15)
+    }
+}
+fn spin(c: u32[], mut o: u32[]) {
+    for i in 0..o.len {
+        s = u32(1)
+        for j in 0..u64(c[i]) { s = s * u32(1664525) + u32(j & 255) }
+        o[i] = s
+    }
+}
+fn stale(mut v: f32[], mut c: u32[], mut o: u32[], count: u64) {
+    for step in 0..count {
+        halve(mut v, mut c)
+        spin(c, mut o)
+    }
+}
+
+// Only the second of three stores leaves the array, in the last iteration.
+fn reach(mut o: u32[], a: u32[], n: u64) {
+    for i in 0..n {
+        o[3*i] = a[i]
+        o[3*i+2] = a[i] + u32(1)
+        o[3*i+1] = a[i] + u32(2)
+    }
+}
+
+fn mix(h: u64, x: u64) -> u64 { return (h ^ x) * 1099511628211 }
+
+fn show(name: string, a: u32[]) {
+    h = 7
+    for x in a { h = mix(h, u64(x)) }
+    print(name + " " + text(h))
+}
+
+fn indices() {
+    for n in 1..30 {
+        m = n * n * 97
+        a = u32s(m)
+        for i in 0..m { a[i] = u32((i * 2654435761) & 0xffff) }
+        o = u32s(2*m)
+        twist(mut o, a, m, n & 7)
+        show("twist", o)
+        b = heap(3*m)
+        octets(mut b, a, m)
+        h = 7
+        for x in b { h = mix(h, x) }
+        print(h)
+        c = array(4*m+3)
+        wrapped(mut c, m, 1)
+        h = 7
+        for x in c { h = mix(h, x) }
+        print(h)
+        for k in 0..5 {
+            s = u32s(m*k+3)
+            strided(mut s, m, k)
+            show("strided", s)
+        }
+        for k in 62..64 {
+            s = u32s(m)
+            folded(mut s, 2, 1 << k)
+            if k == 63 { folded(mut s, m, 1 << k) }
+            show("folded", s)
+        }
+        for w in 0..5 {
+            s = u32s(m*w+n+3)
+            rows(mut s, m, n & 3, w)
+            show("rows", s)
+        }
+    }
+}
+
+fn batches(stop: u64) {
+    for n in 1..4 {
+        m = n * 20011
+        a = u32s(m)
+        b = u32s(m)
+        c = u32s(m)
+        for i in 0..m { a[i] = u32(i) }
+        for round in 0..3 {
+            steps(mut a, mut b, mut c, 5 * n + round, 99)
+            show("a", a)
+            show("b", b)
+            show("c", c)
+        }
+        if n == 3 { steps(mut a, mut b, mut c, 12, stop) }
+        show("a", a)
+    }
+}
+
+fn main() {
+    name = arg(1)
+    if name == "indices" { indices() }
+    if name == "batches" { batches(99) }
+    if name == "stop" { batches(6) }
+    if name == "stale" {
+        n = 20000
+        v = f32s(n)
+        c = u32s(n)
+        o = u32s(n)
+        for i in 0..n {
+            v[i] = f32(1.0)
+            c[i] = u32(1 << 26)
+        }
+        v[n - 1] = f32FromBits(u32(0x00800000))
+        stale(mut v, mut c, mut o, 3)
+        show("o", o)
+    }
+    if name == "reach" {
+        a = u32s(200000)
+        o = u32s(599999)
+        reach(mut o, a, 200000)
+        show("o", o)
+    }
+    print("end")
+}

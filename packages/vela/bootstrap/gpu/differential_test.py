@@ -306,6 +306,47 @@ class Differential(unittest.TestCase):
         self.assertGreater(total["dispatches"], 50)
 
 
+# What the device runs of hostile_program.vel, by function. A smaller number
+# means lost coverage. A larger one means that a guard let an unsafe call pass.
+HOSTILE = {
+    "indices": (0, {"twist": 29, "octets": 29, "wrapped": 29, "strided": 58, "folded": 29, "rows": 67}),
+    "batches": (0, {"steps": 10}),
+    "stop": (1, {"steps": 9}),
+    "stale": (0, {"spin": 3, "halve": 0, "stale": 0}),
+    "reach": (70, {"reach": 0}),
+}
+
+
+class Hostile(unittest.TestCase):
+    def test_fixed_programs(self):
+        reason = gpu_ready()
+        if reason:
+            self.skipTest(reason)
+        source = (HERE / "hostile_program.vel").read_text()
+        with tempfile.TemporaryDirectory(prefix="vela-gpu-hostile-") as directory:
+            cpu, _ = build(source, Path(directory) / "cpu")
+            gpu, _ = build(source, Path(directory) / "gpu", gpu=True)
+            for name, (status, expected) in HOSTILE.items():
+                want = self.launch(cpu, name)
+                self.assertEqual(want.returncode, status, name)
+                for mode in ("force", "default"):
+                    with self.subTest(name=name, mode=mode):
+                        got = self.launch(gpu, name, mode)
+                        self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
+                        if mode == "force":
+                            kind = "batch" if "steps" in expected else "dispatch"
+                            ran = Counter(re.findall(rf"^vela-gpu: {kind} .*?place=(\w+)", got.stderr, re.M))
+                            self.assertEqual({place: ran[place] for place in expected}, expected)
+
+    def launch(self, program, name, mode=None):
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+        if mode:
+            environment["VELA_GPU_TRACE"] = "1"
+        if mode == "force":
+            environment["VELA_GPU"] = mode
+        return subprocess.run([program, name], capture_output=True, text=True, timeout=120, env=environment)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--seeds", default="1-50")
