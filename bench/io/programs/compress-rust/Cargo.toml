@@ -1,0 +1,18 @@
+[package]
+name = "compress"
+version = "0.0.0"
+edition = "2021"
+
+[features]
+miniz = ["flate2/rust_backend", "flate2/runtime_detection"]
+zlibrs = ["flate2/zlib-rs", "flate2/runtime_detection"]
+
+[dependencies]
+flate2 = { version = "=1.1.11", default-features = false }
+crc32fast = "1.5"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

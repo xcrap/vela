@@ -1,2 +1,909 @@
-// Public: bound
-fn bound(length: u64) -> u64 { return length + length / 1000 + 64 }
+// Public: bound, workspace, deflate, deflateInto, zlib, zlibInto, gzip, gzipInto
+// Compression to RFC 1951 streams, bare or in a zlib or gzip wrapper.
+//
+// The input is cut into segments of 16 KiB. For each segment packIndex enters
+// every position into a hash table of four-way rows and keeps the rows it
+// replaces. packSearch compares those candidates at every second or fourth
+// position only, and extends each match backwards to cover the positions in
+// between. packGreedy or packChoose then picks a sequence of matches, and
+// packWrite encodes a block of them. All tables live in one workspace of
+// fixed layout, so memory does not grow with the input.
+import scan
+
+const packSegment = 16384
+const packWindow = 32768
+
+// Offsets into the workspace, in words.
+const packOut = 0          // next output byte
+const packBits = 1         // pending output bits, the next one lowest
+const packCount = 2        // how many bits are pending
+const packCursor = 3       // input position after the last sequence
+const packSequences = 4    // end of the sequence list
+const packReady = 5        // the constant tables below are filled in
+const packShift = 6        // 8 to index three bytes, 0 for four
+const packTally = 16       // 288 literal and length counts, 32 distances
+const packBlock = 336      // the same for the whole block
+const packModel = 656      // recent counts, from which prices are made
+const packPrices = 976     // 256 literals, 260 lengths from -1 up, 32 distances
+const packCodes = 1536     // 256 literals, 259 lengths, 32 distances
+const packLengthSlot = 2096
+const packDistanceSlot = 2368
+const packSizes = 2880     // code lengths, 288, 32 and 19
+const packTree = 3220
+const packRows = 4608      // 8192 rows, four 16-bit positions each
+const packFound = 12800    // old rows, then one match for each search
+const packCosts = 29200    // one for each position, or the runs of a block header
+const packList = 45600     // sequences of the current block
+const packListSize = 32768
+const packNone = 78368     // 320 zero counts
+const packWords = 78688
+const packKinds = 150
+
+// The largest possible output of any function and level. A block never costs
+// more than its stored form, five bytes for each piece of up to 65535 bytes.
+// Only the last block covers fewer than 16384 - 257 bytes, where 257 is the
+// most that a match can reach past its segment. So there are never more than
+// length / 16000 + 1 pieces. A wrapper adds up to 18 bytes.
+fn bound(length: u64) -> u64 { return length + 5 * (length / 16000 + 1) + 26 }
+
+// Scratch memory for the Into functions. One workspace serves any number of
+// calls, one at a time.
+fn workspace() -> u64[] { return array(packWords) }
+
+fn packLog(value: u64) -> u64 {
+    x = value
+    n = 0
+    if x >> 16 != 0 {
+        x = x >> 16
+        n = 16
+    }
+    if x >> 8 != 0 {
+        x = x >> 8
+        n = n + 8
+    }
+    if x >> 4 != 0 {
+        x = x >> 4
+        n = n + 4
+    }
+    if x >> 2 != 0 {
+        x = x >> 2
+        n = n + 2
+    }
+    return n + (x >> 1)
+}
+
+// 64 * log2(value) for 1 <= value < 2^32, at most one unit off.
+fn packLogScaled(value: u64) -> u64 {
+    n = packLog(value)
+    t = ((value << 10) >> n) & 1023
+    return 64 * n + (t * 64 + ((t * (1024 - t) * 22) >> 10)) / 1024
+}
+
+// Length 3 to 258 to a slot from 0 to 28 (RFC 1951 section 3.2.5).
+fn packLengthIndex(length: u64) -> u64 {
+    if length == 258 { return 28 }
+    x = length - 3
+    if x < 8 { return x }
+    e = packLog(x) - 2
+    return 4 * e + (x >> e)
+}
+
+fn packLengthExtra(slot: u64) -> u64 {
+    if slot < 8 || slot == 28 { return 0 }
+    return slot / 4 - 1
+}
+
+fn packLengthBase(slot: u64) -> u64 {
+    if slot < 8 { return slot + 3 }
+    if slot == 28 { return 258 }
+    return ((4 + slot % 4) << (slot / 4 - 1)) + 3
+}
+
+// The slot of a distance, from distance - 1 below 32768.
+fn packDistanceIndex(x: u64) -> u64 {
+    if x < 4 { return x }
+    e = packLog(x) - 1
+    return 2 * e + (x >> e)
+}
+
+fn packDistanceExtra(slot: u64) -> u64 {
+    if slot < 4 { return 0 }
+    return slot / 2 - 1
+}
+
+fn packSlot(work: u64[], x: u64) -> u64 {
+    if x < 256 { return work[packDistanceSlot + x] }
+    return work[packDistanceSlot + 256 + (x >> 7)]
+}
+
+// Forget the previous input and fill the constant tables once.
+fn packReset(mut work: u64[]) {
+    for i in packRows..packFound { work[i] = 0 }
+    for i in 0..packReady { work[i] = 0 }
+    work[packShift] = 0
+    for i in packTally..packPrices { work[i] = 0 }
+    if work[packReady] == 1 { return }
+    for i in 3..259 { work[packLengthSlot + i] = packLengthIndex(i) }
+    for i in 0..256 {
+        work[packDistanceSlot + i] = packDistanceIndex(i)
+        work[packDistanceSlot + 256 + i] = packDistanceIndex(i << 7)
+    }
+    work[packReady] = 1
+}
+
+// ---------------------------------------------------------------------------
+// Matching
+
+// Enter positions from..from + count into the rows. The newest of the four
+// positions is in the low 16 bits. Position from + k * stride leaves the row
+// as it was before in packFound + k. shift is 8 to hash three bytes, 0 for
+// four. Positions count modulo 65536, and packSearch rejects stale ones.
+fn packIndex(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64, shift: u64) {
+    next = 0
+    slot = packFound
+    for i in 0..count {
+        x = (scan.little64(data, from + i) << shift) & 0xffffffff
+        row = packRows + (((x * 0x9e3779b1) & 0xffffffff) >> 19)
+        old = work[row]
+        work[row] = (old << 16) | ((from + i) & 65535)
+        if i == next {
+            work[slot] = old
+            slot = slot + 1
+            next = next + stride
+        }
+    }
+}
+
+// Bytes in common at a and b, which is above a, up to limit.
+fn packSame(data: u8[], a: u64, b: u64, limit: u64) -> u64 {
+    n = 0
+    while n + 8 <= limit {
+        x = scan.little64(data, a + n) ^ scan.little64(data, b + n)
+        if x != 0 {
+            while x & 255 == 0 {
+                x = x >> 8
+                n = n + 1
+            }
+            return n
+        }
+        n = n + 8
+    }
+    while n < limit && data[a + n] == data[b + n] { n = n + 1 }
+    return n
+}
+
+// The distance to an indexed position, or a harmless one if it is stale.
+// Every result is from 1 to reach, and matches are always compared.
+fn packDistance(at: u64, entry: u64, reach: u64) -> u64 {
+    d = (at - entry) & 65535
+    if d == 0 || d > packWindow { d = 1 }
+    if d > reach { d = reach }
+    return d
+}
+
+// Replace the rows in packFound with matches: distance, length << 16 and the
+// equal bytes before both ends << 32, or zero. Of the matches with the most
+// equal bytes among the first 16, the nearest wins. Needs 16 bytes of input
+// after every position. With a stride of one, odd positions only try their
+// newest candidate and stop at 8 bytes.
+fn packSearch(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
+    slot = packFound
+    i = 0
+    while i < count {
+        at = from + i
+        row = work[slot]
+        reach = at
+        if reach > packWindow { reach = packWindow }
+        best = 0
+        far = 0
+        back = 0
+        if reach != 0 {
+            if stride == 1 && i % 2 == 1 {
+                far = packDistance(at, row & 65535, reach)
+                best = packSame(data, at - far, at, 8)
+            } else {
+                for way in 0..4 {
+                    d = packDistance(at, (row >> (16 * way)) & 65535, reach)
+                    n = packSame(data, at - d, at, 16)
+                    if n > best {
+                        best = n
+                        far = d
+                    }
+                }
+                if best == 16 {
+                    limit = data.len - at
+                    if limit > 258 { limit = 258 }
+                    best = packSame(data, at - far, at, limit)
+                }
+                if at >= far + 16 {
+                    while back < 16 && back + best < 258 && data[at - 1 - back] == data[at - 1 - back - far] { back = back + 1 }
+                }
+            }
+        }
+        found = far | (best << 16) | (back << 32)
+        if best < 3 || (best == 3 && far > 4096) { found = 0 }
+        work[slot] = found
+        slot = slot + 1
+        i = i + stride
+    }
+    // Two empty entries let packGreedy look ahead.
+    work[slot] = 0
+    work[slot + 1] = 0
+}
+
+// ---------------------------------------------------------------------------
+// Parsing
+
+// A sequence is a distance, a match length << 16 and the number of literals
+// before the match << 32. Length zero ends a run of literals.
+fn packEmit(data: u8[], mut work: u64[], start: u64, length: u64, far: u64) {
+    at = work[packCursor]
+    for i in at..start { work[packTally + data[i]] = work[packTally + data[i]] + 1 }
+    list = work[packSequences]
+    work[packList + list] = far | (length << 16) | ((start - at) << 32)
+    work[packSequences] = list + 1
+    work[packCursor] = start + length
+    if length != 0 {
+        symbol = packTally + 257 + work[packLengthSlot + length]
+        work[symbol] = work[symbol] + 1
+        symbol = packTally + 288 + packSlot(work, far - 1)
+        work[symbol] = work[symbol] + 1
+    }
+}
+
+// Walk forward over the matches of a segment. Compare the next match with
+// the two searches after it, and prefer bytes covered over literals and
+// distance. Literals left at the end of the segment close it.
+fn packGreedy(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
+    searches = (count + stride - 1) / stride
+    k = 0
+    while true {
+        cursor = work[packCursor]
+        if cursor > from && k * stride < cursor - from { k = (cursor - from + stride - 1) / stride }
+        while k < searches && work[packFound + k] == 0 { k = k + 1 }
+        if k >= searches { break }
+        score = i64(0)
+        start = 0
+        length = 0
+        far = 0
+        for j in k..k + 3 {
+            found = work[packFound + j]
+            if found != 0 {
+                at = from + j * stride
+                first = at - (found >> 32)
+                if first < cursor { first = cursor }
+                n = at + ((found >> 16) & 511) - first
+                value = i64(4 * n) - i64(2 * (first - cursor)) - i64(packLog(found & 65535))
+                if length == 0 || value > score {
+                    score = value
+                    start = first
+                    length = n
+                    far = found & 65535
+                }
+            }
+        }
+        packEmit(data, mut work, start, length, far)
+    }
+    if work[packCursor] < from + count { packEmit(data, mut work, from + count, 0, 0) }
+}
+
+// 64 * log2 of the chance of every symbol, as a price in the bits above the
+// 25 that hold a choice. Unseen symbols cost a little more than rare ones.
+fn packPrice(mut work: u64[]) {
+    literals = 0
+    for i in 0..286 { literals = literals + work[packModel + i] }
+    distances = 0
+    for i in 288..318 { distances = distances + work[packModel + i] }
+    literals = packLogScaled(literals + 1)
+    distances = packLogScaled(distances + 1)
+    for i in 0..256 { work[packPrices + i] = packCharge(literals, work[packModel + i], 0) << 25 }
+    for i in 0..4 { work[packPrices + 256 + i] = 1 << 61 }
+    for i in 3..259 {
+        slot = work[packLengthSlot + i]
+        work[packPrices + 257 + i] = packCharge(literals, work[packModel + 257 + slot], packLengthExtra(slot)) << 25
+    }
+    for i in 0..30 {
+        work[packPrices + 516 + i] = packCharge(distances, work[packModel + 288 + i], packDistanceExtra(i)) << 25
+    }
+}
+
+fn packCharge(total: u64, count: u64, extra: u64) -> u64 {
+    price = total + 64
+    if count != 0 { price = total - packLogScaled(count) }
+    if price < 48 || price > total + 64 { price = 48 }
+    if price > 896 { price = 896 }
+    return price + 64 * extra
+}
+
+// Find the cheapest way through a segment, backwards from its end. A word of
+// packCosts is the price from there to the end, then the match length and
+// distance to take, or zero for a literal. Each position considers a literal,
+// its own match, and the match reaching furthest of those that started at a
+// later search and extend back over it, in full or one byte shorter.
+fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
+    choice = (1 << 25) - 1
+    work[packCosts + count] = 0
+    after = 0
+    start = count + 1
+    end = 0
+    far = 0
+    farPrice = 0
+    endCost = 0
+    trimCost = 0
+    p = count
+    while p != 0 {
+        p = p - 1
+        best = after + work[packPrices + data[from + p]]
+        held = 0
+        if p >= start { held = end - p }
+        full = endCost + work[packPrices + 257 + held] + farPrice + (far | (held << 16))
+        if full < best { best = full }
+        if p % stride == 0 {
+            found = work[packFound + p / stride]
+            n = (found >> 16) & 511
+            if n > count - p { n = count - p }
+            if n >= 3 {
+                d = found & 65535
+                price = work[packPrices + 516 + packSlot(work, d - 1)]
+                cost = work[packCosts + p + n] & ~choice
+                own = cost + work[packPrices + 257 + n] + price + (d | (n << 16))
+                if own < best { best = own }
+                if n > held {
+                    held = n
+                    start = 0
+                    if p > found >> 32 { start = p - (found >> 32) }
+                    end = p + n
+                    far = d
+                    farPrice = price
+                    endCost = cost
+                    trimCost = work[packCosts + end - 1] & ~choice
+                }
+            }
+        }
+        trim = trimCost + work[packPrices + 256 + held] + farPrice + (far | ((held - 1) << 16))
+        if held != 0 && trim < best { best = trim }
+        work[packCosts + p] = best
+        after = best & ~choice
+    }
+    while p < count {
+        n = (work[packCosts + p] >> 16) & 511
+        if n != 0 {
+            packEmit(data, mut work, from + p, n, work[packCosts + p] & 65535)
+            p = p + n
+        } else { p = p + 1 }
+    }
+    if work[packCursor] < from + count { packEmit(data, mut work, from + count, 0, 0) }
+}
+
+// ---------------------------------------------------------------------------
+// Blocks
+
+// 64 times the entropy, in bits, of the symbol counts at a and b together.
+fn packEntropy(work: u64[], a: u64, b: u64) -> u64 {
+    sum = 0
+    total = 0
+    result = 0
+    for i in 0..320 {
+        if i == 288 {
+            if total != 0 { result = total * packLogScaled(total) - sum }
+            sum = 0
+            total = 0
+        }
+        n = work[a + i] + work[b + i]
+        if n != 0 {
+            total = total + n
+            sum = sum + n * packLogScaled(n)
+        }
+    }
+    if total != 0 { result = result + total * packLogScaled(total) - sum }
+    return result
+}
+
+// Huffman code lengths of at most limit bits for the n counts at from, into
+// packSizes + to. At least two symbols get a code, so that every code is
+// complete.
+fn packLengths(mut work: u64[], from: u64, n: u64, limit: u64, to: u64) {
+    m = 0
+    for i in 0..n {
+        work[packSizes + to + i] = 0
+        if work[from + i] != 0 {
+            work[packTree + m] = (work[from + i] << 16) | i
+            m = m + 1
+        }
+    }
+    spare = 0
+    while m < 2 {
+        if work[from + spare] == 0 {
+            work[packTree + m] = 65536 | spare
+            m = m + 1
+        }
+        spare = spare + 1
+    }
+    gap = 40
+    while gap != 0 {
+        for i in gap..m {
+            x = work[packTree + i]
+            j = i
+            while j >= gap && work[packTree + j - gap] > x {
+                work[packTree + j] = work[packTree + j - gap]
+                j = j - gap
+            }
+            work[packTree + j] = x
+        }
+        gap = gap / 3
+    }
+    // Merge the two lightest of the sorted leaves and the inner nodes, which
+    // arise in order of weight. Node weights follow the leaves, then parents.
+    nodes = packTree + 288
+    parents = packTree + 576
+    leaf = 0
+    inner = 0
+    for node in 0..m - 1 {
+        weight = 0
+        for side in 0..2 {
+            if inner < node && (leaf >= m || work[nodes + inner] < work[packTree + leaf] >> 16) {
+                weight = weight + work[nodes + inner]
+                work[parents + inner] = node
+                inner = inner + 1
+            } else {
+                weight = weight + (work[packTree + leaf] >> 16)
+                leaf = leaf + 1
+                work[parents + 288 + leaf] = node
+            }
+        }
+        work[nodes + node] = weight
+    }
+    // Depths from the root down. Leaves only need counting: the lightest
+    // symbols get the longest codes.
+    counts = packTree + 1160
+    for i in 0..18 { work[counts + i] = 0 }
+    work[nodes + m - 2] = 0
+    node = m - 2
+    while node != 0 {
+        node = node - 1
+        work[nodes + node] = work[nodes + work[parents + node]] + 1
+    }
+    room = 0
+    for i in 1..m + 1 {
+        depth = work[nodes + work[parents + 288 + i]] + 1
+        if depth > limit { depth = limit }
+        work[counts + depth] = work[counts + depth] + 1
+        room = room + (1 << (limit - depth))
+    }
+    // Too long codes oversubscribe the code space. Each step hangs one of
+    // them beside a shorter code that moves down a level.
+    while room > 1 << limit {
+        depth = limit - 1
+        while work[counts + depth] == 0 { depth = depth - 1 }
+        work[counts + depth] = work[counts + depth] - 1
+        work[counts + depth + 1] = work[counts + depth + 1] + 2
+        work[counts + limit] = work[counts + limit] - 1
+        room = room - 1
+    }
+    depth = limit
+    for i in 0..m {
+        while work[counts + depth] == 0 { depth = depth - 1 }
+        work[counts + depth] = work[counts + depth] - 1
+        work[packSizes + to + (work[packTree + i] & 65535)] = depth
+    }
+}
+
+// Huffman codes start at their most significant bit, the stream at the least.
+fn packReverse(code: u64, size: u64) -> u64 {
+    x = code
+    result = 0
+    for i in 0..size {
+        result = (result << 1) | (x & 1)
+        x = x >> 1
+    }
+    return result
+}
+
+// Canonical codes for the n lengths at packSizes + from (RFC 1951 section
+// 3.2.2) as size | code << 8, into packTree.
+fn packCanon(mut work: u64[], from: u64, n: u64) {
+    counts = packTree + 1160
+    for i in 0..17 { work[counts + i] = 0 }
+    for i in 0..n {
+        size = work[packSizes + from + i]
+        if size != 0 { work[counts + size] = work[counts + size] + 1 }
+    }
+    code = 0
+    for i in 1..16 {
+        code = (code + work[counts + i - 1]) << 1
+        work[counts + 17 + i] = code
+    }
+    for i in 0..n {
+        size = work[packSizes + from + i]
+        work[packTree + i] = 0
+        if size != 0 {
+            next = work[counts + 17 + size]
+            work[counts + 17 + size] = next + 1
+            work[packTree + i] = size | (packReverse(next, size) << 8)
+        }
+    }
+}
+
+// Turn the code lengths of a block into the tables of packWrite. A word holds
+// the number of bits and, above the low 8, the bits themselves. Lengths
+// include their extra bits. Distances have their code above the low 16 bits
+// and the number of extra bits in bits 8 to 15.
+fn packTables(mut work: u64[]) {
+    // The fixed code also has lengths for symbols 286 and 287.
+    packCanon(mut work, 0, 288)
+    for i in 0..256 { work[packCodes + i] = work[packTree + i] }
+    // Length zero stands for the end of the block.
+    work[packCodes + 256] = work[packTree + 256]
+    for i in 3..259 {
+        slot = work[packLengthSlot + i]
+        code = work[packTree + 257 + slot]
+        size = code & 255
+        extra = (i - packLengthBase(slot)) << size
+        work[packCodes + 256 + i] = (size + packLengthExtra(slot)) | (((code >> 8) | extra) << 8)
+    }
+    packCanon(mut work, 288, 30)
+    for i in 0..30 {
+        code = work[packTree + i]
+        work[packCodes + 515 + i] = (code & 255) | (packDistanceExtra(i) << 8) | ((code >> 8) << 16)
+    }
+}
+
+// Append count bits. The caller has checked that the whole block fits.
+fn packPut(mut out: u8[], mut work: u64[], value: u64, count: u64) {
+    bits = work[packBits] | (value << work[packCount])
+    have = work[packCount] + count
+    to = work[packOut]
+    while have >= 8 {
+        out[to] = bits & 255
+        to = to + 1
+        bits = bits >> 8
+        have = have - 8
+    }
+    work[packOut] = to
+    work[packBits] = bits
+    work[packCount] = have
+}
+
+// Encode the sequences first..last, whose literals and matches cover the
+// input from the given position on.
+fn packWrite(data: u8[], mut out: u8[], mut work: u64[], from: u64, first: u64, last: u64) {
+    at = from
+    to = work[packOut]
+    bits = work[packBits]
+    have = work[packCount]
+    for s in first..last {
+        sequence = work[packList + s]
+        stop = at + (sequence >> 32)
+        while at < stop {
+            code = work[packCodes + data[at]]
+            at = at + 1
+            bits = bits | ((code >> 8) << have)
+            have = have + (code & 255)
+            while have >= 8 {
+                out[to] = bits & 255
+                to = to + 1
+                bits = bits >> 8
+                have = have - 8
+            }
+        }
+        length = (sequence >> 16) & 511
+        if length != 0 {
+            at = at + length
+            code = work[packCodes + 256 + length]
+            bits = bits | ((code >> 8) << have)
+            have = have + (code & 255)
+            x = (sequence & 65535) - 1
+            code = work[packCodes + 515 + packSlot(work, x)]
+            extra = (code >> 8) & 255
+            value = (code >> 16) | ((x & ((1 << extra) - 1)) << (code & 255))
+            bits = bits | (value << have)
+            have = have + (code & 255) + extra
+            while have >= 8 {
+                out[to] = bits & 255
+                to = to + 1
+                bits = bits >> 8
+                have = have - 8
+            }
+        }
+    }
+    work[packOut] = to
+    work[packBits] = bits
+    work[packCount] = have
+}
+
+// Write input bytes uncompressed, in pieces of at most 65535 bytes.
+fn packStore(data: u8[], mut out: u8[], mut work: u64[], from: u64, to: u64, final: u64) {
+    at = from
+    while true {
+        n = to - at
+        if n > 65535 { n = 65535 }
+        flag = 0
+        if at + n == to { flag = final }
+        packPut(mut out, mut work, flag, 3)
+        packPut(mut out, mut work, 0, (8 - work[packCount]) & 7)
+        packPut(mut out, mut work, n | ((n ^ 65535) << 16), 32)
+        if !copyBytes(mut out, work[packOut], data, at, n) { fail("compressed output is too small") }
+        work[packOut] = work[packOut] + n
+        at = at + n
+        if at >= to { return }
+    }
+}
+
+// Run lengths of the code lengths at packSizes (RFC 1951 section 3.2.7), as
+// symbol | extra bits << 8 at packCosts + 32. Their counts go to packCosts.
+// Returns how many there are.
+fn packRuns(mut work: u64[], literals: u64, distances: u64) -> u64 {
+    for i in 0..19 { work[packCosts + i] = 0 }
+    m = packCosts + 32
+    i = 0
+    total = literals + distances
+    while i < total {
+        k = i
+        if i >= literals { k = i - literals + 288 }
+        value = work[packSizes + k]
+        run = 0
+        while i < total {
+            k = i
+            if i >= literals { k = i - literals + 288 }
+            if work[packSizes + k] != value { break }
+            run = run + 1
+            i = i + 1
+        }
+        first = value != 0
+        while run != 0 {
+            n = run
+            symbol = value
+            extra = 0
+            if first || run < 3 {
+                n = 1
+                first = false
+            } else if value != 0 {
+                if n > 6 { n = 6 }
+                symbol = 16
+                extra = n - 3
+            } else if run < 11 {
+                symbol = 17
+                extra = n - 3
+            } else {
+                if n > 138 { n = 138 }
+                symbol = 18
+                extra = n - 11
+            }
+            work[m] = symbol | (extra << 8)
+            work[packCosts + symbol] = work[packCosts + symbol] + 1
+            m = m + 1
+            run = run - n
+        }
+    }
+    return m - packCosts - 32
+}
+
+// Bits for a block's symbols with the lengths at packSizes, without extra bits.
+fn packMeasure(work: u64[]) -> u64 {
+    bits = 0
+    for i in 0..320 { bits = bits + work[packBlock + i] * work[packSizes + i] }
+    return bits
+}
+
+fn packFixed(mut work: u64[]) {
+    for i in 0..288 {
+        size = 8
+        if i >= 144 && i < 256 { size = 9 }
+        if i >= 256 && i < 280 { size = 7 }
+        work[packSizes + i] = size
+    }
+    for i in 288..320 { work[packSizes + i] = 5 }
+}
+
+// Write the sequences first..last, which cover from..to, as the cheapest kind
+// of block. Returns false, having written nothing, if it does not fit.
+fn packFinish(data: u8[], mut out: u8[], mut work: u64[], from: u64, to: u64, first: u64, last: u64, final: u64) -> bool {
+    order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    work[packBlock + 256] = 1
+    have = work[packCount]
+    pieces = (to - from + 65534) / 65535
+    if pieces == 0 { pieces = 1 }
+    stored = ((have + 10) & 120) - have + 32 + 40 * (pieces - 1) + 8 * (to - from)
+    extra = 3
+    for i in 265..285 { extra = extra + work[packBlock + i] * packLengthExtra(i - 257) }
+    for i in 4..30 { extra = extra + work[packBlock + 288 + i] * packDistanceExtra(i) }
+    packFixed(mut work)
+    fixed = packMeasure(work) + extra
+    packLengths(mut work, packBlock, 288, 14, 0)
+    packLengths(mut work, packBlock + 288, 32, 14, 288)
+    literals = 286
+    while literals > 257 && work[packSizes + literals - 1] == 0 { literals = literals - 1 }
+    distances = 30
+    while distances > 1 && work[packSizes + 287 + distances] == 0 { distances = distances - 1 }
+    runs = packRuns(mut work, literals, distances)
+    packLengths(mut work, packCosts, 19, 7, 320)
+    orders = 19
+    while orders > 4 && work[packSizes + 320 + order[orders - 1]] == 0 { orders = orders - 1 }
+    dynamic = packMeasure(work) + extra + 14 + 3 * orders
+    for i in 0..19 { dynamic = dynamic + work[packCosts + i] * work[packSizes + 320 + i] }
+    dynamic = dynamic + 2 * work[packCosts + 16] + 3 * work[packCosts + 17] + 7 * work[packCosts + 18]
+
+    bits = dynamic
+    if fixed < bits { bits = fixed }
+    if stored < bits { bits = stored }
+    room = out.len
+    if work[packOut] < room { room = room - work[packOut] } else { room = 0 }
+    if (have + bits + 7) / 8 > room { return false }
+    if stored == bits {
+        packStore(data, mut out, mut work, from, to, final)
+        return true
+    }
+    if fixed == bits {
+        packFixed(mut work)
+        packPut(mut out, mut work, final | 2, 3)
+    } else {
+        packPut(mut out, mut work, final | 4, 3)
+        packPut(mut out, mut work, (literals - 257) | ((distances - 1) << 5) | ((orders - 4) << 10), 14)
+        for i in 0..orders { packPut(mut out, mut work, work[packSizes + 320 + order[i]], 3) }
+        packCanon(mut work, 320, 19)
+        for i in 0..runs {
+            run = work[packCosts + 32 + i]
+            code = work[packTree + (run & 255)]
+            packPut(mut out, mut work, code >> 8, code & 255)
+            if run & 255 == 16 { packPut(mut out, mut work, run >> 8, 2) }
+            if run & 255 == 17 { packPut(mut out, mut work, run >> 8, 3) }
+            if run & 255 == 18 { packPut(mut out, mut work, run >> 8, 7) }
+        }
+    }
+    packTables(mut work)
+    packWrite(data, mut out, mut work, from, first, last)
+    end = work[packCodes + 256]
+    packPut(mut out, mut work, end >> 8, end & 255)
+    return true
+}
+
+// Parse one segment and leave its symbol counts at packTally.
+fn packParse(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
+    stride = 2
+    if level < 2 { stride = 4 }
+    if level > 5 { stride = 1 }
+    searched = 0
+    if data.len - from >= 16 { searched = data.len - from - 15 }
+    if searched > count { searched = count }
+    packIndex(data, mut work, from, searched, stride, work[packShift])
+    packSearch(data, mut work, from, searched, stride)
+    for k in (searched + stride - 1) / stride..(count + stride - 1) / stride + 2 { work[packFound + k] = 0 }
+    for i in packTally..packBlock { work[i] = 0 }
+    if level < 5 {
+        packGreedy(data, mut work, from, count, stride)
+        return
+    }
+    if from == 0 {
+        // Price the first segment from a quick parse of it.
+        packGreedy(data, mut work, from, count, stride)
+        for i in 0..320 {
+            work[packModel + i] = work[packTally + i]
+            work[packTally + i] = 0
+        }
+        work[packCursor] = from
+        work[packSequences] = 0
+    }
+    packPrice(mut work)
+    packChoose(data, mut work, from, count, stride)
+    for i in 0..320 { work[packModel + i] = work[packModel + i] / 2 + work[packTally + i] }
+    // Short matches pay off in binary data, whose literals are expensive.
+    // Entries under the other hash turn stale, which is harmless.
+    kinds = 0
+    for i in 0..256 { if work[packModel + i] != 0 { kinds = kinds + 1 } }
+    work[packShift] = 0
+    if kinds >= packKinds { work[packShift] = 8 }
+}
+
+// Append the bare stream for data at start. Returns the new end of the output.
+fn packStream(data: u8[], level: u64, mut out: u8[], start: u64, mut work: u64[]) -> Result<u64> {
+    full = "compressed output is too small"
+    if level > 9 { return failure("compression level must be from 0 to 9") }
+    if work.len < packWords { return failure("compression workspace is too small") }
+    packReset(mut work)
+    work[packOut] = start
+    if level == 0 {
+        pieces = (data.len + 65534) / 65535
+        if pieces == 0 { pieces = 1 }
+        if out.len < start || data.len + 5 * pieces > out.len - start { return failure(full) }
+        packStore(data, mut out, mut work, 0, data.len, 1)
+        return success(work[packOut])
+    }
+    from = 0
+    block = 0        // input position and first sequence of the open block
+    first = 0
+    cost = 0
+    while from < data.len {
+        count = data.len - from
+        if count > packSegment { count = packSegment }
+        last = work[packSequences]
+        cursor = work[packCursor]
+        packParse(data, mut work, from, count, level)
+        from = from + count
+        alone = packEntropy(work, packTally, packNone)
+        joined = packEntropy(work, packTally, packBlock)
+        // A new block costs about 90 bytes of code lengths.
+        if block != cursor && (joined > cost + alone + 64 * 720 || from - block > 262144) {
+            if !packFinish(data, mut out, mut work, block, cursor, first, last, 0) { return failure(full) }
+            for i in packBlock..packModel { work[i] = 0 }
+            block = cursor
+            first = last
+            joined = alone
+        }
+        cost = joined
+        for i in 0..320 { work[packBlock + i] = work[packBlock + i] + work[packTally + i] }
+        // The next segment adds fewer than 5470 sequences.
+        if work[packSequences] + 5470 > packListSize && from < data.len {
+            cursor = work[packCursor]
+            if !packFinish(data, mut out, mut work, block, cursor, first, work[packSequences], 0) { return failure(full) }
+            for i in packBlock..packModel { work[i] = 0 }
+            block = cursor
+            first = 0
+            work[packSequences] = 0
+            cost = 0
+        }
+    }
+    if !packFinish(data, mut out, mut work, block, data.len, first, work[packSequences], 1) { return failure(full) }
+    if work[packCount] != 0 { packPut(mut out, mut work, 0, 8 - work[packCount]) }
+    return success(work[packOut])
+}
+
+fn packBytes(mut out: u8[], at: u64, value: u64, count: u64) {
+    for i in 0..count { out[at + i] = (value >> (8 * i)) & 255 }
+}
+
+// A bare DEFLATE stream at the start of out. Returns its length. The output
+// needs bound(data.len) bytes at most.
+fn deflateInto(data: u8[], level: u64, mut out: u8[], mut work: u64[]) -> Result<u64> {
+    return packStream(data, level, mut out, 0, mut work)
+}
+
+// The same in a zlib wrapper (RFC 1950).
+fn zlibInto(data: u8[], level: u64, mut out: u8[], mut work: u64[]) -> Result<u64> {
+    if out.len < 6 { return failure("compressed output is too small") }
+    hint = 0x0178
+    if level > 1 { hint = 0x5e78 }
+    if level > 5 { hint = 0x9c78 }
+    if level > 6 { hint = 0xda78 }
+    packBytes(mut out, 0, hint, 2)
+    end = packStream(data, level, mut out, 2, mut work)?
+    if out.len - end < 4 { return failure("compressed output is too small") }
+    sum = adler32(data, 1)
+    for i in 0..4 { out[end + i] = (sum >> (24 - 8 * i)) & 255 }
+    return success(end + 4)
+}
+
+// The same as one gzip member without a name or time (RFC 1952).
+fn gzipInto(data: u8[], level: u64, mut out: u8[], mut work: u64[]) -> Result<u64> {
+    if out.len < 18 { return failure("compressed output is too small") }
+    packBytes(mut out, 0, 0x88b1f, 8)
+    out[8] = 0
+    if level == 1 { out[8] = 4 }
+    if level == 9 { out[8] = 2 }
+    out[9] = 255
+    end = packStream(data, level, mut out, 10, mut work)?
+    if out.len - end < 8 { return failure("compressed output is too small") }
+    packBytes(mut out, end, crc32(data, 0), 4)
+    packBytes(mut out, end + 4, data.len & 0xffffffff, 4)
+    return success(end + 8)
+}
+
+fn deflate(data: u8[], level: u64) -> Result<Blob> {
+    out = heap(bound(data.len))
+    work = workspace()
+    n = deflateInto(data, level, mut out, mut work)?
+    return snapshot(out, 0, n)
+}
+
+fn zlib(data: u8[], level: u64) -> Result<Blob> {
+    out = heap(bound(data.len))
+    work = workspace()
+    n = zlibInto(data, level, mut out, mut work)?
+    return snapshot(out, 0, n)
+}
+
+fn gzip(data: u8[], level: u64) -> Result<Blob> {
+    out = heap(bound(data.len))
+    work = workspace()
+    n = gzipInto(data, level, mut out, mut work)?
+    return snapshot(out, 0, n)
+}
