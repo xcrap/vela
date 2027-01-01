@@ -67,7 +67,7 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
 static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
@@ -79,8 +79,9 @@ const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
     { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED },
     { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE },
+    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED },
 };
-const uint64_t vela_gpu_kernel_count = 10;
+const uint64_t vela_gpu_kernel_count = 11;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -161,7 +162,7 @@ static void run_trap(uint64_t n, uint64_t at, uint64_t code) {
 }
 
 // Views begin in the middle of an array, and only part of it is written.
-static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
+static void run_grid(uint64_t kernel, uint64_t work, uint64_t rows, uint64_t width, uint64_t skip) {
     uint64_t n = rows * width;
     uint8_t *in = array(n + skip, 1);
     uint32_t *out = array(n + skip, 4), *want = array(n + skip, 4);
@@ -170,7 +171,7 @@ static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
     bool cut = rows > 2 && width > 2;
     for (int pass = 0; pass < 2; pass++) {
         uint32_t *to = pass ? out : want;
-        if (pass && OFFER(PLANE, HUGE_WORK, cut, rows - cut, cut, width - cut, width,
+        if (pass && OFFER(kernel, work, cut, rows - cut, cut, width - cut, width,
                           ADDRESS(&views[1]) | tag, ADDRESS(&views[3]) | tag)) break;
         for (uint64_t y = cut; y < rows - cut; y++)
             for (uint64_t x = cut; x < width - cut; x++)
@@ -179,6 +180,8 @@ static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
     check("plane", n, out, want, (n + skip) * 4);
     release(in, 1); release(out, 4); release(want, 4);
 }
+
+static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) { run_grid(PLANE, HUGE_WORK, rows, width, skip); }
 
 // Work that the estimate does not show, as in a loop without a known end.
 static void run_spin(uint64_t kernel, uint64_t n, uint64_t most, uint64_t work) {
@@ -348,6 +351,23 @@ int main(int argc, char **argv) {
     } else if (!strcmp(what, "long")) {
         // Nothing is known about the kernel yet, except for its estimate.
         run_scale(value, 0, value * 30000000);
+    } else if (!strcmp(what, "crowd")) {
+        // Nothing vouches for the estimate of this kernel.
+        run_spin(SPIN, value, 1, value * 100);
+    } else if (!strcmp(what, "masked")) {
+        // Every iteration might take 60 ms by its estimate, but none does.
+        for (int i = 0; i < 2; i++) run_spin(BOUNDED, value, 1, value * 500000);
+    } else if (!strcmp(what, "rows")) {
+        run_plane(102, 13002, 0);
+        run_grid(GRID, 1300000 * UINT64_C(1300000), 102, 13002, 0);
+    } else if (!strcmp(what, "harmless")) {
+        // So might the loops of this batch, although only one after the other.
+        uint32_t *a = array(300, 4), *b = array(300, 4);
+        uint64_t *c = array(300, 8), ok = OFFER(BEGIN, HUGE_WORK, 0, 2000, ADDRESS(a), ADDRESS(b), ADDRESS(c));
+        for (int i = 0; ok && i < 2000; i++) ok = OFFER(BOUNDED, 300 * UINT64_C(800000), 0, 300, 1, ADDRESS(a));
+        OFFER(END, 0, 0, ok);
+        release(a, 4); release(b, 4); release(c, 8);
+    } else if (!strcmp(what, "few")) { run_batch(1000, 4, 0, FINE);
     } else if (!strcmp(what, "holds")) {
         // Both sides of each limit, first as single loops and then in batches
         // of one step: iterations, operations for each, taken or not.

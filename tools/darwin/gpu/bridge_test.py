@@ -252,6 +252,37 @@ class Bridge(unittest.TestCase):
         self.run_case("long", 1 << 20, mode="require", program="failing", VELA_GPU_PIECE_NS="1")
         self.assertEqual(self.of("dispatch")[0]["pieces"], "256")
 
+    def test_a_loop_of_unknown_length_keeps_its_pieces_small(self):
+        # Each iteration might use up its budget. So no more than 12,288 run
+        # at once before a piece was measured, and then 126,976.
+        for n, pieces in ((12288, None), (12289, "2")):
+            self.run_case("crowd", n, mode="require")
+            self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
+        self.run_case("crowd", 1 << 22, mode="require")
+        self.assertGreaterEqual(int(self.of("dispatch")[0]["pieces"]), 34)
+        # Small loops of a batch do not share a command before one was measured.
+        self.run_case("few", mode="force", program="failing", VELA_GPU_FAIL="command:3")
+        self.one_fallback("command")
+
+    def test_iterations_that_turn_out_short_do_not_lift_the_limit(self):
+        # The next ones may take as long as the estimate says, here 60 ms. So
+        # no more than 339,968 run at once, in the first run and in the next.
+        self.run_case("masked", 1 << 22, mode="force")
+        self.assertEqual(len(self.of("dispatch")), 2)
+        for line in self.of("dispatch"):
+            self.assertGreaterEqual(int(line.get("pieces", 1)), 13)
+        # Nor do more than five seconds of them share the command of a batch.
+        self.run_case("harmless", mode="force")
+        self.assertEqual(len(self.of("batch")), 1)
+        self.run_case("harmless", mode="force", program="failing", VELA_GPU_FAIL="command:35")
+        self.one_fallback("command")
+
+    def test_long_rows_are_cut(self):
+        # One row of 13,000 columns could take too long. So the 100 rows are
+        # cut into pieces of 40 columns, with and without a known length.
+        self.run_case("rows", mode="require", program="failing", VELA_GPU_PIECE_NS="1")
+        self.assertEqual([f["pieces"] for f in self.of("dispatch")], ["325", "325"])
+
     def test_a_long_iteration_breaks_a_batch(self):
         self.run_case("heavy", 1000)
         # Four offers: two break and each is followed by a pause.
