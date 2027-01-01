@@ -16,8 +16,8 @@ WINDOW, LARGEST, MASK = 131072, 64 << 20, (1 << 64) - 1
 DARWIN = sys.platform == "darwin"
 
 
-def build(root, output):
-    done = subprocess.run([root / "vela", "build", SOURCE, "-o", output], capture_output=True, text=True, cwd=root)
+def build(root, output, source=SOURCE):
+    done = subprocess.run([root / "vela", "build", source, "-o", output], capture_output=True, text=True, cwd=root)
     if done.returncode:
         raise RuntimeError(done.stderr[-2000:])
     return output
@@ -59,10 +59,12 @@ def shown(parts):
 
 class Stream:
     """Shared builds. The subclasses run side by side in tools/darwin/io_parts.txt."""
+    source, kernel, label = SOURCE, "stream.s", b"Nstream_split"
+
     @classmethod
     def setUpClass(cls):
         cls.work = Path(tempfile.mkdtemp(prefix="vela-stream-"))
-        cls.programs = [build(ROOT, cls.work / "native")]
+        cls.programs = [build(ROOT, cls.work / "native", cls.source)]
         if DARWIN:  # The same compiler without the kernels runs the Vela bodies.
             plain = cls.work / "plain"
             for name in ("packages/vela", "tools"):
@@ -74,10 +76,10 @@ class Stream:
             for path in (ROOT / ".build/darwin-arm64").iterdir():
                 if path.is_file():
                     shutil.copy2(path, kept)
-            (plain / "tools/darwin/native/stream.s").unlink(missing_ok=True)
-            cls.programs.append(build(plain, cls.work / "bodies"))
-            kernels = [b"Nstream_split" in subprocess.check_output(["/usr/bin/nm", p]) for p in cls.programs]
-            assert kernels == [(ROOT / "tools/darwin/native/stream.s").exists(), False]
+            (plain / "tools/darwin/native" / cls.kernel).unlink(missing_ok=True)
+            cls.programs.append(build(plain, cls.work / "bodies", cls.source))
+            kernels = [cls.label in subprocess.check_output(["/usr/bin/nm", p]) for p in cls.programs]
+            assert kernels == [(ROOT / "tools/darwin/native" / cls.kernel).exists(), False]
 
     @classmethod
     def tearDownClass(cls):

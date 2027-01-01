@@ -1,0 +1,65 @@
+// Driven by io_number.py, which runs it with and without the Apple kernels
+// and compares both with Python.
+import builder
+import fs
+import scan
+
+fn show(data: u8[], start: u64, stop: u64, mut out: byteVector) {
+    found = scan.unsigned(data, start, stop)
+    builder.appendU64(mut out, found.value)
+    if found.ok { push(mut out, " ok\n") } else { push(mut out, " no\n") }
+}
+
+// Every start with every length up to the limit, past both ends included.
+fn spans(data: u8[], longest: u64, mut out: byteVector) {
+    for start in 0..data.len + 2 {
+        for n in 0..longest + 1 { show(data, start, start + n, mut out) }
+    }
+}
+
+fn hostile(data: u8[], mut out: byteVector) {
+    places = array(11)
+    places[1] = 1
+    places[2] = 2
+    places[3] = data.len
+    places[4] = data.len + 1
+    places[5] = 1 << 32
+    places[6] = 1 << 62
+    places[7] = (1 << 63) - 1
+    places[8] = 1 << 63
+    places[9] = 0 - 8
+    places[10] = 0 - 1
+    for start in places {
+        for stop in places { show(data, start, stop, mut out) }
+    }
+}
+
+// One block holds the whole file, lent as a view.
+fn check(block: u8[], mut state: u64[]) -> Result<bool> {
+    data = heap(block.len)
+    for i in 0..data.len { data[i] = block[i] }
+    out = byteVector()
+    spans(data, 26, mut out)
+    spans(view(data, 3, data.len - 7), 26, mut out)
+    // The view ends the number. The digits after it do not count.
+    for start in 0..40 {
+        for n in 0..26 {
+            show(view(data, start, n), 0, n, mut out)
+            show(view(data, start, n), 0, n + 1, mut out)
+        }
+    }
+    hostile(data, mut out)
+    none = heap(0)
+    hostile(none, mut out)
+    hostile(view(data, data.len, 0), mut out)
+    hostile(view(data, data.len - 1, 1), mut out)
+    state[0] = state[0] + 1
+    fs.drain(mut out, 0)?
+    return success(true)
+}
+
+fn main() {
+    state = array(1)
+    fs.blocks(arg(1), 1 << 20, mut state, check)?
+    if state[0] != 1 { fail("expected one block") }
+}
