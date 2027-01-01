@@ -186,6 +186,15 @@ class Bridge(unittest.TestCase):
                 self.assertGreater(int(plain.get("pieces", 1)), 2)
                 self.assertEqual("pieces" not in bounded, whole)
 
+    def test_a_thread_that_may_start_over_counts_twice(self):
+        for work, whole in ((100_000_000, True), (101_000_000, False)):
+            self.run_case("twice", work, mode="require")
+            self.assertEqual("pieces" not in self.of("dispatch")[0], whole)
+        self.run_case("again")
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [200000, 300, 101, 201])
+        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")], [("cost", "long_iterations")])
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "2")
+
     def test_a_failure_in_a_later_piece_restores_everything(self):
         few = {"mode": "force", "program": "failing", "VELA_GPU_PIECE_NS": "1000"}
         self.run_case("late", **few)

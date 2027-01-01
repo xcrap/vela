@@ -18,8 +18,8 @@ static const double SHORT_HOLD_NS = 100e6, LONG_HOLD_NS = 500e6, GAIN = 10;
 // slow on the device is slow on the CPU as well. The device needs at least the
 // time of one iteration. More of them than run at once take longer, but the CPU
 // loses even more on those.
-bool vela_gpu_holds_too_long(uint64_t work, MTLSize grid) {
-    double hold = vela_gpu_hold_ns(work, grid);
+bool vela_gpu_holds_too_long(uint64_t index, uint64_t work, MTLSize grid) {
+    double hold = vela_gpu_hold_ns(index, work, grid);
     return hold > LONG_HOLD_NS ||
         (hold > SHORT_HOLD_NS && vela_gpu_cpu_ns(work) < GAIN * vela_gpu_thread_ns(work, grid));
 }
@@ -27,10 +27,10 @@ bool vela_gpu_holds_too_long(uint64_t work, MTLSize grid) {
 // Is a loop with this many scalar operations worth a dispatch of about
 // 0.3 ms? Provisional, to be tuned with measurements. Without some 20 threads
 // to share the work the CPU is faster.
-static const char *not_worth(uint64_t work, MTLSize grid) {
+static const char *not_worth(uint64_t index, uint64_t work, MTLSize grid) {
     if (work < 4000000 || work >> 63) return "";
     if (vela_gpu_thread_ns(work, grid) >= vela_gpu_cpu_ns(work)) return "few iterations";
-    return vela_gpu_holds_too_long(work, grid) ? "long iterations" : NULL;
+    return vela_gpu_holds_too_long(index, work, grid) ? "long iterations" : NULL;
 }
 
 // A batch waits once, about a millisecond in all, and then needs some 7
@@ -114,7 +114,7 @@ static struct vela_gpu_refusal offer(uint64_t index, const uint64_t *args, MTLSi
     else if (vela_gpu_forked) refusal.reason = VELA_GPU_FORKED;
     else if (grid.width > UINT32_MAX || grid.height > UINT32_MAX) refusal.reason = VELA_GPU_EXTENT;
     else if (!eager && begin && !worth_batch(args[0], grid.width)) refusal.reason = VELA_GPU_COST;
-    else if (!eager && !begin && (refusal.detail = not_worth(args[0], grid))) refusal.reason = VELA_GPU_COST;
+    else if (!eager && !begin && (refusal.detail = not_worth(index, args[0], grid))) refusal.reason = VELA_GPU_COST;
     else if (!eager && paused(index, &refusal.code)) refusal.reason = VELA_GPU_BACKOFF;
     if (refusal.reason) return refusal;
     @autoreleasepool {

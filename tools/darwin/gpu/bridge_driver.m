@@ -67,7 +67,7 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
 static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
@@ -78,8 +78,9 @@ const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0 },
     { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
     { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED },
+    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE },
 };
-const uint64_t vela_gpu_kernel_count = 9;
+const uint64_t vela_gpu_kernel_count = 10;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -319,6 +320,13 @@ int main(int argc, char **argv) {
         // The same loop and estimate, first without a promise and then with one.
         run_spin(SPIN, 200000, 100, value);
         run_spin(BOUNDED, 200000, 100, value);
+    } else if (!strcmp(what, "twice")) { run_spin(TWICE, 200000, 100, value);
+    } else if (!strcmp(what, "again")) {
+        // Both sides of each limit if a thread may start over. The last loop
+        // gains enough, because that compares the plain estimate.
+        static const uint64_t sides[][2] = { { 200000, 100000 }, { 300, 2080000 }, { 300, 2085000 },
+            { 101, 415000 }, { 101, 420000 }, { 201, 420000 } };
+        for (int i = 0; i < 6; i++) run_spin(TWICE, sides[i][0], 1, sides[i][0] * sides[i][1]);
     } else if (!strcmp(what, "threads")) {
         // The same work for the loop, shared by few or many threads.
         run_scale(1 << 20, 0, HUGE_WORK);

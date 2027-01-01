@@ -67,14 +67,20 @@ double vela_gpu_thread_ns(uint64_t work, MTLSize grid) {
     return work / ((double)grid.width * grid.height) * THREAD_NS;
 }
 
-double vela_gpu_hold_ns(uint64_t work, MTLSize grid) {
-    return work / ((double)grid.width * grid.height) * SLOW_THREAD_NS;
+// How often a thread may run its iteration. Few start over, so this matters for
+// the longest time of a loop and not for the usual one.
+static double turns(uint64_t index) { return vela_gpu_kernels[index].flags & VELA_GPU_TWICE ? 2 : 1; }
+
+double vela_gpu_hold_ns(uint64_t index, uint64_t work, MTLSize grid) {
+    return turns(index) * work / ((double)grid.width * grid.height) * SLOW_THREAD_NS;
 }
 
 // Iterations that may take long by themselves do not share a command buffer
 // with other loops, nor with more of their own than run at once, unless a
 // measurement showed that they are faster than that.
-static bool slow(uint64_t work, MTLSize grid) { return vela_gpu_hold_ns(work, grid) > PATIENCE * TARGET_NS; }
+static bool slow(uint64_t index, uint64_t work, MTLSize grid) {
+    return vela_gpu_hold_ns(index, work, grid) > PATIENCE * TARGET_NS;
+}
 
 static double target_ns(void) {
 #ifdef VELA_GPU_TEST
@@ -142,8 +148,8 @@ static bool record(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pip
     return true;
 }
 
-// Operations that cannot hold the device for too long, whatever they are.
-static double harmless(void) { return PATIENCE * target_ns() / SLOWEST_RATE; }
+// Estimated operations that cannot hold the device for too long, whatever they are.
+static double harmless(uint64_t index) { return PATIENCE * target_ns() / SLOWEST_RATE / turns(index); }
 
 // One piece runs while the next one waits behind it, so the device is never
 // idle. The size of a piece follows the measured time of the one before the
@@ -176,8 +182,8 @@ static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipe
     uint64_t *first = &call->words[across ? 3 : 1], start = *first;
     double row = work / rows, target = target_ns(), average = guess ? 0 : rate;
     double least = fewest / breadth;
-    double most = guess ? MAX(work / 64, bounded ? harmless() : 0) : target / 2 / rate;
-    if (guess && slow(work, grid)) most = least * row;
+    double most = guess ? MAX(work / 64, bounded ? harmless(index) : 0) : target / 2 / rate;
+    if (guess && slow(index, work, grid)) most = least * row;
     double largest = guess && !bounded ? work / 4 : work, quick = guess && bounded ? 8 : 4;
     if (current) submit(false);
     stream.piece_ns = stream.piece_work = stream.pace = 0;
@@ -221,8 +227,8 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     bool guess = !(rates[index] > 0);
     double threads = grid.width * (double)grid.height;
     double fewest = expected > PATIENCE * target ? FULL : THREADS;
-    bool lone = slow(work, grid), small = lone ? threads <= FULL : threads < 2 * fewest;
-    bool sure = vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED && work <= harmless();
+    bool lone = slow(index, work, grid), small = lone ? threads <= FULL : threads < 2 * fewest;
+    bool sure = vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED && work <= harmless(index);
     bool whole = small || (guess ? sure : expected <= PATIENCE * target);
     // Several loops without a measured rate could add up to too much. Alone,
     // this one also gets its rate for the next time.

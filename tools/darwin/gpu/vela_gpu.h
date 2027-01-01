@@ -22,6 +22,7 @@ enum {
     VELA_GPU_BEGIN = 2,     // opens a batch, has no shader
     VELA_GPU_END = 4,       // closes a batch, has no shader
     VELA_GPU_BOUNDED = 16,  // the work estimate is an upper bound for the loop
+    VELA_GPU_TWICE = 32,    // a thread may start over, so it can take twice its estimate
 };
 
 // A batch runs the offered loops of a whole step loop without waiting after
