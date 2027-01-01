@@ -1035,6 +1035,7 @@ for i in 0..n {
 print(at)
 print(t)""", CPU),
     "position by a load": ("t = 0\n for i in 0..n { if w[i] > w[t] { t = i } }" + LAST, CPU),
+    "half of the larger value": ("t = q\n for i in 0..n { if a[i] > t { t = a[i] / u32(2) } }\n print(u64(t))", CPU),
     "another value than compared": ("t = 0\n for i in 0..n { if w[i] > t { t = w[i] / 2 } }" + LAST, CPU),
     "sums so far": ("t = k\n for i in 0..n { t = t + w[i]\n big[i] = t }" + LAST, CPU),
     "sum as an index": ("t = 0\n for i in 0..n { t = t + 1\n out[t] = out[t] * u32(3) + a[i] }" + LAST, CPU),
