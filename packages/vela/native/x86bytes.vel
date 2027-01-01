@@ -1,5 +1,5 @@
 // Public: index emit lines writeHint
-// Search sixteen candidate starts at a time with baseline x86-64 SSE2.
+// Search 16 candidate starts at a time with SSE2, or 32 with AVX2.
 // For lengths 1..32, select the earliest lane matching both endpoints,
 // then verify the entire needle. A failed candidate advances one byte,
 // preserving overlapping matches. Larger needles use the linear KMP path.
@@ -530,6 +530,58 @@ fn sumBlocks(byte: bool, mut out: u8[], at: u64) -> u64 {
     return pos
 }
 
+// Scan a whole block of legal starts, comparing both endpoints. For
+// lengths 4..16, two overlapping dword or qword comparisons cover
+// the entire needle, even for a start in the last lane.
+fn blockFind(mut out: u8[], at: u64) -> u64 {
+    small = x86.op(mut out, at, 0x488d41fc83f80c)
+    other = x86.op(mut out, small, 0x0f87)
+    p = x86.op(mut out, other+4, 0x4c89c04829f0)       // rax = legal starts remaining
+    few = x86.op(mut out, p, 0x4883f8200f82)
+    p = x86.scanWidth(mut out, few+4)
+    baseline = x86.op(mut out, p, 0x83f8020f82)
+    p = x86.op(mut out, baseline+4, 0x4c8d5c0bff)     // r11 = base + length - 1
+    p = x86.op(mut out, p, 0xc4e27d7807)             // broadcast first byte
+    head = x86.op(mut out, p, 0xc4e27d784c0fff)     // broadcast last byte
+    p = x86.op(mut out, head, 0xc5fd741433)
+    p = x86.op(mut out, p, 0xc4c175741c33)
+    p = x86.op(mut out, p, 0xc5eddbd3c5fdd7d2)     // mask of candidate starts
+    hit = x86.op(mut out, p, 0x85d275)
+    p = x86.op(mut out, hit+1, 0x4883c620)          // skip block
+    check = p
+    p = x86.op(mut out, p, 0x4c89c04829f0)
+    p = x86.op(mut out, p, 0x4883f82073)
+    p = x86.put(mut out, p, 1, head-p-1)
+    tail = x86.op(mut out, p, 0xeb)
+    out[hit] = tail-hit
+    p = x86.op(mut out, tail+1, 0x0fbcd24801d6)      // first endpoint match
+    qword = x86.op(mut out, p, 0x4883f90877)
+    mismatch = x86.op(mut out, qword+1, 0x8b073b043375)
+    p = x86.op(mut out, mismatch+1, 0x8b440ffc)
+    mismatchEnd = x86.op(mut out, p, 0x413b4433fd75)
+    match4 = x86.op(mut out, mismatchEnd+1, 0xeb)
+    out[qword] = match4-qword
+    mismatch8 = x86.op(mut out, match4+1, 0x488b07483b043375)
+    p = x86.op(mut out, mismatch8+1, 0x488b440ff8)
+    mismatchEnd8 = x86.op(mut out, p, 0x493b4433f975)
+    out[match4] = mismatchEnd8-match4
+    p = x86.op(mut out, mismatchEnd8+1, 0xc5f8774889f3)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[mismatch8] = p-mismatch8-1
+    out[mismatchEnd8] = p-mismatchEnd8-1
+    out[mismatch] = p-mismatch-1
+    out[mismatchEnd] = p-mismatchEnd-1
+    p = x86.op(mut out, p, 0x48ffc6eb)             // preserve overlapping matches
+    p = x86.put(mut out, p, 1, check-p-1)
+    out[tail] = p-tail-1
+    p = x86.op(mut out, p, 0xc5f877)
+    x86control.rel(mut out, other, p)
+    x86control.rel(mut out, few, p)
+    x86control.rel(mut out, baseline, p)
+    return p
+}
+
+
 fn search(mut out: u8[], at: u64) -> u64 {
     pos = x86.op(mut out, at, 0x4885db0f88) // test rbx,rbx / js fallback
     tagged = pos
@@ -548,7 +600,7 @@ fn search(mut out: u8[], at: u64) -> u64 {
     pos = x86.op(mut out, pos, 0x49ffc0)                     // inc r8
     pos = x86.op(mut out, pos, 0x4c39c6)                     // cmp rsi,r8
     toMiss4 = x86.op(mut out, pos, 0x0f83)                   // jae miss
-    pos = toMiss4 + 4
+    pos = blockFind(mut out, toMiss4 + 4)
     pos = x86.op(mut out, pos, 0x4c8d5c0bff)                 // lea r11,[rbx+rcx-1]
     pos = x86.op(mut out, pos, 0x0fb607)                     // movzx eax,byte ptr [rdi]
     pos = x86.op(mut out, pos, 0x69c001010101)               // imul eax,eax,0x01010101
@@ -619,6 +671,37 @@ fn search(mut out: u8[], at: u64) -> u64 {
     return pos
 }
 
+// Compare four vectors at a time, retaining the exact scalar tail.
+fn blockEqual(mut out: u8[], at: u64) -> u64 {
+    small = x86.op(mut out, at, 0x4881f980000000)
+    short = x86.op(mut out, small, 0x0f82)
+    p = x86.scanWidth(mut out, short+4)
+    narrow = x86.op(mut out, p, 0x83f8020f82)
+    loop = narrow+4
+    p = loop
+    // XOR corresponding 32-byte blocks and reduce to a single VTEST.
+    for lane in 0..4 {
+        p = x86.op(mut out, p, 0xc5fe6f441300 | (lane << 19) | (lane << 5))
+        p = x86.op(mut out, p, (0xc5fdef441600 ^ (lane << 35)) | (lane << 19) | (lane << 5))
+    }
+    p = x86.op(mut out, p, 0xc5fdebc2c5f5ebcb)
+    p = x86.op(mut out, p, 0xc5fdebc1)
+    mismatch = x86.op(mut out, p, 0xc4e27d17c075)
+    p = x86.op(mut out, mismatch+1, 0x4883ea804883c180) // advance 128 bytes
+    p = x86.op(mut out, p, 0x4881f98000000073)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    done = x86.op(mut out, p, 0xeb)
+    out[mismatch] = done-mismatch
+    p = x86.op(mut out, done+1, 0xc5f87731db)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[done] = p-done-1
+    p = x86.op(mut out, p, 0xc5f877)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, narrow, p)
+    return p
+}
+
+
 fn equal(mut out: u8[], at: u64) -> u64 {
     pos = x86.op(mut out, at, 0x4889d84809f00f88) // (rbx | rsi) has tag bit
     tagged = pos
@@ -628,6 +711,7 @@ fn equal(mut out: u8[], at: u64) -> u64 {
     toDifferent1 = x86.op(mut out, pos, 0x0f85)                // jne different
     pos = toDifferent1 + 4
     pos = x86.op(mut out, pos, 0x31d2)                       // xor edx,edx
+    pos = blockEqual(mut out, pos)
     // Reduce four SSE2 comparisons to one branch per complete cache line.
     // XMM2..4 are caller scratch. Keep the 16-byte and scalar tails below.
     pos = x86.op(mut out, pos, 0x4883f940)

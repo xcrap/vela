@@ -5,6 +5,8 @@ import unittest
 import x86loop_test
 from x86row_test import load, MASK
 
+SAVE_PRIOR = bytes.fromhex("4d 0f 43 c1")  # cmovae r8,r9
+
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class Choices(unittest.TestCase):
@@ -36,6 +38,122 @@ class Choices(unittest.TestCase):
     mov x{output}, x0
 .done:
 """, "\n".join(load(19, value)) + "\n" + before, "\n".join(check), count)
+
+    def fold(self, threshold, n=17, *, combine="eor", tail="mul", factor=0x100007f777,
+             mask=255, entry="", skip="", alias=False, observe=None, shorten=False):
+        def apply(op, left, right):
+            return {"eor": left ^ right, "add": left + right, "mul": left * right,
+                    "sub": left - right, "and": left & right, "orr": left | right}[op] & MASK
+
+        values = [((i + 123) * 0x7ab5fd71441) & MASK for i in range(max(n, 1))]
+        seed, prior = MASK-21, 513
+        product, salt = 0xff0134000652, 0x10012345675
+        limit = n
+        for i, word in enumerate(values):
+            if i == limit:
+                break
+            first, second = word & mask, threshold
+            if first >= threshold or (entry and not i):
+                prior = seed
+                mapped = apply("mul", word, prior if alias else product) ^ salt
+                first, second = apply(combine, seed, mapped), mapped
+                if tail:
+                    second = factor if factor is not None else salt
+                    first = apply(tail, first, second)
+                seed = first
+                if shorten:
+                    limit -= 1
+        init = load(19, MASK-21) + load(7, threshold) + load(8, product) + load(9, salt)
+        check = []
+        if observe is not None:
+            check += load(27, (first, second)[observe]) + ["cmp x2, x27", "b.ne vc_trap"]
+        for reg, value in ((0, limit), (1, limit), (6, values[max(limit-1, 0)]), (7, threshold), (8, product), (9, salt),
+                           (10, limit), (12, prior), (19, seed), (20, limit)):
+            check.extend(load(27, value) + [f"cmp x{reg}, x27", "b.ne vc_trap"])
+        init = "\n".join(init)
+        check = "\n".join(check)
+        data = "\n".join(f".quad {v}" for v in values)
+        operand = "\n".join(load(1, factor)) if factor is not None else "mov x1, x9"
+        suffix = f"{operand}\n{tail} x0, x0, x1" if tail else ""
+        return self.execute(f"""
+    {init}
+    adrp x21, .words
+    add x21, x21, :lo12:.words
+    mov x10, #{n}
+    mov x12, #513
+    mov x0, #0
+    mov x20, #0
+    ldr x6, [x21]
+    mov x1, x10
+    cmp x0, x1
+    b.hs .done
+    {entry}
+.Lrepeat31:
+    mov x1, x0
+    mov x0, x21
+    add x0, x0, x1, lsl #3
+    ldr x0, [x0]
+    mov x6, x0
+    {skip}
+    mov x0, x6
+    and x0, x0, #{mask}
+    mov x1, x7
+    cmp x0, x1
+    b.lo .next
+.apply:
+    mov x0, x19
+    mov x12, x0
+    mov x0, x6
+    mov x1, x{12 if alias else 8}
+    mul x0, x0, x1
+    mov x1, x9
+    eor x0, x0, x1
+    mov x1, x0
+    mov x0, x12
+    {combine} x0, x0, x1
+    {"sub x10, x10, #1" if shorten else ""}
+    {suffix}
+    mov x19, x0
+.next:
+    {f"mov x2, x{observe}" if observe is not None else ""}
+    add x0, x20, #1
+    mov x20, x0
+    mov x1, x10
+    cmp x0, x1
+    b.lo .Lrepeat31
+.done:
+    b.lo vc_trap
+    b.ne vc_trap
+    {check}
+    ret
+    .section .rodata
+    .byte 0
+.words:
+    {data}
+    .text
+""")
+
+    def test_conditional_fold_identities(self):
+        # The prior accumulator in X12 is observable even after rejected inputs.
+        for threshold in (0, 1, 128, 255, 256, MASK):
+            for op in ("eor", "add", "mul", "sub", "and", "orr"):
+                image = self.fold(threshold, combine=op)
+                self.assertTrue(SAVE_PRIOR in image, (threshold, op))
+                self.assertTrue(bytes.fromhex("49 0f b6 da") in image)
+        for n in (0, 1, 2, 33):
+            for tail, factor in (("", None), ("and", None), ("eor", MASK), ("mul", 0)):
+                image = self.fold(32123, n, mask=65535, tail=tail, factor=factor)
+                self.assertTrue(SAVE_PRIOR in image, (n, tail, factor))
+                self.assertTrue(bytes.fromhex("49 0f b7 da") in image)
+
+    def test_conditional_fold_entry_and_fallback(self):
+        self.fold(256, entry="b .apply")
+        # Reject local jumps past the compare, reads of the saved X12,
+        # live comparison temporaries, and writes to the loop bound.
+        for image in (self.fold(0, skip="b .apply"), self.fold(128, alias=True),
+                      self.fold(0, observe=0), self.fold(256, observe=1),
+                      self.fold(0, n=2, shorten=True)):
+            self.assertFalse(SAVE_PRIOR in image)
 
     def test_select_by_last_shifted_bit(self):
         for op, cc in (("cbnz", "42"), ("cbz", "43")):

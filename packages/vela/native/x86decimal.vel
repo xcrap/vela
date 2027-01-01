@@ -84,6 +84,54 @@ fn scanTable(mut out: u8[], at: u64, refs: vector) -> u64 {
     return at + 15 + 5*16
 }
 
+// A one- through nineteen-digit decimal fits in u64 without overflow.
+// Right-align it in a 32-byte vector. Masked-off bytes are never read,
+// even if they precede the first accessible page of the buffer.
+fn maskedScan(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.scanWidth(mut out, at)
+    scalar = x86.op(mut out, p, 0x83f8030f82) // require AVX512F/BW/VL
+    p = x86.op(mut out, scalar+4, 0x4889f14829f9) // rcx = -width
+    long = x86.op(mut out, p, 0x4883f9ed0f82)
+    p = x86.op(mut out, long+4, 0xb8ffffffffd3e0) // eax = -1 << (32-width)
+    p = x86.op(mut out, p, 0xc5fb92c8)            // kmovd k1,eax
+    table = x86.op(mut out, p, 0x4c8d15)          // lea r10,[rip+table]
+    p = x86.op(mut out, table+4, 0xc4c17e6f02)    // ymm0 = -'0'
+    p = x86.op(mut out, p, 0x62f17da9fc443bff)   // vpaddb ymm0{k1}{z},ymm0,[rbx+rdi-32]
+    p = x86.op(mut out, p, 0x62d37d283e4a0106)   // k1 = unsigned digit > 9
+    p = x86.op(mut out, p, 0xc4c27d044240)       // vpmaddubsw -> pairs
+    p = x86.op(mut out, p, 0xc4c17df54260)       // vpmaddwd -> four digits
+    p = x86.op(mut out, p, 0xc5fd6bc0)           // vpackssdw (four digits fit)
+    p = x86.op(mut out, p, 0xc4c17df582800000)
+    p = x86.put(mut out, p, 1, 0)                // vpmaddwd -> eight digits
+    p = x86.op(mut out, p, 0xc4e1f998c9)         // kortestd k1,k1
+    p = x86.op(mut out, p, 0xc4e37916c201)       // edx = first 0..3 digits
+    p = x86.op(mut out, p, 0xc4e37d39c001)       // xmm0 = two groups of eight
+    p = x86.op(mut out, p, 0xc5f8770f85)         // vzeroupper / jnz invalid
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0xc4e1f97ec189c8)   // rcx = groups, eax = high
+    p = x86.op(mut out, p, 0x48c1e920)           // rcx = low
+    p = x86.op(mut out, p, 0x4869c000e1f505)     // high *= 10^8
+    p = x86.op(mut out, p, 0x49ba)
+    p = x86.put(mut out, p, 8, 10000000000000000)
+    p = x86.op(mut out, p, 0x490fafd24801c8)     // prefix *= 10^16, high += low
+    p = x86.op(mut out, p, 0x488d1c10be010000)   // rbx = sum / esi = true
+    p = x86.put(mut out, p, 1, 0)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+
+    x86control.rel(mut out, table, p)
+    for i in 0..5 {
+        value = 0xd0d0d0d0
+        if i == 1 { value = 0x09090909 }
+        if i == 2 { value = 0x010a010a }
+        if i == 3 { value = 0x00010064 }
+        if i == 4 { value = 0x00012710 }
+        for j in 0..8 { p = x86.put(mut out, p, 4, value) }
+    }
+    x86control.rel(mut out, scalar, p)
+    x86control.rel(mut out, long, p)
+    return x86.op(mut out, p, 0x4989fb) // restore r11 after probe
+}
+
 // Scan a complete unsigned prefix with baseline SSE2. Read the first
 // and last four or eight bytes of the prefix. Shifting the first lane
 // discards the overlap and inserts zero digits. No load crosses the
@@ -164,6 +212,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     refs = vector()
     group = 0
     if unsigned {
+        pos = maskedScan(mut out, pos, mut bail)
         group = unsignedPrefix(mut out, pos, mut bail, mut refs)
         pos = group + 1
     } else {

@@ -108,6 +108,62 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
 class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
+    def test_indexed_arguments(self):
+        # The second spill can replace the second length. A branch into
+        # the middle must still execute the original load and pops.
+        signature = bytes.fromhex("4c 89 d6 48 89 d3 4d 8d 76 20")
+        for mode in ("word", "byte", "alternate", "first", "second", "alias", "changed"):
+            first = mode == "first"
+            second = mode in ("second", "alias")
+            byte = mode == "byte"
+            alias = mode == "alias"
+            code = ["sub sp, sp, #64", "mov x25, sp", "add x20, x25, #8",
+                    "mov x0, #2", "str x0, [x25]", f"mov x0, #{0 if alias else 513}",
+                    "str x0, [x20]", "mov x0, #721", "str x0, [x20, #8]",
+                    "mov x22, x20", "mov x26, #1", "mov x0, #67"]
+            if alias:
+                code += ["sub x22, x25, #24", "mov x4, #2", "stur x4, [x22, #-8]"]
+            if first:
+                code += ["mov x26, #0"]
+            if mode == "alternate":
+                code += ["str x0, [sp, #-16]!", "mov x1, #0", "mov x0, x20", "b .inside"]
+            code += ["str x0, [sp, #-16]!", "mov x0, x26", "sub x0, x0, #1",
+                     "mov x1, x0", "mov x0, x20", ".inside:", "ldur x2, [x0, #-8]",
+                     "cmp x1, x2", "b.hs .bad1"]
+            code += (["add x0, x0, x1", "ldrb w0, [x0]"] if byte else
+                     ["add x0, x0, x1, lsl #3", "ldr x0, [x0]"])
+            code += ["str x0, [sp, #-16]!", "mov x1, x26", "mov x0, x22",
+                     "ldur x2, [x0, #-8]", "cmp x1, x2", "b.hs .bad2",
+                     "add x0, x0, x1, lsl #3", "ldr x0, [x0]", "mov x2, x0",
+                     "ldr x1, [sp], #16", "ldr x0, [sp], #16"]
+            if mode == "second":
+                code[code.index("mov x1, x26"):code.index("mov x1, x26")+1] = [
+                    "mov x0, x26", "add x0, x0, #1", "mov x1, x0"]
+            if mode == "changed":
+                code.insert(code.index("mov x2, x0"), "add x0, x0, #1")
+            if first or second:
+                code += ["b vc_trap", ".bad1:", "b.lo vc_trap"]
+                if first:
+                    code += ["cmp x0, x20", "b.ne vc_trap", "add x1, x1, #1", "cbnz x1, vc_trap",
+                             "ldr x0, [sp], #16", "b .done"]
+                else:
+                    code += ["b vc_trap"]
+                code += [".bad2:", "b.lo vc_trap"]
+                if second:
+                    code += ["cmp x0, x22", "b.ne vc_trap", f"cmp x2, #{0 if alias else 2}",
+                             "b.ne vc_trap", "ldr x1, [sp], #16", f"cmp x1, #{0 if alias else 513}",
+                             "b.ne vc_trap", "ldr x0, [sp], #16"]
+                else:
+                    code += ["b vc_trap"]
+            else:
+                code += ["b.hs vc_trap", f"cmp x1, #{1 if byte else 513}", "b.ne vc_trap",
+                         f"cmp x2, #{722 if mode == 'changed' else 721}", "b.ne vc_trap",
+                         "b .done", ".bad1:", ".bad2:", "b vc_trap"]
+            code += [".done:", "cmp x0, #67", "b.ne vc_trap", "mov x0, sp", "cmp x0, x25",
+                     "b.ne vc_trap", "add sp, sp, #64"]
+            image = self.execute("\n".join(code))
+            self.assertEqual(signature in image, mode != "changed", mode)
+
     def descent(self, words, index, limit, value, *, shift=1, signed=True, reverse=False,
                 invert=False, length=None, entry=False, changed=False):
         """Check both exits, the captured index and word, and every store."""

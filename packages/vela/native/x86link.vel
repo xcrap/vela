@@ -787,6 +787,56 @@ fn indexArgs(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, pos, 0x488b7bf8) // mov rdi,[rbx-8]
 }
 
+// Two checked reads supply X1 and X2 while the first argument is on
+// the stack. Accept independent byte and word arrays, with or without
+// a constant displacement. Each argument must be a complete read.
+fn indexedArguments(src: u8[], i: u64, scans: u64[]) -> u64 {
+    if i+19 >= scans.len || instruction(src, i) != 0xf81f0fe0 { return 0 }
+    j = i
+    for k in 0..2 {
+        if j+8 >= scans.len || scans[j] != 0 || instruction(src, j) != 0xf81f0fe0 { return 0 }
+        n = indexSpan(src, j+1, scans)
+        if n == 0 { return 0 }
+        check = j+1+n
+        if check+4 >= scans.len || scans[check] != 0 || scans[check+1] != 0 ||
+           instruction(src, check) != 0xeb02003f ||
+           (instruction(src, check+1) & 0xff00001f) != 0x54000002 ||
+           !indexedRead(src, check+2, scans) { return 0 }
+        j = check+4
+    }
+    if j+3 >= scans.len || instruction(src, j) != 0xaa0003e2 ||
+       instruction(src, j+1) != 0xf84107e1 || instruction(src, j+2) != 0xf84107e0 { return 0 }
+    for k in j..j+3 { if scans[k] != 0 { return 0 } }
+    return j+3-i
+}
+
+// Keep the two pushes, both comparisons and both length reads in order.
+// A spill can alias a header or an element. On success the two disjoint
+// stack words are still in RDX and R10, so neither needs a reload.
+fn loadArguments(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4889da) // rdx = x0
+    j = i
+    for k in 0..2 {
+        p = x86.op(mut out, p, 0x4d8d76f0) // sp -= 16
+        if k == 0 { p = x86.op(mut out, p, 0x49891e) }
+        else { p = x86.op(mut out, p, 0x4d8916) }
+        n = 3
+        if (instruction(src, j+1) & 1) == 0 { n = 5 }
+        p = indexArgs(src, j+1, n, mut out, p)
+        p = comparison(src, j+1+n, offsets, mut out, p)
+        j = j+5+n
+        if instruction(src, j-1) == 0xf9400000 {
+            if k == 0 { p = x86.op(mut out, p, 0x4c8b14f3) } // r10 = [rbx+8*rsi]
+            else { p = x86.op(mut out, p, 0x488b3cf3) }
+        } else {
+            if k == 0 { p = x86.op(mut out, p, 0x440fb61433) }
+            else { p = x86.op(mut out, p, 0x0fb63c33) }
+        }
+    }
+    p = x86.op(mut out, p, 0x4c89d64889d3) // x1 = r10, x0 = rdx
+    return x86.op(mut out, p, 0x4d8d7620)
+}
+
 // Consecutive word reads with a shared immutable base and index. Between
 // them only a register copy is allowed: even a frame store could alias
 // the length. Limit the group so all data displacements fit a signed byte.
@@ -941,6 +991,7 @@ fn fixedRows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scr
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     if tag >> 32 == 50 { return x86append.initialize(src, i, tag, offsets, symbols, bss, mut out, at) }
+    if tag >> 32 == 48 { return loadArguments(src, i, offsets, mut out, at) }
     if tag >> 32 == 47 { return x86indexed.descend(src, i, offsets, mut out, at) }
     if tag >> 32 == 46 { return x86fixed.emit(src, i, i+(tag & 0xffffffff), offsets, mut out, at) }
     if tag >> 32 == 36 { return x86reuse.emit(src, i, offsets, symbols, bss, mut out, at) }
@@ -1080,8 +1131,12 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
                         } else { scans[i] = (19 << 32) | span }
                     }
                 } else {
-                    span = stackedSpan(src, i, scans)
-                    if span != 0 { scans[i] = (21 << 32) | span }
+                    span = indexedArguments(src, i, scans)
+                    if span != 0 { scans[i] = (48 << 32) | span }
+                    else {
+                        span = stackedSpan(src, i, scans)
+                        if span != 0 { scans[i] = (21 << 32) | span }
+                    }
                 }
             }
         }
@@ -1158,7 +1213,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         kind = scans[i] >> 32
         if kind == 29 {
             if at != offsets[i+2] { fail("unstable row transfer size") }
-        } else if kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
+        } else if kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
             length = scans[i] & 0xffffffff
             if kind == 26 || kind == 27 || kind == 28 { length = length & 255 }
             if at != offsets[i+length] { fail("unstable native group size") }

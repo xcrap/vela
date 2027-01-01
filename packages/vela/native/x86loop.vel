@@ -456,6 +456,8 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
     }
     if (w & 0xff800000) == 0x92000000 {
         mask = x86integer.logicalMask(w, true)
+        if mask == 255 { return x86.registers(mut out, at, 0x0fb6, d, n) }
+        if mask == 65535 { return x86.registers(mut out, at, 0x0fb7, d, n) }
         if mask == 0 || mask > 0x7fffffff { return 0 }
         p = copyReg(n, d, mut out, at)
         p = x86.registers(mut out, p, 0x81, 4, d)
@@ -521,16 +523,24 @@ fn update(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[],
     return ((i+4) << 32) | p
 }
 
-// Forward MOV into a compare only when both successors replace its
-// temporary. A converted AND/CBZ diamond already proves both writes.
+// Forward MOV into a narrowing AND, or a compare if both successors
+// replace the temporary. An AND/CBZ diamond already proves both writes.
 fn copiedTest(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
     if i+3 >= last { return 0 }
     copy = x86row.word(src, i)
     temp = copy & 31
     use = x86row.word(src, i+1)
     if ((use >> 5) & 31) != temp || entered(src, first, i, i+1) { return 0 }
-    if homes[31] < 5 && (use & 0xff80001f) == (0x92000000 | temp) {
-        return x86choose.emit(src, first, i+1, last, homes, mut out, at)
+    if (use & 0xff80001f) == (0x92000000 | temp) {
+        if homes[31] < 5 {
+            diamond = x86choose.emit(src, first, i+1, last, homes, mut out, at)
+            if diamond != 0 { return diamond }
+        }
+        // MOVZX reads directly from a byte or word of the original local.
+        mask = x86integer.logicalMask(use, true)
+        if mask != 255 && mask != 65535 { return 0 }
+        narrow = (use & ~(31 << 5)) | (((copy >> 16) & 31) << 5)
+        return ((i+2) << 32) | arithmetic(narrow, homes, mut out, at)
     }
     branch = x86row.word(src, i+2)
     if (use & 0xffc0001f) != 0xf100001f || !x86row.condition(branch) { return 0 }
@@ -539,6 +549,26 @@ fn copiedTest(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u
        !x86row.replaces(x86row.word(src, i+3), temp) { return 0 }
     test = (use & ~(31 << 5)) | (((copy >> 16) & 31) << 5)
     return ((i+2) << 32) | arithmetic(test, homes, mut out, at)
+}
+
+// Only internal edges to the start or join can bypass a guarded fold.
+// Both scratch values must be replaced on every path after the join.
+fn guardedFold(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    if i+10 >= last || x86row.word(src, i+1) != 0xeb01001f { return 0 }
+    branch = x86row.word(src, i+2)
+    if !x86row.condition(branch) { return 0 }
+    end = target(branch, i+2)
+    if end >= last || !replaced(src, end, last, 0) || !replaced(src, end, last, 1) { return 0 }
+    for j in first..i {
+        w = x86row.word(src, j)
+        if jump(w) || zero(w) || x86row.condition(w) {
+            dest = target(w, j)
+            if dest > i && dest < end { return 0 }
+        }
+    }
+    p = x86choose.fold(src, i, end, homes, mut out, at)
+    if p == 0 { return 0 }
+    return (end << 32) | p
 }
 
 // An arithmetic sign mask followed by ADD with a logical right shift
@@ -676,6 +706,9 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         } else if x86row.copy(w) {
             choice = update(src, first, i, last, homes, mut out, p)
             if choice == 0 { choice = copiedTest(src, first, i, last, homes, mut out, p) }
+            if choice == 0 && (w & 31) == 1 {
+                choice = guardedFold(src, first, i, last, homes, mut out, p)
+            }
         } else if homes[31] < 5 && (w & 0xff800000) == 0x92000000 {
             choice = x86choose.emit(src, first, i, last, homes, mut out, p)
         }

@@ -166,3 +166,31 @@ fn avx2(mut out: u8[], at: u64, mut bail: vector) -> u64 {
     push(mut bail, p)
     return p + 4
 }
+
+// Scan dispatch is shared by the byte and decimal readers. Bank word
+// 67 follows the saved syscall return (66) and starts at zero in BSS.
+// Cache the result, including a failed probe, for subsequent calls.
+// EAX returns 1 for SSE2, 2 for AVX2, 3 for AVX512F/BW/VL.
+// R11 is scratch. Other input registers stay intact.
+fn scanWidth(mut out: u8[], at: u64) -> u64 {
+    p = op(mut out, at, 0x410fb68718020000)
+    ready = op(mut out, p, 0x85c00f85)
+    bail = vector()
+    p = op(mut out, ready+4, 0x535152) // save rbx, rcx and rdx
+    p = avx2(mut out, p, mut bail)
+    p = op(mut out, p, 0xb802000000) // AVX2
+    p = op(mut out, p, 0x89d981e1000001c0)
+    narrow = op(mut out, p, 0x81f9000001c075)
+    p = op(mut out, narrow+1, 0x4181e3e0000000)
+    noState = op(mut out, p, 0x4181fbe000000075)
+    wide = op(mut out, noState+1, 0xffc0eb) // AVX512F/BW/VL
+    for miss in bail { put(mut out, miss, 4, wide+1-miss-4) }
+    p = op(mut out, wide+1, 0xb801000000) // baseline
+    out[narrow] = p-narrow-1
+    out[noState] = p-noState-1
+    out[wide] = p-wide-1
+    p = op(mut out, p, 0x41888718020000)
+    p = op(mut out, p, 0x5a595b)
+    put(mut out, ready, 4, p-ready-4)
+    return p
+}

@@ -18,6 +18,7 @@ fn parseNumber(data: u8[]) -> u64 {
     if !answer.ok { return ~0 }
     return answer.value
 }
+fn findBytes(a: u8[], offset: u64, b: string) -> u64 { return scan.find(a, offset, b) }
 fn bytesEqual(a: u8[], b: u8[]) -> bool { return scan.equal(a, b) }
 fn stringsEqual(a: string, b: string) -> bool { return a == b }
 fn smaller(a: string, b: string) -> bool { return a < b }
@@ -45,11 +46,11 @@ fn main() {
 """
 
 
-# The runtime also includes the AVX2 word sum. Mask every OSXSAVE
-# check, including the sum, so disabled paths cannot issue wide loads.
+# Disable every OSXSAVE check, including the word sum and the three
+# sites that populate the shared byte and decimal reader dispatch.
 UTF8_MASKS = (("avx512bw", "f7 c1 02 00 00 00", 1),
               ("avx2", "81 e3 00 00 01 40", 1),
-              ("scalar", "81 e1 00 00 00 18", 2))
+              ("scalar", "81 e1 00 00 00 18", 5))
 
 
 GUARD = r"""
@@ -60,6 +61,7 @@ GUARD = r"""
 #include <unistd.h>
 extern uint64_t validate(uint64_t, uint64_t, uint64_t) __asm__("vx_user.scan_utf8");
 extern uint64_t parse_number(uint8_t *) __asm__("vx_user.parseNumber");
+extern uint64_t find_bytes(uint8_t *, uint64_t, uint8_t *) __asm__("vx_user.findBytes");
 extern uint64_t bytes_equal(uint8_t *, uint8_t *) __asm__("vx_user.bytesEqual");
 extern uint64_t strings_equal(uint8_t *, uint8_t *) __asm__("vx_user.stringsEqual");
 extern uint64_t smaller(uint8_t *, uint8_t *) __asm__("vx_user.smaller");
@@ -107,6 +109,30 @@ int main(void) {
         uint64_t next = n + 1;
         memcpy(b - 8, &next, 8);
         assert(smaller(a, b) && !smaller(b, a));
+    }
+    // Place the last legal candidate at the page boundary. All other
+    // starts match the endpoints but fail at an interior byte.
+    for (uint64_t m = 1; m <= 33; m++) {
+        memcpy(b - 8, &m, 8);
+        memset(b, 'a', m);
+        b[m / 2] = 'b';
+        for (uint64_t n = m; n < m + 132; n++) {
+            uint8_t *a = start + page - n;
+            memcpy(a - 8, &n, 8);
+            memset(a, 'a', n);
+            assert(find_bytes(a, 0, b) == n);
+            memcpy(a + n - m, b, m);
+            assert(find_bytes(a, 0, b) == n - m);
+            assert(find_bytes(a, n - m + 1, b) == n);
+            assert(find_bytes(a, UINT64_MAX, b) == n);
+            if (n >= m + 64) {
+                uint64_t lane = (n - m) % 32;
+                memset(a, 'z', n);
+                memcpy(a + 1 + lane, b, m);
+                assert(find_bytes(a, 1, b) == 1 + lane);
+                assert(find_bytes(a, 2 + lane, b) == n);
+            }
+        }
     }
     assert(munmap(base, page * 3) == 0);
 }
@@ -272,7 +298,8 @@ fn main() {
 """, data, (
             "48 0f bc c0 48 c1 e8 03",  # first unequal byte in a word
             "66 0f db c2 66 0f db cb",  # AND four SSE2 masks
-        ), ())
+            "c4 e2 7d 17 c0",  # vptest ymm0,ymm0
+        ), (("sse2", "81 e1 00 00 00 18", 2),))
 
     def test_word_boundaries(self):
         data = bytearray()
@@ -405,10 +432,12 @@ fn main() {
     print(i)
 }
 """, data, (
+            "62 f1 7d a9 fc 44 3b ff",  # masked load and remove ASCII bias
+            "c4 c2 7d 04 42 40",  # vpmaddubsw -> digit pairs
             "66 0f f2 c1 66 0f 62 c2",  # 4..7 digits, shift then combine dwords
             "66 0f f3 c1 66 0f 6c c2",  # 8..16 digits, shift then combine qwords
             "66 0f 6b c0 66 0f f5 05",  # packssdw / pmaddwd [rip+weights]
-        ), ())
+        ), (("sse2", "81 e1 00 00 00 18", 2),))
 
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
@@ -506,7 +535,7 @@ fn main() {
                            cwd=ROOT, timeout=90, check=True)
             subprocess.run([sys.executable, "-B", ROOT / "tools/linux/bridge.py",
                             app, obj, "--export", "scan_utf8:uuu", "--export", "parseNumber:u",
-                            "--export", "bytesEqual:uu",
+                            "--export", "bytesEqual:uu", "--export", "findBytes:uuu",
                             "--export", "stringsEqual:uu", "--export", "smaller:uu"], check=True, timeout=30)
             subprocess.run(["cc", "-O2", obj, "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld",
                             "-x", "c", "-", "-o", host], input=GUARD, text=True, timeout=30, check=True)
