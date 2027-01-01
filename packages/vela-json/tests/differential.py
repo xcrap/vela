@@ -95,8 +95,12 @@ TABLE = [
     ("x_rows", "T M Ox", 1),
     ("x_array", "T M Ox", 1),
     ("x_repeat", "T P{ P{ M", 3),
+    ("x_mixed", "T P{ M N", 3),
     ("x_walk", "T Ot", 1),
 ]
+# Kernels that take a dictionary. An operation above reaches them instead, and
+# arm64_records.py calls them with hostile arguments.
+WITHIN = {"portableMixedRow": "x_mixed", "portableMixedRows": "x_mixed"}
 HELPERS = """
 fn x_parse(doc: string) -> u64 {
     parsed = json.parse(doc)
@@ -176,6 +180,26 @@ fn x_repeat(doc: string, first: u64, second: u64, count: u64) -> string {
     end = json.portableRepeat(doc, data.value, second, count, plan, mut row)
     if end == 0 { return "0" }
     return text(end) + " " + text(row[0]) + " " + text(row[1]) + " " + text(row[2])
+}
+
+// Read records of any layout, and return a digest of their rows.
+fn x_mixed(doc: string, start: u64, count: u64, most: u64) -> string {
+    if start >= doc.len || doc[start] != '{' { return "none" }
+    fields = dict()
+    fields["n"] = 1
+    fields["p"] = 2
+    fields["x"] = 3
+    layout = array(201)
+    json.portableNames(fields, mut layout, 160)
+    row = array(3)
+    out = array(3 * (doc.len - start) / 2 + 3)
+    cursor = array(3)
+    cursor[2] = most
+    if most > 30 { cursor[2] = ~0 }
+    end = json.portableMixedRows(doc, start, count, fields, mut layout, mut row, mut out, mut cursor)
+    sum = 0
+    for i in 0..out.len { sum = (sum ^ out[i]) * 1099511628211 }
+    return text(end) + " " + text(cursor[0]) + " " + text(cursor[1]) + " " + text(sum)
 }
 
 fn x_walk(doc: string, mut stats: u64[]) -> u64 {
@@ -319,7 +343,7 @@ def build(root, work, planted=()):
     table = [e for e in TABLE if e[0] in defined or e[0] in helpers]
     kernels = "".join(p.read_text() for p in sorted((package / "arm64").glob("*.s")))
     hooked = set(re.findall(r"^// hook user_9600_json_(\w+) ", kernels, re.M))
-    unknown = hooked - {name for name, _, _ in table}
+    unknown = hooked - {name for name, _, _ in table} - {k for k, v in WITHIN.items() if v in helpers}
     if unknown:
         raise SystemExit("add these kernels to TABLE in differential.py: " + ", ".join(sorted(unknown)))
     # Name every function once so the compiler keeps it. Nothing calls reach.
@@ -815,6 +839,9 @@ REGRESSIONS = [
     ("portableNumber", b"67e307", (0,), "an overflow returned bits above infinity"),
     ("portableNumber", b"2e308", (0,), "an overflow returned the bits of a NaN"),
     ("portableNumber", b"9.99e308", (0,), "an overflow returned a negative number"),
+    ("x_mixed", b" " * 16 + b'{"k":[[[{"k":{"k":[{"k":[[[{"k":[[[[{"k":{"k":[[[[[{"k":{"k":{}}}]]]]]}}' + b" " * 13 + b"]]]]}]]]}]}}  ]\\" + b" " * 16 + b"]]]]]" + b" " * 70,
+     (16, 3, 20), "a stray backslash after a nested value read from a wild address"),
+    ("x_mixed", b" " * 16 + b'{"k":  \x00["a"],"b"],"n":1},{"n":2}' + b" " * 180, (16, 0, 20), "a control byte after spaces stood for an opening bracket"),
 ]
 
 

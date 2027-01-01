@@ -22,6 +22,11 @@ KERNELS = platform.system() == "Darwin" and platform.machine() == "arm64"
 LIMIT = 1 << 64
 # The requested fields. Up to eight are compared in place, more are hashed.
 NAMES = ["id", "status", "n\u00e9", "x", "note", "t", "", "a longer key name", "missing"]
+# Names that the kernel for changing layouts looks up, up to 32 bytes, and
+# close relatives of them. The first and last eight bytes may be the same.
+LONG = ["id", "status", "n\u00e9", "request_time_total", "created_at", "sixteen bytes ok", "first_id/with_a_long_end", "a field name of thirty-two bytes"]
+NEAR = ["Id", "statu", "status_", "n\u00e8", "request_TIME_total", "created_by", "sixteen bytes OK", "first_id/WITH_a_long_end",
+        "a field name of THIRTY-two bytes", "ok", "message", "", "a key that nobody asked for, over thirty-two bytes long"]
 # Each input is a mode, the number of integer columns, the number of fields
 # and the document.
 PROGRAM = r"""
@@ -90,7 +95,7 @@ class Objects(list):
     pass
 
 
-def oracle(doc, wrapped, count, width):
+def oracle(doc, wrapped, count, width, names):
     """Return each row, with whether the key exists for an offset column."""
     try:
         value = json.loads(doc, object_pairs_hook=Objects, parse_int=Number, parse_float=Number,
@@ -111,7 +116,7 @@ def oracle(doc, wrapped, count, width):
     for record in value:
         last = dict(record)
         row = []
-        for i, name in enumerate(NAMES[:width]):
+        for i, name in enumerate(names[:width]):
             item = last.get(name)
             if i < count:
                 if not isinstance(item, Number) or not item.isdigit() or int(item) >= LIMIT:
@@ -151,16 +156,16 @@ class Rows(NativeCase):
                     raise AssertionError("unexpected kernels in the " + name + " build")
             cls.exes[name] = exe
 
-    def compare(self, cases):
+    def compare(self, cases, names=NAMES):
         path = self.base / "cases"
         path.write_bytes(b"".join(f"{'w' if w else 'a'}{count}{width}".encode() + doc + b"\x01"
                                    for doc, w, count, width in cases))
-        outputs = {name: self.run_cmd(exe, path, "\x01", *NAMES).stdout.splitlines() for name, exe in self.exes.items()}
+        outputs = {name: self.run_cmd(exe, path, "\x01", *names).stdout.splitlines() for name, exe in self.exes.items()}
         accepted = 0
         for name, lines in outputs.items():
             self.assertEqual(len(lines), len(cases), name)
         for i, (doc, wrapped, count, width) in enumerate(cases):
-            want = oracle(doc.decode(), wrapped, count, width)
+            want = oracle(doc.decode(), wrapped, count, width, names)
             for name, lines in outputs.items():
                 got = list(map(int, lines[i].split()))
                 if want is None:
@@ -255,6 +260,60 @@ class Rows(NativeCase):
                     continue
             cases.append((doc, wrapped, rng.randrange(4), rng.choice((3, 3, 8, 9))))
         accepted = self.compare(cases)
+        self.assertGreater(accepted, 800)
+
+    def test_every_record_its_own_layout_against_python(self):
+        """Each document comes from its own seed, so no layout is special."""
+        strays = ["0", " 1 ", "\\n", " \\n", '"x"', ' "" ', "true", "[", "]", "{", "}", "[]", "{}", ",", ":", "-", "\\u0041", ":1"]
+        cases = []
+        accepted = 0
+        for seed in range(900):
+            rng = random.Random(seed)
+            gaps = rng.choice([[""], [""], ["", " "], ["", " ", "\n  ", "\r\n\t", " " * 40]])
+            weights = rng.choice([(1, 0, 0), (6, 1, 0), (3, 2, 2)])
+            width = rng.choice((1, 2, 3, 8))
+            count = rng.randrange(min(width, 4) + 1)
+            missing = rng.choice((0, 0.1, 0.5))
+
+            def gap():
+                return rng.choice(gaps)
+
+            def value(depth=0):
+                kind = rng.choices((0, 1, 2), weights)[0]
+                if kind == 0:
+                    return rng.choice([str(rng.randrange(10 ** rng.randrange(1, 8))), '"%s"' % ("w" * rng.randrange(40)), "true", "false", "null"])
+                if kind == 1 or depth > 4:
+                    return rng.choice(["-1.5e3", "0", "-0", "37.77493", "1E+2", "123456789012.25", str(rng.randrange(10 ** rng.randrange(8, 24))),
+                                       '"say \\"hi\\" \\n"', '"  \\t"', '"\\u00e9\\ud83c\\udf0a"', '"\\\\"', '"{\\"id\\":1,"', '"\u00e9,:]"'])
+                items = range(rng.randrange(4))
+                if rng.randrange(2):
+                    return "[" + gap() + ("," + gap()).join(value(depth + 1) + gap() for _ in items) + "]"
+                return "{" + gap() + ("," + gap()).join('"%s"%s:%s%s%s' % (rng.choice(LONG + NEAR), gap(), gap(), value(depth + 1), gap()) for _ in items) + "}"
+
+            rows = []
+            for _ in range(rng.choice((2, 5, 40, 300))):
+                members = [(k, str(rng.randrange(10 ** rng.randrange(1, rng.choice((7, 20)))))) for k in LONG[:count]]
+                members += [(k, value()) for k in LONG[count:] + NEAR if rng.random() > missing and rng.randrange(2)]
+                if rng.randrange(20) == 0 and members:
+                    members.append((rng.choice(members)[0], "7"))
+                rng.shuffle(members)
+                rows.append("{" + gap() + ("," + gap()).join('"%s"%s:%s%s%s' % (k, gap(), gap(), v, gap()) for k, v in members) + "}")
+            doc = "[" + gap() + (gap() + "," + gap()).join(rows) + gap() + "]" + " " * rng.choice((0, 0, 1, 63, 200))
+            wrapped = rng.randrange(3) == 0
+            if wrapped:
+                doc = '{"rows":' + doc + "}"
+            versions = [doc]
+            for _ in range(5):
+                at = rng.randrange(len(doc))
+                while at < len(doc) and doc[at] not in ",:{}[]":
+                    at += 1
+                at += rng.randrange(2)
+                versions.append(doc[:at] + rng.choice(strays) + doc[at + (rng.randrange(4) == 0):])
+            cases += [(version.encode(), wrapped, count, width) for version in versions]
+            if sum(len(case[0]) for case in cases) > 4 << 20:
+                accepted += self.compare(cases, LONG + ["missing"])
+                cases = []
+        accepted += self.compare(cases, LONG + ["missing"])
         self.assertGreater(accepted, 800)
 
 
