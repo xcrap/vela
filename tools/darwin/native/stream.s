@@ -332,7 +332,7 @@
 1:  cmp x0, x12
     b.hs 2f
     adds x0, x0, x0
-    b.cs vc_trap
+    b.cs 3f                        // b.cond reaches 1 MiB, b 128 MiB
     b 1b
 2:  bl vc_bytes
     ldr x4, [sp, #16]              // the header
@@ -345,6 +345,7 @@
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
     b .Nstream_put
+3:  b vc_trap
 
 // streamClone(input, to): share storage on APFS through fclonefileat and
 // return the open copy. A clone inherits mode, times, flags and extended
