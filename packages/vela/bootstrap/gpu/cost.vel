@@ -20,6 +20,10 @@ struct Cost {
 }
 
 fn unknownSteps() -> u64 { return 16 }
+// Measured on an M-series CPU with 65,536 and 1,048,576 elements, where a
+// transposed access and a table lookup cost between 4 and 10 units. There is
+// no usable measurement for larger arrays, which the caches help less, so 8
+// is an assumption there until the final calibration.
 fn farAccess() -> u64 { return 8 }
 
 // How an index moves with the innermost loop: 0 stays, 1 goes to a neighbor

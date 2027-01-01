@@ -24,10 +24,12 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `program.vel` | Parse the flattened program into declarations, interned names and syntax trees |
 | `typing.vel` | The type and binding of every expression and name |
 | `indices.vel` | Proofs about index values inside one loop |
+| `forms.vel` | The constant distance between two index expressions |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
 | `cost.vel` | The work estimate as a Vela expression |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
+| `batch.vel` | Loops over time steps that wait for the device once |
 | `rewrite.vel` | The wrapped source and extern declarations |
 | `shader.vel` | Metal functions for a plan |
 | `prelude.vel` | Metal helpers for operations whose Vela meaning differs from the device's |
