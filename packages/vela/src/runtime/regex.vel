@@ -1511,6 +1511,22 @@ fn walk(data: u8[], from: u64, map: u32[], table: u32[], first: u64, home: u64, 
     return Walk(last, none)
 }
 
+// Follow the table from a row to an offset. place tells the row there, or
+// is none if no match can begin or grow before it.
+fn walkTo(data: u8[], from: u64, stop: u64, map: u32[], table: u32[], first: u64) -> Walk {
+    last = none
+    row = first
+    i = from
+    while i < stop {
+        next = u64(table[row + u64(map[data[i]])])
+        if (next & isMatched) != 0 { last = i }
+        if (next & (isUnknown | isDead)) != 0 { return Walk(last, none) }
+        row = next & rowBits
+        i = i + 1
+    }
+    return Walk(last, (i << 24) | row)
+}
+
 // Read backwards from an offset to floor. last is the lowest start.
 fn walkBack(data: u8[], from: u64, floor: u64, map: u32[], table: u32[], first: u64) -> Walk {
     last = none
@@ -1911,13 +1927,16 @@ fn count(p: Pattern, data: u8[]) -> u64 {
     table = lazyRows(p.columns)
     memo = lazyMemo(p.code.len, p.columns)
     end = lazyEnd(p, data, 0, false, mut table, mut memo)
-    while end != none {
+    while end != none && end > at {
         total = total + 1
-        end = lazyEnd(p, data, end, false, mut table, mut memo)
+        at = end
+        end = lazyEnd(p, data, at, false, mut table, mut memo)
     }
     return total
 }
 
+// Every match here has at least one byte. A table that says otherwise was
+// not made by compile, and the count ends there instead of going on forever.
 fn countTable(p: Pattern, data: u8[]) -> u64 {
     total = 0
     at = 0
@@ -1928,6 +1947,7 @@ fn countTable(p: Pattern, data: u8[]) -> u64 {
         until = at + stretchBytes
         while at < until && at < data.len {
             hit = filteredEnd(p, data, at, until, none, filter, false)
+            if hit.at <= at { return total }
             if hit.end != none {
                 total = total + 1
                 if total % checkEvery == checkEvery / 4 && readsFar(p, data, at, hit.end) { return total + countPatiently(p, data, hit.end) }
@@ -1937,7 +1957,7 @@ fn countTable(p: Pattern, data: u8[]) -> u64 {
     }
     if at >= data.len { return total }
     end = prefixEnd(p, data, at, false)
-    while end != none {
+    while end != none && end > at {
         total = total + 1
         if total % checkEvery == checkEvery / 4 && readsFar(p, data, at, end) { return total + countPatiently(p, data, end) }
         at = end
@@ -1967,60 +1987,57 @@ fn readsFar(p: Pattern, data: u8[], from: u64, end: u64) -> bool {
 
 // Count the matches of a pattern such as a[^z]*z|a. After each match the
 // search has read on in vain, and the next one reads the same bytes again.
-// It usually reaches the same row at the same offset. Remember some of them.
-// A row that an earlier search had behind its match has no match ahead.
-// near covers 64 KiB in steps of 16 bytes and far 128 MiB in steps of 32 KiB.
+// It is soon in a row where an earlier one was at the same offset, so mark
+// the rows at some checkpoints ahead. No match follows a marked row.
+//
+// The first checkpoint is the next multiple of 16, the second the next
+// multiple of 64 after that, and so on. Each level has one place per row,
+// which holds the offset of the checkpoint that the row was marked at.
+// Searches from different offsets can be in different rows, 41 of them for
+// a(a{40})*z|a. Each row goes on from a checkpoint to the next one once.
+const levels = 15
+
 fn countPatiently(p: Pattern, data: u8[], from: u64) -> u64 {
-    near = array(8192)
-    far = array(8192)
-    for i in 0..8192 {
-        near[i] = 0
-        far[i] = 0
-    }
+    marks = array(levels * (p.next.len / p.columns))
     total = 0
     at = from
     while true {
-        last = patientEnd(p, data, at, p.map, p.next, mut near, mut far)
-        if last == none { return total }
+        last = patientEnd(p, data, at, p.map, p.next, mut marks)
+        if last == none || last <= at { return total }
         total = total + 1
         at = last
     }
     return total
 }
 
-fn patientEnd(p: Pattern, data: u8[], from: u64, map: u32[], table: u32[], mut near: u64[], mut far: u64[]) -> u64 {
+fn patientEnd(p: Pattern, data: u8[], from: u64, map: u32[], table: u32[], mut marks: u64[]) -> u64 {
     last = none
     row = firstRow(p, contextBefore(data, from))
     if row == isDead { return none }
-    i = from
+    size = 16
+    first = 0
+    at = from
     while true {
-        if (i & 15) == 0 && i != from {
-            if (i & 32767) == 0 { if known(mut far, i >> 15, i, row, from) { return last } }
-            else if i - from < 65536 && known(mut near, i >> 4, i, row, from) { return last }
+        stop = (at | (size - 1)) + 1
+        if stop > data.len { stop = data.len }
+        w = walkTo(data, at, stop, map, table, row)
+        if w.last != none { last = w.last }
+        if w.place == none { return last }
+        row = w.place & rowBits
+        if stop == data.len {
+            if (u64(table[row]) & isMatched) != 0 { return stop }
+            return last
         }
-        column = 0
-        if i < data.len { column = u64(map[data[i]]) }
-        next = u64(table[row + column])
-        if (next & isMatched) != 0 { last = i }
-        if i == data.len || (next & isDead) != 0 { return last }
-        row = next & rowBits
-        i = i + 1
+        if first < marks.len {
+            place = first + row / p.columns
+            if marks[place] == stop { return last }
+            marks[place] = stop
+            first = first + table.len / p.columns
+        }
+        size = size * 4
+        at = stop
     }
     return last
-}
-
-// Whether an earlier search was in this row at this offset. Otherwise keep
-// it, unless the place still holds an offset that is ahead. Searches from
-// different offsets can be in different rows, as in a(aa)*z|a, so the row
-// takes part in the choice of the place.
-fn known(mut seen: u64[], step: u64, at: u64, row: u64, from: u64) -> bool {
-    slot = (step + ((row * 0x9e3779b1) >> 20)) & 4095
-    if seen[slot * 2] == at && seen[slot * 2 + 1] == row { return true }
-    if seen[slot * 2] <= from {
-        seen[slot * 2] = at
-        seen[slot * 2 + 1] = row
-    }
-    return false
 }
 
 // Bytes that a search without a table may read before it builds one.

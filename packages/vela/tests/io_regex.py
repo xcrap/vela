@@ -33,7 +33,7 @@ def setUpModule():
     module = (ROOT / "packages/vela/src/runtime/regex.vel").read_text()
     (WORK / "src/reference.vel").write_text(module)
     for name, value in (("lazyTable", 700), ("brief", 5), ("blockBytes", 64), ("stretchBytes", 300),
-                        ("goodFilter", 2), ("smallTable", 300), ("lineReach", 30), ("patience", 12), ("checkEvery", 1)):
+                        ("goodFilter", 2), ("smallTable", 300), ("lineReach", 30), ("patience", 12), ("checkEvery", 1), ("levels", 2)):
         module, n = re.subn(rf"const {name} = \d+", f"const {name} = {value}", module)
         assert n == 1, name
     (WORK / "src/tiny.vel").write_text(module)
@@ -281,7 +281,7 @@ class Edges(Checks):
             return "".join(r.choices(letters, weights, k=size)).encode()
         cases = []
         for pattern in ("a[^z]*z|a", "(?s)a.*z|[ab]", r"a[^z\n]*z|a", r"[ab](c|[^z]*zz)?", r"\ba[^z]*z\b|a\B|b",
-                        "a(?:b[^z]*z)?|b", "a([ab]{2})*z|a", "[ab]([ab]{7})*z|[ab]"):
+                        "a(?:b[^z]*z)?|b", "a([ab]{2})*z|a", "[ab]([ab]{7})*z|[ab]", "a([ab]{40})*z|a|b"):
             cases += [(pattern, text(5500, "abz", (9, 9, z)), [0, 2000]) for z in (0, .01, 1)]
             cases += [(pattern, text(9000, "ab \nz", (9, 9, 1, .1, .005)), [0])]
         self.compare(cases, "far")
@@ -291,9 +291,13 @@ class Edges(Checks):
         for pattern, size, tail, expected in (
                 ("a[^z]*z|a", 70000, b"", 70000), ("a[^z]*z|a", 400000, b"", 400000),
                 ("a[^z]*z|a", 400000, b"z" + b"ba" * 50000, 1 + 50000), ("a(aa)*z|a", 400000, b"", 400000),
-                ("a(aa)*z|a", 200001, b"z" + b"ba" * 50000, 1 + 50000), ("a(aa)*z|a", 200000, b"z", 2)):
+                ("a(aa)*z|a", 200001, b"z" + b"ba" * 50000, 1 + 50000), ("a(aa)*z|a", 200000, b"z", 2),
+                ("a(a{40})*z|a", 100000, b"", 100000), ("a(a{40})*z|a", 41 * 2000 + 7, b"z" + b"ba" * 9000, 7 + 9000)):
             (WORK / "far.txt").write_bytes(b"a" * size + tail)
             for engine in ("regex", "reference", "tiny"):
+                # With two checkpoints tiny reads far too much here.
+                if engine == "tiny" and "{40}" in pattern:
+                    continue
                 proc = subprocess.run([TOOL, "count-" + engine, pattern, WORK / "far.txt"], capture_output=True,
                                       text=True, timeout=100)
                 self.assertEqual(proc.stdout, f"{expected}\n", (engine, pattern, size))
@@ -380,7 +384,7 @@ class Edges(Checks):
     def test_kernels_next_to_unmapped_pages(self):
         kernels = (ROOT / "tools/darwin/native/regex.s").read_text()
         names = re.findall(r"^// hook \S+ \.Nregex_(\w+)$", kernels, re.M)
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 9)
         for name in names:
             # No body may run here, so each one traps.
             kernels += f"\n.globl _kernel_{name}\n_kernel_{name}:\n    b .Nregex_{name}\n.Nregex_{name}_body:\n    brk #1\n"

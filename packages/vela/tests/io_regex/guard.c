@@ -14,6 +14,7 @@ typedef struct { u64 last, place; } Walk;
 #define VIEW(slot) ((u64)(slot).at | 1ull << 63)
 
 Walk kernel_walk(u64, u64, u64, u64, u64, u64, u64);
+Walk kernel_to(u64, u64, u64, u64, u64, u64);
 Walk kernel_back(u64, u64, u64, u64, u64, u64);
 Walk kernel_lines(u64, u64, u64, u64, u64, u64);
 u64 kernel_newline(u64, u64, u64);
@@ -76,7 +77,18 @@ static void all(const unsigned char *d, u64 from, u64 stop, u64 length, u64 alig
         check("walk", k.last, w.last, length, align);
         check("walk place", k.place, w.place, length, align);
     }
-    u64 row = 0, last = NONE;
+    u64 begin = 7 * draw(8), row = begin, last = NONE;
+    for (i = from; i < stop; i++) {
+        uint32_t next = table[row + map[d[i]]];
+        if (next >> 30 & 1) last = i;
+        if (next >> 31) break;
+        row = next & 0xffffff;
+    }
+    Walk reached = kernel_to(VIEW(data), from, stop, VIEW(m), VIEW(t), begin);
+    check("walkTo", reached.last, last, length, align);
+    check("walkTo place", reached.place, i == stop ? stop << 24 | row : NONE, length, align);
+
+    row = 0, last = NONE;
     for (i = stop;; i--) {
         uint32_t next = table[row + (i ? map[d[i - 1]] : 0)];
         if (next >> 30 & 1) last = i;

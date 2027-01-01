@@ -11,6 +11,7 @@
 // serve tables of fewer than 2^24 entries.
 //
 // hook user_9600_regex_walk .Nregex_walk
+// hook user_9600_regex_walkTo .Nregex_to
 // hook user_9600_regex_walkBack .Nregex_back
 // hook user_9600_regex_walkLines .Nregex_lines
 // hook user_9600_regex_newline .Nregex_newline
@@ -165,6 +166,69 @@
     add x14, x14, #1
     cmp x15, x5
     b.ne .Nregex_walk_home
+    b .Nregex_walk_place
+
+// walkTo(data, from, stop, map, table, first) -> last, place
+.p2align 4
+.Nregex_to_slow:
+    b .Nregex_to_body
+.p2align 4
+.Nregex_to:
+    rx_data x9, x10, x0
+    cmp x2, x10
+    b.hi .Nregex_to_slow
+    cmp x1, x2
+    b.hi .Nregex_to_slow
+    rx_data x11, x12, x3
+    cmp x12, #256
+    b.lo .Nregex_to_slow
+    rx_data x12, x13, x4
+    cmp x13, #4095, lsl #12
+    b.hi .Nregex_to_slow
+    cmp x5, x13
+    b.hs .Nregex_to_slow
+    add x14, x9, x1
+    add x10, x9, x2
+    mov x15, x5
+    mov x16, #-1
+.p2align 4
+.Nregex_to_loop:
+    sub x8, x10, x14
+    cmp x8, #4
+    b.lo .Nregex_to_tail
+    rx_step 0, .Nregex_to_0
+    rx_step 1, .Nregex_to_1
+    rx_step 2, .Nregex_to_2
+    rx_step 3, .Nregex_to_3
+    add x14, x14, #4
+    b .Nregex_to_loop
+.Nregex_to_tail:
+    cbz x8, .Nregex_to_end
+    rx_step 0, .Nregex_to_0
+    add x14, x14, #1
+    sub x8, x10, x14
+    b .Nregex_to_tail
+.Nregex_to_3:
+    add x14, x14, #1
+.Nregex_to_2:
+    add x14, x14, #1
+.Nregex_to_1:
+    add x14, x14, #1
+// x15 came from the byte behind x14. Without a flag it is a bad row.
+.Nregex_to_0:
+    lsr w8, w15, #29
+    cbz w8, .Nregex_to_slow
+    tbz w15, #30, 1f
+    sub x16, x14, x9
+    sub x16, x16, #1
+1:  tbnz w15, #29, .Nregex_walk_done
+    tbnz w15, #31, .Nregex_walk_done
+    and w15, w15, #0xffffff
+    b .Nregex_to_loop
+// The last entry may still hold an event.
+.Nregex_to_end:
+    cmp x15, x13
+    b.hs .Nregex_to_0
     b .Nregex_walk_place
 
 // walkBack(data, from, floor, map, table, first) -> last, place

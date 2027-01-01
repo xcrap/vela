@@ -79,6 +79,8 @@ fn regexDamaged(seed: u64) {
         home = draw(mut r, rows + 2) * columns
         a = regex.walk(data, from, map, table, row, home, turn % 3 == 0)
         print(text(a.last) + " " + text(a.place))
+        d = regex.walkTo(data, from, stop, map, table, row)
+        print(text(d.last) + " " + text(d.place))
         b = regex.walkBack(data, stop, from, map, table, row)
         print(text(b.last) + " " + text(b.place))
         c = regex.walkLines(view(data, from, length - from), 0, stop - from, map, table, row)
