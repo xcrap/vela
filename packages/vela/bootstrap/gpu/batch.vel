@@ -22,7 +22,8 @@
 // v has the offsets of d. For a function f that steps call, v[f] is 1 while
 // it is being checked, 2 if it can be copied and 3 if not. v[f+1] and v[f+2]
 // name its copies, v[f+3] is one once they are written, and v[f+10+2*j]
-// holds the access bits of parameter j. v[f+4] counts the kernels that one
+// holds the access bits of parameter j. Bit 4 marks an array that the text
+// passes on as mut, whether or not a kernel stores to it. v[f+4] counts the kernels that one
 // call offers, and v[1] does so for the whole step.
 import indices
 import program
@@ -111,6 +112,28 @@ fn fails(words: stringVector, nodes: u64[], links: u64[], block: u64) -> bool {
     return indices.kindAt(nodes, call) == tree.kindCall() && links[call] == 0 && words[nodes[call*5+2]] == "fail"
 }
 
+// Does a statement always return in a copy? The compiler rejects code after
+// one that does, and a failing check does so only in the copies.
+fn returns(words: stringVector, nodes: u64[], links: u64[], n: u64) -> bool {
+    kind = indices.kindAt(nodes, n)
+    if kind == tree.kindReturn() { return true }
+    if kind != tree.kindIf() { return false }
+    branch = nodes[nodes[n*5+3]*5+4]
+    if nodes[branch*5+4] == 0 { return false }
+    while branch != 0 {
+        if !fails(words, nodes, links, branch) && !closed(words, nodes, links, branch) { return false }
+        branch = nodes[branch*5+4]
+    }
+    return true
+}
+
+fn closed(words: stringVector, nodes: u64[], links: u64[], block: u64) -> bool {
+    at = nodes[block*5+3]
+    if at == 0 { return false }
+    while nodes[at*5+4] != 0 { at = nodes[at*5+4] }
+    return returns(words, nodes, links, at)
+}
+
 // Record the access to an array that the copy receives, by its name. In the
 // copy of a step loop, free holds its count and then a binding and the
 // access bits of each variable from outside.
@@ -141,6 +164,7 @@ fn block(
     while at != 0 {
         problem = statement(mut words, mut ids, d, nodes, kinds, links, b, mut c, kernels, plans, data, tokens, mut v, mut free, at, f)
         if problem != "" { return problem }
+        if nodes[at*5+4] != 0 && returns(words, nodes, links, at) { return "has statements after a check that always leaves" }
         at = nodes[at*5+4]
     }
     return ""
@@ -208,7 +232,9 @@ fn statement(
                 if indices.kindAt(nodes, item) != tree.kindVar() || g == 0 || !isArray(b[g+1]) {
                     return "passes something other than a whole array to " + key
                 }
-                problem = uses(words, d, b, mut v, mut free, f, b[g+4], v[called+10+2*j])
+                role = v[called+10+2*j] & 3
+                if d[called+11+2*j] & program.mutable() != 0 { role = role | 4 }
+                problem = uses(words, d, b, mut v, mut free, f, b[g+4], role)
                 if problem != "" { return problem }
             } else {
                 problem = quiet(words, nodes, kinds, links, b, c, item)
@@ -255,10 +281,13 @@ fn function(
     return ""
 }
 
-// The text of a copy. edits has its number of entries, then a first byte and
-// the byte after the last for each. texts has what stands there instead.
+// The text of a copy. edits has a first byte and the byte after the last for
+// each entry. texts has what stands there instead. No node needs more than
+// two entries, and the ends of the copy need two more.
+fn editRoom(from: u64, to: u64) -> u64 { return 8 + 4 * (to - from) }
+
 fn edit(mut edits: u64[], mut texts: stringVector, from: u64, to: u64, with: string) {
-    if texts.len * 2 + 2 >= edits.len { fail("vela-gpu: too many statements in one step") }
+    if texts.len * 2 + 2 >= edits.len { fail("vela-gpu: no room for a step") }
     edits[1+2*texts.len] = from
     edits[2+2*texts.len] = to
     push(mut texts, with)
@@ -345,15 +374,21 @@ fn functions(
                 while data[open] != '(' { open = open + 1 }
                 end = closing(data, tokens, body, '{', '}')
                 head = program.part(source, open, closing(data, tokens, open, '(', ')')) + " -> u64 "
-                edits = array(1024)
+                stop = d[1]
+                if d[f] < d[0] { stop = d[d[f]+8] }
+                edits = array(editRoom(d[f+8], stop))
                 texts = stringVector()
                 change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, root, "", mut edits, mut texts)
-                edit(mut edits, mut texts, end - 1, end, "\n    return 1\n}\n")
+                over = closed(words, nodes, links, root)
+                last = "\n    return 1\n}\n"
+                if over { last = "}\n" }
+                edit(mut edits, mut texts, end - 1, end, last)
                 push(mut copies, "fn " + words[v[f+1]] + head + edited(source, edits, texts, body, end))
                 sums = stringVector()
-                edit(mut edits, mut sums, body, body + 1, "{\n    " + total + " = 0")
+                edit(mut edits, mut sums, body, body + 1, "{\n    " + total + " = 0\n")
                 change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, root, total, mut edits, mut sums)
-                edit(mut edits, mut sums, end - 1, end, "\n    return " + total + "\n}\n")
+                if !over { last = "\n    return " + total + "\n}\n" }
+                edit(mut edits, mut sums, end - 1, end, last)
                 push(mut copies, "fn " + words[v[f+2]] + head + edited(source, edits, sums, body, end))
             }
             f = d[f]
@@ -426,10 +461,11 @@ fn attempt(
         role = free[2+2*i]
         name = words[b[g+4]]
         mark = ""
-        if role & 2 != 0 { mark = "mut " }
+        if role & 6 != 0 { mark = "mut " }
         push(mut parameters, mark + name + ": " + rewrite.typeSpelling(b[g+1]))
         push(mut arguments, mark + name)
-        if role != 0 {
+        if role & 3 != 0 {
+            if role & 2 == 0 { mark = "" }
             push(mut arrays, ", " + mark + name)
             count = count + 1
         }
@@ -438,13 +474,15 @@ fn attempt(
     given = "(" + joinText(arguments, ", ") + ")"
     run = words[typing.freshName(mut words, mut ids, "gpuBatch")]
     price = words[typing.freshName(mut words, mut ids, "gpuCost")]
-    edits = array(1024)
+    edits = array(editRoom(from, to))
     texts = stringVector()
     change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, bodyOf(nodes, loop), "", mut edits, mut texts)
     push(mut copies, "fn " + run + head + edited(source, edits, texts, c[0], c[1]) + "\n    return 1\n}\n")
     sums = stringVector()
     change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, bodyOf(nodes, loop), total, mut edits, mut sums)
-    edit(mut edits, mut sums, c[1] - 1, c[1], "\n    return " + total + "\n}")
+    last = "}"
+    if !closed(words, nodes, links, bodyOf(nodes, loop)) { last = "\n    return " + total + "\n}" }
+    edit(mut edits, mut sums, c[1] - 1, c[1], last)
     push(mut copies, "fn " + price + head + total + " = 0\n    " + edited(source, edits, sums, c[0], c[1]) + "\n    return " + total + "\n}\n")
 
     k = plans[0]
@@ -453,7 +491,8 @@ fn attempt(
         end + joinText(arrays, "") + ") || !vx_gpu_" + text(k + 1) + "(0, 0, " + run + given + ")"
     record(mut plans, d[f+1], 2)
     for i in 0..free[0] {
-        if free[2+2*i] != 0 { argument(mut plans, b[free[1+2*i]+4], b[free[1+2*i]+1], free[2+2*i]) }
+        role = free[2+2*i] & 3
+        if role != 0 { argument(mut plans, b[free[1+2*i]+4], b[free[1+2*i]+1], role) }
     }
     finish(mut plans, count, mut sites)
     at = k * rewrite.siteWords()

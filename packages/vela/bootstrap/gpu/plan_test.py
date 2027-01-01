@@ -650,6 +650,39 @@ fn plain(mut x: f32[]) { x[0] = f32(1.0) }
         mine = [loop[1:] for loop in plan.loops if loop[0] == "work"]
         self.assertEqual([decision for decision, _ in mine], ["refused", "accepted", "accepted"])
 
+    def test_copies_are_valid_programs(self):
+        # Each function or loop once led to a copy that the compiler rejected.
+        for name, functions, step in (
+            ("reads a mut array", "fn kick(mut a: u32[], mut c: u32[]) { for i in 0..a.len { c[i] = c[i] + a[i] * u32(3) } }",
+             "kick(mut a, mut c)"),
+            ("ignores a mut array", "fn idle(mut a: u32[], mut c: u32[]) { for i in 0..a.len { a[i] = a[i] * u32(3) } }",
+             "idle(mut a, mut c)"),
+            ("passes it on", "fn kick(mut a: u32[], mut c: u32[]) { for i in 0..a.len { c[i] = c[i] + a[i] * u32(3) } }\n"
+             "fn both(mut a: u32[], mut c: u32[]) { kick(mut a, mut c)\n kick(mut a, mut c) }", "both(mut a, mut c)"),
+            ("ends with return", "fn bump(mut a: u32[]) { for i in 0..a.len { a[i] = a[i] * u32(3) + u32(1) }\n return }", "bump(mut a)"),
+            ("returns from both branches", "fn bump(mut a: u32[], k: u64) { if k > 2 {\n return } else {\n"
+             " for i in 0..a.len { a[i] = a[i] * u32(3) + u32(1) }\n return } }", "bump(mut a, step)"),
+            ("fails or returns", "fn bump(mut a: u32[], k: u64) { for i in 0..a.len { a[i] = a[i] * u32(3) + u32(1) }\n"
+             ' if k > 20 { fail("never") } else { return } }', "bump(mut a, step)"),
+            ("step that fails or goes on", "fn bump(mut a: u32[]) { for i in 0..a.len { a[i] = a[i] * u32(3) + u32(1) } }",
+             'bump(mut a)\n if step > 20 { fail("never") } else { bump(mut a) }\n continue'),
+            ("more statements than usual", "fn bump(mut a: u32[], k: u32) { for i in 0..a.len { a[i] = a[i] * k + u32(1) } }",
+             "\n".join(f"if step > {i} {{ bump(mut a, u32({i})) }}" for i in range(1, 700))),
+        ):
+            with self.subTest(name):
+                flat = self.bundle(functions + "\nfn main() {\n a = u32s(400)\n c = u32s(400)\n for step in 0..6 {\n" + step +
+                                   "\n }\n print(u64(a[9]) + u64(c[9]))\n}\n")
+                plan = self.check(flat)
+                self.assertEqual([loop[2] for loop in plan.loops if loop[0] == "main"], ["waits for the device once, after the last step"])
+
+    def test_statements_after_a_failing_check(self):
+        # In a copy both branches return, so nothing could follow them.
+        flat = self.bundle("fn bump(mut a: u32[], k: u64) { for i in 0..a.len { a[i] = a[i] + u32(5) * a[i] }\n if k > 20 { fail(\"never\") } else {\n if k > 30 { fail(\"never\") } else { fail(\"now\") } }\n"
+                           " for i in 0..a.len { a[i] = a[i] * u32(3) + u32(1) } }\n"
+                           "fn main() {\n a = u32s(400)\n for step in 0..6 { bump(mut a, step) }\n print(u64(a[9]))\n}\n")
+        plan = self.check(flat)
+        self.assertIn("has statements after a check that always leaves", [loop[2] for loop in plan.loops if loop[0] == "main"][0])
+
     def test_one_copy_serves_several_loops(self):
         plan = self.body("for step in 0..steps { both(mut x, mut v, dt) }\n for step in 1..steps { both(mut x, mut v, dt) }",
                          parameters=self.PARAMETERS, top=self.TOP)
