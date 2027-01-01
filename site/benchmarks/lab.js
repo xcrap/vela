@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-buffers/public/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-hex-blocks/public/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -133,14 +133,18 @@ function prepareRivals() {
   const picker = document.getElementById('rival-picker');
   const rows = [...document.querySelectorAll('#speed [data-result]')];
   picker.className = 'switch';
-  const filters = [['all','All'],['behind','Trailing'],['ahead','Leading']];
+  const filters = [['all','All'],['behind','Trailing'],['ahead','Leading'],['twice','Led twice']];
   if (rows.some(row => row.dataset.result === 'tied')) filters.push(['tied','Tied']);
+  function matches(row,key) {
+    if (key === 'twice') return row.hasAttribute('data-led-twice');
+    return key === 'all' || row.dataset.result === key;
+  }
   function select(key) {
-    for (const row of rows) row.hidden = key !== 'all' && row.dataset.result !== key;
+    for (const row of rows) row.hidden = !matches(row,key);
     for (const button of picker.children) button.setAttribute('aria-pressed',String(button.value === key));
   }
   for (const [key,label] of filters) {
-    const count = rows.filter(row => key === 'all' || row.dataset.result === key).length;
+    const count = rows.filter(row => matches(row,key)).length;
     const button = item(picker,'button','',label + ' ' + count);
     button.value = key;
     button.setAttribute('aria-controls','speed');
@@ -176,6 +180,6 @@ fetch('lab.json').then(response=>{
 }).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-buffers';
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-hex-blocks';
   revealRival();
 });

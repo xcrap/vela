@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-buffers")
+CURRENT = REPORTS.with_name("v0.9-linux-hex-blocks")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -541,28 +541,41 @@ def repeat_chart(group, base):
     return "\n".join(out)
 
 
+def led_twice(full, repeat):
+    return all(ns["vela"] < min(ns["blood"], ns["rust"]) for ns in (full, repeat))
+
+
 def native_table(full, repeat):
     """Use only the three implementations timed in the same schedule."""
     report = json.loads(full)
     require(report["samples_per_process"] == 5 and len(report["cases"]) == 41, "full suite")
     require(sha256(full).hexdigest() == repeat["full_sha256"], "repeat source")
     require(len(repeat["cases"]) == 10 and repeat["cases"].keys() <= report["cases"].keys(), "repeat suite")
+    leads = []
     for key, case in repeat["cases"].items():
-        require(case["checksum"] == report["cases"][key]["checksum"], key)
+        first = report["cases"][key]
+        require(case["checksum"] == first["checksum"], key)
+        if led_twice(first["median_ns"], case["median_ns"]):
+            leads.append(key)
+    names = " · ".join(f"<code>{escape(key)}</code>" for key in leads)
     return "\n".join([
         '<div class="rivals" id="speed">',
-        elapsed_table(report["cases"], 1, "All 41 elapsed medians in milliseconds"),
+        elapsed_table(report["cases"], 1, "All 41 elapsed medians in milliseconds", leads),
         '</div>',
-        '<details class="rivals" id="repeat"><summary>Repeat on one CPU · 10 workloads</summary>',
-        '<p>The same three programs ran in each order twice on one logical CPU. '
-        'The gap compares Vela with the faster rival in this repeat. '
+        '<details class="rivals" id="repeat"><summary>Repeat on one CPU · '
+        f'Vela led both runs on {len(leads)} of 10 workloads</summary>',
+        '<p>We ran the same three programs in each order twice on one logical CPU. '
+        'A workload counts above only if Vela had a lower median than both Blood and Rust '
+        'in the full run and in this repeat.</p>',
+        f'<p>{names}</p>' if leads else '',
+        '<p>The gap compares Vela with the faster rival in the repeat. '
         'Select a workload to see its time in the full run.</p>',
         elapsed_table(repeat["cases"], 2, "One CPU elapsed medians in milliseconds"),
         '</details>',
     ])
 
 
-def elapsed_table(cases, rotations, caption):
+def elapsed_table(cases, rotations, caption, repeated_leads=()):
     """Rank each schedule independently against the faster rival on each row."""
     rankings = []
     for name, case in cases.items():
@@ -581,7 +594,8 @@ def elapsed_table(cases, rotations, caption):
         result = "behind" if gap > 0 else "ahead" if gap < 0 else "tied"
         anchor = escape(targets.get(name, name))
         if rotations == 1:
-            row = f'<tr id="{anchor}" data-result="{result}">'
+            confirmed = ' data-led-twice' if name in repeated_leads else ''
+            row = f'<tr id="{anchor}" data-result="{result}"{confirmed}>'
             title = escape(name)
         else:
             row = '<tr>'

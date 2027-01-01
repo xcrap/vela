@@ -1,0 +1,1805 @@
+{
+  "time_utc": "2027-01-01T08:43:24.195789+00:00",
+  "upstream_commit": "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a",
+  "environment": {
+    "vela_driver": "self-hosted",
+    "vela_tools_sha256": {
+      "vela-core": "8c38bedd6661efbe7e496e9f71a62d1351add23cc27f2bcfd09c46edb521b197",
+      "vela-core-link": "c55b2a4bb7c6678d448a6e25dc910643ec6f6ff004360dfbb7b7958ac4564f30",
+      "vela-optimize": "1d394fbda8b238d37ac95ec5e3f00d729f7d9310e6078ed490f06607e366bb58",
+      "vela-bundle": "d883a14544a1bd39799635f9db163d0b7d38e0a8dfc1582aa0399617b2c4997e",
+      "vela-manifest": "0d7f2a40cd3912b35d89049fc10a5ae168b3f0739665b57f4f3ff142675d016a"
+    },
+    "cc": "cc (Debian 14.2.0-19) 14.2.0",
+    "cc_flags": [
+      "-O3",
+      "-march=native",
+      "-std=c11"
+    ],
+    "runtime_flags": [],
+    "binary_sha256": "246ad1a2dc09c3a552025e898d0ebe41c118997998328cdc8703654119e11775",
+    "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "architecture": "x86_64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "vela": "vela 0.9.0-dev (x86_64 Linux)",
+    "vela_assembly_sha256": "f4a68a003c039675a898e58fc2ba6beed5529fa2229828cd4b30d2721443eded",
+    "blood": "blood 0.0.24 (store vintage #e480e909)",
+    "blood_flags": [
+      "--release",
+      "--opt",
+      "3",
+      "--emit",
+      "staticlib"
+    ],
+    "BLOOD_CPU": "native",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "rust_flags": [
+      "--edition=2021",
+      "--crate-type=staticlib",
+      "-C",
+      "panic=abort",
+      "-C",
+      "opt-level=3",
+      "-C",
+      "target-cpu=native"
+    ],
+    "clang": "clang version 19.1.7 (https://github.com/conda-forge/clangdev-feedstock 2b73c0859f161a352bad4e1d5129f33f29b0c374)",
+    "source_sha256": {
+      "run.py": "1aa9d56f7b75e89557684d15d8c97f7e12746d91dfab29a1798ba4ac2b716a23",
+      "../run.py": "92ee443c6c8445c792990693726da0b844ba4f675317903c575b5532cf4d13d9",
+      "../extra.py": "78fb476e18da53fe243e63599c379ebc95dec7f79fb5c8c17477bcae652a1dab",
+      "sums.tsv": "8fe29c3e0f7d3f4067aa80e5052fa26ef9e6e22ef9db77b55367143281e8513c",
+      "driver.c": "862e5e7762a171da35111eb022f961b9de601aba0a1c12f2ea27786e3bddc6fe",
+      "kernels.vel": "a81da76f71be83b167022a90a4cc8b99c900d4ba991b721a28e1d06ffee8f83b",
+      "kernels.rs": "f5b17ac4700107fec01ff842834c0c156001b1fe54ff8073338ed2b6b1957f4f",
+      "kernels.php": "96a0f0d59bdec436769cc10477132ba78af91aec69b1dbb00edf21706cf01bd3",
+      "kernels.c": "5f67424eaabb3066cbfc36870199183ad0458f8fd7db34b6a30a5f6c62b4a13a",
+      "blood/main.blood": "8bafc43c66d2474b0bdcd8adb6869cd929925a4754ab5e167655b4534ef7cae6",
+      "blood/package.blood": "07635d1c90f85355ab754f4090ffcbd23f55e08f2050af0fb04bbfa85a5e8c9a",
+      "../native_host.py": "fa203b05d78fcb427805086c2f166cd3699bab053e363f3638c9783e90aea0e1"
+    }
+  },
+  "preflight_cases": 48,
+  "checksums": {
+    "vec_sum_i64": "4345562413545316847",
+    "u64_to_str": "8048202122250759841",
+    "vec_index_write": "585"
+  },
+  "rounds": 24,
+  "clocks": {
+    "native": "thread CPU"
+  },
+  "minimum_fraction": 0.03,
+  "per_comparison_alpha": 0.008333333333333333,
+  "strict_pass": false,
+  "cases": {
+    "vec_sum_i64": {
+      "steps": 4000000,
+      "result_u64": "4345562413545316847",
+      "calls": {
+        "vela": 4,
+        "blood": 2,
+        "rust": 5,
+        "c": 3
+      },
+      "samples": [
+        {
+          "round": 0,
+          "order": [
+            "vela",
+            "blood",
+            "rust",
+            "c"
+          ],
+          "cpu_ns": {
+            "vela": 14157021,
+            "blood": 7498399,
+            "rust": 16053587,
+            "c": 9710212
+          },
+          "wall_ns": {
+            "vela": 14175196,
+            "blood": 7570279,
+            "rust": 16056569,
+            "c": 9715194
+          }
+        },
+        {
+          "round": 1,
+          "order": [
+            "blood",
+            "vela",
+            "c",
+            "rust"
+          ],
+          "cpu_ns": {
+            "blood": 7997796,
+            "vela": 10451457,
+            "c": 10769494,
+            "rust": 14829080
+          },
+          "wall_ns": {
+            "blood": 8002075,
+            "vela": 10454206,
+            "c": 10774607,
+            "rust": 14832562
+          }
+        },
+        {
+          "round": 2,
+          "order": [
+            "rust",
+            "blood",
+            "vela",
+            "c"
+          ],
+          "cpu_ns": {
+            "rust": 13631292,
+            "blood": 4332631,
+            "vela": 9546679,
+            "c": 11800194
+          },
+          "wall_ns": {
+            "rust": 13633351,
+            "blood": 4334024,
+            "vela": 9550489,
+            "c": 11802012
+          }
+        },
+        {
+          "round": 3,
+          "order": [
+            "c",
+            "blood",
+            "rust",
+            "vela"
+          ],
+          "cpu_ns": {
+            "c": 12905704,
+            "blood": 5192598,
+            "rust": 19624147,
+            "vela": 13263776
+          },
+          "wall_ns": {
+            "c": 12910007,
+            "blood": 5196996,
+            "rust": 19627120,
+            "vela": 13269621
+          }
+        },
+        {
+          "round": 4,
+          "order": [
+            "vela",
+            "c",
+            "blood",
+            "rust"
+          ],
+          "cpu_ns": {
+            "vela": 13621587,
+            "c": 10431473,
+            "blood": 4594690,
+            "rust": 14801229
+          },
+          "wall_ns": {
+            "vela": 13625019,
+            "c": 10433531,
+            "blood": 4595984,
+            "rust": 14804170
+          }
+        },
+        {
+          "round": 5,
+          "order": [
+            "blood",
+            "c",
+            "rust",
+            "vela"
+          ],
+          "cpu_ns": {
+            "blood": 6025463,
+            "c": 83275050,
+            "rust": 20013685,
+            "vela": 11765603
+          },
+          "wall_ns": {
+            "blood": 6030583,
+            "c": 83277111,
+            "rust": 20172861,
+            "vela": 11769064
+          }
+        },
+        {
+          "round": 6,
+          "order": [
+            "c",
+            "vela",
+            "blood",
+            "rust"
+          ],
+          "cpu_ns": {
+            "c": 8235704,
+            "vela": 8355942,
+            "blood": 3789805,
+            "rust": 10420136
+          },
+          "wall_ns": {
+            "c": 8239764,
+            "vela": 8359572,
+            "blood": 3793162,
+            "rust": 10421112
+          }
+        },
+        {
+          "round": 7,
+          "order": [
+            "vela",
+            "blood",
+            "c",
+            "rust"
+          ],
+          "cpu_ns": {
+            "vela": 13192231,
+            "blood": 7890591,
+            "c": 10170554,
+            "rust": 16109270
+          },
+          "wall_ns": {
+            "vela": 13207739,
+            "blood": 7894991,
+            "c": 10172393,
+            "rust": 16113033
+          }
+        },
+        {
+          "round": 8,
+          "order": [
+            "blood",
+            "rust",
+            "vela",
+            "c"
+          ],
+          "cpu_ns": {
+            "blood": 4828827,
+            "rust": 16838002,
+            "vela": 15010570,
+            "c": 13798670
+          },
+          "wall_ns": {
+            "blood": 5235413,
+            "rust": 16842235,
+            "vela": 15013621,
+            "c": 13802432
+          }
+        },
+        {
+          "round": 9,
+          "order": [
+            "rust",
+            "blood",
+            "c",
+            "vela"
+          ],
+          "cpu_ns": {
+            "rust": 26589464,
+            "blood": 12417480,
+            "c": 17097957,
+            "vela": 30924540
+          },
+          "wall_ns": {
+            "rust": 26591520,
+            "blood": 12422263,
+            "c": 17103273,
+            "vela": 30928780
+          }
+        },
+        {
+          "round": 10,
+          "order": [
+            "c",
+            "rust",
+            "vela",
+            "blood"
+          ],
+          "cpu_ns": {
+            "c": 9316122,
+            "rust": 11462398,
+            "vela": 6597172,
+            "blood": 5734651
+          },
+          "wall_ns": {
+            "c": 9320793,
+            "rust": 11466699,
+            "vela": 6600169,
+            "blood": 5739351
+          }
+        },
+        {
+          "round": 11,
+          "order": [
+            "vela",
+            "c",
+            "rust",
+            "blood"
+          ],
+          "cpu_ns": {
+            "vela": 10310023,
+            "c": 6825060,
+            "rust": 19162171,
+            "blood": 4502844
+          },
+          "wall_ns": {
+            "vela": 10345009,
+            "c": 6828748,
+            "rust": 19163632,
+            "blood": 4507622
+          }
+        },
+        {
+          "round": 12,
+          "order": [
+            "rust",
+            "vela",
+            "blood",
+            "c"
+          ],
+          "cpu_ns": {
+            "rust": 15359858,
+            "vela": 11810810,
+            "blood": 6677651,
+            "c": 7852205
+          },
+          "wall_ns": {
+            "rust": 15364061,
+            "vela": 11814711,
+            "blood": 6679027,
+            "c": 7853330
+          }
+        },
+        {
+          "round": 13,
+          "order": [
+            "c",
+            "vela",
+            "rust",
+            "blood"
+          ],
+          "cpu_ns": {
+            "c": 10980112,
+            "vela": 17025335,
+            "rust": 17000858,
+            "blood": 5385934
+          },
+          "wall_ns": {
+            "c": 10982721,
+            "vela": 17029639,
+            "rust": 17004502,
+            "blood": 5387359
+          }
+        },
+        {
+          "round": 14,
+          "order": [
+            "vela",
+            "rust",
+            "blood",
+            "c"
+          ],
+          "cpu_ns": {
+            "vela": 15651540,
+            "rust": 18295320,
+            "blood": 5528245,
+            "c": 10016667
+          },
+          "wall_ns": {
+            "vela": 15654702,
+            "rust": 18296760,
+            "blood": 5532805,
+            "c": 10018385
+          }
+        },
+        {
+          "round": 15,
+          "order": [
+            "blood",
+            "rust",
+            "c",
+            "vela"
+          ],
+          "cpu_ns": {
+            "blood": 4269587,
+            "rust": 13018503,
+            "c": 12869651,
+            "vela": 10179689
+          },
+          "wall_ns": {
+            "blood": 4281858,
+            "rust": 13021052,
+            "c": 12873743,
+            "vela": 10180916
+          }
+        },
+        {
+          "round": 16,
+          "order": [
+            "rust",
+            "c",
+            "vela",
+            "blood"
+          ],
+          "cpu_ns": {
+            "rust": 12104105,
+            "c": 6549281,
+            "vela": 8486556,
+            "blood": 4563623
+          },
+          "wall_ns": {
+            "rust": 12108597,
+            "c": 6554061,
+            "vela": 8491157,
+            "blood": 4567501
+          }
+        },
+        {
+          "round": 17,
+          "order": [
+            "c",
+            "rust",
+            "blood",
+            "vela"
+          ],
+          "cpu_ns": {
+            "c": 7234698,
+            "rust": 14945623,
+            "blood": 4714527,
+            "vela": 8842624
+          },
+          "wall_ns": {
+            "c": 7239528,
+            "rust": 14948714,
+            "blood": 4719326,
+            "vela": 8844130
+          }
+        },
+        {
+          "round": 18,
+          "order": [
+            "blood",
+            "vela",
+            "rust",
+            "c"
+          ],
+          "cpu_ns": {
+            "blood": 6693485,
+            "vela": 13451205,
+            "rust": 12687381,
+            "c": 5886767
+          },
+          "wall_ns": {
+            "blood": 6695711,
+            "vela": 13473695,
+            "rust": 12692985,
+            "c": 5889104
+          }
+        },
+        {
+          "round": 19,
+          "order": [
+            "rust",
+            "vela",
+            "c",
+            "blood"
+          ],
+          "cpu_ns": {
+            "rust": 15342172,
+            "vela": 10857105,
+            "c": 8209475,
+            "blood": 6471915
+          },
+          "wall_ns": {
+            "rust": 15346505,
+            "vela": 10858872,
+            "c": 8212754,
+            "blood": 6476315
+          }
+        },
+        {
+          "round": 20,
+          "order": [
+            "c",
+            "blood",
+            "vela",
+            "rust"
+          ],
+          "cpu_ns": {
+            "c": 7376578,
+            "blood": 5029094,
+            "vela": 17652771,
+            "rust": 18773113
+          },
+          "wall_ns": {
+            "c": 7377313,
+            "blood": 5032401,
+            "vela": 17657215,
+            "rust": 19249730
+          }
+        },
+        {
+          "round": 21,
+          "order": [
+            "vela",
+            "rust",
+            "c",
+            "blood"
+          ],
+          "cpu_ns": {
+            "vela": 14528784,
+            "rust": 16648179,
+            "c": 10475739,
+            "blood": 5334588
+          },
+          "wall_ns": {
+            "vela": 14531856,
+            "rust": 16651261,
+            "c": 10477455,
+            "blood": 5337906
+          }
+        },
+        {
+          "round": 22,
+          "order": [
+            "blood",
+            "c",
+            "vela",
+            "rust"
+          ],
+          "cpu_ns": {
+            "blood": 6053144,
+            "c": 9624605,
+            "vela": 11633147,
+            "rust": 16471127
+          },
+          "wall_ns": {
+            "blood": 6057754,
+            "c": 9627764,
+            "vela": 11635415,
+            "rust": 16495030
+          }
+        },
+        {
+          "round": 23,
+          "order": [
+            "rust",
+            "c",
+            "blood",
+            "vela"
+          ],
+          "cpu_ns": {
+            "rust": 15927450,
+            "c": 10342181,
+            "blood": 8141104,
+            "vela": 14779515
+          },
+          "wall_ns": {
+            "rust": 15932014,
+            "c": 10344078,
+            "blood": 8143310,
+            "vela": 15005188
+          }
+        }
+      ],
+      "cpu_ns": {
+        "vela": {
+          "median": 3125380.125,
+          "p25": 2569359.875,
+          "p75": 3647866.6875
+        },
+        "blood": {
+          "median": 2728544.75,
+          "p25": 2342283.875,
+          "p75": 3340804.75
+        },
+        "rust": {
+          "median": 3198103.7,
+          "p25": 2901748.9499999997,
+          "p75": 3464894.7
+        },
+        "c": {
+          "median": 3364536.833333333,
+          "p25": 2706719.1666666665,
+          "p75": 3728377.5
+        }
+      },
+      "vs": {
+        "blood": {
+          "verdict": "inconclusive",
+          "vela_time_over_rival": 1.1454384704520606,
+          "paired_faster": 11,
+          "paired_slower": 13,
+          "sign_test_p": 0.8388197422027588
+        },
+        "rust": {
+          "verdict": "inconclusive",
+          "vela_time_over_rival": 0.9772604074720903,
+          "paired_faster": 12,
+          "paired_slower": 12,
+          "sign_test_p": 1.0
+        }
+      },
+      "wall_ns": {
+        "vela": {
+          "median": 3127806.25,
+          "p25": 2575996.4375,
+          "p75": 3662547.25
+        },
+        "blood": {
+          "median": 2730041.0,
+          "p25": 2344245.25,
+          "p75": 3341599.0
+        },
+        "rust": {
+          "median": 3198858.3,
+          "p25": 2902293.05,
+          "p75": 3465513.3
+        },
+        "c": {
+          "median": 3365129.6666666665,
+          "p25": 2707632.6666666665,
+          "p75": 3729181.25
+        }
+      }
+    },
+    "u64_to_str": {
+      "steps": 4000000,
+      "result_u64": "8048202122250759841",
+      "calls": {
+        "vela": 1,
+        "blood": 1,
+        "rust": 1,
+        "c": 1
+      },
+      "samples": [
+        {
+          "round": 0,
+          "order": [
+            "vela",
+            "blood",
+            "c",
+            "rust"
+          ],
+          "cpu_ns": {
+            "vela": 63488031,
+            "blood": 67471713,
+            "c": 135486752,
+            "rust": 203139977
+          },
+          "wall_ns": {
+            "vela": 63490344,
+            "blood": 67475600,
+            "c": 135682131,
+            "rust": 203623027
+          }
+        },
+        {
+          "round": 1,
+          "order": [
+            "blood",
+            "rust",
+            "vela",
+            "c"
+          ],
+          "cpu_ns": {
+            "blood": 122352405,
+            "rust": 164740713,
+            "vela": 60333919,
+            "c": 189054111
+          },
+          "wall_ns": {
+            "blood": 122355465,
+            "rust": 164746517,
+            "vela": 60338474,
+            "c": 189097471
+          }
+        },
+        {
+          "round": 2,
+          "order": [
+            "rust",
+            "blood",
+            "c",
+            "vela"
+          ],
+          "cpu_ns": {
+            "rust": 153303037,
+            "blood": 86350594,
+            "c": 283552596,
+            "vela": 664988236
+          },
+          "wall_ns": {
+            "rust": 153382246,
+            "blood": 86362952,
+            "c": 295341059,
+            "vela": 857010020
+          }
+        },
+        {
+          "round": 3,
+          "order": [
+            "c",
+            "rust",
+            "vela",
+            "blood"
+          ],
+          "cpu_ns": {
+            "c": 164960070,
+            "rust": 149676093,
+            "vela": 54616013,
+            "blood": 56171251
+          },
+          "wall_ns": {
+            "c": 164961337,
+            "rust": 149679958,
+            "vela": 54618131,
+            "blood": 56173780
+          }
+        },
+        {
+          "round": 4,
+          "order": [
+            "vela",
+            "c",
+            "rust",
+            "blood"
+          ],
+          "cpu_ns": {
+            "vela": 68521462,
+            "c": 191003644,
+            "rust": 170639338,
+            "blood": 70345258
+          },
+          "wall_ns": {
+            "vela": 68524137,
+            "c": 191321033,
+            "rust": 170640388,
+            "blood": 70348946
+          }
+        },
+        {
+          "round": 5,
+          "order": [
+            "rust",
+            "vela",
+            "blood",
+            "c"
+          ],
+          "cpu_ns": {
+            "rust": 143616450,
+            "vela": 51914403,
+            "blood": 49722168,
+            "c": 130014281
+          },
+          "wall_ns": {
+            "rust": 143617968,
+            "vela": 51915448,
+            "blood": 49725767,
+            "c": 130016254
+          }
+        },
+        {
+          "round": 6,
+          "order": [
+            "c",
+            "vela",
+            "rust",
+            "blood"
+          ],
+          "cpu_ns": {
+            "c": 139165505,
+            "vela": 54197631,
+            "rust": 142053450,
+            "blood": 61505899
+          },
+          "wall_ns": {
+            "c": 139177787,
+            "vela": 54199159,
+            "rust": 142054127,
+            "blood": 61506918
+          }
+        },
+        {
+          "round": 7,
+          "order": [
+            "vela",
+            "rust",
+            "blood",
+            "c"
+          ],
+          "cpu_ns": {
+            "vela": 71019739,
+            "rust": 212342385,
+            "blood": 81851666,
+            "c": 180428137
+          },
+          "wall_ns": {
+            "vela": 71023258,
+            "rust": 212343374,
+            "blood": 81893376,
+            "c": 180429601
+          }
+        },
+        {
+          "round": 8,
+          "order": [
+            "blood",
+            "rust",
+            "c",
+            "vela"
+          ],
+          "cpu_ns": {
+            "blood": 91550502,
+            "rust": 185824266,
+            "c": 189580973,
+            "vela": 96391617
+          },
+          "wall_ns": {
+            "blood": 91554520,
+            "rust": 185824822,
+            "c": 201223214,
+            "vela": 96430279
+          }
+        },
+        {
+          "round": 9,
+          "order": [
+            "rust",
+            "c",
+            "vela",
+            "blood"
+          ],
+          "cpu_ns": {
+            "rust": 130096633,
+            "c": 142298535,
+            "vela": 65161273,
+            "blood": 69405744
+          },
+          "wall_ns": {
+            "rust": 130097544,
+            "c": 142518285,
+            "vela": 65567247,
+            "blood": 69409572
+          }
+        },
+        {
+          "round": 10,
+          "order": [
+            "c",
+            "rust",
+            "blood",
+            "vela"
+          ],
+          "cpu_ns": {
+            "c": 193612666,
+            "rust": 143708156,
+            "blood": 63108453,
+            "vela": 62842898
+          },
+          "wall_ns": {
+            "c": 193613797,
+            "rust": 143709955,
+            "blood": 63111736,
+            "vela": 62843918
+          }
+        },
+        {
+          "round": 11,
+          "order": [
+            "blood",
+            "vela",
+            "rust",
+            "c"
+          ],
+          "cpu_ns": {
+            "blood": 55085550,
+            "vela": 65644562,
+            "rust": 156652158,
+            "c": 156967286
+          },
+          "wall_ns": {
+            "blood": 55125755,
+            "vela": 65692362,
+            "rust": 160679219,
+            "c": 157012635
+          }
+        },
+        {
+          "round": 12,
+          "order": [
+            "rust",
+            "vela",
+            "c",
+            "blood"
+          ],
+          "cpu_ns": {
+            "rust": 318636120,
+            "vela": 44949065,
+            "c": 184920185,
+            "blood": 51061637
+          },
+          "wall_ns": {
+            "rust": 320545090,
+            "vela": 44951560,
+            "c": 184922913,
+            "blood": 51063243
+          }
+        },
+        {
+          "round": 13,
+          "order": [
+            "c",
+            "blood",
+            "vela",
+            "rust"
+          ],
+          "cpu_ns": {
+            "c": 142069724,
+            "blood": 72055968,
+            "vela": 77858930,
+            "rust": 154705729
+          },
+          "wall_ns": {
+            "c": 142080295,
+            "blood": 72411118,
+            "vela": 77863112,
+            "rust": 154891365
+          }
+        },
+        {
+          "round": 14,
+          "order": [
+            "vela",
+            "rust",
+            "c",
+            "blood"
+          ],
+          "cpu_ns": {
+            "vela": 74302402,
+            "rust": 147565371,
+            "c": 201857593,
+            "blood": 47944822
+          },
+          "wall_ns": {
+            "vela": 74306422,
+            "rust": 147568444,
+            "c": 201861121,
+            "blood": 47997351
+          }
+        },
+        {
+          "round": 15,
+          "order": [
+            "blood",
+            "c",
+            "vela",
+            "rust"
+          ],
+          "cpu_ns": {
+            "blood": 50833309,
+            "c": 139920505,
+            "vela": 48166820,
+            "rust": 122774055
+          },
+          "wall_ns": {
+            "blood": 50835715,
+            "c": 139922381,
+            "vela": 48167794,
+            "rust": 122777126
+          }
+        },
+        {
+          "round": 16,
+          "order": [
+            "rust",
+            "c",
+            "blood",
+            "vela"
+          ],
+          "cpu_ns": {
+            "rust": 242510933,
+            "c": 268932998,
+            "blood": 106335287,
+            "vela": 76126019
+          },
+          "wall_ns": {
+            "rust": 251130501,
+            "c": 269107391,
+            "blood": 106428463,
+            "vela": 76130840
+          }
+        },
+        {
+          "round": 17,
+          "order": [
+            "vela",
+            "blood",
+            "rust",
+            "c"
+          ],
+          "cpu_ns": {
+            "vela": 52851284,
+            "blood": 71254338,
+            "rust": 167804821,
+            "c": 134268295
+          },
+          "wall_ns": {
+            "vela": 52853672,
+            "blood": 71255562,
+            "rust": 168397679,
+            "c": 134269209
+          }
+        },
+        {
+          "round": 18,
+          "order": [
+            "blood",
+            "vela",
+            "c",
+            "rust"
+          ],
+          "cpu_ns": {
+            "blood": 48617179,
+            "vela": 46908703,
+            "c": 158528252,
+            "rust": 171207089
+          },
+          "wall_ns": {
+            "blood": 48643841,
+            "vela": 46910007,
+            "c": 158628744,
+            "rust": 171533795
+          }
+        },
+        {
+          "round": 19,
+          "order": [
+            "rust",
+            "blood",
+            "vela",
+            "c"
+          ],
+          "cpu_ns": {
+            "rust": 157859300,
+            "blood": 65278449,
+            "vela": 63128607,
+            "c": 157640525
+          },
+          "wall_ns": {
+            "rust": 157934032,
+            "blood": 65281062,
+            "vela": 63131009,
+            "c": 157641168
+          }
+        },
+        {
+          "round": 20,
+          "order": [
+            "c",
+            "blood",
+            "rust",
+            "vela"
+          ],
+          "cpu_ns": {
+            "c": 156768290,
+            "blood": 68735420,
+            "rust": 160873272,
+            "vela": 70737912
+          },
+          "wall_ns": {
+            "c": 156938785,
+            "blood": 68738265,
+            "rust": 160899456,
+            "vela": 70740357
+          }
+        },
+        {
+          "round": 21,
+          "order": [
+            "vela",
+            "c",
+            "blood",
+            "rust"
+          ],
+          "cpu_ns": {
+            "vela": 53233430,
+            "c": 144302718,
+            "blood": 59879555,
+            "rust": 123833117
+          },
+          "wall_ns": {
+            "vela": 53235468,
+            "c": 144303426,
+            "blood": 59880314,
+            "rust": 123833895
+          }
+        },
+        {
+          "round": 22,
+          "order": [
+            "blood",
+            "c",
+            "rust",
+            "vela"
+          ],
+          "cpu_ns": {
+            "blood": 65237187,
+            "c": 208637078,
+            "rust": 134384888,
+            "vela": 59335397
+          },
+          "wall_ns": {
+            "blood": 65238690,
+            "c": 208752953,
+            "rust": 134408184,
+            "vela": 59337558
+          }
+        },
+        {
+          "round": 23,
+          "order": [
+            "c",
+            "vela",
+            "blood",
+            "rust"
+          ],
+          "cpu_ns": {
+            "c": 180536108,
+            "vela": 54448334,
+            "blood": 73366818,
+            "rust": 174177714
+          },
+          "wall_ns": {
+            "c": 180538013,
+            "vela": 54451633,
+            "blood": 73367413,
+            "rust": 174207419
+          }
+        }
+      ],
+      "cpu_ns": {
+        "vela": {
+          "median": 62985752.5,
+          "p25": 53956580.75,
+          "p75": 70808368.75
+        },
+        "blood": {
+          "median": 66375081.0,
+          "p25": 55899825.75,
+          "p75": 72383680.5
+        },
+        "rust": {
+          "median": 157255729.0,
+          "p25": 143685229.5,
+          "p75": 171949745.25
+        },
+        "c": {
+          "median": 161744161.0,
+          "p25": 142241332.25,
+          "p75": 189936640.75
+        }
+      },
+      "vs": {
+        "blood": {
+          "verdict": "inconclusive",
+          "vela_time_over_rival": 0.9489367327476407,
+          "paired_faster": 17,
+          "paired_slower": 7,
+          "sign_test_p": 0.06391465663909912
+        },
+        "rust": {
+          "verdict": "win",
+          "vela_time_over_rival": 0.40053073360526026,
+          "paired_faster": 23,
+          "paired_slower": 1,
+          "sign_test_p": 2.9802322387695312e-06
+        }
+      },
+      "wall_ns": {
+        "vela": {
+          "median": 62987463.5,
+          "p25": 53958236.25,
+          "p75": 70811082.25
+        },
+        "blood": {
+          "median": 66378331.0,
+          "p25": 55911773.75,
+          "p75": 72650191.75
+        },
+        "rust": {
+          "median": 159306625.5,
+          "p25": 143686958.25,
+          "p75": 172202201.0
+        },
+        "c": {
+          "median": 161795040.5,
+          "p25": 142408787.5,
+          "p75": 191894224.0
+        }
+      }
+    },
+    "vec_index_write": {
+      "steps": 4000000,
+      "result_u64": "585",
+      "calls": {
+        "vela": 24,
+        "blood": 4,
+        "rust": 5,
+        "c": 7
+      },
+      "samples": [
+        {
+          "round": 0,
+          "order": [
+            "vela",
+            "rust",
+            "blood",
+            "c"
+          ],
+          "cpu_ns": {
+            "vela": 1026223,
+            "rust": 11777080,
+            "blood": 15041155,
+            "c": 18919100
+          },
+          "wall_ns": {
+            "vela": 1028677,
+            "rust": 11778057,
+            "blood": 15044447,
+            "c": 18923586
+          }
+        },
+        {
+          "round": 1,
+          "order": [
+            "blood",
+            "rust",
+            "c",
+            "vela"
+          ],
+          "cpu_ns": {
+            "blood": 16605677,
+            "rust": 12605975,
+            "c": 13671571,
+            "vela": 2216480
+          },
+          "wall_ns": {
+            "blood": 16609130,
+            "rust": 12607142,
+            "c": 13676275,
+            "vela": 2220046
+          }
+        },
+        {
+          "round": 2,
+          "order": [
+            "rust",
+            "c",
+            "vela",
+            "blood"
+          ],
+          "cpu_ns": {
+            "rust": 9734548,
+            "c": 14149582,
+            "vela": 899144,
+            "blood": 13320330
+          },
+          "wall_ns": {
+            "rust": 9736766,
+            "c": 14150219,
+            "vela": 900407,
+            "blood": 13323291
+          }
+        },
+        {
+          "round": 3,
+          "order": [
+            "c",
+            "rust",
+            "blood",
+            "vela"
+          ],
+          "cpu_ns": {
+            "c": 11378508,
+            "rust": 7151114,
+            "blood": 11515432,
+            "vela": 2528322
+          },
+          "wall_ns": {
+            "c": 11380476,
+            "rust": 7153932,
+            "blood": 11517630,
+            "vela": 2529316
+          }
+        },
+        {
+          "round": 4,
+          "order": [
+            "blood",
+            "vela",
+            "rust",
+            "c"
+          ],
+          "cpu_ns": {
+            "blood": 20350775,
+            "vela": 1593776,
+            "rust": 7812756,
+            "c": 19738196
+          },
+          "wall_ns": {
+            "blood": 20354670,
+            "vela": 1594988,
+            "rust": 7843205,
+            "c": 19739397
+          }
+        },
+        {
+          "round": 5,
+          "order": [
+            "rust",
+            "vela",
+            "c",
+            "blood"
+          ],
+          "cpu_ns": {
+            "rust": 9704294,
+            "vela": 597196,
+            "c": 16330609,
+            "blood": 15024289
+          },
+          "wall_ns": {
+            "rust": 9705089,
+            "vela": 601012,
+            "c": 16333891,
+            "blood": 15026149
+          }
+        },
+        {
+          "round": 6,
+          "order": [
+            "c",
+            "blood",
+            "vela",
+            "rust"
+          ],
+          "cpu_ns": {
+            "c": 17281360,
+            "blood": 15984044,
+            "vela": 2601882,
+            "rust": 10504181
+          },
+          "wall_ns": {
+            "c": 17283191,
+            "blood": 15987446,
+            "vela": 2603054,
+            "rust": 10505197
+          }
+        },
+        {
+          "round": 7,
+          "order": [
+            "vela",
+            "rust",
+            "c",
+            "blood"
+          ],
+          "cpu_ns": {
+            "vela": 518260,
+            "rust": 7227037,
+            "c": 14037004,
+            "blood": 14200046
+          },
+          "wall_ns": {
+            "vela": 519000,
+            "rust": 7227751,
+            "c": 14038582,
+            "blood": 14200744
+          }
+        },
+        {
+          "round": 8,
+          "order": [
+            "blood",
+            "c",
+            "vela",
+            "rust"
+          ],
+          "cpu_ns": {
+            "blood": 12058719,
+            "c": 15695375,
+            "vela": 497328,
+            "rust": 9569963
+          },
+          "wall_ns": {
+            "blood": 12059565,
+            "c": 15696535,
+            "vela": 498470,
+            "rust": 9572482
+          }
+        },
+        {
+          "round": 9,
+          "order": [
+            "rust",
+            "c",
+            "blood",
+            "vela"
+          ],
+          "cpu_ns": {
+            "rust": 8167252,
+            "c": 14275468,
+            "blood": 14847217,
+            "vela": 115281
+          },
+          "wall_ns": {
+            "rust": 8169069,
+            "c": 14276486,
+            "blood": 14848094,
+            "vela": 115902
+          }
+        },
+        {
+          "round": 10,
+          "order": [
+            "vela",
+            "blood",
+            "rust",
+            "c"
+          ],
+          "cpu_ns": {
+            "vela": 171685,
+            "blood": 13628468,
+            "rust": 8842059,
+            "c": 17121573
+          },
+          "wall_ns": {
+            "vela": 172155,
+            "blood": 13629786,
+            "rust": 8842734,
+            "c": 17154659
+          }
+        },
+        {
+          "round": 11,
+          "order": [
+            "blood",
+            "vela",
+            "c",
+            "rust"
+          ],
+          "cpu_ns": {
+            "blood": 10989601,
+            "vela": 117234,
+            "c": 13048196,
+            "rust": 8910706
+          },
+          "wall_ns": {
+            "blood": 10994483,
+            "vela": 117765,
+            "c": 13049705,
+            "rust": 8911681
+          }
+        },
+        {
+          "round": 12,
+          "order": [
+            "rust",
+            "blood",
+            "vela",
+            "c"
+          ],
+          "cpu_ns": {
+            "rust": 6084431,
+            "blood": 14357490,
+            "vela": 279865,
+            "c": 11073606
+          },
+          "wall_ns": {
+            "rust": 6085155,
+            "blood": 14360531,
+            "vela": 280376,
+            "c": 11075494
+          }
+        },
+        {
+          "round": 13,
+          "order": [
+            "c",
+            "blood",
+            "rust",
+            "vela"
+          ],
+          "cpu_ns": {
+            "c": 10568336,
+            "blood": 16461378,
+            "rust": 11017563,
+            "vela": 171785
+          },
+          "wall_ns": {
+            "c": 10569743,
+            "blood": 16508956,
+            "rust": 11019681,
+            "vela": 172146
+          }
+        },
+        {
+          "round": 14,
+          "order": [
+            "vela",
+            "c",
+            "blood",
+            "rust"
+          ],
+          "cpu_ns": {
+            "vela": 119507,
+            "c": 11401562,
+            "blood": 11822998,
+            "rust": 9659682
+          },
+          "wall_ns": {
+            "vela": 119818,
+            "c": 11402139,
+            "blood": 11823514,
+            "rust": 9661159
+          }
+        },
+        {
+          "round": 15,
+          "order": [
+            "blood",
+            "c",
+            "rust",
+            "vela"
+          ],
+          "cpu_ns": {
+            "blood": 12204434,
+            "c": 13799522,
+            "rust": 14282078,
+            "vela": 141961
+          },
+          "wall_ns": {
+            "blood": 12205521,
+            "c": 13800169,
+            "rust": 14285500,
+            "vela": 142511
+          }
+        },
+        {
+          "round": 16,
+          "order": [
+            "c",
+            "vela",
+            "blood",
+            "rust"
+          ],
+          "cpu_ns": {
+            "c": 18747766,
+            "vela": 244343,
+            "blood": 10040943,
+            "rust": 6339168
+          },
+          "wall_ns": {
+            "c": 18749818,
+            "vela": 244934,
+            "blood": 10042350,
+            "rust": 6339782
+          }
+        },
+        {
+          "round": 17,
+          "order": [
+            "vela",
+            "blood",
+            "c",
+            "rust"
+          ],
+          "cpu_ns": {
+            "vela": 182140,
+            "blood": 10480515,
+            "c": 10226869,
+            "rust": 6893592
+          },
+          "wall_ns": {
+            "vela": 182751,
+            "blood": 10482894,
+            "c": 10227455,
+            "rust": 6895537
+          }
+        },
+        {
+          "round": 18,
+          "order": [
+            "blood",
+            "rust",
+            "vela",
+            "c"
+          ],
+          "cpu_ns": {
+            "blood": 11112103,
+            "rust": 6264117,
+            "vela": 116803,
+            "c": 10483590
+          },
+          "wall_ns": {
+            "blood": 11114411,
+            "rust": 6265212,
+            "vela": 117104,
+            "c": 10485218
+          }
+        },
+        {
+          "round": 19,
+          "order": [
+            "rust",
+            "blood",
+            "c",
+            "vela"
+          ],
+          "cpu_ns": {
+            "rust": 8774894,
+            "blood": 12098437,
+            "c": 12595365,
+            "vela": 134870
+          },
+          "wall_ns": {
+            "rust": 8775449,
+            "blood": 12099915,
+            "c": 12597414,
+            "vela": 135161
+          }
+        },
+        {
+          "round": 20,
+          "order": [
+            "c",
+            "rust",
+            "vela",
+            "blood"
+          ],
+          "cpu_ns": {
+            "c": 12605099,
+            "rust": 10500725,
+            "vela": 622474,
+            "blood": 12917513
+          },
+          "wall_ns": {
+            "c": 12605966,
+            "rust": 10504336,
+            "vela": 623866,
+            "blood": 12918931
+          }
+        },
+        {
+          "round": 21,
+          "order": [
+            "vela",
+            "c",
+            "rust",
+            "blood"
+          ],
+          "cpu_ns": {
+            "vela": 137294,
+            "c": 12672198,
+            "rust": 9180305,
+            "blood": 16998009
+          },
+          "wall_ns": {
+            "vela": 137654,
+            "c": 12675039,
+            "rust": 9182193,
+            "blood": 17001732
+          }
+        },
+        {
+          "round": 22,
+          "order": [
+            "rust",
+            "vela",
+            "blood",
+            "c"
+          ],
+          "cpu_ns": {
+            "rust": 7868419,
+            "vela": 122221,
+            "blood": 15997224,
+            "c": 12979265
+          },
+          "wall_ns": {
+            "rust": 7869354,
+            "vela": 122592,
+            "blood": 15997782,
+            "c": 12981824
+          }
+        },
+        {
+          "round": 23,
+          "order": [
+            "c",
+            "vela",
+            "rust",
+            "blood"
+          ],
+          "cpu_ns": {
+            "c": 13007476,
+            "vela": 268499,
+            "rust": 8127122,
+            "blood": 13508430
+          },
+          "wall_ns": {
+            "c": 13009084,
+            "vela": 268969,
+            "rust": 8127507,
+            "blood": 13510088
+          }
+        }
+      ],
+      "cpu_ns": {
+        "vela": {
+          "median": 10684.208333333334,
+          "p25": 5695.333333333333,
+          "p75": 28818.395833333336
+        },
+        "blood": {
+          "median": 3392112.25,
+          "p25": 2999947.1875,
+          "p75": 3819219.3125
+        },
+        "rust": {
+          "median": 1775276.5,
+          "p25": 1533265.25,
+          "p75": 1985218.4500000002
+        },
+        "c": {
+          "median": 1908554.7857142857,
+          "p25": 1756702.0357142854,
+          "p75": 2264883.3571428573
+        }
+      },
+      "vs": {
+        "blood": {
+          "verdict": "win",
+          "vela_time_over_rival": 0.0031497213375923316,
+          "paired_faster": 24,
+          "paired_slower": 0,
+          "sign_test_p": 1.1920928955078125e-07
+        },
+        "rust": {
+          "verdict": "win",
+          "vela_time_over_rival": 0.0060183347964856936,
+          "paired_faster": 24,
+          "paired_slower": 0,
+          "sign_test_p": 1.1920928955078125e-07
+        }
+      },
+      "wall_ns": {
+        "vela": {
+          "median": 10706.3125,
+          "p25": 5709.614583333333,
+          "p75": 28875.052083333336
+        },
+        "blood": {
+          "median": 3392484.25,
+          "p25": 3000138.0625,
+          "p75": 3820049.1875
+        },
+        "rust": {
+          "median": 1775441.5,
+          "p25": 1537868.3,
+          "p75": 1985731.7
+        },
+        "c": {
+          "median": 1908998.5714285714,
+          "p25": 1756942.1785714286,
+          "p75": 2265124.8571428573
+        }
+      }
+    }
+  }
+}

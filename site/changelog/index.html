@@ -153,8 +153,13 @@
        <div class="releaseHead">
         <h3 id="heading-v0.9.0-dev"><a href="#v0.9.0-dev">0.9.0-dev</a></h3>
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
-        <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
+        <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-ce88a2a" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/ce88a2aa9f916cef90c277ea60a71ef80f382ffe">ce88a2a ↗</a></div>
+     <h4><a href="#change-ce88a2a">Decode 128 hex digits at a time</a></h4>
+     <p>On x86-64 CPUs with AVX-512 VBMI, Vela checks and decodes long hex strings in 128-digit blocks. The compiler also frees up buffers after a sum, groups three-coordinate updates and reuses short separators in string joins. The JSON reader skips indentation in blocks.</p><a href="../benchmarks/#repeat" class="under">Compare ten workloads on one CPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-ca4ad67" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/ca4ad67ffe62902928588b28addc4ca430ae9a15">ca4ad67 ↗</a></div>
      <h4><a href="#change-ca4ad67">Reserve byte buffers and reuse small vectors</a></h4>
