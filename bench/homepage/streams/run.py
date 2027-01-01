@@ -145,20 +145,25 @@ def machine():
             "linker": version("ld.lld", "--version"), "cargo": version("cargo", "-V")}
 
 
-def measure(commands, want, turns):
-    """Run complete turns under the lock. Return {program: {counter: samples}}."""
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def measure(commands, want, turns, keep):
+    """Run complete turns under the lock and hand over all samples after each."""
     samples = {name: {key: [] for key in counters.KEYS} for name in commands}
-    loads = []
+    loads, starts = [], []
     for turn in lock.turns(turns):
         loads.append(os.getloadavg()[0])
+        starts.append(now())
         for name in turn:
             if name in commands:
                 for key, value in execute(commands[name], want, True).items():
                     samples[name][key].append(value)
-    return samples, loads
+        keep(samples, loads, starts)
 
 
-def summary(samples, loads):
+def summary(samples, loads, starts):
     """Report medians for every counter and minima for the two that matter."""
     return {
         "ns": {k: v["wall_ns"] for k, v in samples.items()},
@@ -167,6 +172,7 @@ def summary(samples, loads):
         "median": {k: {key: statistics.median(n) for key, n in v.items()} for k, v in samples.items()},
         "minimum": {k: {key: min(v[key]) for key in ("cpu_ns", "cycles")} for k, v in samples.items()},
         "load_1m": loads,
+        "started": starts,
     }
 
 
@@ -182,10 +188,8 @@ def show(filename, row):
               f"peak {m['peak_rss'] / 1e6:6.1f} MB", flush=True)
 
 
-def check(out, drivers, rounds=0, rows=None, hashing=True):
-    """Check every program, then time them. Parse-only programs leave the hashes at zero."""
-    dependencies(out)
-    rows = rows or ROWS
+def describe(out, drivers, rounds, rows):
+    """Record the sources, tools, binaries and machine of a report."""
     info = {
         "platform": platform.platform(),
         "revision": version("git", "rev-parse", "HEAD"),
@@ -208,6 +212,18 @@ def check(out, drivers, rounds=0, rows=None, hashing=True):
         info["machine"] = machine()
         info["source_sha256"][vela_program()] = digest(HERE / vela_program())
         info["inputs_sha256"].update({name: digest(out / name) for name in rows})
+    return info
+
+
+def check(out, drivers, rounds=0, rows=None, hashing=True, save=None):
+    """Check every program, then time them. Parse-only programs leave the hashes at zero.
+
+    On a Mac the report is also saved after every turn, so an interrupted run
+    keeps what it has measured.
+    """
+    dependencies(out)
+    rows = rows or ROWS
+    info = describe(out, drivers, rounds, rows)
     prepared = {}
     for filename, passes in rows.items():
         data = out / filename
@@ -241,7 +257,13 @@ def check(out, drivers, rounds=0, rows=None, hashing=True):
                                 "proc_pid_rusage, p_ for the share on performance cores, and peak resident bytes")
             info["load_at_start"] = os.getloadavg()
             for filename, (cmds, want) in prepared.items():
-                info["rows"][filename].update(summary(*measure(cmds, want, info["order"])))
+                def keep(*measured, row=info["rows"][filename]):
+                    row.update(summary(*measured))
+                    info["load_at_end"] = os.getloadavg()
+                    if save:
+                        save.write_text(json.dumps(info, indent=2) + "\n")
+
+                measure(cmds, want, info["order"], keep)
                 show(filename, info["rows"][filename])
             info["load_at_end"] = os.getloadavg()
             return info
@@ -270,8 +292,8 @@ if __name__ == "__main__":
     commands = {"before": ["baseline"], "after": DRIVERS["vela"]} if args.compare else DRIVERS
     directory = args.out.resolve()
     files = {**corpora.extended(directory, args.fetch), **corpora.mixed(directory)} if args.extended else ROWS
-    result = check(directory, commands, args.repeat if args.wall else 0, files)
-    if args.wall:
+    result = check(directory, commands, args.repeat if args.wall else 0, files, save=args.wall)
+    if args.wall and not APPLE:
         with args.wall.open("x") as f:
             json.dump(result, f, indent=2)
             f.write("\n")

@@ -12,6 +12,8 @@ kernel     Link Vela's own hashSpans kernel into every rival and send it all
            set of separate hashes, so this is the strongest form of the idea.
 utf8-each  Vela checks the encoding when it reads the file. Here it repeats
            the check before every pass. The rivals are unchanged.
+parse-each The parse control with this check in Vela, which puts the same work
+           into every pass of all four programs.
 utf8-once  Rust and simdjson check the encoding once per process, like Vela.
            Blood has no such entry point and is unchanged.
 ideal      Rivals with the kernel and a single encoding check.
@@ -316,11 +318,10 @@ def vela(text, parse=False, each=False):
             (", mut stats)\n", ", mut decoded, mut stats)\n"),
             ("    stats = array(13)\n", "    stats = array(13)\n    decoded = heap(doc.len)\n"))
     if each:
+        # scan.utf8 checks a borrowed view, so no pass copies the document.
         loop = "    for i in 0..u64(count.value) {\n"
-        text = patch(text, ("    doc = readFile(arg(1))?\n", "    input = readFile(arg(1))?\n    source = scan.asBytes(input)?\n"),
-                     *([("    data = scan.asBytes(doc)?\n", "")] if "data = scan.asBytes(doc)?" in text else []),
-                     (loop, loop + "        doc = scan.asText(source)?\n" +
-                      ("        data = scan.asBytes(doc)?\n" if "data = scan.asBytes(doc)?" in text else "")))
+        text = patch(text, ("    doc = readFile(arg(1))?\n", "    doc = readFile(arg(1))?\n    source = scan.asBytes(doc)?\n"),
+                     (loop, loop + '        if !scan.utf8(source, 0, source.len) { fail("invalid UTF-8") }\n'))
     return text
 
 
@@ -329,6 +330,7 @@ CONTROLS = {
     "lanes": {"blood": "lanes", "rust": "lanes", "simdjson": "lanes"},
     "kernel": {"blood": "kernel", "rust": "kernel", "simdjson": "kernel"},
     "utf8-each": {"vela": "each"},
+    "parse-each": {"vela": "parse each", "blood": "parse", "rust": "parse", "simdjson": "parse"},
     "utf8-once": {"rust": "once", "simdjson": "once"},
     "ideal": {"blood": "kernel", "rust": "kernel once", "simdjson": "kernel once"},
 }
@@ -402,7 +404,7 @@ def search(out, widths, trials):
     return report
 
 
-def table(out, files, turns, save, wanted=(), extra=()):
+def table(out, files, turns, save, wanted=(), extra=(), hold=4):
     """Measure the plain programs and every control together.
 
     All programs of one file run back to back under one lock, in an order that
@@ -419,27 +421,36 @@ def table(out, files, turns, save, wanted=(), extra=()):
     if wanted:
         programs = {name: programs[name] for name in wanted}
     for name in extra:
-        programs[name] = ([name], not name.endswith("-parse"))
+        programs[name] = ([name], "-parse" not in name)
     want = {(file, hashing): run.expected((out / file).read_bytes(), passes, hashing)
             for file, passes in files.items() for hashing in (True, False)}
     labels = list(programs)
+    report = run.describe(out, {name: command for name, (command, _) in programs.items()}, turns, files)
+    # Take the rows of a Latin square in turn, evenly spaced if there are more
+    # rows than turns. With as many turns as rows, every program runs equally
+    # often in every place.
     square = run.orders(labels, len(labels) * (1 + len(labels) % 2))
-    report = {"flags": build.FLAGS, "revision": run.version("git", "rev-parse", "HEAD"), "load_at_start": os.getloadavg(),
-              "binaries_sha256": {name: build.digest(out / command[0]) for name, (command, _) in programs.items()},
-              "passes": files, "rows": {file: {name: [] for name in labels} for file in files}}
-    for turn, file in lock.turns([(turn, file) for turn in range(turns) for file in files], 7):
-        for name in square[turn % len(square)]:
+    step = max(1, len(square) / turns)
+    report["order"] = [square[int(turn * step) % len(square)] for turn in range(turns)]
+    report["hashing"] = {name: hashing for name, (_, hashing) in programs.items()}
+    samples = {file: {name: {key: [] for key in run.counters.KEYS} for name in labels} for file in files}
+    loads, starts = {file: [] for file in files}, {file: [] for file in files}
+    for turn, file in lock.turns([(turn, file) for turn in range(turns) for file in files], hold):
+        loads[file].append(os.getloadavg()[0])
+        starts[file].append(run.now())
+        for name in report["order"][turn]:
             command, hashing = programs[name]
             command = [out / command[0], *command[1:], out / file, str(files[file])]
-            report["rows"][file][name].append(run.execute(command, want[file, hashing], True))
-        report["load_at_end"] = os.getloadavg()
-        save.write_text(json.dumps(report) + "\n")
-    for file, rows in report["rows"].items():
-        print(f"{file}, cycles in millions, lowest and median of {turns}")
-        for name, samples in rows.items():
-            cycles = [s["cycles"] / 1e6 for s in samples]
-            print(f"  {name:20} {min(cycles):8.1f} {statistics.median(cycles):8.1f}"
-                  f"   {min(s['instructions'] for s in samples) / 1e6:8.1f}M instructions", flush=True)
+            for key, value in run.execute(command, want[file, hashing], True).items():
+                samples[file][name][key].append(value)
+        if turn:
+            # An interrupted run keeps its complete turns.
+            report["rows"] = {f: {"passes": files[f], "bytes": (out / f).stat().st_size,
+                                  "stdout": want[f, True].decode("ascii"), **run.summary(samples[f], loads[f], starts[f])}
+                              for f in files if loads[f]}
+            save.write_text(json.dumps(report, indent=1) + "\n")
+    for file, row in report["rows"].items():
+        run.show(file, row)
 
 
 if __name__ == "__main__":
@@ -452,6 +463,8 @@ if __name__ == "__main__":
     ap.add_argument("--search", action="store_true", help="measure 4, 6 and 8 lanes for each rival instead")
     ap.add_argument("--table", action="store_true", help="measure all programs in the same turns, saved in --json")
     ap.add_argument("--only", help="comma-separated programs for --table, such as vela,blood,blood-kernel")
+    ap.add_argument("--numbers", action="store_true", help="measure the four public programs on the generated number files")
+    ap.add_argument("--files", help="comma-separated documents to measure, such as canada.json")
     ap.add_argument("--extra", nargs="+", default=(), help="other Vela builds in the directory to add to --table")
     ap.add_argument("--no-build", action="store_true", help="reuse the control binaries")
     args = ap.parse_args()
@@ -472,15 +485,25 @@ if __name__ == "__main__":
         for lang, change in dict.fromkeys(pair for c in args.controls for pair in CONTROLS[c].items()):
             build_control(out, lang, change)
     files = {**corpora.extended(out), **corpora.mixed(out)} if args.extended else run.ROWS
+    wanted = args.only.split(",") if args.only else ()
+    if args.numbers:
+        # There is next to no text here, so the controls for hashing and UTF-8
+        # say nothing. Slow cells also have to fit into one short lock hold.
+        files = corpora.numbers(out)
+        wanted = wanted or list(run.DRIVERS)
+    if args.files:
+        files = {name: files[name] for name in args.files.split(",")}
     if args.table:
         if not args.json:
             ap.error("--table needs --json")
-        table(out, files, args.repeat, args.json, args.only.split(",") if args.only else (), args.extra)
+        if args.repeat < 2:
+            ap.error("--table needs at least two turns")
+        table(out, files, args.repeat, args.json, wanted, args.extra, 1 if args.numbers else 4)
         raise SystemExit
     report = {}
     for name in args.controls:
         print(f"\n## {name}", flush=True)
-        report[name] = run.check(out, drivers(name), args.repeat if args.json else 0, files, hashing=name != "parse")
+        report[name] = run.check(out, drivers(name), args.repeat if args.json else 0, files, hashing=not name.startswith("parse"))
     if args.json:
         with args.json.open("x") as f:
             json.dump(report, f, indent=2)

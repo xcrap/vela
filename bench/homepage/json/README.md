@@ -31,7 +31,7 @@ multi-byte text, strings of 0 to 16 bytes, a mixture, and one string of 4 MB.
 The [runner](run.py) takes the counters of whole processes. The clock of a
 process starts at its launch and stops at its exit. Each sample subtracts a
 process with one round from a process with many and divides by the extra
-rounds. That leaves only complete rounds, from clearing the buffer to the last
+rounds. On macOS, each program runs enough rounds to spend about 100 million cycles. That leaves only complete rounds, from clearing the buffer to the last
 byte of the output in it. These parts are in both processes and cancel out:
 
 - starting the program and reading the file

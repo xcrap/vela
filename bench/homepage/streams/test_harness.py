@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from unittest import mock
 import build
 import controls
 import corpora
+import report as results
 import run
 import verdict
 
@@ -179,6 +181,132 @@ class Large(unittest.TestCase):
         self.assertIn("vela-windows", info["binaries_sha256"])
 
 
+class Saving(unittest.TestCase):
+    def test_interrupted_run(self):
+        """A killed run keeps every finished turn with its start and load."""
+        sample = dict.fromkeys(counters.KEYS, 7)
+        done = []
+
+        def execute(command, want, timed):
+            if timed:
+                done.append(command)
+                if len(done) > 10:
+                    raise KeyboardInterrupt
+                return sample
+
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "a.json").write_bytes(b"[1]")
+            info = {"rows": {}}
+            with mock.patch.object(run, "dependencies"), mock.patch.object(run, "describe", lambda *a: info), \
+                    mock.patch.object(run, "APPLE", True), mock.patch.object(run, "execute", execute), \
+                    mock.patch.object(run.lock, "turns", lambda turns: turns), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+                run.check(out, {name: [name] for name in run.DRIVERS}, 4, {"a.json": 2}, save=out / "report")
+            row = json.loads((out / "report").read_text())["rows"]["a.json"]
+        self.assertEqual([len(row["load_1m"]), len(row["started"])], [2, 2])
+        self.assertEqual({len(v["cycles"]) for v in row["counters"].values()}, {2})
+
+
+class Report(unittest.TestCase):
+    """The page has to follow the samples, whatever the outcome."""
+
+    def data(self, hour=10, **cycles):
+        base = {name: 100 for name in results.NAMES}
+        for name in base:
+            if name.startswith("vela"):
+                base[name] = 50
+        base.update({name.replace("_", "-"): n for name, n in cycles.items()})
+        rows = {}
+        for file in results.FILES:
+            samples = {name: {key: [n * 1e6 + turn for turn in range(results.TURNS)] for key in counters.KEYS}
+                       for name, n in base.items()}
+            rows[file] = {"passes": 2, "bytes": 5, **run.summary(samples, [3.0] * 23 + [9.0], [f"2027-01-02T{hour:02}:{n:02}:00Z" for n in range(results.TURNS)])}
+        return {"rounds": results.TURNS, "revision": "abcdef123456", "simdjson": "v1", "commands": dict.fromkeys(base, []),
+                "machine": {"cpu": "CPU", "macos": "1", "flags": build.DARWIN}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
+                "binaries_sha256": dict.fromkeys(base, "same"), "inputs_sha256": {}, "rows": rows}
+
+    def fill(self, *more, **cycles):
+        one, two = self.data(**cycles), self.data(11, **cycles)
+        return results.fill(one, two, *more)
+
+    def test_win(self):
+        values = self.fill()
+        self.assertIn("**Vela also parses this document faster.**", values["claim"])
+        self.assertEqual(values["headline"].count("wins against all three"), 3)
+        self.assertIn("50% less CPU time", values["headline"])
+        self.assertEqual(values["load"], "3 to 9")
+
+    def test_planned_turns(self):
+        """A run cannot end early or go on until the result looks better."""
+        for change in ("rounds", "samples", "load_1m", "started"):
+            one, two = self.data(), self.data(11)
+            row = two["rows"][results.GSOC]
+            if change == "rounds":
+                two["rounds"] = results.TURNS * 2
+            elif change == "samples":
+                row["counters"]["vela"]["cpu_ns"].pop()
+            else:
+                row[change].pop()
+            with self.assertRaisesRegex(ValueError, "complete turns"):
+                results.fill(one, two)
+        with self.assertRaisesRegex(ValueError, "after the first one has finished"):
+            results.fill(self.data(), self.data(10, blood=90))
+
+    def test_no_parsing_claim(self):
+        """A tie or a loss in any of the six comparisons withdraws the claim."""
+        for name, n, word in (("simdjson_kernel", 51, "inconclusive"), ("blood_kernel", 40, "loss"),
+                              ("rust_parse", 50, "inconclusive"), ("simdjson_parse", 45, "loss")):
+            claim = self.fill(**{name: n})["claim"]
+            self.assertIn("because of the hash, and we do not claim faster parsing", claim)
+            self.assertIn(results.NAMES[name.replace("_", "-")] + f" ({word}", claim)
+        # The check on every pass decides, not the cheaper public program.
+        self.assertIn("do not claim", self.fill(vela_each=99)["claim"])
+        self.assertIn("do not claim", self.fill(vela_parse_each=99)["claim"])
+
+    def test_public_loss(self):
+        values = self.fill(blood=40, rust=50)
+        self.assertIn("**GSoC:** Vela loses to Blood (1.25× / 1.25× the CPU time) and has no clear lead over Rust.", values["headline"])
+        self.assertIn("does not win the public workload", values["claim"])
+
+    def test_page(self):
+        page = results.render(self.fill())
+        self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {"extended", "numbers", "numbers_headline", "number_passes"})
+        self.assertIn("- Blood: `--release --opt 3 --lto full native`", page)
+        self.assertIn("do not claim that they are the best", page)
+        self.assertNotIn("variants.json", page)
+        more = [self.data(), self.data(11)]
+        for r in more:
+            r["rows"] = {"small.json": r["rows"][results.GSOC], "mixed.json": {**r["rows"]["canada.json"],
+                         "unsupported": {"vela": "File too large"}}}
+            counters_ = r["rows"]["mixed.json"]["counters"] = dict(r["rows"]["mixed.json"]["counters"])
+            for name in list(counters_):
+                if name.startswith("vela"):
+                    del counters_[name]
+        search = {"blood": {"order": ["a"], "relative": {"a": 1.0}, "flags": {"a": [None, build.DARWIN]},
+                            "cycles": {file: {"a": [3e6, 1e6, 2e6]} for file in results.FILES}}}
+        numbers = [self.data(simdjson=10), self.data(11, simdjson=10)]
+        for r in numbers:
+            r["rows"] = {name: r["rows"]["canada.json"] for name in results.NUMBERS}
+        page = results.render(self.fill(more, search, "folder", numbers))
+        self.assertNotIn("{{", page)
+        self.assertIn("| mixed, 0.0 MB | cannot read it |", page)
+        self.assertIn("loses that row to all three", page)
+        self.assertIn("- **Exponents:** Vela loses to simdjson (5.00× / 5.00× the CPU time).", page)
+        self.assertIn("| Doubles | 50.0 / 50.0 | 100.0 / 100.0 | 100.0 / 100.0 | 10.0 / 10.0 | win, 50% less | win, 50% less "
+                      "| loss, 5.00× / 5.00× |", page)
+        # Losing the number files changes nothing about the public ones, and the reverse.
+        self.assertEqual(page.count("wins against all three"), 3)
+        numbers[0]["binaries_sha256"]["vela"] = "other"
+        with self.assertRaisesRegex(ValueError, "same programs"):
+            self.fill(more, search, "folder", numbers)
+        self.assertIn("| Blood a | 2.0 | 2.0 | 2.0 | 1.000 |", page)
+        self.assertIn("[variants.json](variants.json)", page)
+        search["blood"]["flags"]["a"] = [None, {**build.DARWIN, "blood": ["--dev"]}]
+        with self.assertRaisesRegex(ValueError, "fastest blood build"):
+            self.fill(more, search)
+
+
 class Controls(unittest.TestCase):
     def test_patch_is_strict(self):
         self.assertEqual(controls.patch("a b a", ("a", "c", 2), ("b", "d")), "c d c")
@@ -193,7 +321,7 @@ class Controls(unittest.TestCase):
         for name in ("stream.vel", "columns.vel"):
             if (build.HERE / name).exists():
                 text = (build.HERE / name).read_text()
-                self.assertIn("doc = scan.asText(source)?", controls.vela(text, each=True))
+                self.assertIn("if !scan.utf8(source, 0, source.len)", controls.vela(text, each=True))
         if (build.HERE / "columns.vel").exists():
             self.assertNotIn("json.hashSpans", controls.vela((build.HERE / "columns.vel").read_text(), parse=True))
 
@@ -223,14 +351,26 @@ class Controls(unittest.TestCase):
             names = ["vela", "blood", "blood-kernel", "vela-parse"]
             with mock.patch.object(controls.run, "execute", execute), \
                     mock.patch.object(controls.lock, "turns", lambda items, seconds: items), \
+                    mock.patch.object(controls.run, "describe", lambda *args: {"rows": {}}), \
                     contextlib.redirect_stdout(io.StringIO()):
                 controls.table(out, {"a.json": 2}, 3, out / "report", names)
             report = json.loads((out / "report").read_text())
-            self.assertEqual({k: len(v) for k, v in report["rows"]["a.json"].items()}, dict.fromkeys(names, 3))
+            row = report["rows"]["a.json"]
+            self.assertEqual({k: len(v["cycles"]) for k, v in row["counters"].items()}, dict.fromkeys(names, 3))
+            self.assertEqual(row["median"]["vela"]["cycles"], 7)
+            self.assertEqual(len(row["load_1m"]), 3)
+            self.assertRegex(row["started"][2], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+            self.assertEqual(report["hashing"], {name: name != "vela-parse" for name in names})
             self.assertEqual(len(seen), 12)
             self.assertNotEqual(seen[0][0], seen[4][0])
             plain, parse = (run.expected(b'["text"]', 2, hashing) for hashing in (True, False))
             self.assertTrue(all(want == (parse if name == "vela-parse" else plain) for name, want in seen))
+
+    def test_numbers(self):
+        """The number files reuse one pass count and leave their pins to the generator."""
+        fake = mock.Mock(numeric=lambda out: {"doubles.json": 20, "integers.json": 20})
+        with mock.patch.dict(sys.modules, number_corpora=fake):
+            self.assertEqual(corpora.numbers(Path("x")), {"doubles.json": 10, "integers.json": 10})
 
     def test_drivers(self):
         for name in controls.CONTROLS:

@@ -58,6 +58,29 @@ In `lanes`, strings below 32 bytes are hashed at once, since short chains alread
 
 In `parse`, simdjson copies every string into its buffer because its interface always does. The other three copy only strings with escapes.
 
+`parse-each` is `parse` with Vela's UTF-8 check on every pass. All four programs then do the same work in every pass.
+
+## Publish a result
+
+The [page](report.md) is a template. [report.py](report.py) fills in every number, and it also chooses the sentences that depend on the outcome. It claims faster parsing on the GSoC file only if Vela, with its UTF-8 check on every pass, wins twice against every rival with `hash.s` and every parse-only rival.
+
+```sh
+r=bench/results/v0.9-mac-json-streams
+python3 -B "$b/controls.py" "$d"
+python3 -B "$b/controls.py" "$d" --no-build --table --repeat 24 --json "$r/one.json"
+python3 -B "$b/controls.py" "$d" --no-build --table --repeat 24 --json "$r/two.json"
+python3 -B "$b/controls.py" "$d" --no-build --table --numbers --repeat 24 --json "$r/numbers-one.json"
+python3 -B "$b/controls.py" "$d" --no-build --table --numbers --repeat 24 --json "$r/numbers-two.json"
+python3 -B "$b/run.py" "$d" --extended --fetch --repeat 24 --wall "$r/extended-one.json"
+python3 -B "$b/run.py" "$d" --extended --repeat 24 --wall "$r/extended-two.json"
+python3 -B "$b/variants.py" "$d" --json "$r/variants.json"
+python3 -B "$b/report.py" "$r"
+```
+
+Every published run has 24 turns. We fixed that number on 1 January 2027, before the first official run, and `report.py` refuses a run with more, fewer or missing turns. Each turn keeps its start time and load average, and every report is saved after each turn. `variants.json` is optional. Without it the page lists the settings and says that they come from an unrecorded search.
+
+`report.py "$r" --check` compares the finished page with the samples. A value without data stays visible as `{{name}}`.
+
 ## Find the hot code
 
 [pcprofile.py](../../darwin/pcprofile.py) samples the program counter of any command and maps it to functions, labels and instructions. It needs neither root nor developer mode.

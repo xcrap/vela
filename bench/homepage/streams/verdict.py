@@ -25,21 +25,26 @@ def native():
     return module
 
 
-def judge(reports, compare, clock="cpu_ns", ours="vela"):
-    """Return {file: {rival: {verdict, ratios, runs}}} for two reports."""
+def judge(reports, compare, clock="cpu_ns", ours="vela", rivals=None):
+    """Return {file: {rival: {verdict, ratios, runs}}} for two reports.
+
+    Name the rivals for a report with controls, which holds more programs than
+    belong in one comparison.
+    """
     first, second = reports
     for key in ("binaries_sha256", "inputs_sha256", "commands"):
         if first[key] != second[key]:
             raise ValueError(f"the reports differ in {key}")
     if first["rows"].keys() != second["rows"].keys() or first == second:
         raise ValueError("use two separate runs over the same files")
-    pairs = sum(len(row["counters"]) - 1 for row in first["rows"].values() if ours in row["counters"])
+    rivals = rivals or [name for name in first["commands"] if name != ours]
+    pairs = sum(rival in row["counters"] for row in first["rows"].values() if ours in row["counters"] for rival in rivals)
     result = {}
     for name in first["rows"]:
         rows = [r["rows"][name] for r in reports]
         cells = result[name] = {}
-        for rival in first["commands"]:
-            if rival == ours or rival not in rows[0]["counters"]:
+        for rival in rivals:
+            if rival not in rows[0]["counters"]:
                 continue
             if any(ours not in row["counters"] for row in rows):
                 cells[rival] = {"verdict": "loss", "reason": rows[0]["unsupported"][ours]}

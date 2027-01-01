@@ -138,7 +138,9 @@ if __name__ == "__main__":
     for lang, commands in build_all(out, args.languages, wanted, not args.no_build).items():
         rows = compare(out, commands, files, args.trials)
         order, score, medians = ranking(rows)
-        report[lang] = {"order": order, "relative": score, "cycles": rows}
+        flags = {"simdjson": SIMDJSON, "rust": RUST, "blood": BLOOD}[lang]
+        report[lang] = {"order": order, "relative": score, "cycles": rows,
+                        "flags": {name: flags[name] if lang == "simdjson" else [None, flags[name]] for name in order}}
         print(f"\n{lang}: median cycles in millions over {args.trials} trials, lowest in brackets")
         for file, cycles in rows.items():
             print(f"  {file}")

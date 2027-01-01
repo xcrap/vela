@@ -32,6 +32,10 @@ EXTENDED = {
     "marine_ik.json": ("61590a397542ae274ccd8a47ba9f64e7c9216a223a5e7e702dea5b2375411d62", 17),
     "semanticscholar-corpus.json": ("fd3a31c604da2529c51f0124fa74e186781185d3f4aeb49c0af2f740ffb63db3", 6),
 }
+# The number files of number_corpora.py hold about 2 MB each. Some readers need
+# far longer for them than others. Ten passes keep one turn of four programs
+# within the ten seconds that a program may hold the benchmark lock.
+NUMBER_PASSES = 10
 # Byte limit, SHA-256 and passes of each generated stream. A changed generator
 # or input fails the hash check.
 MIXED = {
@@ -64,6 +68,13 @@ def extended(out, fetch=False):
     """Check or download the extended documents. Return {name: passes}."""
     fetch_pins(out, {name: (CORPUS + name, pin) for name, (pin, _) in EXTENDED.items()}, fetch)
     return {name: passes for name, (_, passes) in EXTENDED.items()}
+
+
+def numbers(out):
+    """Create or check the generated number files. Return {name: passes}."""
+    from number_corpora import numeric
+
+    return dict.fromkeys(numeric(out), NUMBER_PASSES)
 
 
 def members(text, at):

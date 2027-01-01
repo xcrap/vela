@@ -1,7 +1,9 @@
 """Portable checks of the JSON transform timing protocol."""
 from contextlib import redirect_stdout
 import io
+from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +11,14 @@ import run
 
 
 class TransformClock(unittest.TestCase):
+    def setUp(self):
+        # These samples are made up, so they must not wait for the shared benchmark lock.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        private = patch.object(run.lock, "PATH", str(Path(folder.name) / "lock"))
+        private.start()
+        self.addCleanup(private.stop)
+
     def test_child_result(self):
         command = [sys.executable, "-c", "import sys; print('ok'); sys.exit(3)"]
         status, out, err, usage = run.child_cpu(command)

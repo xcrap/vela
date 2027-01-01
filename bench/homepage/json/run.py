@@ -16,6 +16,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 
 import corpora
 from build import FLAGS, HERE, ROOT, streams
@@ -41,6 +42,10 @@ PROGRAMS = {
                "simdjson minify": ("simdjson", "minify-unchecked")},
 }
 PARTIAL = {"simdjson on-demand", "simdjson minify"}
+# Enough cycles in the extra rounds to drown the variation of a start.
+CYCLES = 100_000_000
+HOLD = 8
+# Linux uses one count for all programs of a case, from the input size.
 BYTES = 16 << 20
 
 
@@ -78,16 +83,15 @@ def child_cpu(command):
 
 
 def measure(table, want, rounds, turns):
-    clock = counters.measure if counters.available else child_cpu
-    keys = ("cycles", "instructions", "cpu_ns") if counters.available else ("cpu_ns",)
-    samples = {name: {key: [] for key in keys} for name in table}
+    """CPU time of one case, for systems without process cycle counters."""
+    samples = {name: {"cpu_ns": []} for name in table}
     names = list(table)
     for turn in range(turns):
         order = names[turn % len(names):] + names[:turn % len(names)]
         for name in order if turn % 2 else order[::-1]:
             # Release the lock between programs, other work may be waiting.
             with lock.exclusive():
-                pair = [clock([*table[name], str(n)]) for n in (1, rounds + 1)]
+                pair = [child_cpu([*table[name], str(n)]) for n in (1, rounds + 1)]
             if any(status or stdout != want for status, stdout, _, _ in pair):
                 raise ValueError(f"{name} changed its output")
             for key, values in samples[name].items():
@@ -95,8 +99,45 @@ def measure(table, want, rounds, turns):
     return samples
 
 
+def measure_cases(work, turns):
+    """Measure {case: (commands, expected output)} in one schedule."""
+    samples = {case: {name: {"cycles": [], "instructions": [], "cpu_ns": []} for name in table}
+               for case, (table, _) in work.items()}
+    rounds = {}
+    order = []
+    for turn in range(turns):
+        for case, (table, _) in work.items():
+            names = list(table)
+            names = names[turn % len(names):] + names[:turn % len(names)]
+            order += [(case, name) for name in (names if turn % 2 else names[::-1])]
+    while order:
+        # Hold the lock for a few seconds at most, other work may be waiting.
+        pairs = []
+        with lock.exclusive():
+            start = time.monotonic()
+            while order and time.monotonic() - start < HOLD:
+                case, name = order.pop(0)
+                command = work[case][0][name]
+                if (case, name) not in rounds:
+                    # Programs differ by a factor of fifty, so each gets its own count.
+                    one, nine = (counters.measure([*command, n])[3]["cycles"] for n in ("1", "9"))
+                    rounds[case, name] = max(4, min(5000, CYCLES * 8 // max(nine - one, 1)))
+                n = rounds[case, name]
+                pairs.append((case, name, [counters.measure([*command, str(k)]) for k in (1, n + 1)]))
+        for case, name, pair in pairs:
+            want = work[case][1]
+            if any(status or stdout != want for status, stdout, _, _ in pair):
+                raise ValueError(f"{case}: {name} changed its output")
+            for key, values in samples[case][name].items():
+                values.append((pair[1][3][key] - pair[0][3][key]) / rounds[case, name])
+    return samples, rounds
+
+
 def report(case, size, samples):
-    """Linux reports descriptive CPU costs. Only macOS can judge by cycles."""
+    """Return rows of cycles per input byte and a verdict against each rival.
+
+    Linux reports descriptive CPU costs. Only macOS can judge by cycles.
+    """
     if "cycles" not in samples["vela"]:
         print(f"{case}, {size} bytes")
         rows = {}
@@ -136,23 +177,27 @@ if __name__ == "__main__":
     if not counters.available:
         result.update(clock="child user + system CPU ns", platform=sys.platform,
                       partial=sorted(PARTIAL), turns=args.turns, binaries_sha256={})
+    work, sizes = {}, {}
     for case, (mode, path, want) in corpora.write(directory, directory / "citm_catalog.json").items():
         if args.case and not any(text in case for text in args.case):
             continue
-        size = path.stat().st_size
-        rounds = max(4, min(400, BYTES // size))
+        sizes[case] = path.stat().st_size
         table = commands(directory, mode, path, extra)
         verify(table, want, 3)
-        if not args.turns:
-            print(f"{case}: {len(table)} programs match the oracle")
-            continue
-        if not counters.available:
+        print(f"{case}: {len(table)} programs match the oracle", flush=True)
+        work[case] = table, want
+        if args.turns and not counters.available:
+            size, count = sizes[case], max(4, min(400, BYTES // sizes[case]))
             for name, (program, *_) in table.items():
                 result["binaries_sha256"][name] = streams.digest(Path(program))
-        samples = measure(table, want, rounds, args.turns)
-        result["cases"][case] = {"bytes": size, "rounds": rounds, "samples": samples, "summary": report(case, size, samples)}
-        if not counters.available:
-            result["cases"][case].update(input_sha256=streams.digest(path),
-                                         output_sha256=hashlib.sha256(want).hexdigest())
+            samples = measure(table, want, count, args.turns)
+            result["cases"][case] = {"bytes": size, "rounds": count, "samples": samples,
+                                     "summary": report(case, size, samples), "input_sha256": streams.digest(path),
+                                     "output_sha256": hashlib.sha256(want).hexdigest()}
+    measured, rounds = measure_cases(work, args.turns) if args.turns and counters.available else ({}, {})
+    for case, samples in measured.items():
+        result["cases"][case] = {"bytes": sizes[case], "samples": samples,
+                                 "rounds": {name: rounds[case, name] for name in samples},
+                                 "summary": report(case, sizes[case], samples)}
     if args.json:
         args.json.write_text(json.dumps(result, indent=1) + "\n")

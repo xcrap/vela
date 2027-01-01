@@ -30,8 +30,8 @@ Done
   Use `byteVector()` for an unknown size. The vector grows when needed.
   `line.len` counts UTF-8 bytes. An empty string adds no bytes.
 - `builder.append` copies the string's UTF-8 bytes. `builder.appendU64`
-  and `builder.appendI64` write decimal digits directly, without temporary
-  strings. Zero gives `0`. Only negatives have a sign. Both operations cover
+  and `builder.appendI64` write decimal digits without allocating a
+  temporary string. Zero gives `0`. Only negatives have a sign. Both operations cover
   the entire 64-bit range, including `-9223372036854775808` and
   `18446744073709551615`.
 - `builder.finish(line)` returns a `Result<string>`. It copies the current
