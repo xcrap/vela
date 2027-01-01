@@ -202,6 +202,71 @@ fn printBetween(mut x: f32[], mut v: f32[], steps: u64) {
     }
 }
 
+// Here a read element is the only reason to wait. Each one has changed in the
+// step before, so a value from before the batch would give other results.
+
+fn readGain(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len { v[i] = v[i] * f32(0.75) - x[i] * f32(0.03125) }
+        pull = v[v.len / 2]
+        for i in 0..x.len { x[i] = x[i] + v[i] * pull }
+    }
+}
+
+fn readBreak(mut w: u32[], mut q: u32[], steps: u64) {
+    limit = w[0] + u32(3)
+    for step in 0..steps {
+        for i in 0..w.len { w[i] = w[i] + u32(1) }
+        if w[0] == limit { break }
+        for i in 0..w.len { q[i] = q[i] ^ w[i] }
+    }
+}
+
+fn readFail(mut w: u32[], mut q: u32[], steps: u64) {
+    limit = w[0] + u32(1000)
+    for step in 0..steps {
+        for i in 0..w.len { w[i] = w[i] + u32(1) }
+        if w[0] == limit { fail("limit reached") }
+        for i in 0..w.len { q[i] = q[i] ^ w[i] }
+    }
+}
+
+fn readArgument(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        glide(v, mut x)
+        kick(x, mut v, x[1] * f32(0.0625))
+    }
+}
+
+fn readBound(mut w: u32[], mut q: u32[], steps: u64) {
+    w[0] = u32(1)
+    for step in 0..steps {
+        for i in 0..w.len { w[i] = w[i] + u32(7) }
+        count = u64(w[0])
+        for i in 0..count { q[i] = q[i] + w[i] }
+    }
+}
+
+fn mixUntil(mut w: u32[], mut q: u32[], limit: u32) {
+    for i in 0..w.len { w[i] = w[i] + u32(1) }
+    if w[0] > limit { return }
+    for i in 0..w.len { q[i] = q[i] ^ w[i] }
+}
+
+fn readInCall(mut w: u32[], mut q: u32[], steps: u64) {
+    limit = w[0] + u32(1)
+    for step in 0..steps { mixUntil(mut w, mut q, limit) }
+}
+
+// The CPU changes an element between two loops.
+fn writeBetween(mut w: u32[], mut q: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..w.len { w[i] = w[i] + u32(1) }
+        w[step % w.len] = u32(step)
+        for i in 0..w.len { q[i] = q[i] ^ w[i] }
+    }
+}
+
 // A fixed border is a common part of a simulation on a grid.
 fn border(mut a: u32[], mut b: u32[], steps: u64) {
     n = a.len
@@ -434,6 +499,8 @@ fn floatScenario(name: string, n: u64, steps: u64, at: u64) {
     if name == "fadeStopCall" { callFadeThenStop(mut x, mut v, steps, at + 1) }
     if name == "readBetween" { readBetween(mut x, mut v, steps) }
     if name == "stopEarly" { stopEarly(mut x, mut v, steps) }
+    if name == "readGain" { readGain(mut x, mut v, steps) }
+    if name == "readArgument" { readArgument(mut x, mut v, steps) }
     if name == "printBetween" { printBetween(mut x, mut v, steps) }
     if name == "clock" { clock(mut v, steps) }
     if name == "groups" { groups(mut x, mut v, steps) }
@@ -532,6 +599,11 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
         outgrow(mut c, mut q, steps)
         showLongs("c", c)
     }
+    if name == "readBreak" { readBreak(mut w, mut q, steps) }
+    if name == "readFail" { readFail(mut w, mut q, steps) }
+    if name == "readBound" { readBound(mut w, mut q, steps) }
+    if name == "readInCall" { readInCall(mut w, mut q, steps) }
+    if name == "writeBetween" { writeBetween(mut w, mut q, steps) }
     if name == "border" { border(mut w, mut q, steps) }
     if name == "alternate" { alternate(mut w, mut q, steps) }
     if name == "thereAndBack" { thereAndBack(mut w, mut q, steps) }
@@ -556,7 +628,7 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
 }
 
 fn run(name: string, n: u64, steps: u64, at: u64) {
-    floats = " inline call fadeInline fadeCall fadeStopInline fadeStopCall readBetween stopEarly printBetween clock groups nested sameTwice fromView fresh twice phases breakAt skipAt returnAt leaveCall deepCall sameSource overlap unequal recover "
+    floats = " inline call fadeInline fadeCall fadeStopInline fadeStopCall readBetween stopEarly printBetween clock groups nested sameTwice fromView fresh twice phases breakAt skipAt returnAt leaveCall deepCall sameSource overlap unequal recover readGain readArgument "
     if contains(floats, " " + name + " ") {
         floatScenario(name, n, steps, at)
     } else {

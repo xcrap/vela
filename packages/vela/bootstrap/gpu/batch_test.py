@@ -47,9 +47,11 @@ BATCHED = {
     "skipAt": lambda steps, at: [(steps, sum(1 if k == at or k % 3 == 1 else 2 for k in range(steps)))],
     "leaveCall": lambda steps, at: [(steps, sum(0 if k % 4 == 3 else 1 if k == at else 2 for k in range(steps)))],
 }
-# The CPU reads, prints, allocates or carries a value from one step to the next,
-# or the program leaves the function in the middle of the step loop.
-WAITING = ("readBetween", "stopEarly", "printBetween", "border", "clock", "fresh", "prefix", "returnAt")
+# In READING, an element used by the CPU is the only reason to wait. In the
+# others the CPU also prints, allocates or carries a value from one step to the
+# next, or the program leaves the function in the middle of the step loop.
+READING = ("readGain", "readBreak", "readFail", "readArgument", "readBound", "readInCall", "writeBetween")
+WAITING = (*READING, "readBetween", "stopEarly", "printBetween", "border", "clock", "fresh", "prefix", "returnAt")
 
 # What the ordinary program does when step AT goes wrong, and why the batch ends.
 TRAP, FAIL = 70, 1
@@ -153,6 +155,13 @@ class Batches(unittest.TestCase):
             self.assertEqual(len(given_up), 1, trace[-1500:])
             self.assertIn(given_up[0], reasons)
             self.assertEqual(BATCH.findall(trace), [])
+
+    def test_an_element_is_reason_enough_to_wait(self):
+        said = subprocess.run([ROOT / "vela", "explain", SOURCE, "--with-gpu"], cwd=ROOT, env=clean(),
+                              capture_output=True, text=True, timeout=240).stdout
+        for name in READING:
+            with self.subTest(scenario=name):
+                self.assertRegex(said, rf"{name}: waits for the device in every step, because it .*(reads|stores) an element of")
 
     def test_device_turned_off(self):
         def check(case, end, traces):
