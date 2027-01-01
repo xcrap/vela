@@ -1,5 +1,6 @@
 // Runs one offered loop on the GPU, or declines it with every array intact.
 #import "bridge.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -89,6 +90,11 @@ static struct vela_gpu_refusal execute(uint64_t index, const uint64_t *args, MTL
 }
 
 static struct vela_gpu_refusal offer(uint64_t index, const uint64_t *args, MTLSize grid) {
+#ifdef VELA_GPU_TEST
+    // For thresholds.py, which has no other way to learn an estimate.
+    if (getenv("VELA_GPU_WORK"))
+        fprintf(stderr, "vela-gpu: offer place=%s work=%llu\n", vela_gpu_kernels[index].place, args[0]);
+#endif
     struct vela_gpu_refusal refusal = { .reason = VELA_GPU_ACCEPTED };
     bool eager = vela_gpu_mode != VELA_GPU_AUTO, begin = vela_gpu_kernels[index].flags & VELA_GPU_BEGIN;
     if (vela_gpu_mode == VELA_GPU_OFF) refusal.reason = VELA_GPU_SWITCHED_OFF;

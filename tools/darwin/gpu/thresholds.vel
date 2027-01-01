@@ -1,0 +1,132 @@
+// Loops of several kinds for thresholds.py, each timed a few times in one
+// process.
+//
+//     thresholds KIND SIZE STEPS REPS
+import linuxsys
+
+fn nanos() -> u64 {
+    clock = heap(16)
+    if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
+    seconds = 0
+    rest = 0
+    for i in 0..8 {
+        seconds = seconds | (u64(clock[i]) << (i * 8))
+        rest = rest | (u64(clock[i + 8]) << (i * 8))
+    }
+    return seconds * 1000000000 + rest
+}
+
+fn add(a: f32[], b: f32[], mut out: f32[]) {
+    for i in 0..out.len { out[i] = a[i] * f32(1.5) + b[i] }
+}
+
+fn roots(a: f32[], b: f32[], mut out: f32[]) {
+    for i in 0..out.len { out[i] = sqrt(a[i] * a[i] + b[i] * b[i]) + f32(1.0) / (a[i] + f32(2.0)) }
+}
+
+fn blend(a: u32[], b: u32[], mut out: u32[]) {
+    for i in 0..out.len {
+        x = a[i]
+        y = b[i]
+        red = ((x & u32(255)) * u32(77) + (y & u32(255)) * u32(179)) >> 8
+        green = ((x >> 8 & u32(255)) * u32(77) + (y >> 8 & u32(255)) * u32(179)) >> 8
+        out[i] = red | green << 8
+    }
+}
+
+fn mix(a: u32[], b: u32[], mut out: u32[]) {
+    for i in 0..out.len {
+        t = a[i] ^ b[i]
+        for k in 0..32 { t = (t ^ (t >> 7)) * u32(1664525) + u32(1013904223) }
+        out[i] = t
+    }
+}
+
+fn lookup(a: u32[], b: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[u64(b[i]) * 40503 % a.len] + b[i] }
+}
+
+fn divide(a: u32[], b: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = u32((u64(a[i]) << 20) / (u64(b[i]) + 3) & 4294967295) }
+}
+
+fn walk(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len { v[i] = v[i] * f32(0.99) - x[i] * f32(0.01) }
+        for i in 0..x.len { x[i] = x[i] + v[i] * f32(0.01) }
+    }
+}
+
+fn hash(mut x: u32[], mut v: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            t = x[i] + v[i]
+            t = (t ^ (t >> 7)) * u32(1664525) + u32(1013904223)
+            t = (t ^ (t >> 9)) * u32(1664525) + u32(1013904223)
+            x[i] = t
+            v[i] = v[i] ^ t
+        }
+    }
+}
+
+fn number(s: string) -> u64 {
+    n = 0
+    for c in s { n = n * 10 + (c - '0') }
+    return n
+}
+
+fn floatLoops(kind: string, n: u64, steps: u64, reps: u64) {
+    a = f32s(n)
+    b = f32s(n)
+    out = f32s(n)
+    // The first loop that is offered waits for the device to get ready.
+    first = nanos()
+    for i in 0..n {
+        a[i] = f32(f64(i % 1000)) * f32(0.25) + f32(1.0)
+        b[i] = f32(f64(i % 77)) + f32(0.5)
+    }
+    print("setup " + text(nanos() - first))
+    for r in 0..reps {
+        start = nanos()
+        if kind == "add" { add(a, b, mut out) }
+        if kind == "roots" { roots(a, b, mut out) }
+        if kind == "walk" { walk(mut a, mut b, steps) }
+        print("sample " + text(nanos() - start))
+    }
+    sum = 0.0
+    for i in 0..n { sum = sum + f64(out[i]) + f64(a[i]) }
+    print(sum)
+}
+
+fn wordLoops(kind: string, n: u64, steps: u64, reps: u64) {
+    a = u32s(n)
+    b = u32s(n)
+    out = u32s(n)
+    // The first loop that is offered waits for the device to get ready.
+    first = nanos()
+    for i in 0..n {
+        a[i] = u32((i * 2654435761 >> 7) & 4294967295)
+        b[i] = u32((i * 40503 >> 3) & 4294967295)
+    }
+    print("setup " + text(nanos() - first))
+    for r in 0..reps {
+        start = nanos()
+        if kind == "blend" { blend(a, b, mut out) }
+        if kind == "mix" { mix(a, b, mut out) }
+        if kind == "lookup" { lookup(a, b, mut out) }
+        if kind == "divide" { divide(a, b, mut out) }
+        if kind == "hash" { hash(mut a, mut b, steps) }
+        print("sample " + text(nanos() - start))
+    }
+    sum = 0
+    for i in 0..n { sum = sum + u64(out[i]) + u64(a[i]) }
+    print(sum)
+}
+
+fn main() {
+    kind = arg(1)
+    n = number(arg(2))
+    steps = number(arg(3))
+    reps = number(arg(4))
+    if kind == "add" || kind == "roots" || kind == "walk" { floatLoops(kind, n, steps, reps) } else { wordLoops(kind, n, steps, reps) }
+}
