@@ -35,6 +35,9 @@ SCRATCH = {
 # Output buffers that count only up to the position in the first word of another
 # argument. A kernel may store whole words, so bytes behind that can differ.
 ENDS = {"user_9600_flate_packWrite": ("out", "work")}
+# Output buffers that count only up to the low half of the returned value, which
+# is 0 after a failure. The value itself and all other buffers have to match.
+RETURNED = {"user_9600_flate_inflateWhole": "out"}
 # Kernels that may stop anywhere and leave the rest to Vela code. Both builds
 # finish the work first, and only then are the results compared. Bits that were
 # read ahead are counted back, because either side may hold more of them.
@@ -472,13 +475,16 @@ class Plan:
         call = self.call.format(*given) if "{" in self.call else f"{self.call}({', '.join(given)})"
         if not self.result:
             return [call]
-        return [f"r = {call}", *self.show("r", self.result)]
+        keep = ["returned = r & 0xffffffff"] if self.symbol in RETURNED else []
+        return [f"r = {call}", *keep, *self.show("r", self.result)]
 
     def total(self, name, kind):
         """An expression for everything in an array except its scratch areas."""
         buffer, words = (self.named.get(n) for n in ENDS.get(self.symbol, ("", "")))
         if name == buffer:
             return f"hostileSumTo({name}, {words})"
+        if self.symbol in RETURNED and name == self.named[RETURNED[self.symbol]]:
+            return f"hostileSumUpTo({name}, returned)"
         ranges = special(SCRATCH, self.symbol) if kind == "u64[]" else None
         if not ranges:
             return f"{SUMS[kind]}({name})"
@@ -497,6 +503,8 @@ class Plan:
             modules = {self.module, self.call.split(".")[0]}
         lines = [f"import {m}" for m in sorted(modules - {""})] + [HELPERS, *self.handlers, "fn hostileCall(w: u64[]) {", "form = w[1]",
                  *filter(None, [special(PRELUDE, self.symbol)]), "before = heap(64)", *self.setup, "after = heap(64)"]
+        if self.symbol in RETURNED:
+            lines.append("returned = 0")
         for i, form in enumerate(self.forms):
             lines.append(f"if form == {i} {{")
             if form == "blob":
