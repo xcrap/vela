@@ -477,6 +477,33 @@ class Repository(Workspace):
             self.assertGreater(len(documented), 5)
             self.assertLessEqual(documented, set(names))
 
+    def test_public_lists_of_bundled_modules(self):
+        """A list without commas reads as prose and hides its names, so every
+        file of a bundled module must show in the brief what it offers."""
+        runtime = ROOT / "packages/vela/src/runtime"
+        modules = {"fs": "fs fs_map fs_stream fs_walk", "flate": "flate inflate checksum", "regex": "regex", "batch": "batch",
+                   "builder": "builder", "modelcheck": "modelcheck", "taskgroup": "taskgroup"}
+        for module, files in modules.items():
+            self.write("use.vel", f"import {module}\nfn main() {{}}\n")
+            result = subprocess.run([VELA, "brief", "use.vel", "--module", module, "--json"], cwd=self.root, text=True,
+                                    capture_output=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            section = self.sections(json.loads(result.stdout))["available", module]
+            shown = {re.match(r"(?:extern )?(?:fn|struct|enum|const) (?:\w+\.)?(\w+)", d["signature"])[1]
+                     for d in section["declarations"]}
+            for name in files.split():
+                source = (runtime / f"{name}.vel").read_text()
+                declared = set(re.findall(r"^(?:extern )?(?:fn|struct|enum|const) (\w+)", source, re.M))
+                blocks = re.findall(r"^// Public[^:\n]*:(.*\n(?://   .*\n)*)", source, re.M)
+                listed = [n for block in blocks for n in re.findall(r"\w+", block)]
+                with self.subTest(file=name):
+                    for block in blocks:
+                        self.assertRegex(block.replace("//", ""), r"^\s*\w+(\s*,\s*\w+)*,?\s*$")
+                    self.assertLessEqual(set(listed), declared)
+                    self.assertLessEqual(set(listed), shown)
+                    if declared:
+                        self.assertTrue(listed, "no // Public list")
+
 
 class Selection(Workspace):
     def test_map_parts(self):
