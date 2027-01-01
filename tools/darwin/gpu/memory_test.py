@@ -83,15 +83,16 @@ class Memory(unittest.TestCase):
     def setUpClass(cls):
         work = tempfile.TemporaryDirectory(prefix="vela gpu memory ")
         cls.addClassCleanup(work.cleanup)
-        cls.driver = Path(work.name) / "driver"
-        sources = [HERE / name for name in ("memory_test.m", "memory.m", "buffers.m")]
-        subprocess.run(["/usr/bin/clang", *FLAGS, *sources, "-framework", "Metal",
-                        "-framework", "Foundation", "-o", cls.driver], check=True)
+        cls.work = Path(work.name)
+        for driver in "memory_test", "memory_batch_test":
+            sources = [HERE / name for name in (driver + ".m", "memory.m", "buffers.m")]
+            subprocess.run(["/usr/bin/clang", *FLAGS, *sources, "-framework", "Metal",
+                            "-framework", "Foundation", "-o", cls.work / driver], check=True)
 
-    def run_case(self, name):
+    def run_case(self, name, driver="memory_test"):
         # Metal stops the process at the first misuse of its API.
         env = dict(os.environ, MTL_DEBUG_LAYER="1", MTL_DEBUG_LAYER_ERROR_MODE="assert")
-        done = subprocess.run([self.driver, name], env=env, capture_output=True, text=True, timeout=120)
+        done = subprocess.run([self.work / driver, name], env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
 
 
@@ -101,6 +102,9 @@ for name in ("unaligned", "partial", "sizes", "overlapping", "reuse", "eviction"
              "unannounced", "rollback", "replay", "failures", "literals", "pressure",
              "footprint", "leaks", "sliding", "forked"):
     setattr(Memory, "test_" + name, lambda self, name=name: self.run_case(name))
+for name in "steps", "rollback", "find", "proof", "vanished", "refused":
+    setattr(Memory, "test_batch_" + name,
+            lambda self, name=name: self.run_case(name, "memory_batch_test"))
 
 
 @apple

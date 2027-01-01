@@ -1,5 +1,5 @@
-// Decides how each array of one call reaches the device and how its old
-// contents come back if the device cannot finish. See memory.h.
+// Decides how each array of one call or batch reaches the device and how its
+// old contents come back if the device cannot finish. See memory.h.
 #import "memory.h"
 #import "bridge.h"
 #import "buffers.h"
@@ -23,23 +23,21 @@ struct argument {
     NSUInteger offset;
 };
 
-static struct argument arguments[VELA_GPU_ARRAYS];
+static struct argument arguments[VELA_GPU_BATCH_ARRAYS];
 static size_t argument_count, snapshot_bytes;
 static __strong id<MTLBuffer> side;
 // A kernel that stores in place waits until this event reaches its number.
 static __strong id<MTLSharedEvent> event;
 static uint64_t event_number;
 static dispatch_semaphore_t released; // signalled once per device snapshot
-static bool saving;  // a device snapshot was started in this call
-static bool saved;   // the side buffer has, or will have, every snapshot
+static bool saving; // a device snapshot was started and not yet awaited
+static bool saved;  // the side buffer has, or will have, every snapshot
 
 void vela_gpu_memory_open(id<MTLDevice> device) {
     vela_gpu_buffers_open(device);
     event = [device newSharedEvent];
     released = dispatch_semaphore_create(0);
 }
-
-void vela_gpu_memory_unmap(uint64_t address, uint64_t size) { vela_gpu_unwrap(address, size); }
 
 static bool overlap(const struct argument *a, const struct argument *b) {
     return a->address < b->address + b->bytes && b->address < a->address + a->bytes;
@@ -63,14 +61,19 @@ static uint8_t *contents(const struct argument *a) {
 
 // Wrap what is worth wrapping and lay out the rest in the side buffer.
 // Return the size of that buffer, or SIZE_MAX if a test asks for a failure.
-static size_t place(void) {
+//
+// One kernel needs a snapshot of the arrays that it both reads and writes,
+// see vela_gpu_memory_rollback. A batch needs one of every written array. If
+// the device fails in one command buffer, a later one may still run, read
+// half of a result and store where the original loop never would.
+static size_t place(bool batch) {
     size_t total = 0;
     snapshot_bytes = 0;
     for (size_t i = 0; i < argument_count; i++) {
         struct argument *a = &arguments[i];
         if (a->bytes > COPY_LIMIT) a->buffer = vela_gpu_wrap(a->address, a->bytes, &a->offset);
         a->copied = !a->buffer;
-        a->snapshot = a->buffer && a->access == VELA_GPU_READ_WRITE;
+        a->snapshot = a->buffer && (batch ? a->access & VELA_GPU_WRITE : a->access == VELA_GPU_READ_WRITE);
         if (!a->copied && !a->snapshot) continue;
         if (vela_gpu_fails(a->copied ? "copy" : "snapshot")) return SIZE_MAX;
         // A device snapshot starts at a multiple of four in both buffers.
@@ -96,8 +99,7 @@ static void finish(void) {
     vela_gpu_buffers_end();
 }
 
-static bool prepare(const struct vela_gpu_array *arrays, size_t count) {
-    if (count > VELA_GPU_ARRAYS) return false;
+static bool prepare(const struct vela_gpu_array *arrays, size_t count, bool batch) {
     for (size_t i = 0; i < count; i++) {
         unsigned shift = arrays[i].role >> VELA_GPU_SIZE_SHIFT;
         if (arrays[i].count > (UINT64_C(1) << 40) >> shift) return false;
@@ -109,18 +111,16 @@ static bool prepare(const struct vela_gpu_array *arrays, size_t count) {
     }
     argument_count = count;
     if (!independent()) return false;
-    size_t total = place();
+    size_t total = place(batch);
     if (total == SIZE_MAX) return false;
     side = total ? vela_gpu_side(total) : nil;
     return side || !total;
 }
 
 // Everything that can fail happens here, before any element has changed.
-bool vela_gpu_memory_bind(const struct vela_gpu_array *arrays, size_t count,
-                          struct vela_gpu_slot *slots, struct vela_gpu_use *use) {
+static bool start(const struct vela_gpu_array *arrays, size_t count, bool batch, struct vela_gpu_use *use) {
     *use = (struct vela_gpu_use){ 0 };
-    vela_gpu_buffers_begin();
-    if (!prepare(arrays, count)) {
+    if (!prepare(arrays, count, batch)) {
         finish();
         return false;
     }
@@ -129,10 +129,45 @@ bool vela_gpu_memory_bind(const struct vela_gpu_array *arrays, size_t count,
         // A loop may store to only part of an array, so even one that is
         // never read needs its old contents in the copy.
         if (a->copied) memcpy(contents(a), (const void *)a->address, a->bytes);
-        slots[i] = a->copied ? (struct vela_gpu_slot){ side, a->side }
-                             : (struct vela_gpu_slot){ a->buffer, a->offset };
         use->zero_copy += !a->copied;
         if (a->copied || a->snapshot) use->copied_bytes += a->bytes;
+    }
+    return true;
+}
+
+static struct vela_gpu_slot slot(const struct argument *a, size_t inside) {
+    return a->copied ? (struct vela_gpu_slot){ side, a->side + inside }
+                     : (struct vela_gpu_slot){ a->buffer, a->offset + inside };
+}
+
+bool vela_gpu_memory_bind(const struct vela_gpu_array *arrays, size_t count,
+                          struct vela_gpu_slot *slots, struct vela_gpu_use *use) {
+    if (count > VELA_GPU_ARRAYS || !start(arrays, count, false, use)) return false;
+    for (size_t i = 0; i < count; i++) slots[i] = slot(&arguments[i], 0);
+    return true;
+}
+
+bool vela_gpu_memory_begin(const struct vela_gpu_array *arrays, size_t count, struct vela_gpu_use *use) {
+    return count <= VELA_GPU_BATCH_ARRAYS && start(arrays, count, true, use);
+}
+
+// Every kernel of a batch finds an array at the same place, so it sees what
+// earlier ones stored, also in a copy.
+bool vela_gpu_memory_find(const struct vela_gpu_array *arrays, size_t count, struct vela_gpu_slot *slots) {
+    for (size_t i = 0; i < count; i++) {
+        uint64_t address = arrays[i].address;
+        uint64_t bytes = arrays[i].count << (arrays[i].role >> VELA_GPU_SIZE_SHIFT);
+        size_t k = 0;
+        for (; k < argument_count; k++) {
+            const struct argument *a = &arguments[k];
+            if (arrays[i].role & VELA_GPU_ACCESS & ~a->access || address < a->address) continue;
+            uint64_t inside = address - a->address;
+            if (inside > a->bytes || bytes > a->bytes - inside) continue;
+            // Metal wants an offset before the end, even for no elements.
+            slots[i] = slot(a, bytes ? inside : 0);
+            break;
+        }
+        if (k == argument_count) return false;
     }
     return true;
 }
@@ -186,6 +221,12 @@ static bool device_snapshot(id<MTLCommandBuffer> kernel) {
 
 void vela_gpu_memory_encode(id<MTLCommandBuffer> commands) {
     if (!snapshot_bytes) return;
+    if (saved) {
+        // A later command buffer of a batch. It may use arrays that the
+        // first one does not, and Metal documents no order between them.
+        if (saving) [commands encodeWaitForEvent:event value:event_number];
+        return;
+    }
     saving = snapshot_bytes > DEVICE_SNAPSHOT && device_snapshot(commands);
     if (!saving) cpu_snapshot();
     saved = true;
@@ -202,6 +243,9 @@ void vela_gpu_memory_commit(void) {
 
 // The original loop runs next, so each array must look untouched to it.
 //
+// After a batch every written array is restored. After one kernel, less will
+// do.
+//
 // A copied array is untouched. An array that is only stored to may already
 // hold some results, but the loop never reads them. Threads that did not
 // fault stored exactly what the loop will store at the same index. If the
@@ -215,4 +259,18 @@ void vela_gpu_memory_rollback(void) {
         if (a->snapshot) memcpy((void *)a->address, contents(a), a->bytes);
     }
     finish();
+}
+
+// No array dies while its loop runs, so this finds an open call or batch only
+// if the program breaks the contract. The device may still use the pages.
+// Keep them alive, and never touch the address again.
+void vela_gpu_memory_unmap(uint64_t address, uint64_t size) {
+    if (argument_count) settle();
+    for (size_t i = 0; i < argument_count; i++) {
+        struct argument *a = &arguments[i];
+        if (a->address < address || a->address - address >= size) continue;
+        a->address = UINT64_MAX;
+        a->bytes = 0;
+    }
+    vela_gpu_unwrap(address, size);
 }

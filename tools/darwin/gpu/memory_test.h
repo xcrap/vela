@@ -118,7 +118,7 @@ enum result { REFUSED, FAULTED, DONE };
 enum { NEVER = -1 };
 
 // The same steps as bridge.m.
-static enum result run(const char *name, unsigned shift, size_t n, int64_t fault_at,
+static inline enum result run(const char *name, unsigned shift, size_t n, int64_t fault_at,
                        const struct vela_gpu_array *arrays, size_t count) {
     @autoreleasepool {
         struct vela_gpu_slot slots[VELA_GPU_ARRAYS];
@@ -152,7 +152,7 @@ static struct vela_gpu_array array(const void *address, size_t count, uint8_t ro
 }
 
 // Elements of any size, filled with a pattern that depends on a seed.
-static uint64_t get(const void *array, unsigned shift, size_t i) {
+static inline uint64_t get(const void *array, unsigned shift, size_t i) {
     uint64_t value = 0;
     memcpy(&value, (const uint8_t *)array + (i << shift), (size_t)1 << shift);
     return value;

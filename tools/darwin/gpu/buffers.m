@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 enum {
-    WRAPPERS = 64,            // more than one call can have arguments
+    WRAPPERS = 128,           // more than one batch can have arrays
     SIDE_STEP = 1 << 20,      // granularity of the private buffer
     SIDE_KEPT = 256 << 20,    // largest private buffer kept between calls
     SIDE_FIRM = 8 << 20,      // larger ones are the system's to reclaim
@@ -30,15 +30,13 @@ static __strong id<MTLDevice> device;
 static __strong id<MTLBuffer> side;
 static bool side_used; // by this call
 static struct wrapper wrappers[WRAPPERS];
-static uint64_t serial, call; // entries used after "call" belong to this call
+static uint64_t serial, ended; // entries used after "ended" belong to an open call
 static uint64_t page;
 
 void vela_gpu_buffers_open(id<MTLDevice> opened) {
     device = opened;
     page = (uint64_t)getpagesize();
 }
-
-void vela_gpu_buffers_begin(void) { call = serial; }
 
 // A program may never dispatch again, so an idle buffer must not hold on to
 // its memory. The system takes the pages of a volatile buffer when it needs
@@ -47,6 +45,9 @@ void vela_gpu_buffers_end(void) {
     if (side.length > SIDE_KEPT) side = nil;
     else if (side_used && side.length > SIDE_FIRM) [side setPurgeableState:MTLPurgeableStateVolatile];
     side_used = false;
+    ended = serial;
+    for (size_t i = 0; i < WRAPPERS; i++)
+        if (wrappers[i].used && !wrappers[i].end) wrappers[i] = (struct wrapper){ 0 };
 }
 
 // A command buffer whose buffers exceed this limit can fail on the device.
@@ -60,7 +61,7 @@ static bool room(uint64_t bytes) {
 static bool make_room(uint64_t bytes) {
     if (room(bytes)) return true;
     for (size_t i = 0; i < WRAPPERS; i++)
-        if (wrappers[i].used <= call) wrappers[i] = (struct wrapper){ 0 };
+        if (wrappers[i].used <= ended) wrappers[i] = (struct wrapper){ 0 };
     return room(bytes);
 }
 
@@ -110,8 +111,11 @@ id<MTLBuffer> vela_gpu_wrap(uint64_t address, size_t bytes, NSUInteger *offset) 
 void vela_gpu_unwrap(uint64_t address, uint64_t size) {
     for (size_t i = 0; i < WRAPPERS; i++) {
         struct wrapper *w = &wrappers[i];
-        if (w->used && w->end > address && (w->start < address || w->start - address < size))
-            *w = (struct wrapper){ 0 };
+        if (!w->used || w->end <= address || (w->start >= address && w->start - address >= size)) continue;
+        // The device may still use the buffer of an open call. Without a
+        // range nothing finds it again, and the end of the call drops it.
+        if (w->used > ended) w->start = w->end = 0;
+        else *w = (struct wrapper){ 0 };
     }
 }
 
