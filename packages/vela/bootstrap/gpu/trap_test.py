@@ -23,12 +23,15 @@ LIMITS += [("words", text, x) for text, x in (
     (f"x % {2**32 + 1}", 2**32), (f"(x & {2**33}) / 2", 2**33), (f"(x & {2**33}) >> 1", 2**33), (f"(x & {2**32 - 1}) + 1", 2**32 - 1),
     (f"(x & {2**31}) * 2", 2**31), (f"(x & {2**32}) | (x & 1)", 2**32), (f"(x & {2**32}) ^ (x & 3)", 2**32), (f"x & {2**32}", 2**32), ("x", 2**32))]
 
+# The CPU rounds to f64 and then to f32. This x rounds down twice, and up in one step.
+LIMITS.append(("floats", f"x & {2**54 - 1}", 2**53 + 2**29 + 1))
+
 
 def limits_program():
     """A loop for each of LIMITS. The second argument asks for the value that is too large."""
     loops, calls = [], []
     for k, (array, text, x) in enumerate(LIMITS):
-        kind, value = ("u8[]", text) if array == "bytes" else ("u32[]", f"u32({text})")
+        kind, value = {"bytes": ("u8[]", text), "words": ("u32[]", f"u32({text})"), "floats": ("f32[]", f"f32(f64({text}))")}[array]
         loops.append(f"fn limit{k}(mut o: {kind}, a: u64[]) {{ for i in 0..o.len {{ x = a[i]\n        o[i] = {value} }} }}\n")
         calls.append(f"    if name == \"{k}\" {{\n        if arg(2) == \"over\" {{ a[777] = {x} }}\n        limit{k}(mut {array}, a)\n    }}\n")
     return "".join(loops) + f"""fn main() {{
@@ -37,8 +40,9 @@ def limits_program():
     for i in 0..a.len {{ a[i] = i & 63 }}
     bytes = heap(1000)
     words = u32s(1000)
+    floats = f32s(1000)
 {"".join(calls)}    h = 7
-    for i in 0..a.len {{ h = h * 31 + u64(bytes[i]) * 3 + u64(words[i]) }}
+    for i in 0..a.len {{ h = h * 31 + u64(bytes[i]) * 3 + u64(words[i]) * 5 + u64(f32Bits(floats[i])) }}
     print(h)
 }}
 """
@@ -51,7 +55,8 @@ class Limits(unittest.TestCase):
             cpu, _ = build(limits_program(), Path(directory) / "cpu")
             gpu, _ = build(limits_program(), Path(directory) / "gpu", gpu=True)
             for k, (array, text, x) in enumerate(LIMITS):
-                for last, status, line in (("under", 0, "dispatch"), ("over", 70, "fallback")):
+                over = ("over", 0, "dispatch") if array == "floats" else ("over", 70, "fallback")
+                for last, status, line in (("under", 0, "dispatch"), over):
                     with self.subTest(array=array, text=text, x=x if last == "over" else None):
                         want = subprocess.run([cpu, str(k), last], capture_output=True, text=True, timeout=60)
                         self.assertEqual(want.returncode, status)
@@ -61,20 +66,16 @@ class Limits(unittest.TestCase):
                         self.assertRegex(got.stderr, rf"(?m)^vela-gpu: {line} .*place=limit{k} ")
 
 
-# An element that traps. b[i] is 1, and 0 in the iteration that traps. A result
-# of f32 that is too small for the device makes the CPU repeat the loop.
+# V is 0 in iteration 777 if z is 0, and otherwise neither 0 nor over 1023.
+# It needs no check itself, which could hide that the one under test is gone.
+# The product is then half the smallest normal f32, which makes the device give
+# up. The CPU repeats that loop and nothing traps.
+V = "((i ^ 777) | z)"
 TRAPS = {
-    "divide": "1000 / b[i]",
-    "bounds": "a[i + 1000 - b[i] * 1000]",
-    "narrow": "u64(u32(4294967296 - b[i]))",
-    "float": "u64(f32Bits(f[i] * f32(0.5)))",
-}
-# The same inside a function. An index can trap only in its argument.
-FUNCTIONS = {
-    "divide": ("v: u64", "1000 / v", "b[i]"),
-    "bounds": ("v: u64", "v + 1", "a[i + 1000 - b[i] * 1000]"),
-    "narrow": ("v: u64", "u64(u32(4294967296 - v))", "b[i]"),
-    "float": ("v: f32", "u64(f32Bits(v * f32(0.5)))", "f[i]"),
+    "divide": "1000 / V",
+    "bounds": "a[V - 1]",
+    "narrow": "u64(u32(4294967296 - V))",
+    "float": "u64(f32Bits((f32(f64(V)) + f32(0.5)) * f32FromBits(u32(0x00800000))))",
 }
 
 # Statements around it. The iteration that traps is 777.
@@ -109,16 +110,17 @@ SHAPES = {
 
 
 def shapes_program():
-    """A loop for each shape and trap. Arguments: the trap, the first shape, the one after the last, where."""
-    arrays, lines, calls = "a: u64[], b: u64[], f: f32[]", [], []
+    """A loop for each shape and trap. Arguments: the trap, the first shape, the one after the last, trap or none."""
+    lines, calls = [], []
     for trap, value in TRAPS.items():
-        parameter, result, argument = FUNCTIONS[trap]
-        lines.append(f"fn {trap}({parameter}) -> u64 {{ return {result} }}")
+        # A function takes no array here, so an index can trap only in its argument.
+        inside, argument = ("v + 1", value) if trap == "bounds" else (value.replace("V", "v"), "V")
+        lines.append(f"fn {trap}(v: u64) -> u64 {{ return {inside} }}")
         calls.append(f'    if name == "{trap}" {{')
         for k, text in enumerate(SHAPES.values()):
-            text = re.sub(r"\bT\b", value if "0..T" not in text else f"({value})", text).replace("CALL", f"{trap}({argument})")
-            lines.append(f"fn {trap}{k}({arrays}, mut o: u64[], mut p: u64[]) {{ for i in 0..o.len {{\n{text}\n}} }}")
-            calls.append(f"        if from <= {k} && {k} < to {{ {trap}{k}(a, b, f, mut o, mut p) }}")
+            text = re.sub(r"\bT\b", value if "0..T" not in text else f"({value})", text).replace("CALL", f"{trap}({argument})").replace("V", V)
+            lines.append(f"fn {trap}{k}(a: u64[], z: u64, mut o: u64[], mut p: u64[]) {{ for i in 0..o.len {{\n{text}\n}} }}")
+            calls.append(f"        if from <= {k} && {k} < to {{ {trap}{k}(a, z, mut o, mut p) }}")
             calls.append("        show(o, p)")
         calls.append("    }")
     return "import scan\n" + "\n".join(lines) + """
@@ -134,20 +136,12 @@ fn main() {
     last = scan.integer(arg(3), 0)
     from = u64(first.value)
     to = u64(last.value)
-    a = array(1000)
-    b = array(1000)
-    f = f32s(1000)
+    a = array(1023)
+    for i in 0..a.len { a[i] = i * 7 }
     o = array(1000)
     p = array(4000)
-    for i in 0..1000 {
-        a[i] = i * 7
-        b[i] = 1
-        f[i] = f32(f64(i) + 1.0)
-    }
-    if arg(4) == "trap" {
-        b[777] = 0
-        f[777] = f32FromBits(u32(0x00800001))
-    }
+    z = 1
+    if arg(4) == "trap" { z = 0 }
 """ + "\n".join(calls) + "\n}\n"
 
 
@@ -160,7 +154,7 @@ class Shapes(unittest.TestCase):
             gpu, _ = build(source, Path(directory) / "gpu", gpu=True)
             for trap in TRAPS:
                 got = self.compare(cpu, gpu, 0, trap, "0", every, "none")
-                places = re.findall(r"^vela-gpu: dispatch .*place=(\w+) ", got, re.M)
+                places = re.findall(rf"^vela-gpu: dispatch .*place=({trap}\d+) ", got, re.M)
                 self.assertEqual(places, [f"{trap}{k}" for k in range(len(SHAPES))])
                 for k, shape in enumerate(SHAPES):
                     with self.subTest(trap=trap, shape=shape):
