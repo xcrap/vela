@@ -1,0 +1,159 @@
+// Spell names, types and literals in Metal, and answer the small questions
+// about literals that both versions of a kernel ask.
+import tree
+
+fn unsupported(why: string) { fail("vela-gpu: cannot express " + why + " in Metal") }
+
+fn add(mut out: byteVector, s: string) {
+    for c in s { push(mut out, c) }
+}
+
+fn append(mut out: byteVector, more: byteVector) {
+    for c in more { push(mut out, c) }
+}
+
+fn least(a: u64, b: u64) -> u64 {
+    if a < b { return a }
+    return b
+}
+
+// A prefix keeps user names away from Metal's keywords, types and functions.
+fn variable(words: stringVector, mut out: byteVector, name: u64) {
+    add(mut out, "v_")
+    add(mut out, words[name])
+}
+
+// A module function is called module.name. Its offset keeps a.b_c and a_b.c
+// apart after the dot has gone.
+fn functionName(words: stringVector, d: u64[], mut out: byteVector, f: u64) {
+    add(mut out, "f_")
+    dotted = false
+    spelling = words[d[f+1]]
+    for c in spelling {
+        if c == '.' {
+            dotted = true
+            push(mut out, '_')
+        } else { push(mut out, c) }
+    }
+    if dotted { add(mut out, "_" + text(f)) }
+}
+
+fn metalType(t: u64, checked: bool) -> string {
+    if t == 1 { return "ulong" }
+    if t == 2 { return "long" }
+    if t == 4 { return "bool" }
+    if t == 24 { return "uint" }
+    if t == 25 {
+        if checked { return "float" }
+        return "uint"
+    }
+    unsupported("a value of type " + text(t))
+    return ""
+}
+
+fn elementType(t: u64) -> string {
+    if t == 9 { return "uchar" }
+    if t == 8 { return "ulong" }
+    return "uint"
+}
+
+// f64 exists only between two conversions. Look through it.
+fn origin(words: stringVector, nodes: u64[], n: u64) -> u64 {
+    source = n
+    while nodes[5*source] & 255 == tree.kindCall() && words[nodes[5*source+2]] == "f64" { source = nodes[5*source+3] }
+    return source
+}
+
+fn isComparison(op: u64) -> bool {
+    return op == '<' || op == '>' || op == 0x3d3c || op == 0x3d3e || op == 0x3d3d || op == 0x3d21
+}
+
+fn isNumber(nodes: u64[], n: u64) -> bool { return nodes[5*n] & 255 == tree.kindNum() }
+
+// The literal inside u32(255) or i64(3), or the node itself.
+fn literal(words: stringVector, nodes: u64[], n: u64) -> u64 {
+    if nodes[5*n] & 255 != tree.kindCall() { return n }
+    key = words[nodes[5*n+2]]
+    child = nodes[5*n+3]
+    if (key == "u32" || key == "u64" || key == "i64") && isNumber(nodes, child) { return child }
+    return n
+}
+
+// The f32 bits of a decimal literal with any number of signs. The ordinary
+// compiler rounds the same f64 bits with the same instruction.
+fn decimalBits(nodes: u64[], n: u64) -> u64 {
+    kind = nodes[5*n] & 255
+    b = nodes[5*n+3]
+    if kind == tree.kindFloat() { return u64(f32Bits(f32(fromBits(nodes[5*n+2])))) }
+    if kind != tree.kindUnary() { unsupported("f64 arithmetic") }
+    return decimalBits(nodes, b) ^ 0x80000000
+}
+
+fn openIf(mut out: byteVector, tight: bool) {
+    if tight { push(mut out, '(') }
+}
+
+fn closeIf(mut out: byteVector, tight: bool) {
+    if tight { push(mut out, ')') }
+}
+
+fn hexadecimal(mut out: byteVector, n: u64) {
+    digits = "0123456789abcdef"
+    add(mut out, "0x")
+    for i in 0..8 { push(mut out, digits[(n >> (28 - 4*i)) & 15]) }
+    push(mut out, 'u')
+}
+
+// A float in the plainest spelling that Metal reads back exactly. Fractions
+// of 1024 have at most ten decimals.
+fn floatLiteral(mut out: byteVector, word: u64, tight: bool) {
+    size = word & 0x7fffffff
+    power = size >> 23
+    digits = (size & 0x7fffff) | 0x800000
+    scaled = 0
+    exact = size == 0
+    if power >= 117 && power <= 150 {
+        // size is digits * 2^(power - 150), so scaled is size * 1024.
+        drop = 0
+        if power < 140 { drop = 140 - power }
+        scaled = digits >> drop
+        exact = scaled << drop == digits
+        if power >= 140 { scaled = digits << (power - 140) }
+    }
+    if !exact {
+        add(mut out, "as_type<float>(")
+        hexadecimal(mut out, word)
+        add(mut out, ")")
+        return
+    }
+    negative = word >> 31 != 0
+    openIf(mut out, tight && negative)
+    if negative { push(mut out, '-') }
+    add(mut out, text(scaled >> 10) + ".")
+    rest = scaled & 1023
+    push(mut out, '0' + (rest * 10 >> 10))
+    rest = rest * 10 & 1023
+    while rest != 0 {
+        push(mut out, '0' + (rest * 10 >> 10))
+        rest = rest * 10 & 1023
+    }
+    push(mut out, 'f')
+    closeIf(mut out, tight && negative)
+}
+
+fn signedLiteral(mut out: byteVector, bits: u64, tight: bool) {
+    if bits >> 63 == 0 { add(mut out, text(bits) + "l") }
+    else if bits == 1 << 63 { add(mut out, "long(0x8000000000000000ul)") }
+    else {
+        openIf(mut out, tight)
+        add(mut out, "-" + text(0 - bits) + "l")
+        closeIf(mut out, tight)
+    }
+}
+
+fn symbol(mut out: byteVector, op: u64) {
+    add(mut out, " ")
+    push(mut out, op & 255)
+    if op > 255 { push(mut out, op >> 8) }
+    add(mut out, " ")
+}

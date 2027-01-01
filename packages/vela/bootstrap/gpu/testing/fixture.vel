@@ -133,7 +133,7 @@ fn main() {
         f = d[f]
     }
     text = byteVector()
-    shader.source(words, d, nodes, mut kinds, mut plans, mut text)
+    shader.source(words, d, nodes, mut kinds, links, b, mut plans, mut text)
     save(arg(2), text)
     out = byteVector()
     table.assembly(words, plans, text, mut out)

@@ -56,7 +56,7 @@ fn main() {
     metal = byteVector()
     assembly = byteVector()
     if plans[0] != 0 {
-        shader.source(words, d, nodes, mut kinds, mut plans, mut metal)
+        shader.source(words, d, nodes, mut kinds, links, b, mut plans, mut metal)
         table.assembly(words, plans, metal, mut assembly)
     }
     saveText(arg(2), rewrite.rewritten(source, words, plans, sites, h))

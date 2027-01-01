@@ -1,0 +1,204 @@
+// State of the checked version of a kernel, and facts about its expressions.
+//
+// A possible trap never runs on the device. Each check adds a bit to the
+// thread's trap word and yields a harmless value instead. The word is tested
+// before every store and in every loop condition that could depend on it, so a
+// thread never stores an element that the CPU loop leaves alone and never
+// loops on a made-up value. The first bit set decides the reported code.
+//
+// An f32 is either a checked float or raw bits. Apple GPUs flush subnormal
+// numbers and replace NaN payloads, so a value that is only copied stays in a
+// uint. A variable that is an operand anywhere in its function is checked
+// once, when it is assigned.
+//
+// kinds belongs to the planner except for bit 36, set here on a node whose
+// subtree contains a check. info runs parallel to the declarations d. At a
+// function it has bit 0 after emission, bit 1 if it takes the trap word, bit
+// 2 if it can set it and bit 3 if it returns a checked float. At each of its
+// parameters it has bit 0 for a checked float.
+//
+// p[0]  names in scope, listed from p[64]
+// p[1]  temporaries so far
+// p[2]  one while the trap word may be set and untested
+// p[3]  checks emitted for this kernel or function
+// p[4]  indentation
+// p[5]  one inside a kernel, where return reports the trap word first
+// p[6]  depth of loops inside the kernel or function
+// p[7]  helpers used, one bit each, see prelude.vel
+// p[8]  one if the function returns a checked float
+// p[9]  one if the text so far mentions the trap word
+// The slot of every name follows at p[4096], then a word per name that is
+// one if the name is an f32 operand in the current kernel or function. A slot
+// holds the type in its low byte, bit 8 for a checked float, bit 9 for the
+// element of a mutable loop, its index in bits 16..31 and its array above.
+// Bit 10 says that the text uses the length of an array.
+import indices
+import spelling
+import tree
+
+// The planner judges the nodes it selects. Repeat two of its proofs for every
+// node, so that a program planned by testing/fixture.vel has them too. Bit 38
+// marks an integer below 2^53, which an f64 holds exactly.
+fn prove(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[]) {
+    c = array(indices.contextWords())
+    for n in 1..d[1] {
+        kind = nodes[5*n] & 255
+        child = nodes[5*n+3]
+        if kind == tree.kindSetIndex() && links[n] != 0 && b[links[n]+1] & 255 == 9 {
+            if indices.top(words, nodes, kinds, links, b, c, nodes[5*child+4], 6) <= 255 { kinds[n] = kinds[n] | (1 << 34) }
+        }
+        if kind != tree.kindCall() || links[n] != 0 { continue }
+        key = words[nodes[5*n+2]]
+        if key != "u32" && key != "f32" { continue }
+        source = spelling.origin(words, nodes, child)
+        if kinds[source] & 255 != 1 && kinds[source] & 255 != 24 { continue }
+        most = indices.top(words, nodes, kinds, links, b, c, source, 6)
+        if key == "u32" && most <= 0xffffffff { kinds[n] = kinds[n] | (1 << 34) }
+        if key == "f32" && most >> 53 == 0 { kinds[n] = kinds[n] | (1 << 38) }
+    }
+}
+
+fn line(mut out: byteVector, p: u64[]) {
+    push(mut out, '\n')
+    for i in 0..p[4] { spelling.add(mut out, "    ") }
+}
+
+fn helper(mut p: u64[], id: u64) { p[7] = p[7] | (1 << id) }
+
+fn checks(mut p: u64[]) {
+    p[2] = 1
+    p[9] = 1
+    p[3] = p[3] + 1
+}
+
+fn slotOf(p: u64[], name: u64) -> u64 { return p[4096+name] }
+
+fn lengthOf(words: stringVector, mut p: u64[], mut out: byteVector, name: u64) {
+    p[4096+name] = p[4096+name] | 1024
+    spelling.add(mut out, "len_" + words[name])
+}
+
+fn bind(mut p: u64[], name: u64, slot: u64) {
+    if p[0] == 4000 { spelling.unsupported("more than 4000 names in scope") }
+    p[64+p[0]] = name
+    p[0] = p[0]+1
+    p[4096+name] = slot
+}
+
+fn release(mut p: u64[], count: u64) {
+    while p[0] > count {
+        p[0] = p[0]-1
+        name = p[64+p[0]]
+        p[4096+name] = 0
+    }
+}
+
+fn operand(words: stringVector, p: u64[], name: u64) -> bool { return p[4096+words.len+name] != 0 }
+
+// The operand of an f32 operation must be a checked float.
+fn claim(words: stringVector, nodes: u64[], mut p: u64[], n: u64) {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindVar() { p[4096+words.len+nodes[5*n+2]] = 1 }
+    if kind == tree.kindUnary() { claim(words, nodes, mut p, nodes[5*n+3]) }
+    if kind == tree.kindCall() && words[nodes[5*n+2]] == "f32" {
+        claim(words, nodes, mut p, spelling.origin(words, nodes, nodes[5*n+3]))
+    }
+}
+
+fn survey(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64[], mut p: u64[], n: u64) -> bool {
+    tag = nodes[5*n]
+    kind = tag & 255
+    op = (tag >> 8) & 65535
+    traps = false
+    child = nodes[5*n+3]
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { child = 0 }
+    if kind == tree.kindBinary() {
+        left = nodes[5*n+2]
+        if survey(words, d, nodes, mut kinds, info, mut p, left) { traps = true }
+        if kinds[left] & 255 == 25 {
+            claim(words, nodes, mut p, left)
+            claim(words, nodes, mut p, child)
+            traps = true
+        }
+        if (op == '/' || op == '%') && !nonzero(words, nodes, kinds, n) { traps = true }
+    }
+    if kind == tree.kindIndex() && kinds[n] >> 32 & 1 == 0 { traps = true }
+    if kind == tree.kindSetIndex() {
+        if kinds[n] >> 32 & 1 == 0 || !fitsByte(words, nodes, kinds, p, n, nodes[5*n+2], nodes[5*child+4]) { traps = true }
+    }
+    if kind == tree.kindCall() {
+        f = kinds[n] >> 40
+        argument = child
+        key = words[nodes[5*n+2]]
+        if f != 0 {
+            if info[f] & 2 != 0 { traps = true }
+            for j in 0..d[f+6] {
+                if info[f+10+2*j] != 0 {
+                    claim(words, nodes, mut p, argument)
+                    traps = true
+                }
+                argument = nodes[5*argument+4]
+            }
+        } else if key == "sqrt" {
+            claim(words, nodes, mut p, child)
+            traps = true
+        } else if key == "u32" && !narrows(words, nodes, kinds, p, n) { traps = true }
+    }
+    while child != 0 {
+        if survey(words, d, nodes, mut kinds, info, mut p, child) { traps = true }
+        child = nodes[5*child+4]
+    }
+    if traps { kinds[n] = kinds[n] | (1 << 36) }
+    return traps
+}
+
+fn loops(nodes: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindWhile() || kind == tree.kindRange() || kind == tree.kindEach() { return true }
+    if kind != tree.kindBlock() && kind != tree.kindIf() { return false }
+    child = nodes[5*n+3]
+    while child != 0 {
+        if loops(nodes, child) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
+}
+
+fn surveyed(kinds: u64[], n: u64) -> bool { return kinds[n] >> 36 & 1 == 1 }
+
+fn nonzero(words: stringVector, nodes: u64[], kinds: u64[], n: u64) -> bool {
+    right = spelling.literal(words, nodes, nodes[5*n+3])
+    return kinds[n] >> 33 & 1 == 1 || (spelling.isNumber(nodes, right) && nodes[5*right+2] != 0)
+}
+
+// Whether u32(x) keeps its value.
+fn narrows(words: stringVector, nodes: u64[], kinds: u64[], p: u64[], n: u64) -> bool {
+    b = nodes[5*n+3]
+    return kinds[n] >> 34 & 1 == 1 || kinds[b] & 255 == 24
+}
+
+// Whether node n can store item into the target array without a range check.
+fn fitsByte(words: stringVector, nodes: u64[], kinds: u64[], p: u64[], n: u64, target: u64, item: u64) -> bool {
+    return slotOf(p, target) & 255 != 9 || kinds[n] >> 34 & 1 == 1
+}
+
+// Whether an f32 expression yields a checked float without further work.
+fn checkedForm(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    b = nodes[5*n+3]
+    if kind == tree.kindBinary() { return true }
+    if kind == tree.kindVar() { return slotOf(p, nodes[5*n+2]) >> 8 & 1 == 1 }
+    if kind == tree.kindUnary() { return checkedForm(words, nodes, kinds, info, p, b) }
+    if kind != tree.kindCall() { return false }
+    f = kinds[n] >> 40
+    if f != 0 { return info[f] & 8 != 0 }
+    key = words[nodes[5*n+2]]
+    if key == "sqrt" { return true }
+    if key != "f32" { return false }
+    source = spelling.origin(words, nodes, b)
+    from = kinds[source] & 255
+    if from == 25 { return checkedForm(words, nodes, kinds, info, p, source) }
+    if from != 3 { return true }
+    size = spelling.decimalBits(nodes, source) & 0x7fffffff
+    return size == 0 || size >= 0x00800000
+}

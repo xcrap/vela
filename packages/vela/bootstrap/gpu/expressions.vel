@@ -1,0 +1,377 @@
+// Write the expressions of the checked version of a kernel. facts.vel describes
+// the state p. tight asks for parentheses around an operator.
+import facts
+import prelude
+import spelling
+import tree
+
+// Signed arithmetic wraps in Vela and is undefined in Metal when it
+// overflows. Compute the same bits with unsigned operands.
+fn bits(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    t = kinds[n] & 255
+    if t != 2 {
+        value(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    kind = nodes[5*n] & 255
+    op = (nodes[5*n] >> 8) & 65535
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    if kind == tree.kindNum() {
+        spelling.add(mut out, text(a) + "ul")
+        return
+    }
+    if kind == tree.kindUnary() {
+        spelling.openIf(mut out, tight)
+        if op == '-' { spelling.add(mut out, "0ul - ") }
+        else { push(mut out, '~') }
+        bits(words, d, nodes, kinds, info, mut p, mut out, b, true)
+        spelling.closeIf(mut out, tight)
+        return
+    }
+    wraps = op == '+' || op == '-' || op == '*' || op == '&' || op == '|' || op == '^'
+    if kind == tree.kindBinary() && wraps {
+        spelling.openIf(mut out, tight)
+        bits(words, d, nodes, kinds, info, mut p, mut out, a, true)
+        spelling.add(mut out, " ")
+        push(mut out, op)
+        spelling.add(mut out, " ")
+        bits(words, d, nodes, kinds, info, mut p, mut out, b, true)
+        spelling.closeIf(mut out, tight)
+        return
+    }
+    if kind == tree.kindBinary() && op == 0x3c3c {
+        spelling.openIf(mut out, tight)
+        bits(words, d, nodes, kinds, info, mut p, mut out, a, true)
+        spelling.add(mut out, " << ")
+        amount(words, d, nodes, kinds, info, mut p, mut out, b, 63)
+        spelling.closeIf(mut out, tight)
+        return
+    }
+    if kind == tree.kindCall() && words[a] == "i64" && kinds[b] & 255 != 3 && kinds[n] >> 40 == 0 {
+        bits(words, d, nodes, kinds, info, mut p, mut out, b, tight)
+        return
+    }
+    spelling.add(mut out, "ulong(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, false)
+    spelling.add(mut out, ")")
+}
+
+// Shift counts use their low bits. Metal leaves larger ones undefined.
+fn amount(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, mask: u64) {
+    if spelling.isNumber(nodes, n) {
+        spelling.add(mut out, text(nodes[5*n+2] & mask))
+        return
+    }
+    spelling.add(mut out, "(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, true)
+    spelling.add(mut out, " & " + text(mask) + "ul)")
+}
+
+fn checkedFloat(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    if facts.checkedForm(words, nodes, kinds, info, p, n) {
+        value(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    facts.helper(mut p, prelude.take())
+    facts.checks(mut p)
+    spelling.add(mut out, "vela_take(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, false)
+    spelling.add(mut out, ", trap)")
+}
+
+fn rawFloat(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    if !facts.checkedForm(words, nodes, kinds, info, p, n) {
+        value(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    spelling.add(mut out, "as_type<uint>(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, false)
+    spelling.add(mut out, ")")
+}
+
+// A value in the form that its destination has chosen.
+fn formed(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, checked: bool) {
+    if kinds[n] & 255 != 25 { value(words, d, nodes, kinds, info, mut p, mut out, n, false) }
+    else if checked { checkedFloat(words, d, nodes, kinds, info, mut p, mut out, n, false) }
+    else { rawFloat(words, d, nodes, kinds, info, mut p, mut out, n, false) }
+}
+
+fn floatOperation(op: u64) -> u64 {
+    if op == '+' { return prelude.plus() }
+    if op == '-' { return prelude.minus() }
+    if op == '*' { return prelude.times() }
+    if op == '/' { return prelude.over() }
+    spelling.unsupported("this f32 operator")
+    return 0
+}
+
+fn binary(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    op = (nodes[5*n] >> 8) & 65535
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    t = kinds[a] & 255
+    if t == 25 && !spelling.isComparison(op) {
+        id = floatOperation(op)
+        facts.helper(mut p, id)
+        facts.checks(mut p)
+        spelling.add(mut out, prelude.called(id) + "(")
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, a, false)
+        spelling.add(mut out, ", ")
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, b, false)
+        spelling.add(mut out, ", trap)")
+        return
+    }
+    if t == 25 {
+        spelling.openIf(mut out, tight)
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, a, true)
+        spelling.symbol(mut out, op)
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, b, true)
+        spelling.closeIf(mut out, tight)
+        return
+    }
+    if op == '/' || op == '%' {
+        known = facts.nonzero(words, nodes, kinds, n)
+        // Only a divisor of -1 needs care once zero is excluded.
+        divisor = spelling.literal(words, nodes, b)
+        direct = known && (t != 2 || (spelling.isNumber(nodes, divisor) && nodes[5*divisor+2] >> 63 == 0))
+        if direct {
+            spelling.openIf(mut out, tight)
+            value(words, d, nodes, kinds, info, mut p, mut out, a, true)
+            spelling.symbol(mut out, op)
+            value(words, d, nodes, kinds, info, mut p, mut out, b, true)
+            spelling.closeIf(mut out, tight)
+            return
+        }
+        id = prelude.divide()
+        if op == '%' { id = prelude.remainder() }
+        facts.helper(mut p, id)
+        spelling.add(mut out, prelude.called(id) + "(")
+        value(words, d, nodes, kinds, info, mut p, mut out, a, false)
+        spelling.add(mut out, ", ")
+        value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+        if !known {
+            facts.checks(mut p)
+            spelling.add(mut out, ", trap")
+        }
+        spelling.add(mut out, ")")
+        return
+    }
+    shift = op == 0x3c3c || op == 0x3e3e
+    if t == 2 && !spelling.isComparison(op) && op != 0x3e3e {
+        spelling.add(mut out, "long(")
+        bits(words, d, nodes, kinds, info, mut p, mut out, n, false)
+        spelling.add(mut out, ")")
+        return
+    }
+    spelling.openIf(mut out, tight)
+    value(words, d, nodes, kinds, info, mut p, mut out, a, true)
+    spelling.symbol(mut out, op)
+    mask = 63
+    if t == 24 { mask = 31 }
+    if shift { amount(words, d, nodes, kinds, info, mut p, mut out, b, mask) }
+    else { value(words, d, nodes, kinds, info, mut p, mut out, b, true) }
+    spelling.closeIf(mut out, tight)
+}
+
+fn convert(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    key = words[nodes[5*n+2]]
+    b = nodes[5*n+3]
+    t = kinds[b] & 255
+    source = spelling.origin(words, nodes, b)
+    from = kinds[source] & 255
+    if key == "f32" {
+        if t == 25 {
+            value(words, d, nodes, kinds, info, mut p, mut out, b, tight)
+            return
+        }
+        if from == 3 {
+            word = spelling.decimalBits(nodes, source)
+            size = word & 0x7fffffff
+            subnormal = size != 0 && size < 0x00800000
+            if subnormal { spelling.hexadecimal(mut out, word) }
+            else { spelling.floatLiteral(mut out, word, tight) }
+            return
+        }
+        if from == 25 {
+            // Widening and rounding back only makes a NaN quiet.
+            if facts.checkedForm(words, nodes, kinds, info, p, source) {
+                value(words, d, nodes, kinds, info, mut p, mut out, source, tight)
+                return
+            }
+            facts.helper(mut p, prelude.quiet())
+            spelling.add(mut out, "vela_quiet(")
+        } else if from == 2 {
+            facts.helper(mut p, prelude.fromWord())
+            facts.helper(mut p, prelude.fromSigned())
+            spelling.add(mut out, "vela_float(")
+        } else if kinds[n] >> 38 & 1 == 1 {
+            // Both roundings agree while the integer fits an f64 exactly.
+            spelling.add(mut out, "float(")
+        } else {
+            facts.helper(mut p, prelude.fromWord())
+            spelling.add(mut out, "vela_float(")
+        }
+        value(words, d, nodes, kinds, info, mut p, mut out, source, false)
+        spelling.add(mut out, ")")
+        return
+    }
+    if t == 3 {
+        if from != 25 { spelling.unsupported("f64 arithmetic") }
+        if key == "u64" {
+            facts.helper(mut p, prelude.toWord())
+            spelling.add(mut out, "vela_ulong(")
+        } else {
+            facts.helper(mut p, prelude.toSigned())
+            spelling.add(mut out, "vela_long(")
+        }
+        rawFloat(words, d, nodes, kinds, info, mut p, mut out, source, false)
+        spelling.add(mut out, ")")
+        return
+    }
+    if key == "u32" {
+        if t == 24 { value(words, d, nodes, kinds, info, mut p, mut out, b, tight) }
+        else if spelling.isNumber(nodes, b) { spelling.add(mut out, text(nodes[5*b+2]) + "u") }
+        else if facts.narrows(words, nodes, kinds, p, n) {
+            spelling.add(mut out, "uint(")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            spelling.add(mut out, ")")
+        } else {
+            facts.helper(mut p, prelude.narrow())
+            facts.checks(mut p)
+            spelling.add(mut out, "vela_narrow(")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            spelling.add(mut out, ", trap)")
+        }
+        return
+    }
+    if key == "i64" {
+        if t == 2 { value(words, d, nodes, kinds, info, mut p, mut out, b, tight) }
+        else if spelling.isNumber(nodes, b) { spelling.signedLiteral(mut out, nodes[5*b+2], tight) }
+        else {
+            spelling.add(mut out, "long(")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            spelling.add(mut out, ")")
+        }
+        return
+    }
+    if t == 2 || t == 1 { bits(words, d, nodes, kinds, info, mut p, mut out, b, tight) }
+    else {
+        spelling.add(mut out, "ulong(")
+        value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+        spelling.add(mut out, ")")
+    }
+}
+
+fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    f = kinds[n] >> 40
+    key = words[nodes[5*n+2]]
+    argument = nodes[5*n+3]
+    if f != 0 {
+        spelling.functionName(words, d, mut out, f)
+        spelling.add(mut out, "(")
+        for j in 0..d[f+6] {
+            if j > 0 { spelling.add(mut out, ", ") }
+            formed(words, d, nodes, kinds, info, mut p, mut out, argument, info[f+10+2*j] != 0)
+            argument = nodes[5*argument+4]
+        }
+        if info[f] & 2 != 0 {
+            if d[f+6] > 0 { spelling.add(mut out, ", ") }
+            spelling.add(mut out, "trap")
+            p[9] = 1
+        }
+        if info[f] & 4 != 0 { facts.checks(mut p) }
+        spelling.add(mut out, ")")
+        return
+    }
+    if key == "u64" || key == "i64" || key == "u32" || key == "f32" {
+        convert(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    if key == "f32Bits" {
+        rawFloat(words, d, nodes, kinds, info, mut p, mut out, argument, tight)
+        return
+    }
+    if key == "f32FromBits" {
+        value(words, d, nodes, kinds, info, mut p, mut out, argument, tight)
+        return
+    }
+    if key == "popcount" {
+        spelling.add(mut out, "popcount(")
+        value(words, d, nodes, kinds, info, mut p, mut out, argument, false)
+        spelling.add(mut out, ")")
+        return
+    }
+    if key != "sqrt" || kinds[argument] & 255 != 25 { spelling.unsupported("a call of " + key) }
+    facts.helper(mut p, prelude.root())
+    facts.checks(mut p)
+    spelling.add(mut out, "vela_sqrt(")
+    checkedFloat(words, d, nodes, kinds, info, mut p, mut out, argument, false)
+    spelling.add(mut out, ", trap)")
+}
+
+fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    kind = nodes[5*n] & 255
+    op = (nodes[5*n] >> 8) & 65535
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    t = kinds[n] & 255
+    if kind == tree.kindNum() {
+        if t == 2 { spelling.signedLiteral(mut out, a, tight) }
+        else if t == 24 { spelling.add(mut out, text(a) + "u") }
+        else { spelling.add(mut out, text(a) + "ul") }
+    } else if kind == tree.kindBool() {
+        if a == 0 { spelling.add(mut out, "false") }
+        else { spelling.add(mut out, "true") }
+    } else if kind == tree.kindVar() {
+        if facts.slotOf(p, a) == 0 { spelling.unsupported("the name " + words[a]) }
+        spelling.variable(words, mut out, a)
+    } else if kind == tree.kindLen() {
+        facts.lengthOf(words, mut p, mut out, a)
+    } else if kind == tree.kindIndex() {
+        widens = facts.slotOf(p, a) & 255 == 9
+        if widens { spelling.add(mut out, "ulong(") }
+        if kinds[n] >> 32 & 1 == 1 {
+            spelling.variable(words, mut out, a)
+            spelling.add(mut out, "[")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            spelling.add(mut out, "]")
+        } else {
+            facts.helper(mut p, prelude.load())
+            facts.checks(mut p)
+            spelling.add(mut out, "vela_load(")
+            spelling.variable(words, mut out, a)
+            spelling.add(mut out, ", ")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            spelling.add(mut out, ", ")
+            facts.lengthOf(words, mut p, mut out, a)
+            spelling.add(mut out, ", trap)")
+        }
+        if widens { spelling.add(mut out, ")") }
+    } else if kind == tree.kindCall() {
+        call(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+    } else if kind == tree.kindBinary() {
+        binary(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+    } else if kind == tree.kindUnary() {
+        if op == '-' && spelling.isNumber(nodes, b) {
+            word = 0 - nodes[5*b+2]
+            spelling.signedLiteral(mut out, word, tight)
+        } else if t == 2 {
+            spelling.add(mut out, "long(")
+            bits(words, d, nodes, kinds, info, mut p, mut out, n, false)
+            spelling.add(mut out, ")")
+        } else if t == 25 && !facts.checkedForm(words, nodes, kinds, info, p, b) {
+            spelling.openIf(mut out, tight)
+            value(words, d, nodes, kinds, info, mut p, mut out, b, true)
+            spelling.add(mut out, " ^ 0x80000000u")
+            spelling.closeIf(mut out, tight)
+        } else if t == 3 || (op != '-' && op != '~' && op != '!') || (op == '-' && t != 25) {
+            spelling.unsupported("this unary operator")
+        } else {
+            spelling.openIf(mut out, tight)
+            push(mut out, op)
+            value(words, d, nodes, kinds, info, mut p, mut out, b, true)
+            spelling.closeIf(mut out, tight)
+        }
+    } else { spelling.unsupported("expression " + text(kind)) }
+}

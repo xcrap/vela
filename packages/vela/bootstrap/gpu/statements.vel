@@ -1,0 +1,284 @@
+// Write the statements of the checked version of a kernel. facts.vel describes
+// the state p.
+import expressions
+import facts
+import prelude
+import spelling
+import tree
+
+// Leave a thread. Inside a function the caller still has to see the trap.
+fn leave(mut p: u64[], mut out: byteVector) {
+    facts.line(mut out, p)
+    if p[2] != 0 {
+        facts.helper(mut p, prelude.report())
+        spelling.add(mut out, "vela_report(fault, trap);")
+        facts.line(mut out, p)
+    }
+    spelling.add(mut out, "return;")
+}
+
+fn testTrap(mut p: u64[], mut out: byteVector) {
+    if p[2] == 0 { return }
+    if p[5] == 0 { spelling.unsupported("a store in a function") }
+    facts.line(mut out, p)
+    spelling.add(mut out, "if (trap != 0) {")
+    p[4] = p[4]+1
+    leave(mut p, mut out)
+    p[4] = p[4]-1
+    facts.line(mut out, p)
+    spelling.add(mut out, "}")
+    p[2] = 0
+}
+
+fn store(words: stringVector, p: u64[], mut out: byteVector, target: u64, index: string, item: string) {
+    facts.line(mut out, p)
+    spelling.variable(words, mut out, target)
+    spelling.add(mut out, "[" + index + "] = " + item + ";")
+}
+
+fn byteCheck(mut p: u64[], mut out: byteVector, item: string) {
+    facts.checks(mut p)
+    facts.line(mut out, p)
+    spelling.add(mut out, "if (" + item + " > 255) trap |= 4u;")
+}
+
+// Write both operands aside. Without a check they fit into one statement.
+fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    target = nodes[5*n+2]
+    index = nodes[5*n+3]
+    item = nodes[5*index+4]
+    bytes = facts.slotOf(p, target) & 255 == 9
+    proven = kinds[n] >> 32 & 1 == 1
+    fits = facts.fitsByte(words, nodes, kinds, p, n, target, item)
+    place = byteVector()
+    expressions.value(words, d, nodes, kinds, info, mut p, mut place, index, false)
+    content = byteVector()
+    expressions.formed(words, d, nodes, kinds, info, mut p, mut content, item, false)
+    facts.line(mut out, p)
+    if proven && fits && p[2] == 0 {
+        spelling.variable(words, mut out, target)
+        spelling.add(mut out, "[")
+        spelling.append(mut out, place)
+        spelling.add(mut out, "] = ")
+        if bytes { spelling.add(mut out, "uchar(") }
+        spelling.append(mut out, content)
+        if bytes { spelling.add(mut out, ")") }
+        spelling.add(mut out, ";")
+        return
+    }
+    p[1] = p[1]+1
+    at = "at" + text(p[1])
+    held = "value" + text(p[1])
+    spelling.add(mut out, "const ulong " + at + " = ")
+    spelling.append(mut out, place)
+    spelling.add(mut out, ";")
+    facts.line(mut out, p)
+    spelling.add(mut out, "const " + spelling.metalType(kinds[item] & 255, false) + " " + held + " = ")
+    spelling.append(mut out, content)
+    spelling.add(mut out, ";")
+    if !proven {
+        facts.checks(mut p)
+        facts.line(mut out, p)
+        spelling.add(mut out, "if (" + at + " >= ")
+        facts.lengthOf(words, mut p, mut out, target)
+        spelling.add(mut out, ") trap |= 1u;")
+    }
+    if !fits { byteCheck(mut p, mut out, held) }
+    testTrap(mut p, mut out)
+    if bytes { held = "uchar(" + held + ")" }
+    store(words, p, mut out, target, at, held)
+}
+
+fn assign(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    name = nodes[5*n+2]
+    item = nodes[5*n+3]
+    t = kinds[item] & 255
+    slot = facts.slotOf(p, name)
+    facts.line(mut out, p)
+    if slot == 0 {
+        checked = t == 25 && facts.operand(words, p, name)
+        slot = t
+        if checked { slot = slot | 256 }
+        spelling.add(mut out, spelling.metalType(t, checked) + " ")
+        spelling.variable(words, mut out, name)
+        spelling.add(mut out, " = ")
+        expressions.formed(words, d, nodes, kinds, info, mut p, mut out, item, checked)
+        spelling.add(mut out, ";")
+        facts.bind(mut p, name, slot)
+        return
+    }
+    spelling.variable(words, mut out, name)
+    spelling.add(mut out, " = ")
+    expressions.formed(words, d, nodes, kinds, info, mut p, mut out, item, slot >> 8 & 1 == 1)
+    spelling.add(mut out, ";")
+    if slot >> 9 & 1 == 0 { return }
+    // An assignment to the element of a mutable loop reaches the array at once.
+    target = slot >> 32
+    held = "v_" + words[name]
+    bytes = facts.slotOf(p, target) & 255 == 9
+    if !facts.fitsByte(words, nodes, kinds, p, n, target, item) { byteCheck(mut p, mut out, held) }
+    testTrap(mut p, mut out)
+    if bytes { held = "uchar(" + held + ")" }
+    if slot >> 8 & 1 == 1 { held = "as_type<uint>(" + held + ")" }
+    store(words, p, mut out, target, "i" + text(slot >> 16 & 65535), held)
+}
+
+// Declare the element variable of a loop over an array. The index is in range.
+fn element(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector, n: u64, index: u64) {
+    name = nodes[5*n+2]
+    target = nodes[5*nodes[5*nodes[5*n+3]+4]+2]
+    a = facts.slotOf(p, target) & 255
+    t = 1
+    if a == 26 { t = 24 }
+    if a == 27 { t = 25 }
+    checked = t == 25 && facts.operand(words, p, name)
+    slot = t
+    if checked { slot = slot | 256 }
+    facts.line(mut out, p)
+    if nodes[5*n] & tree.mutMarker() != 0 {
+        if p[1] > 65535 { spelling.unsupported("this many temporaries") }
+        slot = slot | 512 | (index << 16) | (target << 32)
+    } else { spelling.add(mut out, "const ") }
+    spelling.add(mut out, spelling.metalType(t, checked) + " ")
+    spelling.variable(words, mut out, name)
+    spelling.add(mut out, " = ")
+    if checked {
+        facts.helper(mut p, prelude.take())
+        facts.checks(mut p)
+        spelling.add(mut out, "vela_take(")
+    }
+    spelling.variable(words, mut out, target)
+    spelling.add(mut out, "[i" + text(index) + "]")
+    if checked { spelling.add(mut out, ", trap)") }
+    spelling.add(mut out, ";")
+    facts.bind(mut p, name, slot)
+}
+
+// Start the condition of a loop that a trap has to end.
+fn guard(mut p: u64[], mut out: byteVector, guarded: bool) {
+    if !guarded { return }
+    p[9] = 1
+    spelling.add(mut out, "trap == 0 && ")
+}
+
+fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    kind = nodes[5*n] & 255
+    first = nodes[5*n+3]
+    body = nodes[5*first+4]
+    names = p[0]
+    each = 0
+    guarded = false
+    facts.line(mut out, p)
+    if kind == tree.kindWhile() {
+        guarded = p[2] != 0 || facts.surveyed(kinds, n)
+        spelling.add(mut out, "while (")
+        guard(mut p, mut out, guarded)
+        p[2] = 0
+        expressions.value(words, d, nodes, kinds, info, mut p, mut out, first, guarded)
+        spelling.add(mut out, ") {")
+    } else if kind == tree.kindRange() {
+        name = nodes[5*n+2]
+        p[1] = p[1]+1
+        end = "end" + text(p[1])
+        spelling.add(mut out, "for (ulong ")
+        spelling.variable(words, mut out, name)
+        spelling.add(mut out, " = ")
+        expressions.value(words, d, nodes, kinds, info, mut p, mut out, first, false)
+        spelling.add(mut out, ", " + end + " = ")
+        expressions.value(words, d, nodes, kinds, info, mut p, mut out, body, false)
+        spelling.add(mut out, "; ")
+        guarded = p[2] != 0 || facts.surveyed(kinds, n)
+        guard(mut p, mut out, guarded)
+        p[2] = 0
+        spelling.variable(words, mut out, name)
+        spelling.add(mut out, " < " + end + "; ")
+        spelling.variable(words, mut out, name)
+        spelling.add(mut out, "++) {")
+        facts.bind(mut p, name, 1)
+        body = nodes[5*body+4]
+    } else {
+        p[1] = p[1]+1
+        each = p[1]
+        target = nodes[5*body+2]
+        body = first
+        guarded = p[2] != 0 || facts.surveyed(kinds, n) || facts.operand(words, p, nodes[5*n+2])
+        spelling.add(mut out, "for (ulong i" + text(each) + " = 0; ")
+        guard(mut p, mut out, guarded)
+        p[2] = 0
+        spelling.add(mut out, "i" + text(each) + " < ")
+        facts.lengthOf(words, mut p, mut out, target)
+        spelling.add(mut out, "; i" + text(each) + "++) {")
+    }
+    p[4] = p[4]+1
+    p[6] = p[6]+1
+    if each != 0 { element(words, nodes, mut p, mut out, n, each) }
+    statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*body+3], 0)
+    p[6] = p[6]-1
+    p[4] = p[4]-1
+    facts.line(mut out, p)
+    spelling.add(mut out, "}")
+    facts.release(mut p, names)
+    // A trap may be what ended the loop. Without the test there is none.
+    if guarded { p[2] = 1 }
+}
+
+fn block(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    names = p[0]
+    spelling.add(mut out, "{")
+    p[4] = p[4]+1
+    statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*n+3], 0)
+    p[4] = p[4]-1
+    facts.line(mut out, p)
+    spelling.add(mut out, "}")
+    facts.release(mut p, names)
+}
+
+fn branch(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    test = nodes[5*n+3]
+    yes = nodes[5*test+4]
+    no = nodes[5*yes+4]
+    spelling.add(mut out, "if (")
+    expressions.value(words, d, nodes, kinds, info, mut p, mut out, test, false)
+    spelling.add(mut out, ") ")
+    before = p[2]
+    block(words, d, nodes, kinds, info, mut p, mut out, yes)
+    after = p[2]
+    p[2] = before
+    if no != 0 {
+        spelling.add(mut out, " else ")
+        only = nodes[5*no+3]
+        if only != 0 && nodes[5*only] & 255 == tree.kindIf() && nodes[5*only+4] == 0 {
+            branch(words, d, nodes, kinds, info, mut p, mut out, only)
+        } else { block(words, d, nodes, kinds, info, mut p, mut out, no) }
+    }
+    p[2] = p[2] | after
+}
+
+// Write a chain of statements up to but excluding stop.
+fn statements(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, start: u64, stop: u64) {
+    n = start
+    while n != stop {
+        kind = nodes[5*n] & 255
+        if kind == tree.kindAssign() { assign(words, d, nodes, kinds, info, mut p, mut out, n) }
+        else if kind == tree.kindSetIndex() { setIndex(words, d, nodes, kinds, info, mut p, mut out, n) }
+        else if kind == tree.kindIf() {
+            facts.line(mut out, p)
+            branch(words, d, nodes, kinds, info, mut p, mut out, n)
+        } else if kind == tree.kindWhile() || kind == tree.kindRange() || kind == tree.kindEach() {
+            loop(words, d, nodes, kinds, info, mut p, mut out, n)
+        } else if kind == tree.kindContinue() && p[6] == 0 && p[5] != 0 {
+            // The next iteration of a planned loop belongs to another thread.
+            leave(mut p, mut out)
+        } else if (kind == tree.kindBreak() || kind == tree.kindContinue()) && p[6] != 0 {
+            facts.line(mut out, p)
+            if kind == tree.kindBreak() { spelling.add(mut out, "break;") }
+            else { spelling.add(mut out, "continue;") }
+        } else if kind == tree.kindReturn() && p[5] == 0 {
+            facts.line(mut out, p)
+            spelling.add(mut out, "return ")
+            expressions.formed(words, d, nodes, kinds, info, mut p, mut out, nodes[5*n+3], p[8] == 1)
+            spelling.add(mut out, ";")
+        } else { spelling.unsupported("statement " + text(kind)) }
+        n = nodes[5*n+4]
+    }
+}
