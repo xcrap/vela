@@ -1,0 +1,144 @@
+// The particle workloads in Vela. See ../../PROTOCOL.md.
+//
+//     main WORK[:STEPS] SIZE REPS
+//
+// particles.vel and scene.vel are copies of the files in
+// examples/gpu/particles, and the example's test keeps them equal.
+import linuxsys
+import particles
+import scan
+import scene
+
+fn nanos() -> u64 {
+    clock = heap(16)
+    if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
+    seconds = 0
+    rest = 0
+    for i in 0..8 {
+        seconds = seconds | (u64(clock[i]) << (i * 8))
+        rest = rest | (u64(clock[i + 8]) << (i * 8))
+    }
+    return seconds * 1000000000 + rest
+}
+
+fn number(s: string) -> u64 {
+    n = scan.integer(s, 0)
+    if n.end != s.len || n.end == 0 || n.value < 0 { fail("expected a whole number, got " + s) }
+    return u64(n.value)
+}
+
+fn copyFloats(from: f32[], mut to: f32[]) {
+    for i in 0..to.len { to[i] = from[i] }
+}
+
+fn copyWords(from: u32[], mut to: u32[]) {
+    for i in 0..to.len { to[i] = from[i] }
+}
+
+fn runDrift(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[], steps: u64) {
+    for step in 0..steps {
+        particles.drift(mut x, mut y, mut z, mut vx, mut vy, mut vz,
+            f32(3.0), f32(1.25), f32(0.1), f32(9.8125), f32(16.0), f32(0.015625))
+    }
+}
+
+fn runBodies(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[],
+             mass: f32[], mut ax: f32[], mut ay: f32[], mut az: f32[], steps: u64) {
+    for step in 0..steps {
+        particles.attract(x, y, z, mass, f32(0.0009765625), mut ax, mut ay, mut az)
+        particles.advance(mut x, mut y, mut z, mut vx, mut vy, mut vz, ax, ay, az, f32(0.0078125))
+    }
+}
+
+fn floatWork(bodies: bool, n: u64, steps: u64, reps: u64) -> u64 {
+    x0 = f32s(n)
+    y0 = f32s(n)
+    z0 = f32s(n)
+    vx0 = f32s(n)
+    vy0 = f32s(n)
+    vz0 = f32s(n)
+    mass = f32s(n)
+    if bodies {
+        scene.cloud(mut x0, mut y0, mut z0, mut vx0, mut vy0, mut vz0, mut mass)
+    } else {
+        scene.scatter(mut x0, mut y0, mut z0, mut vx0, mut vy0, mut vz0)
+    }
+    x = f32s(n)
+    y = f32s(n)
+    z = f32s(n)
+    vx = f32s(n)
+    vy = f32s(n)
+    vz = f32s(n)
+    ax = f32s(n)
+    ay = f32s(n)
+    az = f32s(n)
+    for rep in 0..reps {
+        copyFloats(x0, mut x)
+        copyFloats(y0, mut y)
+        copyFloats(z0, mut z)
+        copyFloats(vx0, mut vx)
+        copyFloats(vy0, mut vy)
+        copyFloats(vz0, mut vz)
+        print("begin")
+        start = nanos()
+        if bodies {
+            runBodies(mut x, mut y, mut z, mut vx, mut vy, mut vz, mass, mut ax, mut ay, mut az, steps)
+        } else {
+            runDrift(mut x, mut y, mut z, mut vx, mut vy, mut vz, steps)
+        }
+        took = nanos() - start
+        print("sample " + text(took))
+    }
+    sum = scene.sumFloats(scene.newSum(), x)
+    sum = scene.sumFloats(sum, y)
+    sum = scene.sumFloats(sum, z)
+    sum = scene.sumFloats(sum, vx)
+    sum = scene.sumFloats(sum, vy)
+    return scene.sumFloats(sum, vz)
+}
+
+fn wordWork(n: u64, steps: u64, reps: u64) -> u64 {
+    x0 = u32s(n)
+    y0 = u32s(n)
+    vx0 = u32s(n)
+    vy0 = u32s(n)
+    scene.spread(mut x0, mut y0, mut vx0, mut vy0)
+    x = u32s(n)
+    y = u32s(n)
+    vx = u32s(n)
+    vy = u32s(n)
+    for rep in 0..reps {
+        copyWords(x0, mut x)
+        copyWords(y0, mut y)
+        copyWords(vx0, mut vx)
+        copyWords(vy0, mut vy)
+        print("begin")
+        start = nanos()
+        particles.tumble(mut x, mut y, mut vx, mut vy, u32(1114112), u32(512), steps)
+        took = nanos() - start
+        print("sample " + text(took))
+    }
+    sum = scene.sumWords(scene.newSum(), x)
+    sum = scene.sumWords(sum, y)
+    sum = scene.sumWords(sum, vx)
+    return scene.sumWords(sum, vy)
+}
+
+fn main() {
+    given = arg(1)
+    colon = 0
+    while colon < given.len && given[colon] != ':' { colon = colon + 1 }
+    work = slice(given, 0, colon)?
+    steps = 1
+    if colon < given.len { steps = number(slice(given, colon + 1, given.len)?) }
+    n = number(arg(2))
+    reps = number(arg(3))
+    if arg(4) != "" { fail("expected WORK[:STEPS] SIZE REPS") }
+    if work == "drift" || work == "bodies" {
+        print("checksum " + text(floatWork(work == "bodies", n, steps, reps)))
+    } else if work == "tumble" {
+        print("checksum " + text(wordWork(n, steps, reps)))
+    } else {
+        fail("expected drift, bodies or tumble")
+    }
+}

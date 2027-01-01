@@ -1,0 +1,99 @@
+// Starting states, checksums and a picture for the particle simulations.
+
+// Public: scatter, cloud, spread, sumFloats, sumWords, newSum, paint
+
+// Spreads the bits of a counter, so that every value depends only on its index.
+fn mix(n: u64) -> u64 {
+    a = (n + 1) * 0x9e3779b97f4a7c15
+    b = (a ^ (a >> 30)) * 0xbf58476d1ce4e5b9
+    c = (b ^ (b >> 27)) * 0x94d049bb133111eb
+    return c ^ (c >> 31)
+}
+
+// A whole number below 2^24. Each one is exact as an f32, and the powers of two
+// that scale it below keep it exact, so a start holds no subnormal number.
+fn draw(i: u64, lane: u64) -> f32 {
+    return f32(f64(mix(i * 8 + lane) >> 40))
+}
+
+// Fills a box of 16 metres. Speeds lie between -4 and 4 metres per second.
+fn scatter(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[]) {
+    half = f32(8388608.0)
+    place = f32(16.0) / f32(16777216.0)
+    speed = f32(4.0) / half
+    for i in 0..x.len {
+        x[i] = draw(i, 0) * place
+        y[i] = draw(i, 1) * place
+        z[i] = draw(i, 2) * place
+        vx[i] = (draw(i, 3) - half) * speed
+        vy[i] = (draw(i, 4) - half) * speed
+        vz[i] = (draw(i, 5) - half) * speed
+    }
+}
+
+// Fills a flat square cloud that turns about its centre. The masses differ and
+// add up to about one.
+fn cloud(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[],
+         mut mass: f32[]) {
+    half = f32(8388608.0)
+    wide = f32(1.0) / half
+    flat = f32(0.125) / half
+    turn = f32(0.75)
+    for i in 0..x.len {
+        x[i] = (draw(i, 0) - half) * wide
+        y[i] = (draw(i, 1) - half) * wide
+        z[i] = (draw(i, 2) - half) * flat
+        vx[i] = -(y[i] * turn)
+        vy[i] = x[i] * turn
+        vz[i] = f32(0.0)
+        mass[i] = (draw(i, 3) * wide + f32(0.5)) / (f32(f64(x.len)) * f32(1.5))
+    }
+}
+
+// The start of the integer simulation. Speeds lie within 1/32 of the box per
+// step, stored with 2^20 added.
+fn spread(mut x: u32[], mut y: u32[], mut vx: u32[], mut vy: u32[]) {
+    for i in 0..x.len {
+        x[i] = u32(mix(i * 8) >> 40)
+        y[i] = u32(mix(i * 8 + 1) >> 40)
+        vx[i] = u32((mix(i * 8 + 2) >> 44) + 524288)
+        vy[i] = u32((mix(i * 8 + 3) >> 44) + 524288)
+    }
+}
+
+// FNV-1a over whole words. It covers the exact bits of every element in order.
+fn newSum() -> u64 { return 14695981039346656037 }
+
+fn sumFloats(seed: u64, data: f32[]) -> u64 {
+    h = seed
+    for x in data { h = (h ^ u64(f32Bits(x))) * 1099511628211 }
+    return h
+}
+
+fn sumWords(seed: u64, data: u32[]) -> u64 {
+    h = seed
+    for n in data { h = (h ^ u64(n)) * 1099511628211 }
+    return h
+}
+
+// Draws a grey picture of `size` by `size` pixels, seen along the third axis.
+// `low` is the coordinate of the left and lower edges, `span` the visible width.
+fn paint(x: f32[], y: f32[], low: f32, span: f32, size: u64) -> Blob {
+    header = "P5\n" + text(size) + " " + text(size) + "\n255\n"
+    picture = heap(header.len + size * size)
+    for i in 0..header.len { picture[i] = header[i] }
+    scale = f32(f64(size)) / span
+    edge = f32(f64(size))
+    step = 64000 * size / (x.len * 250 + 1) * size / 1000 + 24
+    for i in 0..x.len {
+        across = (x[i] - low) * scale
+        up = (y[i] - low) * scale
+        if across >= f32(0.0) && across < edge && up >= f32(0.0) && up < edge {
+            at = header.len + (size - 1 - u64(f64(up))) * size + u64(f64(across))
+            level = u64(picture[at]) + step
+            if level > 255 { level = 255 }
+            picture[at] = level
+        }
+    }
+    return freeze(picture)
+}
