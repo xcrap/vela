@@ -27,11 +27,17 @@ enum {
 // each. BEGIN takes the work and range of the step loop and every array that
 // the batch uses, each with the union of its roles. It returns 1 if the batch
 // is open. A kernel call then only records its loop. It returns 1 if that
-// worked or the range is empty, and 0 once the batch is broken. Every open
-// batch must reach END, whose arguments are 0, 0 and a verdict. END returns 1
-// only if the verdict is 1 and the device completed every loop without a
-// fault. Otherwise it puts back what the arrays held at BEGIN and returns 0.
-// Between BEGIN and END the program must not touch an element of the arrays.
+// worked, and 0 once the batch is broken. An empty range breaks it, because
+// the bridge cannot know what else the loop would evaluate. The planner skips
+// a kernel itself, but only where the original loop evaluates nothing at all,
+// which means no rows or an empty range in one dimension. So an empty range
+// gets here only through a mistake.
+//
+// Every open batch must reach END, whose arguments are 0, 0 and a verdict. END
+// returns 1 only if the verdict is 1 and the device completed every loop
+// without a fault. Otherwise it puts back what the arrays held at BEGIN and
+// returns 0. Between BEGIN and END the program must not touch an element of
+// the arrays.
 
 // Values of the fault word. Any nonzero value discards the device result and
 // makes the caller run the original loop, which reports the exact failure.

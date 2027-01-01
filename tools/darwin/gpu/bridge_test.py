@@ -116,6 +116,23 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.of("summary")[0]["fallbacks"], "16")
         self.assertEqual(len(self.of("batch")), 1)
 
+    def test_an_empty_range_breaks_a_batch(self):
+        # No columns, no rows, neither, an empty range in one dimension and the
+        # same for a kernel that never gets a pipeline. Each comes first,
+        # second and last.
+        for case in range(15):
+            with self.subTest(case=case):
+                self.run_case("hollow", case, mode="force")
+                only = self.one_fallback("range")
+                self.assertEqual((only["kernel"], only["detail"]), ("batch", "empty_range_in_a_batch"))
+                self.assertEqual(self.of("summary")[0]["fallbacks"], "2")
+                self.assertEqual(self.of("batch"), [])
+                # With little work the first batch may not wait for the shaders.
+                self.run_case("hollow", case, 20000000)
+                self.assertLessEqual({f["reason"] for f in self.of("fallback")}, {"compiling", "range"})
+                self.assertIn("range", {f["reason"] for f in self.of("fallback")})
+                self.assertEqual(self.of("summary")[0]["fallbacks"], "2")
+
     def test_leaving_in_the_middle_of_a_batch(self):
         for _ in range(5):
             self.run_case("leave", mode="force")

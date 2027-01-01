@@ -80,7 +80,10 @@ struct vela_gpu_refusal vela_gpu_batch_begin(uint64_t index, const uint64_t *arg
 
 uint64_t vela_gpu_batch_record(uint64_t index, const uint64_t *args, MTLSize grid) {
     if (batch.broken.reason) return 0;
-    if (!grid.width || !grid.height) return 1;
+    // See vela_gpu.h. This comes before all else, so that the answer never
+    // depends on whether the kernel is ready.
+    if (!grid.width || !grid.height)
+        return abandon((struct vela_gpu_refusal){ .reason = VELA_GPU_EXTENT, .detail = "empty range in a batch" });
     if (grid.width > UINT32_MAX || grid.height > UINT32_MAX)
         return abandon((struct vela_gpu_refusal){ .reason = VELA_GPU_EXTENT });
     struct vela_gpu_refusal refusal;

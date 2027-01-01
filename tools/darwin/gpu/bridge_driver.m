@@ -101,7 +101,8 @@ static void check(const char *what, uint64_t n, const void *got, const void *wan
     exit(1);
 }
 #define ADDRESS(p) ((uint64_t)(p))
-enum { HUGE_WORK = 2000000000 };
+// Enough to wait ten seconds for a shader, even on a very busy machine.
+#define HUGE_WORK UINT64_C(40000000000)
 
 static uint32_t noise(void) {
     static uint32_t seed = 1;
@@ -180,7 +181,6 @@ static void run_batch(uint64_t n, uint64_t steps, uint64_t bad, int how) {
         for (uint64_t s = 0; ok && s < steps; s++) {
             uint64_t at = how == FAULT && s == bad ? n - 1 : UINT64_MAX;
             ok = !(how == GIVE_UP && s == bad) && OFFER(SCALE, n * 3, 0, n, s + 3, ADDRESS(a), ADDRESS(b)) &&
-                OFFER(SCALE, n * 3, 5, 5, 1, ADDRESS(a), ADDRESS(b)) && // empty
                 OFFER(SCALE, n * 2, n / 3, n, s, ADDRESS(b), ADDRESS(a)) &&
                 OFFER(TRAP, n * 2, 0, n, at, 4, ADDRESS(c));
         }
@@ -191,6 +191,28 @@ static void run_batch(uint64_t n, uint64_t steps, uint64_t bad, int how) {
     check("batch a", n, a, a2, n * 4);
     check("batch b", n, b, b2, n * 4);
     check("batch c", n, c, c2, n * 8);
+    release(a, 4); release(b, 4); release(a2, 4); release(b2, 4); release(c, 8); release(c2, 8);
+}
+
+// One of three kernels in a batch has an empty range. A caller that ignores
+// its answer and even asks for a commit must not get one.
+static void run_hollow(uint64_t n, uint64_t shape, uint64_t place, uint64_t work) {
+    uint32_t *a = array(n, 4), *b = array(n, 4), *a2 = array(n, 4), *b2 = array(n, 4);
+    uint64_t *c = array(n, 8), *c2 = array(n, 8);
+    for (uint64_t i = 0; i < n; i++) { a[i] = a2[i] = noise(); b[i] = b2[i] = noise(); c[i] = c2[i] = i; }
+    if (OFFER(BEGIN, work, 0, 1, ADDRESS(a), ADDRESS(b), ADDRESS(c))) {
+        for (uint64_t k = 0; k < 3; k++) {
+            uint64_t rows = shape == 1 || shape == 2 ? 3 : 7, width = shape == 0 || shape == 2 ? 2 : 9, done;
+            if (k != place) done = OFFER(SCALE, n, 0, n, 5, ADDRESS(a), ADDRESS(b));
+            else if (shape < 3) done = OFFER(PLANE, 1, 3, rows, 2, width, 10, ADDRESS(a), ADDRESS(b));
+            else done = OFFER(shape == 3 ? SCALE : ABSENT, 1, 4, 4, 5, ADDRESS(a), ADDRESS(b));
+            if (done != (k < place)) { printf("kernel %llu answered %llu\n", k, done); exit(1); }
+        }
+        if (OFFER(END, 0, 0, 1)) { puts("a batch with an empty range was published"); exit(1); }
+    }
+    check("hollow a", n, a, a2, n * 4);
+    check("hollow b", n, b, b2, n * 4);
+    check("hollow c", n, c, c2, n * 8);
     release(a, 4); release(b, 4); release(a2, 4); release(b2, 4); release(c, 8); release(c2, 8);
 }
 
@@ -262,6 +284,9 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 4; k++) { run_batch(1000, 100, bad[k], how); run_batch(300000, 100, bad[k], how); }
         run_batch(1000, 100, 0, FINE);
     } else if (!strcmp(what, "batch")) { run_batch(5000, 300, 0, FINE); run_batch(5000, 300, 0, FINE);
+    } else if (!strcmp(what, "hollow")) {
+        run_hollow(1000, value / 3, value % 3, argc > 3 ? strtoull(argv[3], NULL, 10) : HUGE_WORK);
+        run_hollow(300000, value / 3, value % 3, HUGE_WORK);
     } else if (!strcmp(what, "leave")) {
         // Unmap a stranger and then one of the arrays, and exit without END.
         uint64_t n = 300000;
