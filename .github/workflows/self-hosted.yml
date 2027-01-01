@@ -20,6 +20,7 @@ on:
       - 'tools/test_install.py'
       - 'tools/derive.py'
       - 'packages/vela/tests/derive.py'
+      - 'packages/vela/tests/io_*'
       - 'packages/vela-http'
       - 'packages/vela-sqlite'
       - 'packages/vela-ui'
@@ -223,3 +224,40 @@ jobs:
             python3 -B tools/linux/native_test.py
             python3 -B tools/test_standalone.py
           fi
+
+  files:
+    name: Files, search and compression
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      VELA_DRIVER: self-hosted
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Build the compiler
+        run: ./vela run examples/islands/main.vel
+      - name: Test whole files, ranges, maps, streams and directory walks
+        run: |
+          python3 -B packages/vela/tests/io_file.py
+          python3 -B packages/vela/tests/io_map.py
+          python3 -B packages/vela/tests/io_stream.py
+          python3 -B packages/vela/tests/io_walk.py
+      - name: Test byte search and regular expressions
+        if: success() || failure()
+        run: |
+          python3 -B packages/vela/tests/io_search.py
+          python3 -B packages/vela/tests/io_regex.py
+      - name: Test compression, decompression and checksums against zlib
+        if: success() || failure()
+        run: |
+          python3 -B packages/vela/tests/io_inflate.py
+          python3 -B packages/vela/tests/io_compress.py
+      - name: Test parallel batches
+        if: success() || failure()
+        run: python3 -B packages/vela/tests/io_batch.py
