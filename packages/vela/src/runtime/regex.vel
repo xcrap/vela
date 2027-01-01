@@ -2228,9 +2228,16 @@ fn bestFilter(p: Pattern) -> Filter {
 // or none if the line lacks another window. This costs far less than
 // walking the line through the table.
 fn matchStart(p: Pattern, data: u8[], begin: u64, stop: u64, slot: u64, hit: u64) -> u64 {
-    start = prefixStart(p, data, begin, stop, slot, hit)
-    if start == none { return none }
-    other = otherWindow(p, slot)
+    start = begin
+    if p.prefixes != 0 {
+        start = hit
+        if slot != 0 {
+            start = candidate(data, begin, stop, p.filters, 0, wordAt(p.reaches, 0))
+            if start == stop { return none }
+        }
+    }
+    other = wordAt(p.reaches, 8)
+    if other == slot { other = wordAt(p.reaches, 9) }
     if other != 0 && candidate(data, begin, stop, p.filters, other, wordAt(p.reaches, other)) == stop { return none }
     return start
 }
