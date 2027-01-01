@@ -16,7 +16,7 @@ fn labels(warm: &bool, cx: &mut BenchAppContext) {
             SharedString::from(id.to_string())
         }).collect();
         let start = now();
-        let mut output = Vec::new();
+        let mut output = Vec::with_capacity(input.len());
         for label in &input {
             output.push(window.layout_line(label, px(16.), &runs, None));
         }

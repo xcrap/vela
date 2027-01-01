@@ -17,7 +17,7 @@ fn main() {
                 id.to_string()
             }).collect();
             let start = now();
-            let mut output = Vec::new();
+            let mut output = Vec::with_capacity(input.len());
             for label in &input {
                 output.push(system.layout_rich(label, &[], style, 1., None));
             }

@@ -7,7 +7,7 @@ from matched import parse, verdict, check_run, ROWS, STEPS, KINDS
 
 class Matched(unittest.TestCase):
     def test_audit(self):
-        sample = Path(__file__).resolve().parents[1]/'results/ui-m4-pro-matched-batch/results.json'
+        sample = Path(__file__).resolve().parents[1]/'results/ui-m4-pro-matched-shared/results.json'
         data = json.loads(sample.read_text())
         self.assertEqual(audit(data), {'win':15})
         data['trials'][0]['Vela']['resize_30'][0] = 0
