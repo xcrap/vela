@@ -24,12 +24,12 @@ BY_DESIGN = {
 }
 # A statement before each call, for functions that need an open resource.
 PRELUDE = {"user_9600_batch_window": "opened = batch.windowOpen(65536)"}
-# Kernels that need a consistent workspace, which random values never form. Each
-# file forges valid state between unmapped pages and fails unless every kernel
-# it names both ran and declined.
+# Kernels that need consistent tables, which random values never form. Each file
+# builds such state between unmapped pages and fails if a kernel never ran.
 TESTED_BY = {
     "user_9600_flate_pack": "packages/vela/tests/io_compress.c",
     "user_9600_flate_inflate": "packages/vela/tests/io_inflate.c",
+    "user_9600_regex_": "packages/vela/tests/io_regex/guard.c",
 }
 LARGEST = 200_000  # elements in one generated buffer
 

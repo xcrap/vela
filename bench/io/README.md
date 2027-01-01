@@ -52,6 +52,6 @@ Create `cases/AREA.py` with `build(ctx)`, which compiles the programs, and `case
 
 ## Fuzzing
 
-`fuzz.py` has two parts. The first calls every function that a file in `tools/darwin/native` hooks, with lengths, offsets, tables and read-only views that do not fit. It compares a build with kernels to one without. Output, trap message and exit status must match. Functions whose answer only the kernel can know are tested for crashes alone. The report says how many calls each kernel answered itself, and a kernel that answers none counts as uncovered.
+`fuzz.py` has two parts. The first calls every function that a file in `tools/darwin/native` hooks, with lengths, offsets, tables and read-only views that do not fit. It compares a build with kernels to one without. Output, trap message and exit status must match. Functions whose answer only the kernel can know are tested for crashes alone. The report says how many calls each kernel answered itself. A kernel that answers none counts as uncovered, unless `TESTED_BY` in `hostile.py` names a guard-page test that reaches it. Random arguments rarely form the tables that compression and regex kernels need, so those tests stay necessary.
 
 The second part compares the modules with Python's own answers. To add a module, write a `Driver` in `fuzz_drivers.py` and list the functions it needs. It starts once they exist. Each run prints its seed, and each failure prints the command that repeats it.
