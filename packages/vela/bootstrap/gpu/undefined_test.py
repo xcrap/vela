@@ -102,8 +102,16 @@ class Reader(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(what, found[0])
 
+    def test_results(self):
+        for body, whole in {"return v_x;": True, "if (v_x == 0ul) { return 1ul; } else { v_x = 3ul; return v_x; }": True,
+                            "while (trap == 0) { return 1ul; }": False, "if (v_x == 0ul) { return 1ul; }": False,
+                            "if (v_x == 0ul) { return 1ul; } else { v_x = 3ul; }": False, "v_x = 3ul;": False}.items():
+            with self.subTest(body):
+                found = undefined.problems(f"static ulong f_g(ulong v_x, thread uint &trap)\n{{\n    {body}\n}}\n")
+                self.assertEqual([text.split(": ")[1] for text in found], [] if whole else ["may end without a result"])
+
     def test_unknown_text(self):
-        for line in ("v_t = clamp(v_t, 0ul, 3ul);", "v_t = v_u;", "v_a = v_a - 1;", "goto next;", "half v_h = 1.0h;", "v_t = vela_ulong(v_n, v_n);", "v_t <<= 3;", "v_t = v_n << v_x;"):
+        for line in ("v_t = clamp(v_t, 0ul, 3ul);", "v_t = v_u;", "v_a = v_a - 1;", "goto next;", "half v_h = 1.0h;", "v_t = vela_ulong(v_n, v_n);", "v_t <<= 3;", "v_t = v_n << v_x;", "ulong v_u;"):
             with self.subTest(line):
                 self.assertRaises(undefined.Unknown, self.problems, line)
 

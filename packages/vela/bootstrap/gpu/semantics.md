@@ -83,6 +83,27 @@ The comparison used an Apple M4 Pro with macOS 27.2, `MTLMathModeSafe` and contr
 - Without the contraction pragma, `x * y + z` becomes one fused operation even in safe mode. In three separate samples, 18% to 24% of the results then differed, and no check in the shader can see it.
 - 64-bit multiplication, division, remainder and shifts agree with ARM64 on all tested values.
 
+## What Metal's compiler takes for granted
+
+Metal is C++ here, so its compiler may assume that a program never does certain things, and it removes code on that ground. Vela promises none of them. A test on one Mac can miss a lost guard, because this compiler and device often give the result that Vela wants anyway. [undefined.py](undefined.py) therefore reads the generated Metal and demands the guard itself. [undefined_test.py](undefined_test.py) applies it to each operation alone, takes every guard out once and runs the helper functions on the CPU under Clang's checks for undefined behavior. [order_test.py](order_test.py) applies it to every program that it writes. What the compiler did was seen with `xcrun metal -O2 -S -emit-llvm`, version 32023.928.
+
+- **Signed numbers do not overflow.** It turns `x + 1 > x` into true. The shader calculates sums, products and negations of `i64` as `ulong` and converts the result.
+- **The lowest number is not divided by -1, and nothing is divided by zero.** With both operands known it drops the store of the result. A division has a positive literal as its divisor or goes through a helper.
+- **A shift count is below the width.** The shader masks it. This version of the compiler adds the same mask by itself, so no program shows the difference. Keep the mask all the same.
+- **A float fits the integer it becomes.** With a literal that is too large it drops the store. The helpers take the digits apart with integers.
+- **Buffers do not overlap if one of them is written.** It reads an element once although a store to another buffer lies between two reads. Vela's borrow rules exclude most cases, and `independent` in `tools/darwin/gpu/memory.m` refuses the rest from the addresses, for a batch as a whole. No text shows this. `overlapping` in `memory_test.m` and the scenarios `overlap` and `callee` of the batch tests check it.
+- **A variable has a value before its first use, and a function returns one on every way.** Vela demands both, and the reader checks that the shader keeps to it.
+- **Every loop ends.** It replaces `while t != 5 { t = t + 2 }` by `t = 5`, also if the loop would run forever. A range always ends, because its limit is fixed before the first iteration. A `while` has no such limit.
+
+Some things look similar and cannot go wrong:
+
+- It does not move a read before the check of its index, not even one that stays the same in a loop. Nothing tells it how long a buffer is, so the read might fail.
+- It cannot conclude from an access without a check that a later check is superfluous, for the same reason.
+- The order in which it evaluates two operands is open. Expressions in a kernel store nothing, and two checks only add bits to the same word. The CPU decides which trap comes first.
+- It may assume that no other thread changes a value that it reads in the ordinary way. The only such read is that of the fault word at the start of a kernel in a batch. Either value is fine there, see `kernel` in [shader.vel](shader.vel).
+- Recursion is not allowed in Metal. The planner refuses it.
+- `clz` and `ctz` of zero are defined, unlike those of Clang on the CPU.
+
 ## Sums over loop counters in 64 bits
 
 Metal's optimizer replaces a loop that adds up its counter by the formula `n * (n - 1) / 2`. The product needs one bit more than the type, so for 64-bit values the intermediate code contains a multiplication of 65 bits. `xcrun metal -O2 -S -emit-llvm` shows it as `mul i65`. The library still compiles. Creating the pipeline then ends the compiler service with a fatal error in LLVM's code generator, macOS saves a crash report, and the kernel cannot run. For 32-bit values the product has 33 bits, which works.

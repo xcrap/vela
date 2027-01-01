@@ -15,6 +15,8 @@ the type of every expression and looks for the guard itself:
   divided by -1 overflows.
 - No float becomes an integer directly, since it may be out of range.
 - A literal fits its type.
+- A variable has a value from the start, and a function returns one on every way
+  through it. Metal's compiler takes both for granted.
 
 The bodies of the helpers, whose names start with vela_, are not read here.
 undefined_test.py runs them. A form that the reader does not know is an error,
@@ -148,8 +150,10 @@ class Reader:
             depth = 1
             while depth:
                 depth += {"{": 1, "}": -1}.get(self.next(), 0)
-        else:
-            self.block()
+        elif not self.block() and result != "void":
+            self.at -= 1
+            self.complain("may end without a result")
+            self.at += 1
 
     def type(self):
         while self.text in SPACES:
@@ -165,22 +169,30 @@ class Reader:
     # Statements
 
     def block(self):
+        """Read the statements up to the closing brace. Like statement, return
+        whether a return ends every way through them."""
         self.names.append({})
+        over = False
         while not self.take("}"):
-            self.statement()
+            over = self.statement() or over
         self.names.pop()
+        return over
 
     def statement(self):
         if self.take("{"):
-            self.block()
-        elif self.take("if"):
+            return self.block()
+        if self.take("return"):
+            if not self.take(";"):
+                self.becomes(self.functions[self.name][-1].result, self.value())
+                self.expect(";")
+            return True
+        if self.take("if"):
             self.expect("(")
             self.value()
             self.expect(")")
-            self.statement()
-            if self.take("else"):
-                self.statement()
-        elif self.take("while"):
+            over = self.statement()
+            return self.take("else") and self.statement() and over
+        if self.take("while"):
             self.expect("(")
             self.value()
             self.expect(")")
@@ -203,12 +215,9 @@ class Reader:
         elif self.text in ("break", "continue"):
             self.next()
             self.expect(";")
-        elif self.take("return"):
-            if not self.take(";"):
-                self.becomes(self.functions[self.name][-1].result, self.value())
-                self.expect(";")
         else:
             self.simple()
+        return False
 
     def simple(self):
         """A declaration or an expression with its semicolon."""
