@@ -35,11 +35,11 @@ static id<MTLBuffer> fault_buffer(void) {
 
 volatile uint32_t *vela_gpu_fault_word(void) { return fault_buffer().contents; }
 
-// Larger groups are no faster, and if the threads differ in their work, the
-// last large group keeps one core busy while the others wait.
+// Larger groups were no faster in transpose, product and blur. If the threads
+// differ in their work, the last large group keeps one core busy while the
+// others wait.
 static MTLSize group(id<MTLComputePipelineState> pipeline, uint64_t dims, MTLSize grid) {
-    NSUInteger most = pipeline.maxTotalThreadsPerThreadgroup;
-    if (dims == 1) most = MIN(most, 256);
+    NSUInteger most = MIN(pipeline.maxTotalThreadsPerThreadgroup, 256);
     NSUInteger width = dims == 2 ? pipeline.threadExecutionWidth : most;
     return MTLSizeMake(MIN(width, grid.width), MIN(most / width, grid.height), 1);
 }
