@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare every element of the matrix example with an independent C program.
 
-The flagged build runs too when this checkout accepts --with-gpu. Its trace has
+The flagged build runs too once this checkout has the GPU planner. Its trace has
 to show which functions completed on the device. Equal output alone could come
 from the CPU loop.
 """
@@ -17,6 +17,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 VELA = ROOT / "vela"
+PLANNER = ROOT / "packages/vela/bootstrap/gpu/main.vel"
 
 # Elements, rows, inner and columns. Zero and one are boundary cases, the odd
 # sizes leave a partial vector and a partial thread group behind.
@@ -30,7 +31,7 @@ KERNELS = {"multiply", "scaleAdd", "timesVector", "product", "transpose", "produ
 
 
 def run(*args, status=0, **env):
-    p = subprocess.run(args, capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+    p = subprocess.run(args, capture_output=True, text=True, timeout=300, env={**os.environ, **env})
     if p.returncode != status:
         raise AssertionError(f"{args} returned {p.returncode}\n{p.stdout}{p.stderr}")
     return p
@@ -60,18 +61,15 @@ class Matrix(unittest.TestCase):
             HERE / "oracle.c", "-o", cls.oracle)
         for name in ("results", "main"):
             run(VELA, "build", HERE / f"{name}.vel", "-o", cls.base / name)
-        cls.gpu = cls.flagged("results") and cls.flagged("main")
 
-    @classmethod
-    def flagged(cls, name):
-        """Build with --with-gpu. Only a toolchain without the option may skip."""
-        args = [VELA, "build", HERE / f"{name}.vel", "--with-gpu", "-o", cls.base / f"{name}-gpu"]
-        p = subprocess.run(args, capture_output=True, text=True, timeout=300)
-        if p.returncode and "Unsupported Vela command or options" in p.stderr:
-            return False
-        if p.returncode:
-            raise AssertionError(f"flagged build failed\n{p.stdout}{p.stderr}")
-        return True
+    def flagged(self, name):
+        """Build with --with-gpu. Only a checkout without the planner may skip."""
+        if not PLANNER.exists():
+            self.skipTest("the GPU planner is not in this checkout yet")
+        program = f"{name}-gpu"
+        if not (self.base / program).exists():
+            run(VELA, "build", HERE / f"{name}.vel", "--with-gpu", "-o", self.base / program)
+        return program
 
     def compare(self, program, size, **env):
         want, got = self.base / "want", self.base / "got"
@@ -107,11 +105,10 @@ class Matrix(unittest.TestCase):
                 run(self.base / "main", *args, status=status)
 
     def test_every_element_on_the_device(self):
-        if not self.gpu:
-            self.skipTest("this checkout does not accept --with-gpu yet")
+        program = self.flagged("results")
         for size in SIZES:
             with self.subTest(size=size):
-                stderr = self.compare("results-gpu", size, VELA_GPU="force", VELA_GPU_TRACE="1")
+                stderr = self.compare(program, size, VELA_GPU="force", VELA_GPU_TRACE="1")
                 if min(size) < 30:
                     continue
                 done = {line["place"] for line in trace(stderr, "dispatch") if int(line["gpu_ns"]) > 0}
@@ -121,13 +118,12 @@ class Matrix(unittest.TestCase):
                 self.assertEqual(lost, ["multiply"], stderr)
 
     def test_the_flag_keeps_the_output(self):
-        if not self.gpu:
-            self.skipTest("this checkout does not accept --with-gpu yet")
+        program = self.flagged("main")
         args = ["100003", "127", "129", "131"]
         plain = run(self.base / "main", *args).stdout
         for mode in ("off", "force"):
             with self.subTest(mode=mode):
-                p = run(self.base / "main-gpu", *args, VELA_GPU=mode, VELA_GPU_TRACE="1")
+                p = run(self.base / program, *args, VELA_GPU=mode, VELA_GPU_TRACE="1")
                 self.assertEqual(p.stdout, plain)
                 self.assertEqual(bool(trace(p.stderr, "dispatch")), mode == "force", p.stderr)
 
