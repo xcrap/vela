@@ -56,7 +56,8 @@ def compile_one(name, domain, folder):
     if name in ("vela", "vela-gpu"):
         main = source / "vela/main.vel"
         command = ["./vela", "build", main, "-o", target] + (["--with-gpu"] if name == "vela-gpu" else [])
-        env["VELA_DRIVER"] = "self-hosted"
+        # A planner that fails must not pass for a program without a loop.
+        env.update(VELA_DRIVER="self-hosted", VELA_GPU_PLANNER="require")
     elif name == "rust":
         main = source / "rust/main.rs"
         command = ["rustc", *RUST_FLAGS, main, "-o", target]

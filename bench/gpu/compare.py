@@ -65,7 +65,8 @@ def building():
 
 def compile_worker(root, domain, target):
     done = subprocess.run(["./vela", "build", str(build.HERE / domain / "vela/main.vel"), "--with-gpu",
-                           "-o", str(target)], cwd=root, env=environment({"VELA_DRIVER": "self-hosted"}),
+                           "-o", str(target)], cwd=root,
+                          env=environment({"VELA_DRIVER": "self-hosted", "VELA_GPU_PLANNER": "require"}),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if done.returncode or not build.links_metal(target):
         raise Rejected(f"no device program from {root}: " + " / ".join(done.stdout.strip().splitlines()[-3:]))

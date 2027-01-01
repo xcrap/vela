@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Run the example in docs/gpu.md exactly as it is printed there."""
-import os
 from pathlib import Path
 import platform
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
+from metal import environment  # noqa: E402
+
 # Surroundings for the step loop in the guide.
 STEPS = """fn blur(a: u32[], mut b: u32[]) {
     if a.len != b.len { fail("length") }
@@ -41,8 +44,7 @@ class Guide(unittest.TestCase):
         self.decisions, = (o for o in outputs if "[accepted]" in o)
 
     def run_guide(self, *flags, **settings):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
-        done = subprocess.run(["./vela", "run", self.file, *flags], cwd=ROOT, env={**env, **settings},
+        done = subprocess.run(["./vela", "run", self.file, *flags], cwd=ROOT, env=environment(**settings),
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout, self.result)
@@ -60,7 +62,7 @@ class Guide(unittest.TestCase):
     @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "needs Apple Silicon")
     def test_explained_loops(self):
         done = subprocess.run([ROOT / "vela", "explain", self.file.name, "--with-gpu"], cwd=self.file.parent,
-                              capture_output=True, text=True)
+                              env=environment(), capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout[:len(self.decisions)], self.decisions)
 
@@ -69,7 +71,7 @@ class Guide(unittest.TestCase):
         file = self.file.with_name("steps.vel")
         file.write_text(STEPS % self.steps)
         runs = [subprocess.run([ROOT / "vela", "run", file, *flags], cwd=ROOT, capture_output=True, text=True,
-                               env={**os.environ, "VELA_GPU": "require", "VELA_GPU_TRACE": "1"})
+                               env=environment(VELA_GPU="require", VELA_GPU_TRACE="1"))
                 for flags in ((), ("--with-gpu",))]
         self.assertEqual([run.returncode for run in runs], [0, 0], runs[1].stderr)
         self.assertEqual(runs[0].stdout, runs[1].stdout)
