@@ -35,7 +35,13 @@ if [ "$action" = link ]; then
     mode=scalar
     if [ -f "$here/utf8.s" ]; then mode=vector; fi
     "$driver" render "$root" hosted "$mode" > "$work/app.s"
-    "$driver" program "$dest/program.s" "$mode" >> "$work/app.s"
+    native=
+    for file in "$here"/native/*.s; do if [ -f "$file" ]; then native=yes; fi; done
+    if [ "$native" = yes ]; then
+        "$driver" program "$dest/program.s" "$mode" "$here"/native/*.s >> "$work/app.s"
+    else
+        "$driver" program "$dest/program.s" "$mode" >> "$work/app.s"
+    fi
     # The adapter needs local arena and string helpers. Assemble it in the
     # hosted runtime's translation unit only when the program calls it.
     if [ "${3-}" = --package-ui ]; then

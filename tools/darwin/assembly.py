@@ -146,6 +146,29 @@ def apple(source):
             yield line
 
 
+def native_kernels():
+    return sorted(Path(__file__).with_name("native").glob("*.s"))
+
+
+def attach(source, kernels):
+    """Branch from each served function to its kernel and append what is used."""
+    if not kernels or "\n.Lmanaged_pair_scans:\n" not in source:
+        return source
+    plans = [(text, re.findall(r"^// hook (user_9600_\w+) (\.\w+)$", text, re.M))
+             for text in (path.read_text() for path in kernels)]
+    targets = {name: entry for _, hooks in plans for name, entry in hooks}
+    found = {name for name in targets if f"\n{name}:\n" in "\n" + source}
+    source = re.sub(r"^(user_\w+):\n", lambda m: m[0] + f"    b {targets[m[1]]}\n{targets[m[1]]}_body:\n"
+                    if m[1] in found else m[0], source, flags=re.M)
+    for text, hooks in plans:
+        if any(name in found for name, _ in hooks):
+            source += "\n".join(apple(text))
+            missing = "".join(f"{entry}_body:\n" for name, entry in hooks if name not in found)
+            if missing:
+                source += ".text\n" + missing + "    b vc_trap\n"
+    return source
+
+
 def listing(source, profile="compiler"):
     # Never rewrite user literals. Only the handwritten runtime uses ELF syntax.
     prefix = ""
@@ -153,4 +176,6 @@ def listing(source, profile="compiler"):
         prefix = DESCRIPTORS.read_text() + "\n" + Path(__file__).with_name("services.s").read_text()
         if vector_utf8(profile) and "\n.Lmanaged_pair_scans:\n" in source and SCAN_UTF8 in source:
             source = replace(source, ((SCAN_UTF8, SCAN_UTF8_ENTRY),))
+        if vector_utf8(profile):
+            source = attach(source, native_kernels())
     return prefix + "\n" + "\n".join(apple("\n".join(runtime(profile)))) + "\n" + source

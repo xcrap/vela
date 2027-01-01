@@ -209,8 +209,95 @@ fn listing(source: string, vectorMode: bool) -> string {
         "    bl .Uscan\n    mov x30, x14\n    cbz x13, .Uscan_body\n    ret\n.Uscan_body:\n")
 }
 
+struct Hook { symbol: string, entry: string, next: u64 }
+
+// A native kernel names each Vela function it serves in a comment such as
+//   // hook user_9600_scan_find .Nfind
+// An empty symbol means that no further hooks follow.
+fn hook(source: string, start: u64) -> Hook {
+    mark = "// hook "
+    i = start
+    while i < source.len {
+        end = find(source, i, "\n")
+        if at(source, i, mark) {
+            from = i + mark.len
+            stop = symbolEnd(source, from)
+            last = symbolEnd(source, stop + 1)
+            if stop == from || last <= stop + 1 || last != end || source[stop] != ' ' ||
+               !at(source, from, "user_9600_") || source[stop + 1] != '.' { fail("malformed native hook") }
+            return Hook(part(source, from, stop), part(source, stop + 1, last), end + 1)
+        }
+        i = end + 1
+    }
+    return Hook("", "", source.len)
+}
+
+// Enter a kernel from the first instruction of the function it serves.
+// Arguments, sp and x30 are untouched, so a kernel either returns to the
+// caller or branches to ENTRY_body to run the ordinary Vela code. Only
+// kernels whose function survives pruning are linked. The Vela body is
+// the sole implementation everywhere else.
+fn attach(source: string, first: u64) -> string {
+    if arg(first) == "" || !contains(source, "\n.Lmanaged_pair_scans:\n") { return source }
+    kernels = stringVector()
+    entries = stringVector()
+    targets = dict()
+    while arg(first + kernels.len) != "" {
+        kernel = load(arg(first + kernels.len))
+        h = hook(kernel, 0)
+        if h.symbol == "" { fail("native kernel has no hook") }
+        while h.symbol != "" {
+            if hasKey(targets, h.symbol) { fail("duplicate native hook " + h.symbol) }
+            targets[h.symbol] = entries.len
+            push(mut entries, h.entry)
+            h = hook(kernel, h.next)
+        }
+        push(mut kernels, kernel)
+    }
+    found = array(entries.len)
+    pieces = stringVector()
+    done = 0
+    line = 0
+    while line < source.len {
+        end = line
+        while end < source.len && source[end] != 10 { end = end + 1 }
+        if source[line] == 'u' && end > line && source[end - 1] == ':' {
+            name = part(source, line, end - 1)
+            if hasKey(targets, name) {
+                id = targets[name]
+                if found[id] != 0 { fail("duplicate function " + name) }
+                found[id] = 1
+                push(mut pieces, part(source, done, end + 1))
+                push(mut pieces, "    b " + entries[id] + "\n" + entries[id] + "_body:\n")
+                done = end + 1
+            }
+        }
+        line = end + 1
+    }
+    push(mut pieces, part(source, done, source.len))
+    for i in 0..kernels.len {
+        used = false
+        missing = ""
+        h = hook(kernels[i], 0)
+        while h.symbol != "" {
+            if found[targets[h.symbol]] != 0 { used = true }
+            else { missing = missing + h.entry + "_body:\n" }
+            h = hook(kernels[i], h.next)
+        }
+        if used {
+            lines = stringVector()
+            append(mut lines, kernels[i], false)
+            push(mut pieces, joinText(lines, "\n"))
+            // An unused entry of a shared kernel has no body to return to.
+            if missing != "" { push(mut pieces, ".text\n" + missing + "    b vc_trap\n") }
+        }
+    }
+    return joinText(pieces, "")
+}
+
 fn program(source: string, vectorMode: bool) {
     s = listing(source, vectorMode)
+    if vectorMode { s = attach(s, 4) }
     if s.len == 0 { return }
     // Both the compiler and optimizer terminate each assembly line with LF.
     if s[s.len - 1] != 10 { fail("unterminated compiler listing") }

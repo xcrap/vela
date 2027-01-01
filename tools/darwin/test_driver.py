@@ -189,7 +189,22 @@ class DarwinDriver(unittest.TestCase):
                 path.write_text(source)
                 self.assertEqual(self.invoke("program", path, "scalar"), source.encode())
                 expected = assembly.listing(source, "hosted").removeprefix(assembly.listing("", "hosted"))
-                self.assertEqual(self.invoke("program", path, "vector"), expected.encode())
+                self.assertEqual(self.invoke("program", path, "vector", *assembly.native_kernels()), expected.encode())
+        # Attach only kernels whose function is present, at its first line.
+        kernel = self.work / "kernel.s"
+        kernel.write_text("// hook user_9600_scan_find .Nfind\n// hook user_9600_fs_size .Nsize\n"
+                          ".text\n.Nfind:\n    adrp x0, .Nfind\n    b .Nfind_body\n.Nsize:\n    b .Nsize_body\n")
+        served = literal + marker + "user_9600_scan_find:\n    ret\n"
+        for source in (literal + marker, served, served + "user_9600_fs_size:\nret\n"):
+            path.write_text(source)
+            self.assertEqual(self.invoke("program", path, "vector", kernel),
+                             assembly.attach(source, [kernel]).encode())
+        self.assertIn("    b .Nfind\n.Nfind_body:\n    ret\n", assembly.attach(served, [kernel]))
+        path.write_text(served)
+        for text in ("// no hook\n", "// hook main .Nmain\n", "// hook user_9600_scan_find Nfind\n",
+                     "// hook user_9600_scan_find .Na\n// hook user_9600_scan_find .Nb\n"):
+            kernel.write_text(text)
+            self.invoke("program", path, "vector", kernel, reject=True)
         path.write_text(marker + scan + scan)
         self.invoke("program", path, "vector", reject=True)
 
