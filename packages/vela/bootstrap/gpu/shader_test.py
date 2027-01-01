@@ -619,7 +619,7 @@ fn k_inner(a: f32[], b: u32[], mut out: f32[]) {
 """
 
 
-@needs_device(but=("test_offline_compiler_accepts_the_source", "test_flags_and_source"))
+@needs_device(but=("test_flags_and_source",))
 class Control(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -739,13 +739,6 @@ class Control(unittest.TestCase):
         self.program.on_cpu("k_bytes", [[255]], status=70)
         self.same("k_words", [WORDS], len(WORDS))
         self.same("k_inner", [plain[:200], [half() >> 9 for _ in range(50)], [0] * 100], 100)
-
-    def test_offline_compiler_accepts_the_source(self):
-        # The device runner has already compiled it at run time.
-        if subprocess.run(["xcrun", "--find", "metal"], capture_output=True).returncode:
-            self.skipTest("the Metal toolchain is not installed")
-        run(["xcrun", "-sdk", "macosx", "metal", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-unused-variable",
-             "-c", self.program.metal, "-o", self.program.root / "program.air"])
 
     def test_flags_and_source(self):
         text = self.program.metal.read_text()
@@ -1152,6 +1145,28 @@ class RandomPrograms(unittest.TestCase):
                         self.assertEqual((out[i], g[i]), (want[i], real_want[i]), f"thread {i} of {name} in {program.root}")
                         finished += 1
         self.assertGreater(finished, count * n // 2)
+
+
+class Offline(unittest.TestCase):
+    """Every kernel has to compile without a device. The tests above compile them
+    too, but only where they can run."""
+    def test_offline_compiler_accepts_the_source(self):
+        # xcrun --find may find a stub that only asks to install the compiler.
+        if subprocess.run(["xcrun", "metal", "--version"], capture_output=True).returncode:
+            self.skipTest("the Metal toolchain is not installed")
+        Program.prepare()
+        sources = {"scalars": scalar_source(), "control": CONTROL, "sums": SUMS, "limits": LIMITS,
+                   "random": MIXERS + "\n".join(Written(seed).function(f"k_{seed}") for seed in range(40))}
+        with tempfile.TemporaryDirectory(dir=Program.work.name) as work:
+            for name, source in sources.items():
+                program, metal, table, air = (Path(work) / f"{name}.{end}" for end in ("vel", "metal", "s", "air"))
+                program.write_text(source)
+                run([Program.fixture, program, metal, table])
+                self.assertIn("kernel void ", metal.read_text())
+                # Random functions have unused names and compare a value with itself.
+                strict = [] if name == "random" else ["-Wall", "-Werror", "-Wno-unused-function", "-Wno-unused-variable"]
+                with self.subTest(name):
+                    run(["xcrun", "-sdk", "macosx", "metal", *strict, "-c", metal, "-o", air])
 
 
 if __name__ == "__main__":
