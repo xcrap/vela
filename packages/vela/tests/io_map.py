@@ -130,6 +130,9 @@ class Maps(unittest.TestCase):
                 args = [x for path, _ in want for x in (path, d / "copy")]
                 lines = self.output(mode, *args, which=probe).splitlines()
                 self.assertEqual(lines, [text.format(path) for path, text in want], probe)
+            huge = self.file("huge", b"")
+            os.truncate(huge, (1 << 30) + 1)  # a hole, without blocks on disk
+            self.assertEqual(self.output("map", huge, d / "copy", which=probe), f"error {huge}: File too large\n")
         # A link hides its target from the Vela body, which then reads it.
         self.assertEqual(self.output("map", d / "to_folder", d / "copy"), f"error {d / 'to_folder'}: Not a regular file\n")
         (d / "to_pipe").symlink_to(d / "pipe")
