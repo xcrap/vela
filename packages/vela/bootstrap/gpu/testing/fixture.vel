@@ -104,6 +104,8 @@ fn main() {
             plans[r+4] = 1
             if inner != 0 { plans[r+4] = 2 }
             plans[r+5] = d[f+1]
+            // A name like k_batch_sum puts the loop into a batch.
+            if name.len > 8 && program.part(name, 2, 8) == "batch_" { plans[r+6] = 8 }
             plans[r+7] = d[f+6]
             plans[r+8] = found.len
             at = r + 9

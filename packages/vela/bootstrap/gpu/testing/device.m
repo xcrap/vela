@@ -8,6 +8,7 @@
 //
 // The fault buffer normally holds a single word. Here every thread of a one
 // dimensional kernel gets its own, so that one bad element hides no other.
+// With the argument "failed", an earlier kernel of a batch has set the word.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <stdio.h>
@@ -24,7 +25,7 @@ static uint64_t word(void) {
     return w;
 }
 
-int main(void) { @autoreleasepool {
+int main(int argc, char **argv) { @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     need(device != nil, "no Metal device");
     NSString *source = [NSString stringWithUTF8String:vela_gpu_source];
@@ -57,6 +58,8 @@ int main(void) { @autoreleasepool {
             id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
             [encoder setComputePipelineState:state];
             id<MTLBuffer> fault = [device newBufferWithLength:4 * threads + 4 options:0];
+            if (argc > 1 && !strcmp(argv[1], "failed"))
+                for (uint64_t i = 0; i < threads; i++) ((uint32_t *)fault.contents)[i] = 77;
             [encoder setBuffer:fault offset:0 atIndex:1];
             NSMutableArray<id<MTLBuffer>> *written = [NSMutableArray array];
             NSUInteger at = 2;

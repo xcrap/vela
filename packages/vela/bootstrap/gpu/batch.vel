@@ -308,7 +308,7 @@ fn edited(source: string, edits: u64[], texts: stringVector, from: u64, to: u64)
 // Collect the edits for a block in the order of the source. total is the
 // name of the sum in a copy that adds up the work, and empty in the other.
 fn change(
-    h: indices.Helpers, words: stringVector, d: u64[], nodes: u64[], links: u64[], kernels: u64[], plans: u64[], sites: u64[],
+    h: indices.Helpers, words: stringVector, d: u64[], nodes: u64[], links: u64[], kernels: u64[], mut plans: u64[], sites: u64[],
     data: u8[], tokens: u64[], mut v: u64[], n: u64, total: string, mut edits: u64[], mut texts: stringVector
 ) {
     at = nodes[n*5+3]
@@ -318,6 +318,7 @@ fn change(
         first = nodes[at*5+3]
         if kernels[at] != 0 {
             k = plans[kernels[at]+1]
+            plans[kernels[at]+6] = plans[kernels[at]+6] | 8
             edit(mut edits, mut texts, pos, closing(data, tokens, pos, '{', '}'), rewrite.step(h, words, plans, sites, k, total))
         } else if kind == tree.kindIf() {
             branch = nodes[first*5+4]
@@ -326,13 +327,13 @@ fn change(
                     from = nodes[branch*5+1]
                     edit(mut edits, mut texts, from, closing(data, tokens, from, '{', '}'), "{ return 0 }")
                 } else {
-                    change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, branch, total,
+                    change(h, words, d, nodes, links, kernels, mut plans, sites, data, tokens, mut v, branch, total,
                         mut edits, mut texts)
                 }
                 branch = nodes[branch*5+4]
             }
         } else if kind == tree.kindBlock() {
-            change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, at, total, mut edits, mut texts)
+            change(h, words, d, nodes, links, kernels, mut plans, sites, data, tokens, mut v, at, total, mut edits, mut texts)
         } else if kind == tree.kindReturn() {
             value = "1"
             if total != "" { value = total }
@@ -358,7 +359,7 @@ fn change(
 // Write the copies of every function that an accepted step loop reaches.
 fn functions(
     h: indices.Helpers, source: string, words: stringVector, d: u64[], nodes: u64[], links: u64[], kernels: u64[],
-    plans: u64[], sites: u64[], data: u8[], tokens: u64[], mut v: u64[], total: string, mut copies: stringVector
+    mut plans: u64[], sites: u64[], data: u8[], tokens: u64[], mut v: u64[], total: string, mut copies: stringVector
 ) {
     more = true
     while more {
@@ -378,7 +379,7 @@ fn functions(
                 if d[f] < d[0] { stop = d[d[f]+8] }
                 edits = array(editRoom(d[f+8], stop))
                 texts = stringVector()
-                change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, root, "", mut edits, mut texts)
+                change(h, words, d, nodes, links, kernels, mut plans, sites, data, tokens, mut v, root, "", mut edits, mut texts)
                 over = closed(words, nodes, links, root)
                 last = "\n    return 1\n}\n"
                 if over { last = "}\n" }
@@ -386,7 +387,7 @@ fn functions(
                 push(mut copies, "fn " + words[v[f+1]] + head + edited(source, edits, texts, body, end))
                 sums = stringVector()
                 edit(mut edits, mut sums, body, body + 1, "{\n    " + total + " = 0\n")
-                change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, root, total, mut edits, mut sums)
+                change(h, words, d, nodes, links, kernels, mut plans, sites, data, tokens, mut v, root, total, mut edits, mut sums)
                 if !over { last = "\n    return " + total + "\n}\n" }
                 edit(mut edits, mut sums, end - 1, end, last)
                 push(mut copies, "fn " + words[v[f+2]] + head + edited(source, edits, sums, body, end))
@@ -476,10 +477,10 @@ fn attempt(
     price = words[typing.freshName(mut words, mut ids, "gpuCost")]
     edits = array(editRoom(from, to))
     texts = stringVector()
-    change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, bodyOf(nodes, loop), "", mut edits, mut texts)
+    change(h, words, d, nodes, links, kernels, mut plans, sites, data, tokens, mut v, bodyOf(nodes, loop), "", mut edits, mut texts)
     push(mut copies, "fn " + run + head + edited(source, edits, texts, c[0], c[1]) + "\n    return 1\n}\n")
     sums = stringVector()
-    change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, bodyOf(nodes, loop), total, mut edits, mut sums)
+    change(h, words, d, nodes, links, kernels, mut plans, sites, data, tokens, mut v, bodyOf(nodes, loop), total, mut edits, mut sums)
     last = "}"
     if !closed(words, nodes, links, bodyOf(nodes, loop)) { last = "\n    return " + total + "\n}" }
     edit(mut edits, mut sums, c[1] - 1, c[1], last)

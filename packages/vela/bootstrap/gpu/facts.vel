@@ -110,6 +110,55 @@ fn mentions(nodes: u64[], links: u64[], counting: u64[], n: u64, besides: u64) -
     return false
 }
 
+// Whether what a kernel finds in its arrays can decide how long it runs. start
+// is the position of the planned loop, and names from before it are arguments.
+fn steered(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindWhile() { return true }
+    if kind == tree.kindRange() {
+        if !steady(nodes, links, b, child, start) || !steady(nodes, links, b, nodes[5*child+4], start) { return true }
+    }
+    if kind != tree.kindRange() && kind != tree.kindEach() && kind != tree.kindIf() && kind != tree.kindBlock() { return false }
+    while child != 0 {
+        if steered(nodes, links, b, child, start) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
+}
+
+fn repeats(d: u64[], nodes: u64[], f: u64) -> bool {
+    last = d[1]
+    if d[f] < d[0] { last = d[d[f]+8] }
+    for n in d[f+8]..last {
+        kind = nodes[5*n] & 255
+        if kind == tree.kindWhile() || kind == tree.kindRange() { return true }
+    }
+    return false
+}
+
+// An expression over numbers, lengths, arguments and loop variables with such
+// limits. A wrong element leaves its value alone.
+fn steady(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindNum() || kind == tree.kindLen() { return true }
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 { return false }
+        if b[g+2] < start { return true }
+        if b[g+3] & 1 != 0 || b[g+5] == 0 { return false }
+        if b[g+3] & 2 == 0 { return steady(nodes, links, b, b[g+5], start) }
+        // The variable of the planned loop or of one inside it.
+        if nodes[5*b[g+5]] & 255 != tree.kindRange() { return false }
+        first = nodes[5*b[g+5]+3]
+        return nodes[5*b[g+5]+1] <= start || (steady(nodes, links, b, first, start) && steady(nodes, links, b, nodes[5*first+4], start))
+    }
+    if kind == tree.kindBinary() { return steady(nodes, links, b, nodes[5*n+2], start) && steady(nodes, links, b, child, start) }
+    if kind == tree.kindUnary() { return steady(nodes, links, b, child, start) }
+    return kind == tree.kindCall() && links[n] == 0 && steady(nodes, links, b, child, start)
+}
+
 fn line(mut out: byteVector, p: u64[]) {
     push(mut out, '\n')
     for i in 0..p[4] { spelling.add(mut out, "    ") }

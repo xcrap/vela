@@ -153,9 +153,9 @@ fn main() {
             raise AssertionError(f"{name} exited {done.returncode}: {done.stderr.decode()}")
         return self.outputs(name, values, answer.read_bytes()) if status == 0 else None
 
-    def on_device(self, name, values, threads, first=0, inner=(0, 0)):
+    def on_device(self, name, values, threads, first=0, inner=(0, 0), failed=False):
         head = struct.pack("<5Q", self.order.index(name), first, threads, *inner)
-        data = run([self.device], input=head + self.request(name, values))
+        data = run([self.device] + ["failed"] * failed, input=head + self.request(name, values))
         count = threads * (inner[1] if inner != (0, 0) else 1)
         faults = struct.unpack(f"<{count}I", data[:4*count])
         return list(faults), self.outputs(name, values, data[4*count:])
@@ -937,6 +937,68 @@ fn main() {
                                   env={**clean, "VELA_GPU": "force", "VELA_GPU_TRACE": "1"})
             self.assertEqual(done.stdout, b"44551\n")
             self.assertRegex(done.stderr, rb"dispatches=1 fallbacks=0")
+
+
+# After a fault the arrays of a batch hold anything, for example a count that
+# takes hours to reach. Kernels that loop up to such a value must not start.
+LIMITS = """
+fn sumTo(n: u64) -> u64 {
+    t = 0
+    for j in 0..n { t = t + j }
+    return t
+}
+fn k_loaded(a: u64[], mut out: u64[]) {
+    for i in 0..a.len { for j in 0..a[i] { out[i] = out[i] + j } }
+}
+fn k_local(a: u64[], mut out: u64[]) {
+    for i in 0..a.len {
+        n = a[i] + 1
+        for j in i..n { out[i] = out[i] + j }
+    }
+}
+fn k_changed(a: u64[], mut out: u64[]) {
+    for i in 0..a.len {
+        n = 3
+        if a[i] > 2 { n = a[i] }
+        for j in 0..2 { for k in 0..n { out[i] = out[i] + k } }
+    }
+}
+fn k_while(a: u64[], mut out: u64[]) {
+    for i in 0..a.len {
+        j = 0
+        while j < a[i] { j = j + 1 }
+        out[i] = j
+    }
+}
+fn k_called(a: u64[], mut out: u64[]) {
+    for i in 0..a.len { out[i] = sumTo(a[i]) }
+}
+fn c_plain(a: u64[], k: u64, mut out: u64[]) {
+    for i in 0..a.len { out[i] = a[i] + k }
+}
+fn c_fixed(a: u64[], k: u64, mut out: u64[]) {
+    for i in 0..a.len {
+        n = k * 2
+        for j in 0..n { for c in i..i + j { out[i] = out[i] + a[i] } }
+        for x in a { out[i] = out[i] + x }
+    }
+}
+"""
+
+
+class Limits(unittest.TestCase):
+    def test_no_loop_up_to_a_stale_value(self):
+        program = Program(LIMITS + re.sub(r"\b([kc])_", r"\1_batch_", LIMITS[LIMITS.index("fn k_"):]))
+        for name in program.order:
+            with self.subTest(name):
+                values = [[4, 0, 7]] + [3] * (name[0] == "c") + [[5] * 3]
+                faults, got = program.on_device(name, values, 3)
+                self.assertEqual((faults, got), ([0] * 3, program.on_cpu(name, values)))
+                faults, late = program.on_device(name, values, 3, failed=True)
+                self.assertEqual(faults, [77] * 3)
+                # The others take no longer than usual and save the read. So
+                # does a loop that no batch uses.
+                self.assertEqual(late, [[5] * 3] if name.startswith("k_batch_") else got)
 
 
 class Written:

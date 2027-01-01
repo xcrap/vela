@@ -127,7 +127,10 @@ fn bodyOf(nodes: u64[], n: u64) -> u64 {
     return first
 }
 
-fn kernel(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64[], mut plans: u64[], mut p: u64[], mut out: byteVector, r: u64) {
+fn kernel(
+    words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], info: u64[], mut plans: u64[], mut p: u64[],
+    mut out: byteVector, r: u64
+) {
     reset(words, mut p)
     p[5] = 1
     p[4] = 1
@@ -153,6 +156,27 @@ fn kernel(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u
     }
     if plans[r+4] == 2 { spelling.add(mut out, margin + "uint2 at [[thread_position_in_grid]])\n{") }
     else { spelling.add(mut out, margin + "uint at [[thread_position_in_grid]])\n{") }
+    // A kernel of a batch may find arrays that an earlier one left unfinished.
+    // Only a loop limit taken from them could then keep it busy for long, so
+    // only a kernel with such a limit looks for a fault first, and only if a
+    // batch uses it.
+    //
+    // Keep this a plain read. In a kernel with little work, 16.8 million
+    // threads took 1.13 ms without a read, 1.20 ms with this one and 6.91 ms
+    // with an atomic one. The plain read is enough. The kernels of a batch run
+    // one after the other and see each other's stores, and the bridge clears
+    // the word before a batch and before a kernel that runs alone. A thread of
+    // the same kernel may set the word during the read. Either value is fine
+    // then, because after a fault the program discards all of it, and a fault
+    // missed here only wastes time.
+    steered = facts.steered(nodes, links, b, bodyOf(nodes, outer), nodes[5*outer+1])
+    for j in 0..plans[r+8] {
+        if facts.repeats(d, nodes, plans[r+9+3*free+j]) { steered = true }
+    }
+    if steered && plans[r+6] & 8 != 0 {
+        facts.line(mut out, p)
+        spelling.add(mut out, "if (*(const device uint *)fault != 0) return;")
+    }
     facts.survey(words, d, nodes, mut kinds, info, mut p, bodyOf(nodes, outer))
     // Write the body aside, then declare only what it uses.
     body = byteVector()
@@ -211,7 +235,7 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
             f = plans[r+9+3*free+j]
             if info[f] & 1 == 0 { function(words, d, nodes, mut kinds, mut info, mut p, mut body, f) }
         }
-        kernel(words, d, nodes, mut kinds, info, mut plans, mut p, mut body, r)
+        kernel(words, d, nodes, mut kinds, links, b, info, mut plans, mut p, mut body, r)
         r = plans[r]
     }
     spelling.add(mut out, prelude.header())

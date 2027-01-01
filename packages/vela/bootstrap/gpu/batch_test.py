@@ -71,6 +71,8 @@ WRONG = {
     "storePast": (TRAP, "index {last}, length {last}", {BOUNDS}),
     "twoTraps": (TRAP, "index {last}, length {last}", {BOUNDS, DIVIDE}),
     "outgrow": (TRAP, "u32 out of range", {RANGE}),
+    # BOUNDS here means that a loop ran up to a limit left behind by a fault.
+    "leftLimit": (0, "", {FLOAT}),
 }
 # These have a check in the step after AT, which also has to exist.
 CHECKED_LATER = ("fadeStopInline", "fadeStopCall", "trapStopInline", "trapStopCall")
@@ -218,6 +220,21 @@ class Batches(unittest.TestCase):
         self.run_all([(name, COPIED, 300, 250) for name in WRONG if name != "outgrow"], self.went_wrong)
         self.run_all([(name, COPIED, 1000, 999) for name in ("trapCall", "stopCall", "splitCheck", "reach", "storePast")],
                      self.went_wrong)
+
+    def test_a_fault_ends_with_its_batch(self):
+        # One loop of leftLimit looks for an earlier fault when it starts. After
+        # the batch it runs alone. If the word were still set, it would return
+        # at once, and every loop would quietly fall back to the CPU.
+        def check(case, end, traces):
+            self.went_wrong(case, end, traces)
+            trace = traces["force"]
+            alone = re.findall(r"(?m)^vela-gpu: (dispatch|fallback) kernel=\S+ place=leftLimit\b.*?(reason=.*)?$",
+                               trace[GIVEN_UP.search(trace).end():])
+            self.assertEqual(alone.count(("dispatch", "")), 3 * case[2] - 1, trace[-1500:])
+            # The subnormal number is still there and ends one loop again.
+            self.assertEqual([reason for kind, reason in alone if kind == "fallback"], [f"reason={FLOAT}"])
+
+        self.run_all([("leftLimit", n, 9, at) for n in (COPIED, SHARED) for at in (0, 4, 8)], check)
 
     def test_batches_after_a_failed_one(self):
         def check(case, end, traces):

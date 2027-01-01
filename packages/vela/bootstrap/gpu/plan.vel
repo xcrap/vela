@@ -39,7 +39,8 @@
 //   r+5  name of the enclosing function
 //   r+6  flags of vela_gpu.h, written by shader.vel for a loop. batch.vel
 //        sets 2 in a record that opens a batch and 4 in one that closes it.
-//        Those have no loop and no shader.
+//        Those have no loop and no shader. Until shader.vel writes the flags
+//        of a loop, 8 says that a batch uses it.
 //   r+7  A, the number of arguments after the ranges
 //   r+8  F, the number of functions called, directly or not
 //   r+9  A times a name, a type and a role byte of vela_gpu.h. Types are
@@ -455,5 +456,5 @@ fn batches(
         }
         f = d[f]
     }
-    batch.functions(h, source, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, total, mut copies)
+    batch.functions(h, source, words, d, nodes, links, kernels, mut plans, sites, data, tokens, mut v, total, mut copies)
 }
