@@ -564,6 +564,109 @@ while True:
             worker.wait()
 
 
+def grep(top, pattern, mode="", **filters):
+    """What bench/io/programs/grep.vel should print for one tree."""
+    out, pattern = b"", os.fsencode(pattern)
+    for row in model(top, filters.get("flags", "h"), filters.get("endings", ""), filters.get("skip", ""), contents=True):
+        path, data = os.fsencode(row[4]), Path(row[4]).read_bytes()
+        if pattern not in data:
+            continue
+        lines = [(i, line) for i, line in enumerate(data.split(b"\n"), 1) if pattern in line]
+        if mode == "-l":
+            out += path + b"\n"
+        elif mode == "-c":
+            out += b"%s:%d\n" % (path, len(lines))
+        elif b"\0" in data:
+            out += b"Binary file " + path + b" matches\n"
+        else:
+            out += b"".join(path + b":" + (b"%d:" % i if mode == "-n" else b"") + line + b"\n" for i, line in lines)
+    return out
+
+
+class Grep(Base):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.exe = cls.base / "grep"
+        done = subprocess.run([ROOT / "vela", "build", ROOT / "bench/io/programs/grep.vel", "-o", cls.exe],
+                              cwd=ROOT, capture_output=True, text=True)
+        if done.returncode:
+            raise RuntimeError(done.stderr)
+
+    def call(self, *argv, status=0, **options):
+        run = subprocess.run([self.exe, *argv], cwd=self.base, capture_output=True, timeout=120, **options)
+        self.assertEqual(run.returncode, status, (argv, run.stderr[-500:]))
+        return run.stdout if status != 2 else (run.stdout, run.stderr.decode())
+
+    def compare(self, pattern, **filters):
+        extra = []
+        for key, option in (("endings", "-e"), ("skip", "-s")):
+            extra += [option, filters[key]] if key in filters else []
+        extra += ["-H"] if filters.get("flags") == "" else []
+        for mode in ("", "-n", "-c", "-l"):
+            expected = grep("tree", pattern, mode, **filters)
+            found = self.call(*extra, *([mode] if mode else []), "--", pattern, "tree", status=0 if expected else 1)
+            self.assertEqual(found, expected, (pattern, mode, filters))
+
+    def test_line_shapes(self):
+        os.chdir(self.base)
+        cases = (b"", b"\n", b"x", b"ab", b"ab\n", b"\nab", b"\n\nab\n\n", b"abab\nab", b"a\nb", b"ab\r\nab", b"\0ab", b"ab\n\0", b"\0",
+                 b"x" * 200_000 + b"ab" + b"y" * 200_000, b"ab\n" * 50_000, b"ab\xff\xfe\n\xffab", b"aab\naaab\n", b"a" * 1000)
+        for i, data in enumerate(cases):
+            (self.tree / f"{i:02d}").write_bytes(data)
+        for pattern in ("ab", "a", "b", "aab", "abab", "missing", "\r", "ab\r", "x" * 300):
+            self.compare(pattern)
+
+    def test_random_text(self):
+        os.chdir(self.base)
+        rng = random.Random(5)
+        for i in range(120):
+            path = self.tree / rng.choice((".", "a", "b/c", ".h", "skip")) / f"{i}{rng.choice(('.c', '.h', ''))}"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            letters = rng.choice(("ab\n", "abc \n", "a\n", "abcdefgh\n\0"))
+            path.write_text("".join(rng.choices(letters, k=rng.choice((0, 1, 15, 16, 17, 64, 200, 5000)))))
+        for pattern in ("a", "ab", "aa", "abc", "b a", "hgfe", "aaaaaaaa"):
+            self.compare(pattern)
+            self.compare(pattern, endings=".c/.h", skip="skip")
+            self.compare(pattern, flags="", endings=".c")
+
+    def test_boundaries_of_the_shared_buffer(self):
+        os.chdir(self.base)
+        edge = 1 << 20
+        for size in (edge - 1, edge, edge + 1, 2 * edge + 3):
+            (self.tree / f"{size}").write_bytes(b"z\n" * ((size - 6) // 2) + b"z" * (size % 2) + b"needle")
+        (self.tree / "after").write_text("nothing")
+        self.compare("needle")
+
+    def test_usage_and_errors(self):
+        (self.tree / "a").write_text("-n word\n")
+        os.chdir(self.base)
+        self.assertEqual(self.call("-n", "--", "-n", "tree"), b"tree/a:1:-n word\n")
+        self.assertEqual(self.call("word", "tree/a"), b"tree/a:-n word\n")
+        self.assertEqual(subprocess.run([self.exe, "-l", "word"], cwd=self.tree, capture_output=True).stdout, b"./a\n")
+        for bad in ((), ("",), ("-x", "word"), ("a\nb", "tree")):
+            self.call(*bad, status=1)
+        out, error = self.call("word", "absent", status=2)
+        self.assertEqual((out, error), (b"", "grep: absent: No such file or directory\n"))
+        if os.geteuid():
+            (self.tree / "b").write_text("word")
+            (self.tree / "c").write_text("word")
+            (self.tree / "b").chmod(0)
+            out, error = self.call("-l", "word", "tree", status=2)
+            self.assertEqual((out, error), (b"tree/a\ntree/c\n", "grep: tree/b: Permission denied\n"))
+
+    def test_closed_output(self):
+        for i in range(50):
+            (self.tree / f"{i}").write_text("word\n" * 20_000)
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            run = subprocess.run([self.exe, "word", "tree"], cwd=self.base, stdout=write, stderr=subprocess.PIPE, timeout=60)
+        finally:
+            os.close(write)
+        self.assertNotEqual(run.returncode, 0)
+
+
 class Simulated(Base):
     @classmethod
     def setUpClass(cls):

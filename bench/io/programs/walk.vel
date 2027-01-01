@@ -1,0 +1,33 @@
+// List every regular file below a path, in files() order, one per line.
+// "walk files PATH" uses the builtin, "walk visit PATH" uses fs.walk.
+import fs
+import linuxsys
+
+fn flush(mut out: byteVector) -> Result {
+    block = heap(out.len)
+    for i in 0..out.len { block[i] = out[i] }
+    done = 0
+    while done < block.len {
+        n = linuxsys.osWrite(1, block, done, block.len - done)
+        if n == 0 || n > block.len { return failure("cannot write output") }
+        done = done + n
+    }
+    clear(mut out)
+    return success("")
+}
+
+fn main() {
+    if arg(1) == "files" {
+        print(files(arg(2))?)
+        return
+    }
+    unused = array(1)
+    out = byteVector(131072)
+    fs.walk(arg(2), fs.every(), mut unused, mut out, fn[](entry, mut unused, mut out) {
+        push(mut out, entry.path)
+        push(mut out, '\n')
+        if out.len >= 65536 { flush(mut out)? }
+        return success(true)
+    })?
+    flush(mut out)?
+}
