@@ -132,6 +132,9 @@ fn apple(line: string) -> string {
         if op != "svc #0" { fail("unknown system call") }
         return "    stp x29, x30, [sp, #-16]!\n    bl _vela_darwin_syscall\n    ldp x29, x30, [sp], #16"
     }
+    // A push reads a count that an earlier push has just stored. Apple cores
+    // pass that word on faster to a single load than to a pair load.
+    if op == "ldp x2, x12, [x0]" { return "    ldr x2, [x0]\n    ldr x12, [x0, #8]" }
     if op == "stp x18, x19, [sp, #144]" { return "    stp xzr, x19, [sp, #144]" }
     if op == "ldp x18, x19, [sp, #144]" { return "    ldp xzr, x19, [sp, #144]" }
     if op.len > 0 && op[0] != '.' {

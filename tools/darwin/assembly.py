@@ -187,6 +187,10 @@ def apple(source):
             if op != "svc #0":
                 raise ValueError("unknown system call")
             yield CALL
+        # A push reads a count that an earlier push has just stored. Apple cores
+        # pass that word on faster to a single load than to a pair load.
+        elif op == "ldp x2, x12, [x0]":
+            yield "    ldr x2, [x0]\n    ldr x12, [x0, #8]"
         elif op == "stp x18, x19, [sp, #144]":
             yield "    stp xzr, x19, [sp, #144]"
         elif op == "ldp x18, x19, [sp, #144]":
