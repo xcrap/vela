@@ -219,7 +219,7 @@ class Locking(Base):
         for hold in row["holds"]:
             if len(hold["rounds"]) > 1:
                 last = max(a["wall_ns"] + b["wall_ns"] for a, b in zip(*row["samples"].values())) / 1e9
-                self.assertLess(hold["held_s"], 1.5 * 1.25 + 2 * last)
+                self.assertLess(hold["held_s"], 1.5 + last)
         self.assertGreaterEqual(len(row["holds"]), 3)
         self.assertEqual([i for h in row["holds"] for i in h["rounds"]], list(range(8)))
 

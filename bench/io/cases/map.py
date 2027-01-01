@@ -63,7 +63,7 @@ def commands(ctx, kind, repeat, path):
     return found
 
 
-NATIVE = ("vela map", "vela sparse", "rust fs::read", "rust 1 MiB stream", "blood mmap_ro", "blood Fs.read")
+NATIVE = ("vela map", "vela sparse", "rust memmap2", "rust memmap2 willneed", "rust fs::read", "rust 1 MiB stream", "blood mmap_ro", "blood Fs.read")
 
 
 def cases(ctx):

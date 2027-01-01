@@ -117,7 +117,7 @@ def same_lines(folder, word):
 
 def cases(ctx):
     vela, rust, blood = (ctx.bin / f"batch_{n}" for n in ("vela", "rust", "blood"))
-    native = ("vela", "vela one", "blood pool", "rust one")
+    native = ("vela", "vela one", "blood pool", "rust one", "rust rayon")
     found = []
     lists = fixtures(ctx)
     for mode, name in (("hash", "few"), ("hash", "tiny"), ("hash", "mixed"), ("copy", "tiny"), ("copy", "large")):

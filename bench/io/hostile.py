@@ -21,6 +21,7 @@ BY_DESIGN = {
     "user_9600_batch_window": "only the kernel can share memory",
     "user_9600_fs_walkSettled": "only the kernel can recognize the file system",
     "user_9600_fs_streamClone": "only the kernel can clone a file",
+    "user_9600_flate_inflateFast": "a changed decoder state gives unspecified output, but the call has to end",
 }
 # A statement before each call, for functions that need an open resource.
 PRELUDE = {"user_9600_batch_window": "opened = batch.windowOpen(65536)"}
@@ -47,6 +48,8 @@ if status < 4 {{  // After an error the position and the output mean nothing.
 # them changes only the answer of the body. Most recorded calls get these words
 # back and are compared in full. Differences in the others are counted and
 # reported apart from the failures, and a crash or a hang still is a failure.
+# For inflateFast, which is judged for those alone, the entry makes the kernel
+# build its table from the damaged ones instead of leaving it as recorded.
 # Each entry names the argument, the constants around the words to restore and
 # the constants of words to clear, which makes a kernel build its copy again.
 COPIES = {

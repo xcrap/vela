@@ -9,6 +9,7 @@ python3.12 -B bench/io/harness.py --check --scale small     # answers only, no c
 python3.12 -B bench/io/harness.py baseline --repeat 2 --json .build/io.json
 python3.12 -B bench/io/harness.py --audit .build/io.json    # recompute every verdict
 python3.12 -B bench/io/harness.py search --paired ../old    # two Vela builds
+python3.12 -B bench/io/compare.py run                       # every area, twice, with a report
 python3.12 -B bench/io/fuzz.py                              # about a minute, plus builds
 python3.12 -B bench/io/hotspots.py bench/homepage/cli.vel sum FILE
 ```
@@ -17,12 +18,20 @@ Everything they write goes under `.build`.
 
 The harness rewrites its report after every case, so a run that stops early leaves a readable file. Only the last step marks it `complete`, and `--audit` rejects a report without that mark. A finished report that was already there moves to `NAME.previous`. `fuzz.py` does the same with `.build/io-fuzz/report.json`.
 
+## The complete comparison
+
+`compare.py run` measures every area and writes `bench/results/v0.9-mac-io`. It needs a checkout without changes and a quiet machine, and takes hours. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
+
+The files in `raw` hold every sample, the load average of each round, hashes of programs and inputs, and toolchain versions. They hold no verdicts. `compare.py report` works those out and writes the summary, and `compare.py audit` checks that the summary follows from the raw files. A section without its Rust or Blood program stops the run, because the report would hide a rival.
+
+`compare.py dry` does the same with small inputs and two rounds under `.build`. Use it to test a change. Its numbers mean nothing. `compare.py check` only verifies the answers and shows how long a round of each case would hold the lock.
+
 ## What a row measures
 
 - CPU time is what the kernel charges to the process and to every child it waited for, startup included. A program that leaves a child running fails, because that child's time would be missing.
 - Wall time runs from the spawn to the exit.
 - Each round runs every implementation once. Over a full set of rounds, each one takes each position, and follows each other one, equally often.
-- The harness holds `/tmp/vela-benchmark.lock` for about 8 seconds at a time. A round never spans two holds, and every case uses at least two. Never wrap the harness in another program that holds this lock.
+- The harness holds `/tmp/vela-benchmark.lock` for less than 8 seconds at a time. A round never spans two holds, and every case uses at least two. Never wrap the harness in another program that holds this lock.
 - Exact outputs and checks marked `stdout_only` are verified after the lock is released. Other checks run inside the hold.
 
 ## Verdicts
@@ -54,7 +63,7 @@ Create `cases/AREA.py` with `build(ctx)`, which compiles the programs, and `case
 
 ## Fuzzing
 
-`fuzz.py` has two parts. The first calls every function that a file in `tools/darwin/native` hooks, with lengths, offsets, tables and read-only views that do not fit. It compares a build with kernels to one without. Output, trap message and exit status must match. Functions whose answer only the kernel can know are tested for crashes alone. The report says how many calls each kernel answered itself, and a kernel that answers none counts as uncovered.
+`fuzz.py` has two parts. The first calls every function that a file in `tools/darwin/native` hooks, with lengths, offsets, tables and read-only views that do not fit. It compares a build with kernels to one without. Output, trap message and exit status must match. Some functions are tested only for crashes and for calls that never end. Either only the kernel can know the answer, or the guide leaves it unspecified, as for a decoder state that a program has changed. The `BY_DESIGN` table gives each reason. The report says how many calls each kernel answered itself, and a kernel that answers none counts as uncovered.
 
 Compression and regex kernels read tables that random values never form. `recorded.py` runs these modules on long, regular input in a copy that prints what each hooked function receives. It replays those calls as they were and with a few entries changed, mostly to values just past the end of a table. A new kernel that needs tables needs a workload there. Every program starts with a folder open as file 8 and a regular file as 9, for functions that take an open file.
 
@@ -62,7 +71,7 @@ Four tables in `hostile.py` name what a comparison leaves out, and every entry w
 
 - `SCRATCH`: parts of a workspace where the owner documents that a kernel may leave anything.
 - `ENDS`: output behind the position that the call reports.
-- `FINISH`: kernels that may stop anywhere. Vela code finishes the work in both builds before the results are compared. After an error only the status is.
+- `FINISH`: kernels that may stop anywhere. Vela code finishes the work before the result is judged.
 - `COPIES`: tables that a kernel has its own copy of. If a program forges the table in its workspace, the kernel and the body can answer differently. Most calls get the table back and are compared in full. Differences in the others appear as `OWN TABLE` in the report. They are not failures, but they are real differences from the body.
 
 A call that uses up its processor time in the kernel but not in the Vela body is a failure. Calls that do so in both are listed with their arguments. Owners should keep their guard-page tests, since this fuzzer cannot see a read just past a buffer.

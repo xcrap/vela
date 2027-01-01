@@ -5,10 +5,9 @@ from pathlib import Path
 import re
 import shutil
 
-from harness import Case, ROOT, store
+from harness import Case, ROOT, homepage, store
 
 HERE = Path(__file__).resolve().parents[1] / "programs"
-TREES = [ROOT / ".build/homepage-blood/compiler", ROOT.parents[2] / ".build/homepage-blood/compiler"]
 
 
 def log(size):
@@ -27,12 +26,8 @@ def log(size):
 
 def source(size):
     """Blood's compiler sources when they are here, and this repository otherwise."""
-    for tree in TREES:
-        if tree.is_dir():
-            paths = sorted(tree.rglob("*.blood"))
-            break
-    else:
-        paths = sorted((ROOT / "packages/vela").rglob("*.vel"))
+    tree = homepage("compiler")
+    paths = sorted(tree.rglob("*.blood") if tree else (ROOT / "packages/vela").rglob("*.vel"))
     parts, total = [], 0
     while total < size:
         for path in paths:

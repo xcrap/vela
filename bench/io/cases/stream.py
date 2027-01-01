@@ -140,7 +140,7 @@ def cases(ctx):
     lines //= 50  # One system call per line in print and in println.
     answer = b"".join(b"%d\n" % i for i in range(lines))
     found.append(Case("print short lines", {
-        "vela print": [vela, "print", lines], "vela": [vela, "emit", lines],
+        "vela print": [vela, "print", lines],
         "rust std": [rust, "std", "emit", lines], "blood std": [blood, "std", "emit", lines],
     }, answer, len(answer), native))
     for case in found:  # Only Written opens a file that the next program replaces.

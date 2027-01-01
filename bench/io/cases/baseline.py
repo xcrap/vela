@@ -6,12 +6,11 @@ of which search a pattern or program given at run time. Rust's tree search is
 also timed with every core. Blood's tools come from bench/homepage/build_blood.sh.
 Point BLOOD_HOMEPAGE_BIN at their folder."""
 import json
-import os
 from pathlib import Path
 import re
 import sys
 
-from harness import Case, ROOT
+from harness import Case, ROOT, homepage
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bench/homepage"))
@@ -19,14 +18,6 @@ import full  # noqa: E402
 
 REGEX = "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}"
 LIMIT = 500
-
-
-def blood_tools():
-    for folder in (os.environ.get("BLOOD_HOMEPAGE_BIN"), ROOT / ".build/homepage-blood/bin",
-                   ROOT.parents[1] / "homepage-blood/bin"):
-        if folder and (Path(folder) / "bgrep").exists():
-            return Path(folder)
-    return None
 
 
 def build(ctx):
@@ -86,7 +77,7 @@ def cases(ctx):
     bin, home = ctx.bin, ctx.data / f"homepage-{ctx.scale}"
     log, rows, events, tree = (home / n for n in ("log50m.txt", "rows.tsv", "array.json", "tree"))
     # The real compiler tree, when present, makes a better search corpus.
-    tools = blood_tools()
+    tools = homepage("bin")
     compiler = tools and tools.parent / "compiler"
     source = home / "source"
     if compiler and compiler.is_dir() and ctx.scale == "full":

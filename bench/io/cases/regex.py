@@ -4,13 +4,11 @@ print each match, or count the matches.
 Vela reads 1 MiB at a time and Rust 256 KiB, each in one thread. Blood's bgrep
 comes from its own tools and uses its regex package. ripgrep and BSD grep are
 tools. BSD grep only prints lines here."""
-import os
-from pathlib import Path
 import re
 import shutil
 import sys
 
-from harness import Case, HERE, ROOT
+from harness import Case, HERE, ROOT, homepage
 
 sys.path.insert(0, str(ROOT / "bench/homepage"))
 import full  # noqa: E402
@@ -27,13 +25,6 @@ PATTERNS = {
 LINES = {"small": 20_000, "full": 500_000}
 ENV = {"LC_ALL": "C", "BGREP_NO_CACHE": "1", "RIPGREP_CONFIG_PATH": ""}
 RUST = HERE / "programs/regex_rust"
-
-
-def blood_tools():
-    for base in (os.environ.get("BLOOD_HOMEPAGE_BIN"), ROOT / ".build/homepage-blood/bin",
-                 ROOT.parents[1] / "homepage-blood/bin"):
-        if base and (Path(base) / "bgrep").exists():
-            return Path(base)
 
 
 def build(ctx):
@@ -53,7 +44,7 @@ def build(ctx):
 def cases(ctx):
     log = ctx.data / f"regex-{ctx.scale}.log"
     data = log.read_bytes()
-    tools = blood_tools()
+    tools = homepage("bin")
     for name, pattern in PATTERNS.items():
         search = re.compile(pattern.encode()).search
         expect = b"".join(line + b"\n" for line in data.splitlines() if search(line))

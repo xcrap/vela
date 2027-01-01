@@ -66,7 +66,7 @@ def noise(row, cores):
         slow = sum(s.get("efficiency_core_ns", 0) for s in samples)
         if slow > EFFICIENCY * sum(values):
             found.append(f"{name} spent {100 * slow / sum(values):.0f}% of its time on efficiency cores")
-    load = max(max(h["load"], h.get("load_after", 0)) for h in row["holds"])
+    load = max([max(h["load"], h.get("load_after", 0)) for h in row["holds"]] + row.get("loads", []))
     if load > cores:
         found.append(f"load average reached {load:.0f} on {cores} cores")
     return found
@@ -170,7 +170,7 @@ def replay(report):
         rounds = list(range(len(row["order"])))
         # Version 3 took the lock once per round and did not number the rounds.
         held = [i for h in row["holds"] for i in h["rounds"]] if report["schema"] > 3 else list(range(len(row["holds"])))
-        if sizes != {len(rounds)} or held != rounds or len(rounds) < report["rounds"]:
+        if sizes != {len(rounds)} or held != rounds or len(rounds) < report["rounds"] or len(row.get("loads", rounds)) != len(rounds):
             wrong.append(f"{name} is missing samples")
             continue
         if len(rounds) > 1 and len(row["holds"]) < 2:

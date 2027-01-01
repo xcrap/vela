@@ -3,7 +3,7 @@
 Each bench/io/cases/AREA.py defines build(ctx) and cases(ctx). A case runs the
 same work in every implementation. The harness checks each answer before and
 after timing and balances the order of implementations. It holds
-/tmp/vela-benchmark.lock for about 8 seconds at a time. A round, which runs
+/tmp/vela-benchmark.lock for less than 8 seconds at a time. A round, which runs
 every implementation once, always stays inside one hold, and every case is
 spread over at least two. Reports keep every raw sample. Times cover the whole
 process, including startup.
@@ -37,7 +37,7 @@ import traceback
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 LOCK = "/tmp/vela-benchmark.lock"
-BUDGET = 8  # seconds of timing in one hold of the lock
+BUDGET = 7  # seconds that a hold of the lock plans for. Teams agreed on less than 8
 BACKLOG = 256 << 20  # bytes of output that may wait for the end of a hold to be checked
 HOLDS = itertools.count(1)
 sys.path.insert(0, str(HERE))
@@ -320,7 +320,9 @@ class Runner:
         changes is an output, so it is not expected to stay the same later."""
         before = identity(named_paths(self.ctx, self.case, self.argv))
         seen = {name: self.once(name) for name in self.names}
-        self.length = sum(r["wall_ns"] for r in seen.values()) / 1e9
+        # A busy machine stretches the wall time of a program, but not its CPU time.
+        self.each = {name: min(r["wall_ns"], r["cpu_ns"] or r["wall_ns"]) / 1e9 for name, r in seen.items()}
+        self.length = sum(self.each.values())
         self.counts = {name: r["instructions"] for name, r in seen.items() if r.get("instructions")}
         self.inputs = [p for p, was in before.items() if p.exists() and identity([p])[p] == was]
 
@@ -330,7 +332,7 @@ class Runner:
         self.order = turns * -(-rounds // len(turns))
         half = len(self.order) // len(turns) // 2 * len(turns) or len(self.order) // 2
         self.stops = half, len(self.order)
-        self.samples, self.holds, self.done = {n: [] for n in self.names}, [], 0
+        self.samples, self.holds, self.loads, self.done = {n: [] for n in self.names}, [], [], 0
         self.before = self.state()
 
     def state(self):
@@ -345,12 +347,17 @@ class Runner:
         speeds lost to the previous holder. Warming one program would favor it, so
         all of them run. A long case warms only the first of the next round. It
         fits one round in a hold, and each program leads equally many of those."""
-        for name in self.order[self.done] if self.length <= budget / 2 else self.order[self.done][:1]:
+        for name in self.order[self.done] if self.warming(budget) == 2 else self.order[self.done][:1]:
             self.start(name)
+
+    def warming(self, budget):
+        """How many rounds of time the first round of a hold takes."""
+        return 2 if self.length <= budget / 2 else 1 + 1 / len(self.names)
 
     def round(self):
         """Every implementation once. Returns the outputs still to be checked."""
         turn, found, owed = self.order[self.done], {}, []
+        began, load = time.monotonic(), os.getloadavg()[0]
         for name in turn:
             out = self.ctx.work / f"timed-{next(self.serial)}" if self.later else None
             found[name] = self.start(name, out)
@@ -360,7 +367,8 @@ class Runner:
                 self.check(name)
         for name in turn:
             self.samples[name].append(found[name])
-        self.length = sum(r["wall_ns"] for r in found.values()) / 1e9
+        self.loads.append(round(load, 2))
+        self.length = time.monotonic() - began  # with the answers checked in between
         self.done += 1
         return owed
 
@@ -371,14 +379,14 @@ class Runner:
         case = self.case
         return {"case": case.name, "bytes": case.bytes, "native": [n for n in self.names if n in case.native],
                 "answers": self.answers(), "commands": self.argv, "order": self.order, "samples": self.samples,
-                "holds": self.holds, "programs": {n: digest(a[0]) for n, a in self.argv.items()},
+                "holds": self.holds, "loads": self.loads, "programs": {n: digest(a[0]) for n, a in self.argv.items()},
                 "inputs": {str(p): digest(p) for p in self.inputs}}
 
 
 def share(runs, budget=BUDGET):
     """Time planned cases and yield each when it is complete or has failed.
 
-    A hold lasts about budget seconds and takes as many complete rounds as fit,
+    A hold lasts at most about budget seconds, or one round, and takes as many complete rounds as fit,
     of several cases if they are short, because getting the lock back can take
     minutes. The two halves of a case never share a hold, so one noisy moment
     cannot decide a verdict."""
@@ -391,9 +399,8 @@ def share(runs, budget=BUDGET):
                 while queue:
                     run = queue[0]
                     spent = time.monotonic() - lock.since
-                    needed = run.length * (1 if run in used else 2)
-                    if used and (spent >= budget or spent + needed > 1.25 * budget
-                                 or sum(out.stat().st_size for _, _, out in owed) > BACKLOG):
+                    needed = run.length * (1 if run in used else run.warming(budget))
+                    if used and (spent + needed > budget or sum(out.stat().st_size for _, _, out in owed) > BACKLOG):
                         break
                     try:
                         if run not in used:
@@ -508,6 +515,15 @@ def host(ctx):
                       "bsd grep": first("/usr/bin/grep", "--version"),
                       "libdeflate-gzip": first("/opt/homebrew/opt/libdeflate/bin/libdeflate-gzip", "-V"),
                       "gzip": first("/usr/bin/gzip", "--version"), "python": platform.python_version()}}
+
+
+def homepage(part):
+    """The folder bin or compiler that bench/homepage/build_blood.sh made, in this
+    checkout or one around it. Without the search, a checkout in another place
+    would silently get other inputs or lose a rival."""
+    chosen = os.environ.get("BLOOD_HOMEPAGE_BIN")
+    places = [Path(chosen).parent] if chosen else [p / ".build/homepage-blood" for p in (ROOT, *ROOT.parents)]
+    return next((p / part for p in places if (p / part).is_dir()), None)
 
 
 def load(area):
