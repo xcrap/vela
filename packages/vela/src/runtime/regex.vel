@@ -1831,15 +1831,15 @@ fn lazyLine(p: Pattern, data: u8[], from: u64, stop: u64, mut table: u32[], mut 
 
 // The first match at or after an offset.
 fn find(p: Pattern, data: u8[], start: u64) -> Match {
-    missing = Match(data.len, data.len, false)
-    if start > data.len { return missing }
+    // Each record takes an allocation, so make one only for the answer.
+    if start > data.len { return Match(data.len, data.len, false) }
     if p.literal != "" {
         at = scan.find(data, start, p.literal)
-        if at == data.len { return missing }
+        if at == data.len { return Match(at, at, false) }
         return Match(at, at + p.most, true)
     }
     end = endFrom(p, data, start, false)
-    if end == none { return missing }
+    if end == none { return Match(data.len, data.len, false) }
     return Match(startFrom(p, data, end, start), end, true)
 }
 
