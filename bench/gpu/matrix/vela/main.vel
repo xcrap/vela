@@ -37,6 +37,72 @@ fn sample(start: u64) {
     print("sample " + text(stop - start))
 }
 
+// The products once more, along the rows of both inputs. Every element adds the
+// same terms in the same order, so the bits are the same, but a CPU reads memory
+// in sequence. Taking four rows of b at a time was the fastest plain form.
+
+fn addRow(x: f32, b: f32[], mut line: f32[]) {
+    for col in 0..line.len { line[col] = line[col] + x * b[col] }
+}
+
+fn addRows(
+    x0: f32, x1: f32, x2: f32, x3: f32, b0: f32[], b1: f32[], b2: f32[], b3: f32[], mut line: f32[]
+) {
+    for col in 0..line.len {
+        line[col] = line[col] + x0 * b0[col] + x1 * b1[col] + x2 * b2[col] + x3 * b3[col]
+    }
+}
+
+fn productByRows(a: f32[], b: f32[], rows: u64, inner: u64, cols: u64, mut out: f32[]) {
+    line = f32s(cols)
+    whole = inner / 4
+    done = whole * 4
+    for row in 0..rows {
+        for col in 0..cols { line[col] = f32(0.0) }
+        at = row * inner
+        for four in 0..whole {
+            k = four * 4
+            addRows(
+                a[at + k], a[at + k + 1], a[at + k + 2], a[at + k + 3],
+                view(b, k * cols, cols), view(b, (k + 1) * cols, cols),
+                view(b, (k + 2) * cols, cols), view(b, (k + 3) * cols, cols), mut line)
+        }
+        for k in done..inner { addRow(a[at + k], view(b, k * cols, cols), mut line) }
+        for col in 0..cols { out[row * cols + col] = line[col] }
+    }
+}
+
+fn addRowWords(x: u32, b: u32[], mut line: u32[]) {
+    for col in 0..line.len { line[col] = line[col] + x * b[col] }
+}
+
+fn addRowsWords(
+    x0: u32, x1: u32, x2: u32, x3: u32, b0: u32[], b1: u32[], b2: u32[], b3: u32[], mut line: u32[]
+) {
+    for col in 0..line.len {
+        line[col] = line[col] + x0 * b0[col] + x1 * b1[col] + x2 * b2[col] + x3 * b3[col]
+    }
+}
+
+fn productWordsByRows(a: u32[], b: u32[], rows: u64, inner: u64, cols: u64, mut out: u32[]) {
+    line = u32s(cols)
+    whole = inner / 4
+    done = whole * 4
+    for row in 0..rows {
+        for col in 0..cols { line[col] = u32(0) }
+        at = row * inner
+        for four in 0..whole {
+            k = four * 4
+            addRowsWords(
+                a[at + k], a[at + k + 1], a[at + k + 2], a[at + k + 3],
+                view(b, k * cols, cols), view(b, (k + 1) * cols, cols),
+                view(b, (k + 2) * cols, cols), view(b, (k + 3) * cols, cols), mut line)
+        }
+        for k in done..inner { addRowWords(a[at + k], view(b, k * cols, cols), mut line) }
+        for col in 0..cols { out[row * cols + col] = line[col] }
+    }
+}
+
 fn elements(name: string, n: u64, reps: u64) -> u64 {
     x = f32s(n)
     y = f32s(n)
@@ -83,6 +149,10 @@ fn square(name: string, n: u64, reps: u64) -> u64 {
             start = begin()
             linear.product(a, b, n, n, n, mut out)
             sample(start)
+        } else if name == "productByRows" {
+            start = begin()
+            productByRows(a, b, n, n, n, mut out)
+            sample(start)
         } else {
             start = begin()
             linear.transpose(a, n, n, mut out)
@@ -92,16 +162,22 @@ fn square(name: string, n: u64, reps: u64) -> u64 {
     return inputs.checksum(out)
 }
 
-fn squareWords(n: u64, reps: u64) -> u64 {
+fn squareWords(name: string, n: u64, reps: u64) -> u64 {
     a = u32s(n * n)
     b = u32s(n * n)
     inputs.words(6, mut a)
     inputs.words(7, mut b)
     out = u32s(n * n)
     for rep in 0..reps {
-        start = begin()
-        linear.productWords(a, b, n, n, n, mut out)
-        sample(start)
+        if name == "productWords" {
+            start = begin()
+            linear.productWords(a, b, n, n, n, mut out)
+            sample(start)
+        } else {
+            start = begin()
+            productWordsByRows(a, b, n, n, n, mut out)
+            sample(start)
+        }
     }
     return inputs.checksumWords(out)
 }
@@ -109,9 +185,9 @@ fn squareWords(n: u64, reps: u64) -> u64 {
 fn run(name: string, n: u64, reps: u64) -> u64 {
     if name == "multiply" || name == "scaleAdd" { return elements(name, n, reps) }
     if name == "timesVector" { return vectorRows(n, reps) }
-    if name == "product" || name == "transpose" { return square(name, n, reps) }
-    if name != "productWords" { fail("unknown workload " + name) }
-    return squareWords(n, reps)
+    if name == "product" || name == "productByRows" || name == "transpose" { return square(name, n, reps) }
+    if name != "productWords" && name != "productWordsByRows" { fail("unknown workload " + name) }
+    return squareWords(name, n, reps)
 }
 
 fn main() {

@@ -74,6 +74,38 @@ priv fn product_words(a: [u32], b: [u32], rows: u64, inner: u64, cols: u64, mut 
     }
 }
 
+// The products once more, along the rows of both inputs, with the same terms in
+// the same order for every element.
+@overflow(wrap)
+priv fn add_row(x: f32, from: [f32], mut line: [f32]) {
+    for col in 0..line.len { line[col] = line[col] + x * from[col] }
+}
+
+@overflow(wrap)
+priv fn product_by_rows(a: [f32], b: [f32], rows: u64, inner: u64, cols: u64, mut out: [f32]) {
+    for i in 0..out.len { out[i] = 0.0 }
+    for row in 0..rows {
+        for k in 0..inner {
+            add_row(a[row * inner + k], b[(k * cols)..((k + 1) * cols)], mut out[(row * cols)..((row + 1) * cols)])
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn add_row_words(x: u32, from: [u32], mut line: [u32]) {
+    for col in 0..line.len { line[col] = line[col] + x * from[col] }
+}
+
+@overflow(wrap)
+priv fn product_words_by_rows(a: [u32], b: [u32], rows: u64, inner: u64, cols: u64, mut out: [u32]) {
+    for i in 0..out.len { out[i] = 0 }
+    for row in 0..rows {
+        for k in 0..inner {
+            add_row_words(a[row * inner + k], b[(k * cols)..((k + 1) * cols)], mut out[(row * cols)..((row + 1) * cols)])
+        }
+    }
+}
+
 @overflow(wrap)
 priv fn checksum(values: [f32]) -> u64 {
     let hash: u64 = 14695981039346656037
@@ -120,13 +152,13 @@ priv fn run(name: str, n: u64, reps: u64) -> u64
         }
         return checksum(out)
     }
-    if name == "productWords" {
+    if name == "productWords" || name == "productWordsByRows" {
         let a = words(6, n * n)
         let b = words(7, n * n)
         let out = Vec.filled<u32>(n * n, 0)
         for rep in 0..reps {
             let start = begin()?
-            product_words(a, b, n, n, n, mut out)
+            if name == "productWords" { product_words(a, b, n, n, n, mut out) } else { product_words_by_rows(a, b, n, n, n, mut out) }
             sample(start)?
             if n > 0 { let _ = out[n * n - 1].black_box() }
         }
@@ -154,11 +186,11 @@ priv fn run(name: str, n: u64, reps: u64) -> u64
         }
         return checksum(out)
     }
-    if name != "product" { fail std.Malformed { at: 0 } }
+    if name != "product" && name != "productByRows" { fail std.Malformed { at: 0 } }
     let b = numbers(4, n * n)
     for rep in 0..reps {
         let start = begin()?
-        product(a, b, n, n, n, mut out)
+        if name == "product" { product(a, b, n, n, n, mut out) } else { product_by_rows(a, b, n, n, n, mut out) }
         sample(start)?
         if n > 0 { let _ = out[n * n - 1].to_bits().black_box() }
     }
