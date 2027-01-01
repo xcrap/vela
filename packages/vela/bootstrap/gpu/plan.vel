@@ -198,6 +198,8 @@ fn attempt(
 
     // Everything holds. Estimate the work and describe the kernel.
     c[12] = links[loop]
+    c[49] = d[f+8]
+    c[50] = lastNode(d, f)
     body = cost.block(h, words, mut d, nodes, kinds, links, b, mut c, bodyOf(nodes, loop))
     if c[10] == 0 && c[13] == 0 { return "only moves values, which the CPU does faster than a dispatch" }
     steps = cost.steps(h, words, nodes, kinds, links, b, mut c, loop)

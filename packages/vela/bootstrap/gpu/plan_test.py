@@ -312,6 +312,25 @@ class Work(Case):
             text.append(int(re.search(r"gpuTimes\d+\(n, (\d+)\)", plan.rewritten.decode())[1]))
         self.assertGreaterEqual(text[1], text[0] + 7)
 
+    def test_variable_that_the_body_changes(self):
+        def step(update, start="i"):
+            plan = self.body(f"for i in 0..n {{ t = {start}\n s = u32(0)\n for j in 0..k {{ s = s + a[t]\n {update} }}\n out[i] = s }}")
+            self.assertEqual(plan.kernels, 1, plan.loops)
+            return int(re.search(r"gpuTimes\d+\(k, (\d+)\)", plan.rewritten.decode())[1])
+        near = step("t = t + 1")
+        self.assertEqual(near, 4)
+        for update in ("t = t - 1", "t = t + 8", "if j == 3 { t = t + 2 }"):
+            with self.subTest(update):
+                # The branch and its comparison are two operations.
+                self.assertLessEqual(step(update), near + 2)
+        for update in ("t = t + 9", "t = t + k", "t = t * 2", "t = 7 - t", "t = j * 2"):
+            with self.subTest(update):
+                self.assertGreaterEqual(step(update), near + 7)
+        # A chain through memory pays for the jump of both loads.
+        self.assertEqual(step("t = u64(a[t])"), 1 + 8 + 1 + 8 + 1)
+        # Where it starts says nothing about its steps.
+        self.assertEqual(step("t = t + 1", start="u64(b[i])"), near)
+
     def test_lookup_without_arithmetic(self):
         self.assertGreater(self.factor("for i in 0..n { out[i] = a[u64(b[i])] }"), 8)
 
@@ -367,6 +386,18 @@ class Bounded(Case):
         ):
             with self.subTest(loop):
                 self.assertEqual(self.flags(loop, top=self.LIMIT + "\n" + self.LONG), [0])
+
+    def test_slow_division(self):
+        half = "fn half(x: u64) -> u64 { return x / 2 }\nfn part(x: u64, y: u64) -> u64 { return x / y }\nfn outer(x: u64) -> u64 { return part(x, 3) }"
+        wide = "a: u32[], w: u64[], z: i64, n: u64, k: u64, mut out: u32[], mut sums: u64[]"
+        for want, loops in (
+            (0, ("sums[i] = w[i] / k", "sums[i] = w[i] % k", "sums[i] = 7 / (w[i] | 1)", "sums[i] = u64(i64(w[i]) / z)", "sums[i] = w[i % a.len] * 3",
+                 "sums[i] = part(w[i], 3)", "sums[i] = outer(w[i])", "if i == 9 { sums[i] = w[i] / k } else { sums[i] = 1 }", "sums[i] = w[i] / (k & 7 | 8)")),
+            (16, ("sums[i] = w[i] / 3", "sums[i] = w[i] % 1000003", "sums[i] = u64(i64(w[i]) / 3)", "m = 7\n sums[i] = w[i] / m", "sums[i] = half(w[i])",
+                  "out[i] = a[i] / u32(k & 255 | 256)", "out[i] = a[i] % u32(7)"))):
+            for body in loops:
+                with self.subTest(body):
+                    self.assertEqual(self.flags(f"for i in 0..n {{ {body} }}", top=half, parameters=wide), [want])
 
     def test_shared_function(self):
         # The cost of a function is remembered, and so is whether it is known.
