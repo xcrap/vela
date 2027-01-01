@@ -46,6 +46,29 @@ Only loops written in the user's own modules can run on the GPU, including local
 - The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
 - The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 512 arguments.
 
+## Reductions
+
+A loop may combine values into integer variables from outside, as in `total = total + a[i]` or `if x > best { best = x }`, if it names each of them nowhere else. The planner does not select such loops yet. Both sides follow this form.
+
+```text
+gpuTotals = array(2)
+gpuTotals[1] = ~0
+if n == 0 || !vx_gpu_0(work, 0, n, a, mut gpuTotals) { for i in 0..n { ... } } else {
+total = total + gpuTotals[0]
+if gpuTotals[1] < least { least = gpuTotals[1] }
+}
+```
+
+- The last array argument is the hidden `u64[]` with one slot for each reduction. The bridge treats it like any other array that a kernel loads and stores.
+- The record in `plans` ends with the number of reductions and then a name, a type and an operation for each: 1 add, 2 or, 3 xor, 4 and, 5 min, 6 max. Subtraction from the variable is operation 1. Reduction `j` owns slot `j`. Its variable is not among the arguments.
+- Every thread declares the variable itself, starts it at the identity and runs the unchanged statements of the body on it. At its end, also after `continue`, the thread adds its value to the slot with the same operation. A thread that reports a fault offers nothing. How threads, SIMD groups and thread groups share that work is up to the shader, because the order cannot change the result.
+- The program presets a slot to the identity: 0 for add, or, xor and max, and all bits of the type for and and min. So 4294967295 for `u32` and `~0` for `u64` and `i64`.
+- There is no 64-bit atomic addition on Apple GPUs. Two 32-bit halves with a carry give the same sum once all threads are done.
+- `u32` results are read back as `u32(slot & 4294967295)`. The upper half of a `u32` slot has no meaning.
+- Minimum and maximum exist for `u32`, and for `u64` only if the planner proves that every offered value is below 2^32. A thread whose `u64` minimum still holds `~0` has nothing to offer. The others clear the upper half of the slot, so a slot that still holds `~0` received no value.
+- After a fault the slots mean nothing. The program reads them only after a call that returned true, and the original loop starts from the untouched variables.
+- `f32` and `f64` are refused, because their sums depend on the order and their minimum on NaN and the sign of zero. So is a reduction within a batch, since the next step may need the value.
+
 ## Rules that keep results exact
 
 1. A loop is eligible only if every store goes to an index that no other iteration can use, and no iteration loads an element that another one stores.
