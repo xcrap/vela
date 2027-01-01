@@ -40,6 +40,35 @@ Of all matches, the search picks the one that begins first. Among those it follo
 
 The line calls treat each line as its own text. `^` and `$` hold at its ends and no match crosses an LF. A final LF does not begin another line.
 
+## Large files and pipes
+
+`fs.nextBlock` fills a buffer with whole lines, and `lines` searches one such block. This program prints the matching lines of a file of any size in constant space. Pass `/dev/stdin` to read a pipe.
+
+```vela
+import fs
+import regex
+
+fn main() {
+    p = regex.compile(arg(1))?
+    buffer = heap(1_048_576)
+    place = array(3)
+    out = byteVector()
+    while true {
+        n = fs.nextBlock(arg(2), mut buffer, mut place)?
+        if n == 0 { break }
+        spans = vector()
+        for i in 0..regex.lines(p, view(buffer, 0, n), mut spans) {
+            fs.put(mut out, view(buffer, spans[2 * i], spans[2 * i + 1] - spans[2 * i]))
+            push(mut out, '\n')
+        }
+        fs.drain(mut out, 65536)?
+    }
+    fs.drain(mut out, 0)?
+}
+```
+
+A line that does not fit the buffer is an error. A pattern cannot be captured by a closure, so `fs.blocks` and `fs.lines` cannot pass one to their handler. See [streams](streams.md).
+
 ## Syntax
 
 - `.` is any byte except LF. `[a-z_]`, `[^0-9]` and `[[:alpha:]]` are classes.
