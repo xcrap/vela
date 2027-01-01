@@ -55,15 +55,19 @@ SECTIONS = {
     "homepage": ("Startup and the homepage tasks as whole programs", "baseline", None),
     "archive": ("gzip and gunzip as whole programs", "archive", None),
 }
-# Every section needs these, so that a rival which fails to build cannot just
-# disappear from the report. Blood has no gzip program.
-RIVALS = {name: ("rust",) if name == "archive" else ("rust", "blood") for name in SECTIONS}
+# Every section needs these, so that a rival which is missing or fails to build
+# cannot just disappear from the report. Blood has no gzip program.
+RIVALS = {
+    "file": ("rust", "blood"), "map": ("rust", "blood"), "stream": ("rust", "blood", "BSD grep", "wc", "cat"),
+    "search": ("rust", "blood", "C libc"), "walk": ("rust", "blood", "ripgrep", "bsd_grep", "bsd_find"),
+    "regex": ("rust", "blood", "ripgrep", "BSD grep"), "deflate": ("rust", "blood", "libdeflate", "apple-zlib"),
+    "inflate": ("rust", "blood", "libdeflate", "apple-zlib"), "checksum": ("rust", "blood", "libdeflate", "apple-zlib"),
+    "batch": ("rust", "blood", "ripgrep"), "homepage": ("rust", "blood", "ripgrep", "BSD grep"),
+    "archive": ("rust", "gzip", "libdeflate-gzip"),
+}
 LIBRARIES = {"libdeflate", "apple-zlib", "C libc"}
 TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_find", "wc -l", "cat", "gzip", "libdeflate-gzip"}
 KINDS = {"native": "Native programs", "library": "Libraries in another language", "tool": "Whole tools"}
-# A round that runs these beside everything else would hold the lock too long.
-# They get rounds of their own, paired with Vela, in a row that names them.
-APART = {}
 # What cannot be measured on this machine, and how to tell.
 MISSING = (
     ("GNU grep", lambda ctx: ctx.tool("ggrep"), "The rows named BSD grep are Apple's grep, which is much slower. Nothing here compares Vela with GNU grep."),
@@ -83,14 +87,6 @@ def kind(name, native):
     raise Stop(f"{name} is neither native nor a known library or tool. Add it to compare.py")
 
 
-def separate(section, case):
-    """A case, and one more for each slow rival that needs its own rounds."""
-    slow = [n for n in case.commands if n in APART.get(section, ())]
-    yield from [(case.name, {n: c for n, c in case.commands.items() if n not in slow})]
-    for name in slow:
-        yield f"{case.name}, {name}", {n: c for n, c in case.commands.items() if n == name or n.startswith("vela")}
-
-
 def plan(work, scale, sections):
     """Build every area and return {section: (context, cases)}."""
     built, found = {}, {}
@@ -101,22 +97,16 @@ def plan(work, scale, sections):
             ctx = harness.Context(work, scale)
             built[area] = ctx, harness.gather(area, [ctx])
         ctx, cases = built[area]
-        chosen = []
-        for case in cases:
-            if keep and not keep(case.name):
-                continue
-            for name, commands in separate(section, case):
-                part = harness.Case(name, commands, case.expect, case.bytes, case.native, case.env, case.status,
-                                    stdin=case.stdin, fresh=case.fresh, inputs=case.inputs, stdout_only=case.stdout_only)
-                chosen.append(part)
-                for n in commands:
-                    kind(n, case.native)
+        chosen = [case for case in cases if not keep or keep(case.name)]
+        for case in chosen:
+            for name in case.commands:
+                kind(name, case.native)
         if len({c.name for c in chosen}) != len(chosen):
             raise Stop(f"two cases in {section} have one name")
         names = {n for c in chosen for n in c.commands}
         for rival in RIVALS[section]:
-            if not any(n == rival or n.startswith((rival + " ", rival + "_", rival + "-")) or (rival == "blood" and "bgrep" in n) for n in names):
-                raise Stop(f"{section} has no {rival} program. Build it first, since a report without it would hide a rival")
+            if not any(n == rival or n.startswith((rival + " ", rival + "_", rival + "-")) for n in names):
+                raise Stop(f"{section} has no {rival} program. Provide it first, since a report without it would hide a rival")
         found[section] = ctx, chosen
     return found
 
@@ -284,6 +274,16 @@ def tally(entries, clock="cpu"):
     return ", ".join(f"{counts[k]} {k}" for k in reversed(ORDER) if counts[k]) or "none"
 
 
+def swept(entries, kinds):
+    """In how many cases one Vela program beats every rival of these kinds. Some
+    cases have several Vela programs, so wins alone would count them twice."""
+    cases = {}
+    for e in entries:
+        if e["kind"] in kinds:
+            cases.setdefault((e["section"], e["case"]), {}).setdefault(e["ours"], []).append(e["cpu"]["verdict"] == "win")
+    return f"{sum(any(map(all, ours.values())) for ours in cases.values())} of {len(cases)}"
+
+
 def table(entries):
     def both(values, digits):
         return " / ".join(f"{v:.{digits}f}" for v in values)
@@ -313,15 +313,18 @@ def summary(report, wrong, missing):
             f"with {len(entries)} comparisons. `bench/io/compare.py` measured them and wrote this page from the files in `raw`.", "",
             "| Rivals | CPU time | Wall time |", "| --- | --- | --- |",
             *[f"| {KINDS[k]} | {tally(v)} | {tally(v, 'wall')} |" for k, v in by_kind.items() if v], "",
+            f"In **{swept(entries, ['native'])} cases** one Vela program wins on CPU time against every native rival. Counting libraries and "
+            f"whole tools too, it is {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs.", "",
             f"A win needs a median CPU time at least {100 * verdict.MARGIN:.0f}% lower and a paired sign test that holds after dividing "
             f"{report['rule']['alpha']} by {report['family']} comparisons, in both passes. A loss is the reverse. A tie is a gap below "
             f"{100 * verdict.MARGIN:.0f}% in both. Passes that disagree make a row unrepeated, and the rest is inconclusive.", "",
             "CPU time belongs to the whole process and its children, startup included. Ratios are Vela's time over the rival's, for pass 1 "
             "and pass 2, so lower is better. Parallel programs trade CPU time for wall time, so read both.", "",
-            "## By section", "", "| Section | " + " | ".join(KINDS.values()) + " |", "| --- |" + " --- |" * len(KINDS)]
+            "## By section", "", "CPU time only.", "", "| Section | Cases won against every native rival | " + " | ".join(KINDS.values()) + " |",
+            "| --- | --- |" + " --- |" * len(KINDS)]
     for section, (title, _, _) in SECTIONS.items():
         cells = [tally([e for e in by_kind[k] if e["section"] == section]) for k in KINDS]
-        out.append(f"| {title} | " + " | ".join(cells) + " |")
+        out.append(f"| {title} | {swept([e for e in entries if e['section'] == section], ['native'])} | " + " | ".join(cells) + " |")
     losses = [e for e in entries if e["cpu"]["verdict"] in ("loss", "unrepeated")]
     losses.sort(key=lambda e: -statistics.mean(e["cpu"]["ratios"]))
     out += ["", "## Losses and unrepeated rows", ""]
@@ -335,7 +338,8 @@ def summary(report, wrong, missing):
             f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, {host['power']}",
             *[f"- {name}: {version}" for name, version in host["tools"].items() if version],
             f"- Load average in {len(loads):,} rounds: median {statistics.median(loads):.1f}, highest {max(loads):.1f}. The raw files have it for each round.",
-            f"- The timing lock was held {len(holds):,} times, for at most {max(holds.values()):.1f} s.",
+            f"- The timing lock was held {len(holds):,} times, for at most {max(holds.values()):.1f} s"
+            f"{' and ' + str(over) + ' times longer than the agreed ' + str(HOLD) + ' s' if (over := sum(h > HOLD for h in holds.values())) else ''}.",
             f"- {sum(bool(r['noise']) for r in report['rows'])} of {len(report['rows'])} rows were noisy: samples that spread widely, time on "
             "efficiency cores or a load above the number of cores. The mark never changes a verdict.", ""]
     for section, (title, _, _) in SECTIONS.items():
@@ -384,7 +388,7 @@ def check(work, scale, sections):
                 continue
             hold = run.length * run.warming(harness.BUDGET)
             total += run.length * len(verdict.orders(run.names)) * -(-ROUNDS // len(verdict.orders(run.names))) * PASSES * 1.15
-            slow = "  TOO LONG" if hold > harness.BUDGET else ""
+            slow = "  TOO LONG" if hold > HOLD else ""
             print(f"ok {section}: {case.name}   round {run.length:.2f} s{slow}   " +
                   ", ".join(f"{n} {t:.2f}" for n, t in sorted(run.each.items(), key=lambda p: -p[1])), flush=True)
     print(f"about {total / 60:.0f} minutes of clock time for {PASSES} passes of {ROUNDS} rounds. {bad} failed")

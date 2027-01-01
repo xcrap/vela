@@ -1,7 +1,5 @@
 """Tests for compare.py with tiny programs instead of the real comparisons.
 Run with python3.12 -B bench/io/test_compare.py."""
-import contextlib
-import io
 import json
 import os
 from pathlib import Path
@@ -110,6 +108,25 @@ class Verdicts(Base):
 
     def test_two_percent_is_not_a_win(self):
         self.assertEqual(self.verdicts(([t * .98 for t in FAST], FAST), ([t * .98 for t in FAST], FAST))[0], "tie")
+
+    def test_one_program_has_to_beat_every_native_rival(self):
+        def entry(ours, kind, verdict, case="a"):
+            return {"section": "one", "case": case, "ours": ours, "kind": kind, "cpu": {"verdict": verdict}}
+        split = [entry("vela", "native", "win"), entry("vela", "native", "loss"),
+                 entry("vela two", "native", "loss"), entry("vela two", "native", "win")]
+        self.assertEqual(compare.swept(split, ["native"]), "0 of 1")
+        mixed = [entry("vela", "native", "win"), entry("vela", "tool", "tie"), entry("vela", "native", "unrepeated", "b")]
+        self.assertEqual(compare.swept(mixed, ["native"]), "1 of 2")
+        self.assertEqual(compare.swept(mixed, compare.KINDS), "0 of 2")
+
+    def test_long_holds_are_counted(self):
+        slow = row(FAST, SLOW)
+        slow["holds"][0]["held_s"] = 9.5
+        self.write([slow], [row(FAST, SLOW)])
+        self.assertIn("at most 9.5 s and 1 times longer than the agreed 8 s", self.gathered()[2])
+
+    def test_every_section_names_its_rivals(self):
+        self.assertEqual(set(compare.RIVALS), set(compare.SECTIONS))
 
     def test_missing_tools_noise_and_dry_runs_are_named(self):
         self.write([row(FAST, SLOW, load=90.0)], [row(FAST, SLOW)])
@@ -280,15 +297,6 @@ class Running(Base):
         finally:
             run.terminate()
             run.wait(30)
-
-
-class Apart(unittest.TestCase):
-    def test_a_slow_rival_gets_its_own_rounds_with_vela(self):
-        case = harness.Case("a", {n: [n] for n in ("vela", "vela two", "rust", "BSD grep")}, b"")
-        with mock.patch.object(compare, "APART", {"regex": ("BSD grep",)}):
-            self.assertEqual([(n, list(c)) for n, c in compare.separate("regex", case)],
-                             [("a", ["vela", "vela two", "rust"]), ("a, BSD grep", ["vela", "vela two", "BSD grep"])])
-            self.assertEqual(len(list(compare.separate("walk", case))), 1)
 
 
 if __name__ == "__main__":

@@ -20,9 +20,9 @@ The harness rewrites its report after every case, so a run that stops early leav
 
 ## The complete comparison
 
-`compare.py run` measures every area and writes `bench/results/v0.9-mac-io`. It needs a checkout without changes and a quiet machine, and takes hours. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
+`compare.py run` measures every area and writes `bench/results/v0.9-mac-io`. It needs a checkout without changes and a quiet machine, and about two hours. Start it with `caffeinate -i` so that the Mac stays awake. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
 
-The files in `raw` hold every sample, the load average of each round, hashes of programs and inputs, and toolchain versions. They hold no verdicts. `compare.py report` works those out and writes the summary, and `compare.py audit` checks that the summary follows from the raw files. A section without its Rust or Blood program stops the run, because the report would hide a rival.
+The files in `raw` hold every sample, the load average of each round, hashes of programs and inputs, and toolchain versions. They hold no verdicts. `compare.py report` works those out and writes the summary, and `compare.py audit` checks that the summary follows from the raw files. A section that lacks one of its rivals stops the run, because the report would hide that rival.
 
 `compare.py dry` does the same with small inputs and two rounds under `.build`. Use it to test a change. Its numbers mean nothing. `compare.py check` only verifies the answers and shows how long a round of each case would hold the lock.
 
