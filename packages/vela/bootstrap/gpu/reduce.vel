@@ -90,9 +90,26 @@ struct Choice {
 
 fn choice(nodes: u64[], links: u64[], b: u64[], c: u64[], n: u64) -> Choice {
     none = Choice(0, 0, 0, 0, 0)
+    if indices.kindAt(nodes, n) != tree.kindIf() { return none }
     test = nodes[n*5+3]
-    if indices.kindAt(nodes, n) != tree.kindIf() || indices.kindAt(nodes, test) != tree.kindBinary() { return none }
-    body = nodes[test*5+4]
+    return picked(nodes, links, b, c, test, nodes[test*5+4])
+}
+
+// The variable if a condition joins such a comparison with another one. That
+// has the same meaning as two ifs, but only the form with two is recognized.
+fn joined(nodes: u64[], links: u64[], b: u64[], c: u64[], n: u64) -> u64 {
+    if indices.kindAt(nodes, n) != tree.kindIf() { return 0 }
+    test = nodes[n*5+3]
+    if indices.kindAt(nodes, test) != tree.kindBinary() || indices.operatorAt(nodes, test) != '&' | ('&' << 8) { return 0 }
+    found = picked(nodes, links, b, c, nodes[test*5+2], nodes[test*5+4])
+    if found.variable != 0 { return found.variable }
+    found = picked(nodes, links, b, c, nodes[test*5+3], nodes[test*5+4])
+    return found.variable
+}
+
+fn picked(nodes: u64[], links: u64[], b: u64[], c: u64[], test: u64, body: u64) -> Choice {
+    none = Choice(0, 0, 0, 0, 0)
+    if indices.kindAt(nodes, test) != tree.kindBinary() { return none }
     if body == 0 || nodes[body*5+4] != 0 || indices.kindAt(nodes, body) != tree.kindBlock() { return none }
     only = nodes[body*5+3]
     if only == 0 || nodes[only*5+4] != 0 || indices.kindAt(nodes, only) != tree.kindAssign() { return none }
