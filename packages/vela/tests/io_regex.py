@@ -3,7 +3,8 @@
 Four builds of the engine answer each case: the module with its native
 kernels, the same with every table built during the search, a copy that only
 runs the Vela code, and a copy with tiny tables and blocks. The full answer
-covers counts, bounds from several offsets and matching lines."""
+covers counts, bounds from several offsets and matching lines. Nested
+patterns also run with limits on CPU time and memory."""
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -243,6 +244,79 @@ class Search(Checks):
                 cut = text[:size - r.randint(0, 70)]
                 cases.append((pattern, cut, [0, r.randint(0, len(cut))]))
         self.compare(cases, "long")
+
+
+def nested(rng):
+    """A pattern of 10 to 200 levels, up to 1,000 bytes, from the pieces that
+    make a compiler do work twice: repeats with a large or an empty body,
+    alternatives, lazy forms, classes and assertions."""
+    atoms = ["a", "b", "ab", "", "^", "$", r"\b", r"\B", "[ab]", "[^a]", ".", r"\w", r"\d", "a?", "a*", "(|a)", "a{3}",
+             "(?:^){1000}", "a{0,60}", "[a-z]{20}", ".*", "x", r"\s+", "(a|b|ab)"]
+    marks = ["+", "*", "?", "+?", "*?", "??", "{2}", "{8}", "{9}", "{1}", "{0}", "{0,3}", "{2,}", "{3}?", "{1,2}?"]
+    if rng.random() < .3:
+        marks += ["{1000}", "{0,1000}", "{500,}"]
+    few, some = rng.sample(atoms, rng.choice((1, 2, 4, 10))), rng.sample(marks, rng.choice((1, 1, 2, 5)))
+    weights = [rng.random() + .01 for _ in range(5)]
+    parts = rng.choice((1, 1, 1, 2, 3))
+    pattern = rng.choice(("", "", "(?m)", "(?s)", "(?i)"))
+    for _ in range(parts):
+        part = rng.choice(few)
+        for _ in range(rng.randint(10, 200)):
+            pair = [part, rng.choice(few)]
+            rng.shuffle(pair)
+            kind = rng.choices(range(5), weights)[0]
+            new = (f"({part}){rng.choice(some)}", f"({pair[0]}|{pair[1]})", f"(?:{pair[0]}{pair[1]})",
+                   f"({pair[0]}|{pair[1]}){rng.choice(some)}", f"({part}|{part})" if rng.random() < .3 else f"({part})")[kind]
+            if len(new) > 980 // parts:
+                break
+            part = new
+        pattern += part + rng.choice(("", "a", "b$", "|"))
+    return pattern
+
+
+class Bounds(unittest.TestCase):
+    """compile, find, count and lines stay within 2 s of CPU time and 128 MB
+    for any pattern, and never end the program."""
+    def run_all(self, patterns):
+        text = WORK / "bounds.txt"
+        text.write_bytes((b"xaaaab\naabbaac\n\ncabca b 12\nKk" + b"ab" * 20 + b"\n") * 6)
+
+        def run(pattern):
+            proc = subprocess.Popen(["/bin/sh", "-c", 'ulimit -t 2; exec "$@"', "sh", TOOL, "bounds", pattern, text, "all"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            with proc.stdout:
+                out = proc.stdout.read().decode(errors="replace").strip()
+            _, status, usage = os.wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
+            return proc.returncode, out, usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+        with ThreadPoolExecutor(6) as pool:
+            results = list(pool.map(run, patterns))
+        answered = 0
+        for pattern, (code, out, memory) in zip(patterns, results):
+            self.assertEqual(code, 0, (pattern, out))
+            self.assertLess(memory, 128 << 20, pattern)
+            if out.startswith("refused: "):
+                self.assertGreater(len(out), 20, pattern)
+                continue
+            # Matches by find and by count, then lines by lines and by countLines.
+            answer = out.split()
+            self.assertEqual(len(answer), 4, (pattern, out))
+            self.assertEqual(answer[::2], answer[1::2], pattern)
+            answered += 1
+        return answered
+
+    def test_nested(self):
+        rng = random.Random(SEED)
+        patterns = [nested(rng) for _ in range(int(os.environ.get("REGEX_NESTED", "500")))]
+        self.assertGreater(self.run_all(patterns), len(patterns) // 4)
+
+    def test_repeated_work(self):
+        """Large states, and states that are short only because they wait for
+        an assertion. Both once took seconds to compile."""
+        self.assertEqual(self.run_all([
+            "(?:a?){1000}" * 4, "(?:[a-c]?[b-d]?[c-e]?[^a]?){1000}", "(?:[a-c]?[b-d]?[c-e]?[^a]?){1000}$",
+            r"(?:\b?[a-c]?[b-d]?[c-e]?[^a]?){800}x", "(?:" + "?".join(f"[{c}-z]" for c in "abcdefghijklmnopqrstuvwx") + "?){160}$",
+            r"(?:\b?a?){800}x", "(?:(?:a?b?c?d?){30}){20}x"]), 7)
 
 
 class Edges(Checks):

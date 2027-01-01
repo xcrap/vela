@@ -223,6 +223,36 @@ fn regexReason(pattern: string) -> string {
     return r.error
 }
 
+// Compile a pattern and use it in every way. The same counts must come out
+// of one call and of a loop. stop ends the work after one of the steps.
+fn regexBounds(pattern: string, data: u8[], stop: string) {
+    made = regex.compile(pattern)
+    if !made.ok {
+        print("refused: " + made.error)
+        return
+    }
+    if stop == "compile" { return }
+    p = made.value
+    found = 0
+    last = data.len + 1
+    at = 0
+    while at <= data.len {
+        hit = regex.find(p, data, at)
+        if !hit.found { break }
+        // An empty match right behind another match does not count.
+        if hit.end != hit.start || hit.start != last { found = found + 1 }
+        last = hit.end
+        at = hit.end
+        if hit.end == hit.start { at = at + 1 }
+    }
+    if stop == "find" { return }
+    total = regex.count(p, data)
+    if stop == "count" { return }
+    spans = vector()
+    listed = regex.lines(p, data, mut spans)
+    print(text(found) + " " + text(total) + " " + text(listed) + " " + text(regex.countLines(p, data)))
+}
+
 // A number below a limit.
 fn draw(mut state: u64[], limit: u64) -> u64 {
     x = state[0]
@@ -263,6 +293,10 @@ fn main() {
         if arg(1) == "count-regex" { print(regex.count(regex.compile(arg(2))?, text)) }
         else if arg(1) == "count-tiny" { print(tiny.count(tiny.compile(arg(2))?, text)) }
         else { print(reference.count(reference.compile(arg(2))?, text)) }
+        return
+    }
+    if arg(1) == "bounds" {
+        regexBounds(arg(2), readBlob(arg(3))?, arg(4))
         return
     }
     if arg(1) == "error" {
