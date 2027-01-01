@@ -1,0 +1,168 @@
+"""Run the Metal bridge with its own kernels and compare every result with C."""
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "memory.m", "buffers.m")
+LINE = re.compile(r"vela-gpu: (dispatch|fallback|summary)((?: [a-z_]+=\S+)+)")
+
+
+@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "Apple Silicon")
+class Bridge(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.work = Path(temp.name)
+        builds = {"driver": [], "broken": ["-DBROKEN_SOURCE"], "failing": ["-DVELA_GPU_TEST"]}
+        running = [subprocess.Popen(
+            ["/usr/bin/clang", "-arch", "arm64", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+             "-mmacosx-version-min=11.0", *flags, *(HERE / name for name in SOURCES),
+             "-framework", "Metal", "-framework", "Foundation", "-o", cls.work / name])
+            for name, flags in builds.items()]
+        if any([build.wait() for build in running]):
+            raise AssertionError("the bridge does not compile without warnings")
+
+    def run_case(self, *args, mode=None, trace=True, program="driver", status=0, **more):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+        env.update(more)
+        if mode is not None:
+            env["VELA_GPU"] = mode
+        if trace:
+            env["VELA_GPU_TRACE"] = "1"
+        result = subprocess.run([self.work / program, *map(str, args)], env=env, text=True,
+                                capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, status, result.stdout[-2000:] + result.stderr[-2000:])
+        if not status:
+            self.assertTrue(result.stdout.endswith("done\n"), result.stdout)
+        events = []
+        for line in result.stderr.splitlines():
+            match = LINE.fullmatch(line)
+            if match:
+                events.append((match[1], dict(pair.split("=", 1) for pair in match[2].split())))
+        self.events, self.errors = events, result.stderr
+        return result.stdout
+
+    def of(self, kind):
+        return [fields for event, fields in self.events if event == kind]
+
+    def one_fallback(self, reason):
+        """One line for the kernel, no dispatch, and a summary that agrees."""
+        self.assertEqual([f["reason"] for f in self.of("fallback")], [reason])
+        self.assertEqual(self.of("dispatch"), [])
+        self.assertEqual(self.of("summary")[0]["dispatches"], "0")
+        return self.of("fallback")[0]
+
+    def test_lengths_and_ranges_match_the_cpu(self):
+        # require makes a silent CPU run impossible.
+        self.run_case("lengths", mode="require")
+        sizes = {int(f["n"]) for f in self.of("dispatch")}
+        self.assertLessEqual({1, 31, 32, 33, 1023, 1024, 1025, (1 << 20) + 3}, sizes)
+        self.assertNotIn(0, sizes)
+        for fields in self.of("dispatch"):
+            self.assertEqual(list(fields), ["kernel", "place", "n", "gpu_ns", "wall_ns", "zero_copy", "copied_bytes"])
+            self.assertGreater(int(fields["gpu_ns"]), 0)
+            self.assertGreater(int(fields["wall_ns"]), int(fields["gpu_ns"]))
+        summary, = self.of("summary")
+        self.assertEqual(list(summary), ["device", "dispatches", "fallbacks", "setup_ns"])
+        self.assertEqual(int(summary["dispatches"]), len(self.of("dispatch")))
+        self.assertEqual(summary["fallbacks"], "0")
+        self.assertTrue(summary["device"].startswith("Apple_"))
+
+    def test_planes_through_views(self):
+        self.run_case("planes", mode="require")
+        self.assertIn(1019 * 1029, {int(f["n"]) for f in self.of("dispatch")})
+
+    def test_each_fault_restores_the_arrays(self):
+        self.run_case("faults", mode="force")
+        self.assertEqual([(f["reason"], f["code"]) for f in self.of("fallback")],
+                         [("fault", code) for code in "12341"])
+        # A fault does not retire the kernel.
+        self.assertEqual(len(self.of("dispatch")), 1)
+        self.run_case("faults", mode="require", status=70)
+        self.assertIn("VELA_GPU=require, but the loop in trapped (trap) did not complete", self.errors)
+
+    def test_ranges_that_no_grid_can_number(self):
+        self.run_case("ranges", mode="force")
+        self.assertEqual(self.one_fallback("range")["kernel"], "scale")
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "3")
+
+    def test_off_never_creates_a_device(self):
+        self.run_case("lengths", mode="off")
+        self.assertEqual({f["reason"] for f in self.of("fallback")}, {"off"})
+        self.assertEqual(self.of("summary")[0]["device"], "none")
+        self.assertEqual(self.of("summary")[0]["setup_ns"], "0")
+
+    def test_small_loops_stay_on_the_cpu(self):
+        self.run_case("small")
+        self.one_fallback("cost")
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "1000")
+        self.assertEqual(self.of("summary")[0]["device"], "none")
+
+    def test_the_default_does_not_wait_for_a_shader(self):
+        self.run_case("warming")
+        self.assertEqual({f["reason"] for f in self.of("fallback")}, {"compiling"})
+        self.assertTrue(self.of("dispatch"))
+        self.run_case("trap")  # enough work to wait
+        self.assertEqual(len(self.of("dispatch")), 1)
+
+    def test_modes_without_a_trace_are_silent(self):
+        for mode in (None, "", "off", "force", "require"):
+            self.run_case("trap", mode=mode, trace=False)
+            self.assertEqual(self.errors, "")
+        self.run_case("trap", mode="required", trace=False, status=70)
+        self.assertEqual(self.errors, "vela-gpu: VELA_GPU must be off, force or require\n")
+
+    def test_shaders_that_do_not_build(self):
+        self.run_case("trap", mode="force", program="broken")
+        self.assertIn("error:", self.one_fallback("library")["detail"])
+        self.run_case("absent", mode="force")
+        self.assertIn("missing", self.one_fallback("pipeline")["detail"])
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "3")
+        for program, case in (("broken", "trap"), ("driver", "absent")):
+            self.run_case(case, mode="require", program=program, trace=False, status=70)
+            self.assertRegex(self.errors, r"\Avela-gpu: VELA_GPU=require, but [^\n]+\n")
+
+    def test_injected_failures(self):
+        reasons = {"device": "device", "queue": "device", "library": "library", "pipeline": "pipeline",
+                   "buffer": "memory", "encoder": "command", "command": "command", "fault": "fault"}
+        for point, reason in reasons.items():
+            with self.subTest(point=point):
+                self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL=point)
+                self.one_fallback(reason)
+                self.run_case("trap", mode="require", program="failing", status=70, VELA_GPU_FAIL=point)
+                self.assertIn("VELA_GPU=require, but the loop in trapped (trap)", self.errors)
+        # An ordinary build has no such switch.
+        self.run_case("trap", mode="require", VELA_GPU_FAIL="device")
+
+    def test_a_failed_command_retires_only_its_kernel(self):
+        self.run_case("lengths", mode="force", program="failing", VELA_GPU_FAIL="command:3")
+        self.assertEqual([f["reason"] for f in self.of("fallback")], ["command"])
+        self.assertGreater(len(self.of("dispatch")), 10)
+
+    def test_a_forked_child_uses_the_cpu(self):
+        out = self.run_case("fork", mode="force")
+        self.assertIn("child done\n", out)
+        self.assertIn("child status 0\n", out)
+        self.assertEqual([f["reason"] for f in self.of("fallback")], ["fork", "fork"])
+        child, parent = self.of("summary")
+        self.assertEqual((child["device"], child["dispatches"], child["fallbacks"]), ("none", "0", "2"))
+        self.assertEqual((parent["dispatches"], parent["fallbacks"]), ("2", "0"))
+        self.assertIn("child status 70\n", self.run_case("fork", mode="require"))
+        # Fork while another thread is still compiling the shader.
+        for _ in range(5):
+            self.assertIn("child status 0\n", self.run_case("fork", 5000000))
+            self.assertEqual(self.of("fallback")[0]["reason"], "compiling")
+
+    def test_repeated_dispatches_keep_memory_flat(self):
+        out = self.run_case("repeat", 20000, mode="require", trace=False)
+        self.assertLess(int(re.search(r"grown (-?\d+)", out)[1]), 2 << 20)
+
+
+if __name__ == "__main__":
+    unittest.main()

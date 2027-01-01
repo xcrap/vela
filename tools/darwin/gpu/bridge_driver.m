@@ -1,0 +1,240 @@
+// A stand-in for a flagged Vela program: its own kernel table, its own Metal
+// source and the same loops in C. bridge_test.py builds and runs it.
+#import <Foundation/Foundation.h>
+#include <mach/mach.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "vela_gpu.h"
+
+#define STR(...) #__VA_ARGS__
+#ifdef BROKEN_SOURCE
+const char vela_gpu_source[] = "kernel void nothing( {\n";
+#else
+const char vela_gpu_source[] =
+"#include <metal_stdlib>\nusing namespace metal;\n"
+"#define CALL constant ulong *args [[buffer(0)]], device atomic_uint *fault [[buffer(1)]]\n"
+"#define FAIL(code) { atomic_store_explicit(fault, code, memory_order_relaxed); return; }\n"
+STR(
+// work, start, end, factor, in, out
+kernel void scale(CALL, device const uint *in [[buffer(2)]], device uint *out [[buffer(3)]],
+                  uint at [[thread_position_in_grid]]) {
+    ulong i = args[1] + at;
+    if (i >= args[4] || i >= args[5]) FAIL(1)
+    out[i] = in[i] * uint(args[3]) + uint(i);
+}
+// work, start, end, a, b, out
+kernel void fuse(CALL, device const float *a [[buffer(2)]], device const float *b [[buffer(3)]],
+                 device float *out [[buffer(4)]], uint at [[thread_position_in_grid]]) {
+    ulong i = args[1] + at;
+    out[i] = a[i] * b[i] + a[i];
+}
+// work, start, end, trap at, code, values
+kernel void trap(CALL, device ulong *values [[buffer(2)]], uint at [[thread_position_in_grid]]) {
+    ulong i = args[1] + at;
+    values[i] = values[i] + 1;
+    if (i == args[3]) FAIL(uint(args[4]))
+}
+// work, first row, last row, first column, last column, width, in, out
+kernel void plane(CALL, device const uchar *in [[buffer(2)]], device uint *out [[buffer(3)]],
+                  uint2 at [[thread_position_in_grid]]) {
+    ulong row = args[1] + at.y; ulong column = args[3] + at.x;
+    out[row * args[5] + column] = uint(in[row * args[5] + column]) + uint(row * 1000 + column);
+}
+);
+#endif
+const uint64_t vela_gpu_source_size = sizeof vela_gpu_source - 1;
+
+enum { U8 = 0 << VELA_GPU_SIZE_SHIFT, U32 = 2 << VELA_GPU_SIZE_SHIFT, U64 = 3 << VELA_GPU_SIZE_SHIFT };
+static const uint8_t scale_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };
+static const uint8_t fuse_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ, U32 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };
+static const uint8_t trap_roles[] = { 0, 0, 0, 0, 0, U64 | VELA_GPU_READ_WRITE };
+static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };
+enum { SCALE, FUSE, TRAP, PLANE, ABSENT };
+const struct vela_gpu_kernel vela_gpu_kernels[] = {
+    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
+    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
+    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT },
+    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0 },
+    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
+};
+const uint64_t vela_gpu_kernel_count = 5;
+
+// Call as the compiler does: one 16-byte slot per argument, pushed in order.
+static uint64_t offer(uint64_t kernel, const uint64_t *values) {
+    uint64_t count = vela_gpu_kernels[kernel].count;
+    uint64_t stack[2 * 16] = { 0 };
+    for (uint64_t i = 0; i < count; i++) stack[2 * (count - 1 - i)] = values[i];
+    return vela_gpu_run(kernel, &stack[2 * (count - 1)]);
+}
+#define OFFER(kernel, ...) offer(kernel, (uint64_t[]){ __VA_ARGS__ })
+
+// The element count is in the word before the payload, as in the runtime.
+// Guard words after the payload show a store outside the array.
+enum { HEAD = 16, GUARD = 64 };
+static size_t extent(uint64_t bytes) { return (HEAD + bytes + GUARD + 16383) & ~(size_t)16383; }
+static void *array(uint64_t count, uint64_t size) {
+    char *base = mmap(NULL, extent(count * size), PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (base == MAP_FAILED) abort();
+    memcpy(base + HEAD - 8, &count, 8);
+    memset(base + HEAD + count * size, 0xa5, GUARD);
+    return base + HEAD;
+}
+static void release(void *payload, uint64_t size) {
+    uint64_t bytes = ((uint64_t *)payload)[-1] * size;
+    for (int i = 0; i < GUARD; i++)
+        if (((uint8_t *)payload)[bytes + i] != 0xa5) { puts("guard overwritten"); exit(1); }
+    vela_gpu_unmap((uint64_t)payload - HEAD, extent(bytes));
+    munmap((char *)payload - HEAD, extent(bytes));
+}
+static void check(const char *what, uint64_t n, const void *got, const void *want, size_t bytes) {
+    if (!memcmp(got, want, bytes)) return;
+    printf("%s n=%llu differs\n", what, n);
+    exit(1);
+}
+#define ADDRESS(p) ((uint64_t)(p))
+enum { HUGE_WORK = 2000000000 };
+
+static uint32_t noise(void) {
+    static uint32_t seed = 1;
+    seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+    return seed;
+}
+
+static void run_scale(uint64_t n, uint64_t start, uint64_t work) {
+    uint32_t *in = array(n, 4), *out = array(n, 4), *want = array(n, 4);
+    for (uint64_t i = 0; i < n; i++) { in[i] = noise(); out[i] = want[i] = 77; }
+    for (uint64_t i = start; i < n; i++) want[i] = in[i] * 3 + (uint32_t)i;
+    if (!OFFER(SCALE, work, start, n, 3, ADDRESS(in), ADDRESS(out)))
+        for (uint64_t i = start; i < n; i++) out[i] = in[i] * 3 + (uint32_t)i;
+    check("scale", n, out, want, n * 4);
+    release(in, 4); release(out, 4); release(want, 4);
+}
+
+static void run_fuse(uint64_t n) {
+#pragma clang fp contract(off)
+    float *a = array(n, 4), *b = array(n, 4), *out = array(n, 4), *want = array(n, 4);
+    for (uint64_t i = 0; i < n; i++) {
+        a[i] = (float)noise() / 65536.0f + 1.0f;
+        b[i] = (float)noise() / 65536.0f - 30000.0f;
+        want[i] = a[i] * b[i] + a[i];
+    }
+    if (!OFFER(FUSE, HUGE_WORK, 0, n, ADDRESS(a), ADDRESS(b), ADDRESS(out))) memcpy(out, want, n * 4);
+    check("fuse", n, out, want, n * 4);
+    release(a, 4); release(b, 4); release(out, 4); release(want, 4);
+}
+
+// Declined or not, the array must hold what the loop has to see.
+static void run_trap(uint64_t n, uint64_t at, uint64_t code) {
+    uint64_t *values = array(n, 8), *want = array(n, 8);
+    for (uint64_t i = 0; i < n; i++) values[i] = want[i] = noise();
+    uint64_t done = OFFER(TRAP, HUGE_WORK, 0, n, at, code, ADDRESS(values));
+    for (uint64_t i = 0; done && i < n; i++) want[i]++;
+    if (done && at < n) { puts("a fault was ignored"); exit(1); }
+    check("trap", n, values, want, n * 8);
+    release(values, 8); release(want, 8);
+}
+
+// Views begin in the middle of an array, and only part of it is written.
+static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
+    uint64_t n = rows * width;
+    uint8_t *in = array(n + skip, 1);
+    uint32_t *out = array(n + skip, 4), *want = array(n + skip, 4);
+    for (uint64_t i = 0; i < n + skip; i++) { in[i] = (uint8_t)noise(); out[i] = want[i] = 5; }
+    uint64_t views[] = { n, ADDRESS(in + skip), n, ADDRESS(out + skip) }, tag = UINT64_C(1) << 63;
+    bool cut = rows > 2 && width > 2;
+    for (int pass = 0; pass < 2; pass++) {
+        uint32_t *to = pass ? out : want;
+        if (pass && OFFER(PLANE, HUGE_WORK, cut, rows - cut, cut, width - cut, width,
+                          ADDRESS(&views[1]) | tag, ADDRESS(&views[3]) | tag)) break;
+        for (uint64_t y = cut; y < rows - cut; y++)
+            for (uint64_t x = cut; x < width - cut; x++)
+                to[skip + y * width + x] = (uint32_t)(in[skip + y * width + x] + y * 1000 + x);
+    }
+    check("plane", n, out, want, (n + skip) * 4);
+    release(in, 1); release(out, 4); release(want, 4);
+}
+
+static uint64_t footprint(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t size = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &size)) abort();
+    return info.phys_footprint;
+}
+
+static void repeat(uint64_t times) {
+    uint64_t n = 1024, before = 0;
+    uint32_t *in = array(n, 4), *out = array(n, 4);
+    for (uint64_t k = 0; k < times; k++) {
+        if (k == times / 4) before = footprint();
+        in[k % n] = (uint32_t)k;
+        if (!OFFER(SCALE, HUGE_WORK, 0, n, k, ADDRESS(in), ADDRESS(out)) ||
+            out[k % n] != (uint32_t)(k * k + k % n)) { puts("repeat differs"); exit(1); }
+    }
+    printf("grown %lld\n", (long long)(footprint() - before));
+    release(in, 4); release(out, 4);
+}
+
+static void spawn(uint64_t work) {
+    run_scale(1025, 0, work);
+    fflush(stdout);
+    pid_t child = fork();
+    if (!child) {
+        run_scale(1025, 0, work);
+        run_trap(1025, 7, 2);
+        puts("child done");
+        fflush(stdout);
+        vela_gpu_exit(); // as abi.s does
+        _exit(0);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    run_scale(1025, 0, work);
+    printf("child status %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
+}
+
+int main(int argc, char **argv) {
+    const char *what = argc > 1 ? argv[1] : "";
+    uint64_t value = argc > 2 ? strtoull(argv[2], NULL, 10) : 0;
+    uint64_t sizes[] = { 0, 1, 31, 32, 33, 1023, 1024, 1025, (1 << 20) + 3 };
+    if (!strcmp(what, "lengths")) {
+        for (int i = 0; i < 9; i++) {
+            run_scale(sizes[i], 0, HUGE_WORK);
+            run_scale(sizes[i], sizes[i] / 3, HUGE_WORK);
+            run_fuse(sizes[i]);
+            run_trap(sizes[i], UINT64_MAX, 1);
+        }
+    } else if (!strcmp(what, "planes")) {
+        uint64_t sides[] = { 0, 1, 31, 33, 130 };
+        for (int i = 0; i < 25; i++) run_plane(sides[i / 5], sides[i % 5], (uint64_t)i % 4);
+        run_plane(1021, 1031, 3);
+    } else if (!strcmp(what, "faults")) {
+        for (uint64_t code = 1; code <= 4; code++) run_trap(40000, 39999, code);
+        run_trap(3, 0, 1);
+        run_trap(40000, UINT64_MAX, 1);
+    } else if (!strcmp(what, "ranges")) {
+        uint32_t one[4] = { 4, 0, 9, 9 };
+        uint64_t *slot = (uint64_t *)one;
+        uint64_t bad[][2] = { { 5, 3 }, { 0, (uint64_t)-2 }, { (uint64_t)-5, 5 }, { 0, UINT64_C(1) << 32 } };
+        for (int i = 0; i < 4; i++)
+            if (OFFER(SCALE, HUGE_WORK, bad[i][0], bad[i][1], 1, ADDRESS(slot + 1), ADDRESS(slot + 1)))
+                return puts("ran a bad range"), 1;
+    } else if (!strcmp(what, "scale")) run_scale(1025, 0, value);
+    else if (!strcmp(what, "small")) for (int i = 0; i < 1000; i++) run_scale(8, 0, 100);
+    else if (!strcmp(what, "warming")) {
+        // Enough work for a warm device and too little to wait for a cold one.
+        for (int i = 0; i < 400; i++) { run_scale(1025, 0, 5000000); usleep(10000); }
+    } else if (!strcmp(what, "trap")) run_trap(1025, UINT64_MAX, 1);
+    else if (!strcmp(what, "absent")) {
+        uint64_t data[3] = { 1, 7, 7 };
+        for (int i = 0; i < 3; i++)
+            if (OFFER(ABSENT, HUGE_WORK, 0, 1, 1, ADDRESS(data + 1), ADDRESS(data + 2))) return 1;
+    } else if (!strcmp(what, "repeat")) repeat(value);
+    else if (!strcmp(what, "fork")) spawn(value ? value : HUGE_WORK);
+    else return fputs("unknown case\n", stderr), 2;
+    puts("done");
+    return 0;
+}
