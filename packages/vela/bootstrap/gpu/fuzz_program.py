@@ -30,7 +30,7 @@ SCALARS = (("n", "u64"), ("w", "u64"), ("m", "u64"), ("p", "u64"), ("h", "u64"),
 # The same kernels also receive a record. In C its fields are plain scalars.
 FIELDS = (("r.gain", "f32"), ("r.bias", "u32"), ("r.step", "u64"))
 # Array lengths in terms of the scalars.
-LENGTHS = {"n": "n", "n+3": "n + 3", "2n+1": "n * 2 + 1", "nw": "n * w", "nw+m": "n * w + m", "hv": "h * v",
+LENGTHS = {"n": "n", "n+3": "n + 3", "2n+1": "n * 2 + 1", "nw": "n * w", "4n+9": "n * 4 + 9", "nw+9": "n * w + 9", "nw+m": "n * w + m", "hv": "h * v",
            "wide": "h * (v + 2) + 3", "5": "5"}
 
 
@@ -60,6 +60,7 @@ class Generator:
         # A third of them have short bodies, where a wrong value reaches an array.
         self.simple = self.chance(0.34)
         self.helpers = []
+        self.writes = []
         self.scope = []
         self.arrays = []
         self.loops = []
@@ -214,12 +215,19 @@ class Generator:
             return self.expr("u64", 2)
         return self.safe_index(array)
 
+    def own(self, array, offset=None):
+        """An element that this iteration owns. It may own several neighbors."""
+        offset = self.random.choice(array.get("offsets") or [0]) if offset is None else offset
+        if offset < 0:
+            return binary("-", array["store"], const("u64", -offset))
+        return binary("+", array["store"], const("u64", offset)) if offset else array["store"]
+
     def load(self, array):
         if array["store"]:
-            # A loop may load only the element it stores. Anything else makes
+            # A loop may load only an element it owns. Anything else makes
             # the result depend on the order of the iterations.
             if not self.chance(self.conflict):
-                return ["load", ELEMENT[array["element"]], array["name"], array["store"]]
+                return ["load", ELEMENT[array["element"]], array["name"], self.own(array)]
             i = self.loops[0]
             other = self.random.choice((binary("+", i, const("u64", 1)), binary("-", i, const("u64", 1)),
                                         binary("-", binary("-", ["len", "u64", array["name"]], const("u64", 1)), i), self.expr("u64", 1)))
@@ -250,26 +258,36 @@ class Generator:
     def block(self, depth, writes, inner=True):
         """Some statements with their own scope. writes lists arrays to store."""
         r = self.random
+        self.writes = writes
         mark = len(self.scope)
         body = []
         for _ in range(r.randint(0, 0 if self.simple else 2)):
             body.append(self.local())
         if inner and depth < 2 and self.chance(0.05 if self.simple else 0.3):
             body += self.inner_loop(depth)
+        if writes and self.chance(0.12):
+            body += self.late_copy(r.choice(writes))
         own = [(name, t) for name, t, level in self.scope[mark:] if level == "local"]
         if own and self.chance(0.4):
             name, t = r.choice(own)
             body.append(["if", self.value("bool", 2), [["set", name, self.value(t, 2)]], [["set", name, self.value(t, 2)]] if self.chance(0.4) else []])
         for array in writes:
-            store = ["store", array["name"], array["store"], self.stored(array)]
+            offsets = array.get("offsets") or [0]
+            for offset in offsets[1:]:
+                # The order matters, because later values may load earlier ones.
+                store = ["store", array["name"], self.own(array, offset), self.stored(array, 2)]
+                body.append(["if", self.value("bool", 2), [store], []] if self.chance(0.2) else store)
+                if self.chance(0.3):
+                    body.append(self.local())
+            store = ["store", array["name"], self.own(array, offsets[0]), self.stored(array)]
             pick = r.random()
             if pick < 0.2:
                 store = ["if", self.value("bool", 2), [store], []]
             elif pick < 0.3:
-                store = ["if", self.value("bool", 2), [store], [["store", array["name"], array["store"], self.stored(array, 1)]]]
+                store = ["if", self.value("bool", 2), [store], [["store", array["name"], self.own(array), self.stored(array, 1)]]]
             body.append(store)
             if self.chance(0.1):
-                body.append(["store", array["name"], array["store"], self.stored(array, 2)])
+                body.append(["store", array["name"], self.own(array), self.stored(array, 2)])
         if self.chance(0.08):
             self.insert(body, ["if", self.value("bool", 2), [["continue"]], []])
         del self.scope[mark:]
@@ -301,6 +319,9 @@ class Generator:
                 body[1][2][4] = self.value(t, 2)
             if self.chance(0.25):
                 self.insert(body, ["if", self.value("bool", 2), [[r.choice(("break", "continue"))]], []])
+            if self.writes and self.chance(0.15):
+                array = r.choice(self.writes)
+                self.insert(body, ["store", array["name"], self.own(array), self.stored(array, 1)])
             self.loops.pop()
             loop = ["for", j, const("u64", r.choice((0, 0, 1))), r.choice((var("u64", "w"), var("u64", "m"), const("u64", r.randint(1, 9)))), body]
             made = [start, loop]
@@ -320,6 +341,44 @@ class Generator:
             made.append(["each", x, array["name"], False, [["set", total, binary(r.choice("+-*"), var(t, total), self.value(t, 2))]]])
             self.scope.pop()
         return made
+
+    def late_copy(self, array):
+        """Copy an f32 in one turn of a loop that stores in its other turns.
+
+        The loop itself calculates nothing with f32, so only the comparison
+        after it can tell that the copied value was a special one."""
+        r = self.random
+        y, j, turns = self.name("y"), self.name("j"), r.randint(1, 4)
+        raw = [self.load(a) for a in self.arrays if a["element"] == "f32"] + [var("f32", "x")]
+        copy = ["if", ["cmp", "bool", "==", var("u64", j), const("u64", r.choice((0, turns - 1, turns - 1)))],
+                [["set", y, r.choice(raw)], [r.choice(("continue", "break"))]], []]
+        filler = ["store", array["name"], self.own(array), self.constant_for(array)]
+        made = [["let", y, self.constant("f32")],
+                ["for", j, const("u64", 0), const("u64", turns), r.choice(([copy, filler], [copy, filler], [filler, copy]))]]
+        test = ["cmp", "bool", r.choice(("<", ">", "==", "!=", "<=", ">=")), var("f32", y), const("f32", r.choice((0, 0, 0x80000000, 0x3F800000)))]
+        made.append(["if", test, [["store", array["name"], self.own(array), self.constant_for(array)]],
+                     [["store", array["name"], self.own(array), self.constant_for(array)]]])
+        self.scope.append((y, "f32", "local"))
+        return made
+
+    def constant_for(self, array):
+        t = ELEMENT[array["element"]]
+        return const("u64", self.random.randrange(256)) if array["element"] == "u8" else self.constant(t)
+
+    def block_index(self, i):
+        """An index and the constants that an iteration adds to it."""
+        r = self.random
+        u = lambda n: const("u64", n)
+        back = binary("-", binary("-", var("u64", "n"), u(1)), i)
+        size, index, room = r.choice((("4n+9", binary("*", i, u(3)), 3), ("4n+9", binary("*", i, u(4)), 4), ("4n+9", binary("<<", i, u(2)), 4),
+                                      ("4n+9", binary("+", binary("*", back, u(3)), u(4)), 3), ("nw+9", binary("*", i, var("u64", "w")), 3),
+                                      ("nw+9", binary("*", var("u64", "w"), i), 2), ("4n+9", binary("*", binary("+", i, u(1)), u(3)), 3)))
+        # Now and then the blocks of two iterations touch.
+        room += self.chance(0.1) or self.chance(self.conflict)
+        offsets = r.sample(range(room), r.randint(2, room))
+        if index[2] == "*" and index[3][0] == "bin" and self.chance(0.5):
+            offsets = [o - room for o in offsets]
+        return size, index, offsets
 
     def store_index(self, i, j):
         r = self.random
@@ -359,12 +418,18 @@ class Generator:
             self.loops.append(var("u64", fields))
         for array in outputs:
             size, index = self.store_index(self.loops[0], self.loops[1] if self.grid else None)
+            array["offsets"] = None
+            if not self.grid and array["length"] in (None, "4n+9", "nw+9") and self.chance(0.3):
+                found, other, offsets = self.block_index(self.loops[0])
+                if array["length"] in (None, found):
+                    size, index, array["offsets"] = found, other, offsets
             if array["length"] not in (None, size):
                 # Another loop has fixed the length of this array.
                 size, index = array["length"], self.loops[0] if not self.grid else binary("+", binary("*", self.loops[0], var("u64", "v")), self.loops[1])
             array["length"] = size
             array["store"] = fix_length(index, array["name"])
         carried = None
+        named = [a for a in outputs if a["offsets"]]
         if self.chance(self.conflict / 2):
             # A reduction or another dependence through a local.
             t = r.choice(("u64", "f32", "u32"))
@@ -389,6 +454,10 @@ class Generator:
                 body = [["let", row, start], *exchange(body, start, var("u64", row))]
             outer = ["for", i, const("u64", r.choice((0, 0, 0, 2))), var("u64", "h"), body]
         else:
+            if named and self.chance(0.5):
+                # Name the start of the block, as people write it.
+                at = self.name("at")
+                body = [["let", at, named[0]["store"]], *exchange(body, named[0]["store"], var("u64", at))]
             low = const("u64", r.choice((0, 0, 0, 0, 1, 2)))
             high = var("u64", "n")
             if outputs[0]["length"] == "n" and self.chance(0.4):
