@@ -1,4 +1,9 @@
-"""Verify all full stream traversals. Enable serial wall measurements explicitly."""
+"""Verify all full stream traversals. Enable serial wall measurements explicitly.
+
+On Apple Silicon a measured run also records CPU time, cycles and instructions
+of every process. It holds the machine-wide benchmark lock for batches of
+complete turns of about 15 seconds. Linux reports keep elapsed times only.
+"""
 import argparse
 import json
 import math
@@ -6,12 +11,20 @@ import os
 from pathlib import Path
 import platform
 import shlex
+import shutil
 import statistics
 import struct
 import subprocess
+import sys
 import time
 
-from build import BENCH, DATA, HERE, PINS, ROOT, SIMD, dependencies, digest
+from build import (APPLE, BENCH, DATA, FLAGS, HERE, PINS, ROOT, SIMD, dependencies, digest, search_path,
+                   vela_program)
+import corpora
+
+sys.path.append(str(ROOT / "bench"))
+import counters
+import lock
 
 ROWS = {"gsoc-2018.json": 20, "canada.json": 20, "citm_catalog.json": 30}
 DRIVERS = {
@@ -22,23 +35,27 @@ DRIVERS = {
 }
 NAMES = "objs arrs keys strs nums trues falses nulls key_bytes str_bytes key_hash str_hash num_bits_sum".split()
 MASK = (1 << 64) - 1
+# Files above the input limit of Vela's readFile. A program that reads bounded
+# windows can stand in for these files only. Every other refusal fails the run.
+WINDOWED = "vela-windows"
+LARGE = {name for name, (limit, _, _) in corpora.MIXED.items() if limit is None}
 
 
 class Object(list):
     """Preserve duplicate JSON keys in the oracle."""
 
 
-def expected(raw, passes):
+def expected(raw, passes, hashing=True):
     counts = [0] * len(NAMES)
 
     def string(value, index):
         h = 14695981039346656037
         data = value.encode("utf-8")
-        for byte in data:
+        for byte in data if hashing else ():
             h = ((h ^ byte) * 1099511628211) & MASK
         counts[index] += 1
         counts[index + 6] += len(data)
-        counts[index + 8] += h
+        counts[index + 8] += h if hashing else 0
 
     def visit(value):
         if isinstance(value, Object):
@@ -74,30 +91,101 @@ def expected(raw, passes):
 
 def orders(labels, rounds):
     # A balanced Latin square. Over four trials each implementation comes
-    # first once and follows every other implementation exactly once.
-    row = (0, 1, 3, 2) if len(labels) == 4 else (0, 1)
-    if len(labels) != len(row) or rounds <= 0 or rounds % len(row):
+    # first once and follows every other implementation exactly once. An odd
+    # number of labels needs the mirrored square as well.
+    n = len(labels)
+    row = [(i + 1) // 2 if i % 2 else (n - i // 2) % n for i in range(n)]
+    cycle = [[labels[(i + r) % n] for i in row] for r in range(n)]
+    if n % 2:
+        cycle += [turn[::-1] for turn in cycle]
+    if n < 2 or rounds <= 0 or rounds % len(cycle):
         raise ValueError("use complete order cycles")
-    return [[labels[(i + r) % len(row)] for i in row] for r in range(rounds)]
+    return [list(turn) for _ in range(rounds // len(cycle)) for turn in cycle]
 
 
 def execute(command, expected_output, timed):
-    if timed:
-        start = time.perf_counter_ns()
-    run = subprocess.run(command, capture_output=True, timeout=120)
-    elapsed = time.perf_counter_ns() - start if timed else None
-    if run.returncode or run.stdout != expected_output:
-        raise ValueError(f"{command[0]} failed with {run.returncode}, stdout {run.stdout[:400]!r}, "
-                         f"stderr {run.stderr[-400:]!r}, expected {expected_output!r}")
+    if timed and APPLE:
+        status, stdout, stderr, elapsed = counters.measure(command)
+    else:
+        if timed:
+            start = time.perf_counter_ns()
+        run = subprocess.run(command, capture_output=True, timeout=120)
+        elapsed = time.perf_counter_ns() - start if timed else None
+        status, stdout, stderr = run.returncode, run.stdout, run.stderr
+    if status or stdout != expected_output:
+        raise ValueError(f"{command[0]} failed with {status}, stdout {stdout[:400]!r}, "
+                         f"stderr {stderr[-400:]!r}, expected {expected_output!r}")
     return elapsed
 
 
+def refusal(command):
+    """Return the message of a program that cannot load a file of this size."""
+    run = subprocess.run(command, capture_output=True, timeout=120)
+    message = run.stderr.decode("utf-8", "replace").strip()
+    # Keep only the reason, the message starts with a local path.
+    return message.rpartition(": ")[2] if run.returncode and "File too large" in message else None
+
+
 def version(*cmd):
+    if APPLE:
+        cmd = (shutil.which(str(cmd[0]), path=search_path()) or cmd[0], *cmd[1:])
     return subprocess.check_output(cmd, text=True, cwd=ROOT).splitlines()[0]
 
 
-def check(out, drivers, rounds=0):
+def machine():
+    """Describe a Mac. None of these values identify the computer or its owner."""
+    def value(name):
+        return version("sysctl", "-n", name)
+
+    return {"cpu": value("machdep.cpu.brand_string"), "memory_bytes": int(value("hw.memsize")),
+            "performance_cores": int(value("hw.perflevel0.physicalcpu")),
+            "efficiency_cores": int(value("hw.perflevel1.physicalcpu")),
+            "macos": version("sw_vers", "-productVersion"), "build": version("sw_vers", "-buildVersion"),
+            "flags": FLAGS, "cxx": shlex.split(os.environ.get("CXX", "clang++")),
+            "linker": version("ld.lld", "--version"), "cargo": version("cargo", "-V")}
+
+
+def measure(commands, want, turns):
+    """Run complete turns under the lock. Return {program: {counter: samples}}."""
+    samples = {name: {key: [] for key in counters.KEYS} for name in commands}
+    loads = []
+    for turn in lock.turns(turns):
+        loads.append(os.getloadavg()[0])
+        for name in turn:
+            if name in commands:
+                for key, value in execute(commands[name], want, True).items():
+                    samples[name][key].append(value)
+    return samples, loads
+
+
+def summary(samples, loads):
+    """Report medians for every counter and minima for the two that matter."""
+    return {
+        "ns": {k: v["wall_ns"] for k, v in samples.items()},
+        "median_ns": {k: statistics.median(v["wall_ns"]) for k, v in samples.items()},
+        "counters": samples,
+        "median": {k: {key: statistics.median(n) for key, n in v.items()} for k, v in samples.items()},
+        "minimum": {k: {key: min(v[key]) for key in ("cpu_ns", "cycles")} for k, v in samples.items()},
+        "load_1m": loads,
+    }
+
+
+def show(filename, row):
+    print(f"{filename}, {row['passes']} passes, load {min(row['load_1m']):.0f} to {max(row['load_1m']):.0f}")
+    for name, how in row.get("reading", {}).items():
+        print(f"  {name} reads the {how}" if how == "whole file" else f"  {name} reads {how}")
+    for name, m in row["median"].items():
+        low = row["minimum"][name]
+        print(f"  {name:20} median {m['cpu_ns'] / 1e6:8.2f} ms CPU {m['wall_ns'] / 1e6:8.2f} ms wall "
+              f"{m['cycles'] / 1e6:8.1f}M cycles {m['instructions'] / m['cycles']:5.2f} IPC   "
+              f"lowest {low['cpu_ns'] / 1e6:8.2f} ms {low['cycles'] / 1e6:8.1f}M   "
+              f"peak {m['peak_rss'] / 1e6:6.1f} MB", flush=True)
+
+
+def check(out, drivers, rounds=0, rows=None, hashing=True):
+    """Check every program, then time them. Parse-only programs leave the hashes at zero."""
     dependencies(out)
+    rows = rows or ROWS
     info = {
         "platform": platform.platform(),
         "revision": version("git", "rev-parse", "HEAD"),
@@ -116,21 +204,47 @@ def check(out, drivers, rounds=0):
         "binaries_sha256": {key: digest(out / cmd[0]) for key, cmd in drivers.items()},
         "commands": drivers, "rounds": rounds, "rows": {},
     }
+    if APPLE:
+        info["machine"] = machine()
+        info["source_sha256"][vela_program()] = digest(HERE / vela_program())
+        info["inputs_sha256"].update({name: digest(out / name) for name in rows})
     prepared = {}
-    for filename, passes in ROWS.items():
+    for filename, passes in rows.items():
         data = out / filename
-        want = expected(data.read_bytes(), passes)
+        want = expected(data.read_bytes(), passes, hashing)
         cmds = {lang: [out / cmd[0], *cmd[1:], data, str(passes)] for lang, cmd in drivers.items()}
+        windowed = APPLE and filename in LARGE and "vela" in cmds and (out / WINDOWED).exists()
+        if windowed:
+            cmds["vela"][0] = out / WINDOWED
+        refused = {lang: reason for lang in cmds if (reason := refusal(cmds[lang]))} if filename in LARGE else {}
+        for lang in refused:
+            del cmds[lang]
         for command in cmds.values():
             execute(command, want, False)
         print(filename, "checked", *cmds, flush=True)
         prepared[filename] = (cmds, want)
         info["rows"][filename] = {"passes": passes, "bytes": data.stat().st_size,
                                   "stdout": want.decode("ascii")}
+        if windowed:
+            info["binaries_sha256"][WINDOWED] = digest(out / WINDOWED)
+            info["rows"][filename]["reading"] = {lang: "bounded windows" if lang == "vela" else "whole file"
+                                                 for lang in cmds}
+        if refused:
+            print(filename, "not supported by", *refused, flush=True)
+            info["rows"][filename]["unsupported"] = refused
 
     if rounds:
         info["clock"] = "elapsed nanoseconds, process start through exit including file read and stdout"
         info["order"] = orders(list(drivers), rounds)
+        if APPLE:
+            info["counters"] = ("user and system CPU nanoseconds, cycles and instructions of the whole process from "
+                                "proc_pid_rusage, p_ for the share on performance cores, and peak resident bytes")
+            info["load_at_start"] = os.getloadavg()
+            for filename, (cmds, want) in prepared.items():
+                info["rows"][filename].update(summary(*measure(cmds, want, info["order"])))
+                show(filename, info["rows"][filename])
+            info["load_at_end"] = os.getloadavg()
+            return info
         for filename, (cmds, want) in prepared.items():
             samples = {lang: [] for lang in cmds}
             for order in info["order"]:
@@ -148,11 +262,15 @@ if __name__ == "__main__":
     ap.add_argument("--wall", type=Path)
     ap.add_argument("--repeat", type=int, default=12)
     ap.add_argument("--compare", action="store_true", help="compare baseline and current Vela builds only")
+    ap.add_argument("--extended", action="store_true", help="use the additional documents and the large mixed stream")
+    ap.add_argument("--fetch", action="store_true", help="download missing extended documents")
     args = ap.parse_args()
     if args.wall and (args.wall.exists() or args.repeat <= 0):
         ap.error("use a fresh report path and positive trial count")
     commands = {"before": ["baseline"], "after": DRIVERS["vela"]} if args.compare else DRIVERS
-    result = check(args.out.resolve(), commands, args.repeat if args.wall else 0)
+    directory = args.out.resolve()
+    files = {**corpora.extended(directory, args.fetch), **corpora.mixed(directory)} if args.extended else ROWS
+    result = check(directory, commands, args.repeat if args.wall else 0, files)
     if args.wall:
         with args.wall.open("x") as f:
             json.dump(result, f, indent=2)

@@ -1,0 +1,91 @@
+// Write JSON from strings, selected fields and a whole document. Every
+// round reuses one output buffer. See README.md for the equal work rules.
+import builder
+import json
+
+fn lines(text: string, mut found: stringVector) {
+    start = 0
+    for i in 0..text.len {
+        if text[i] == '\n' {
+            line = slice(text, start, i)
+            push(mut found, line.value)
+            start = i + 1
+        }
+    }
+}
+
+fn quoteAll(mut out: byteVector, strings: stringVector) {
+    push(mut out, '[')
+    for i in 0..strings.len {
+        if i != 0 { push(mut out, ',') }
+        json.appendString(mut out, strings[i])
+    }
+    push(mut out, ']')
+}
+
+// Keep the rows with age >= 60 and copy three of their fields.
+fn filter(mut out: byteVector, doc: string, mut fields: dict, mut values: u64[]) {
+    rows = json.numericRows(doc, "rows", 1, mut fields, mut values)
+    if rows == 0 { fail("invalid rows") }
+    push(mut out, '[')
+    first = true
+    for row in 0..rows - 1 {
+        at = row * 4
+        if values[at] >= 60 {
+            if values[at + 1] == 0 || values[at + 2] == 0 || values[at + 3] == 0 { fail("missing field") }
+            if !first { push(mut out, ',') }
+            first = false
+            push(mut out, "{\"id\":")
+            json.appendValue(mut out, doc, values[at + 1])
+            push(mut out, ",\"name\":")
+            json.appendValue(mut out, doc, values[at + 2])
+            push(mut out, ",\"score\":")
+            json.appendValue(mut out, doc, values[at + 3])
+            push(mut out, '}')
+        }
+    }
+    push(mut out, ']')
+}
+
+fn minify(mut out: byteVector, doc: string) {
+    end = json.appendValue(mut out, doc, 0)
+    if end == 0 || json.skip(doc, end) != doc.len { fail("invalid JSON document") }
+}
+
+fn rounds(text: string) -> u64 {
+    n = 0
+    for i in 0..text.len { n = n * 10 + text[i] - '0' }
+    return n
+}
+
+fn main() {
+    mode = arg(1)
+    doc = readFile(arg(2))?
+    strings = stringVector()
+    fields = dict()
+    size = 0
+    if mode == "quote" { lines(doc, mut strings) }
+    if mode == "filter" {
+        fields["age"] = 0
+        fields["id"] = 0
+        fields["name"] = 0
+        fields["score"] = 0
+        // No row with four fields is shorter than 32 bytes.
+        size = doc.len / 8 + 4
+    }
+    values = array(size)
+    out = byteVector()
+    for i in 0..rounds(arg(3)) {
+        clear(mut out)
+        if mode == "quote" {
+            quoteAll(mut out, strings)
+        } else if mode == "filter" {
+            filter(mut out, doc, mut fields, mut values)
+        } else if mode == "minify" {
+            minify(mut out, doc)
+        } else {
+            fail("usage: transform quote|filter|minify FILE ROUNDS")
+        }
+    }
+    print(builder.finish(out)?)
+}

@@ -1,11 +1,14 @@
 """Build the JSON stream comparison in a caller-supplied scratch directory."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
+import platform
 import shlex
 import shutil
 import subprocess
+import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -25,14 +28,40 @@ PINS = {
     "simdjson_bench.cpp": (DRIVER + "cpp/simdjson_bench.cpp", "7b4f7f4251984712910ff7976d49dd1d5030d4f520a43d178d773fdf723cf8ea"),
     "main.blood": (DRIVER + "blood/main.blood", "7b8ca97762e05a3490a0d8c83e2b45dee85359a32476c91257abd67df3475411"),
 }
+APPLE = (sys.platform, platform.machine()) == ("darwin", "arm64")
+# Flags for every rival. Each host gets the fastest setting we found for it,
+# see variants.py and the README for the alternatives that were measured.
+LINUX = {
+    "cxx": ["-O3", "-march=x86-64-v3", "-mpclmul", "-flto=thin", "-std=c++17", "-DSIMDJSON_EXCEPTIONS=0"],
+    "rustflags": "-C target-cpu=x86-64-v3",
+    "cargo": [],
+    "blood": ["--release", "--lto", "thin"],
+    "blood_cpu": "x86-64-v3",
+}
+DARWIN = {
+    "cxx": ["-O3", "-mcpu=native", "-flto", "-std=c++17", "-DSIMDJSON_EXCEPTIONS=0"],
+    "rustflags": "-C target-cpu=native",
+    "cargo": ["--config", 'profile.release.lto="fat"'],
+    "blood": ["--release", "--opt", "3", "--lto", "full"],
+    "blood_cpu": "native",
+}
+FLAGS = DARWIN if APPLE else LINUX
+# Places where the macOS installers leave tools that are not on every PATH.
+TOOLS = [Path.home() / "Library/Developer/Blood/bin", Path("/opt/homebrew/opt/lld/bin"),
+         Path("/opt/homebrew/opt/lld@22/bin")] if APPLE else []
+
+
+def search_path(environ=os.environ):
+    """Keep the caller's PATH first and append the usual macOS tool folders."""
+    return os.pathsep.join([environ.get("PATH", os.defpath), *(str(p) for p in TOOLS if p.is_dir())])
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def dependencies(out, fetch=False):
-    for name, (url, wanted) in PINS.items():
+def fetch_pins(out, pins, fetch=False):
+    for name, (url, wanted) in pins.items():
         path = out / name
         if not path.exists() and fetch:
             data = subprocess.check_output(["curl", "-q", "--proto", "=https", "--proto-redir",
@@ -43,6 +72,10 @@ def dependencies(out, fetch=False):
                 f.write(data)
         if not path.is_file() or digest(path) != wanted:
             raise ValueError(f"missing or incorrect {name}, fetch into a fresh directory")
+
+
+def dependencies(out, fetch=False):
+    fetch_pins(out, PINS, fetch)
 
 
 def blood_source(src):
@@ -59,41 +92,73 @@ def blood_source(src):
 
 
 def run(cmd, cwd, **env):
-    subprocess.run(cmd, check=True, cwd=cwd, env={**os.environ, **env})
+    env = {**os.environ, **env}
+    if APPLE:
+        env["PATH"] = search_path(env)
+        # Resolve here because Popen searches the PATH of this process.
+        cmd = [shutil.which(str(cmd[0]), path=env["PATH"]) or cmd[0], *cmd[1:]]
+    subprocess.run(cmd, check=True, cwd=cwd, env=env)
 
 
-def build_others(out, fetch):
-    dependencies(out, fetch)
-    cpp = shlex.split(os.environ.get("CXX", "clang++"))
-    run([*cpp, "-O3", "-march=x86-64-v3", "-mpclmul", "-flto=thin", "-std=c++17",
-         "-DSIMDJSON_EXCEPTIONS=0", "-I.", "simdjson_bench.cpp", "simdjson.cpp",
-         "-o", "simdjson-bench"], out)
-    run(["./simdjson-bench", "info"], out)
+def build_simdjson(out, flags=FLAGS, source="simdjson_bench.cpp", name="simdjson-bench", compiler=None):
+    cpp = shlex.split(compiler or os.environ.get("CXX", "clang++"))
+    run([*cpp, *flags["cxx"], "-I.", source, "simdjson.cpp", "-o", name], out)
+    run(["./" + name, "info"], out)
+
+
+def build_rust(out, fetch=False, flags=FLAGS, source=HERE / "stream.rs", name="rust-json"):
     rust = out / "rust"
     rust.mkdir(exist_ok=True)
-    for name in ("Cargo.toml", "Cargo.lock", "stream.rs"):
-        shutil.copyfile(HERE / name, rust / name)
-    run(["cargo", "build", "--release", "--locked", *([] if fetch else ["--offline"])],
-        rust, RUSTFLAGS="-C target-cpu=x86-64-v3", CARGO_TARGET_DIR=str(rust / "target"))
-    shutil.copy(rust / "target/release/stream-json", out / "rust-json")
+    for file in ("Cargo.toml", "Cargo.lock"):
+        shutil.copyfile(HERE / file, rust / file)
+    shutil.copyfile(source, rust / "stream.rs")
+    run(["cargo", "build", "--release", "--locked", *([] if fetch else ["--offline"]), *flags["cargo"]],
+        rust, RUSTFLAGS=flags["rustflags"], CARGO_TARGET_DIR=str(rust / "target"))
+    shutil.copy(rust / "target/release/stream-json", out / name)
+
+
+def build_blood(out, flags=FLAGS, text=None, name="blood-json", native=None):
+    """Build the Pull driver, or a changed copy that may call one C file."""
     home = out / "blood/home"
     src = out / "blood/src"
     home.mkdir(parents=True, exist_ok=True)
     src.mkdir(parents=True, exist_ok=True)
     run(["git", "init", "--quiet"], src)
-    (src / "main.blood").write_text(blood_source((out / "main.blood").read_text()))
-    (src / "package.blood").write_text('Package { name: "bench_json", src: ".", entry: "bench_json.main" }\n')
-    run(["blood", "build", "bench_json.main", "--release", "--lto", "thin", "-o", out / "blood-json"],
+    (src / "main.blood").write_text(text or blood_source((out / "main.blood").read_text()))
+    extra = ""
+    if native:
+        shutil.copyfile(native, src / native.name)
+        extra = f', ffi: Ffi {{ symbols: ["control_fold"], common: Link {{ c_sources: ["{native.name}"] }} }}'
+    (src / "package.blood").write_text(f'Package {{ name: "bench_json", src: ".", entry: "bench_json.main"{extra} }}\n')
+    run(["blood", "build", "bench_json.main", *flags["blood"], "-o", out / name],
         src, HOME=str(home), BLOOD_DB=str(home / "store"), XDG_CACHE_HOME=str(home / "cache"),
-        BLOOD_CPU="x86-64-v3", BLOOD_JOBS="3")
+        BLOOD_CPU=flags["blood_cpu"], BLOOD_JOBS="3")
 
 
-def build_vela(out):
+def build_others(out, fetch):
+    dependencies(out, fetch)
+    build_simdjson(out)
+    build_rust(out, fetch)
+    build_blood(out)
+
+
+def vela_program():
+    """Apple Silicon uses the column reader once the package provides it."""
+    return "columns.vel" if APPLE and (HERE / "columns.vel").is_file() else "stream.vel"
+
+
+# An optional program that reads a file in bounded windows. The runner uses it
+# only for files that readFile refuses and says so in the report.
+WINDOWS = "windows.vel"
+
+
+def build_vela(out, program=None, name="vela-json"):
     # Share the compiler's exact arbitrary-precision decimal fallback.
-    shutil.copyfile(HERE / "stream.vel", out / "stream.vel")
+    program = program or HERE / vela_program()
+    shutil.copyfile(program, out / program.name)
     shutil.copyfile(ROOT / "packages/vela/bootstrap/core/decimal.vel", out / "decimal.vel")
-    run(["./vela", "check", out / "stream.vel", "--json"], ROOT, VELA_DRIVER="self-hosted")
-    run(["./vela", "build", out / "stream.vel", "-o", out / "vela-json"], ROOT, VELA_DRIVER="self-hosted")
+    run(["./vela", "check", out / program.name, "--json"], ROOT, VELA_DRIVER="self-hosted")
+    run(["./vela", "build", out / program.name, "-o", out / name], ROOT, VELA_DRIVER="self-hosted")
 
 
 if __name__ == "__main__":
@@ -107,3 +172,8 @@ if __name__ == "__main__":
     if not args.vela_only:
         build_others(directory, args.fetch)
     build_vela(directory)
+    if vela_program() != "stream.vel":
+        # Keep testing the program that the other platforms use.
+        build_vela(directory, HERE / "stream.vel", "vela-stream")
+    if APPLE and (HERE / WINDOWS).is_file():
+        build_vela(directory, HERE / WINDOWS, "vela-windows")

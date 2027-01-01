@@ -1,0 +1,90 @@
+import json
+import scan
+
+// The same traversal as stream.vel through json.stream. Small columns keep
+// every intermediate word in the first-level cache. Folding several spans
+// at once lets their hash chains overlap.
+const prime = 1099511628211
+const offsetBasis = 14695981039346656037
+
+struct Totals {
+    keys: u64
+    strings: u64
+    numbers: u64
+    numberBits: u64
+}
+
+fn sum(values: u64[], used: u64) -> u64 {
+    total = 0
+    for i in 0..used { total = total + values[i] }
+    return total
+}
+
+fn walk(doc: string, mut state: u64[], mut keys: u64[], mut strings: u64[], mut numbers: u64[], mut stats: u64[]) {
+    for i in 0..state.len { state[i] = 0 }
+    // The wrapping sum of the hashes, then the decoded bytes.
+    keyFold = array(2)
+    stringFold = array(2)
+    seen = Totals(0, 0, 0, 0)
+    result = 2
+    while result == 2 {
+        result = json.stream(doc, mut state, mut keys, mut strings, mut numbers)
+        if result == 0 { fail("invalid JSON near byte " + text(state[0])) }
+        if state[10] != 0 {
+            json.hashSpans(doc, mut keys, state[10], offsetBasis, prime, mut keyFold)
+            seen.keys = seen.keys + state[10] / 2
+            state[10] = 0
+        }
+        if state[11] != 0 {
+            json.hashSpans(doc, mut strings, state[11], offsetBasis, prime, mut stringFold)
+            seen.strings = seen.strings + state[11] / 2
+            state[11] = 0
+        }
+        seen.numbers = seen.numbers + state[12]
+        seen.numberBits = seen.numberBits + sum(numbers, state[12])
+        state[12] = 0
+    }
+    // Publish the totals only after the complete document has validated.
+    stats[0] = stats[0] + state[5]
+    stats[1] = stats[1] + state[6]
+    stats[2] = stats[2] + seen.keys
+    stats[3] = stats[3] + seen.strings
+    stats[4] = stats[4] + seen.numbers
+    stats[5] = stats[5] + state[7]
+    stats[6] = stats[6] + state[8]
+    stats[7] = stats[7] + state[9]
+    stats[8] = stats[8] + keyFold[1]
+    stats[9] = stats[9] + stringFold[1]
+    stats[10] = stats[10] + keyFold[0]
+    stats[11] = stats[11] + stringFold[0]
+    stats[12] = stats[12] + seen.numberBits
+}
+
+fn hexWord(n: u64) -> string {
+    digits = "0123456789abcdef"
+    buf = heap(16)
+    for i in 0..16 { buf[15 - i] = digits[(n >> (4 * i)) & 15] }
+    result = scan.asText(buf)
+    return result.value
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    times = arg(2)
+    count = scan.integer(times, 0)
+    if count.end != times.len || count.value <= 0 { fail("invalid count") }
+    stats = array(13)
+    state = array(16)
+    keys = array(2048)
+    strings = array(2048)
+    numbers = array(2048)
+    for i in 0..u64(count.value) {
+        walk(doc, mut state, mut keys, mut strings, mut numbers, mut stats)
+    }
+    print("iters=" + times + " objs=" + text(stats[0]) + " arrs=" + text(stats[1]) +
+        " keys=" + text(stats[2]) + " strs=" + text(stats[3]) + " nums=" + text(stats[4]) +
+        " trues=" + text(stats[5]) + " falses=" + text(stats[6]) + " nulls=" + text(stats[7]) +
+        " key_bytes=" + text(stats[8]) + " str_bytes=" + text(stats[9]) +
+        " key_hash=" + hexWord(stats[10]) + " str_hash=" + hexWord(stats[11]) +
+        " num_bits_sum=" + hexWord(stats[12]))
+}

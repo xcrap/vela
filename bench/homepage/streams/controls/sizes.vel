@@ -1,0 +1,15 @@
+// Parse-only control. Count decoded bytes without hashing them. Spans with an
+// escape are decoded into a reused buffer first, like the scratch buffer of the
+// Blood and Rust readers. Every other span already has its decoded length.
+fn decodeSpans(doc: string, spans: u64[], used: u64, mut decoded: u8[], mut out: u64[]) {
+    size = 0
+    slot = 0
+    while slot < used {
+        start = spans[slot]
+        shape = spans[slot + 1]
+        slot = slot + 2
+        if shape & 1 == 0 { size = size + (shape >> 1) }
+        else { size = size + json.portableUnescape(doc, start, start + (shape >> 1), mut decoded, 0) }
+    }
+    out[1] = out[1] + size
+}

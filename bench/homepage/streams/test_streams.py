@@ -11,6 +11,12 @@ import unittest
 from run import DRIVERS, expected, orders
 
 OUT = Path(sys.argv.pop(1)).resolve() if __name__ == "__main__" and len(sys.argv) > 1 else None
+# Apple Silicon times the column reader and keeps the portable program beside it.
+VELA = [DRIVERS["vela"][0], *(["vela-stream"] if OUT and (OUT / "vela-stream").exists() else [])]
+
+# Finished controls that still hash. Their rivals are part of published claims.
+CONTROLS = [[name, *command[1:]] for lang, command in DRIVERS.items() for suffix in ("lanes", "kernel", "once", "kernel-once", "each")
+            if OUT and (OUT / (name := f"{lang}-{suffix}")).exists()]
 
 
 class Checks(unittest.TestCase):
@@ -32,6 +38,31 @@ class Checks(unittest.TestCase):
         with self.assertRaises(ValueError):
             expected(b"NaN", 1)
 
+    @unittest.skipUnless(CONTROLS, "build the controls first")
+    def test_controls(self):
+        rng = random.Random(41)
+        words = ["a", "é", "京", "🌊", "\\", '"', "\n", "plain text ", "0123456789abcdef"]
+        documents = [b'"x"', b'["' + b"q" * 40 + b'"]', b"[]", b'{"":""}']
+        # Cross the queue of 1,024 strings, the 64 KiB buffer and every lane
+        # width, with and without escapes. Repeat text so stale bytes show.
+        for lengths in (range(0, 200), [32] * 1023, [33] * 1024, [64] * 1025, [40] * 3000, [65535, 65536, 65537, 5, 200000],
+                        [30000, 30000, 30000, 31, 32, 33], *[[50 * k + 32 for k in range(n)] for n in range(1, 18)]):
+            plain = ["xyz0123"[i % 7] * n for i, n in enumerate(lengths)]
+            documents.append(json.dumps(plain).encode())
+            documents.append(json.dumps([s[:-1] + "\n" if s else s for s in plain]).encode())
+            documents.append(json.dumps({s[:60]: s for s in plain}).encode())
+        for _ in range(60):
+            texts = ["".join(rng.choices(words, k=rng.randrange(40))) for _ in range(rng.randrange(60))]
+            documents.append(json.dumps([texts, {t: t for t in texts}], ensure_ascii=rng.random() < 0.5).encode())
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d) / "fixture"
+            for document in documents:
+                data.write_bytes(document)
+                want = expected(document, 3)
+                for exe, *mode in CONTROLS:
+                    run = subprocess.run([OUT / exe, *mode, data, "3"], capture_output=True, timeout=20)
+                    self.assertEqual((run.returncode, run.stdout), (0, want), (exe, document[:100], run.stderr))
+
     @unittest.skipUnless(OUT, "supply the build directory")
     def test_parsers(self):
         with tempfile.TemporaryDirectory() as d:
@@ -40,11 +71,14 @@ class Checks(unittest.TestCase):
             def check(text, languages):
                 data.write_bytes(text.encode("utf-8"))
                 want = expected(data.read_bytes(), 3)
-                for lang in languages:
-                    exe, *mode = DRIVERS[lang]
+                commands = [[exe] for exe in VELA] if "vela" in languages else []
+                commands += [DRIVERS[lang] for lang in languages if lang != "vela"]
+                if set(languages) == set(DRIVERS):
+                    commands += CONTROLS
+                for exe, *mode in commands:
                     run = subprocess.run([OUT / exe, *mode, data, "3"], capture_output=True, timeout=20)
-                    self.assertEqual(run.returncode, 0, (lang, run.stderr))
-                    self.assertEqual(run.stdout, want, (lang, text[:100]))
+                    self.assertEqual(run.returncode, 0, (exe, run.stderr))
+                    self.assertEqual(run.stdout, want, (exe, text[:100]))
 
             check('{"x":{"é": [1.01, 2, null, true, false, {}, []]}, "x": "🌊", '
                   '"\\u2603":"\\ud83c\\udf0a\\n\\t\\""}', DRIVERS)
@@ -162,6 +196,31 @@ class Checks(unittest.TestCase):
                     decimal = raw[:split] + "." + raw[split:]
                     check("[-0.0,-" + decimal + "," + decimal + "e-2]", ["vela"])
 
+            # Columns hold a fixed number of spans and numbers. Cross every
+            # likely capacity with one kind of value, then with all of them,
+            # so a full column meets each grammar position.
+            for count in (255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 2047, 2048, 2049, 4097):
+                check("[" + ",".join(["-1.5"] * count) + "]", ["vela"])
+                check("[" + ",".join(['"s\\n"'] * count) + "]", ["vela"])
+                check("{" + ",".join(['"k":[]'] * count) + "}", ["vela"])
+                check("[" + ",".join(['{"k\\t":"v","n":7}'] * count) + "]", ["vela"])
+            # Put each kind of token on every offset of a 64-byte block, with
+            # a block boundary inside strings, escapes, numbers and literals.
+            unit = r'{"aé":[-12.5e1,true,null,"\\\"","\ud83c\udf0a"],"":{"b":false}}'
+            for shift in range(66):
+                check(" " * shift + "[" + unit + "," + unit + "]", ["vela"])
+                check('["' + "x" * shift + '",' + unit + ',"' + "y" * (64 - shift % 64) + '"]', ["vela"])
+            # Interleaved hashing refills lanes at different times. Use every
+            # length around the block sizes, in rising and mixed order, and
+            # leave one to nine strings in the last batch.
+            sizes = list(range(0, 140))
+            check(json.dumps(["ab" * (n // 2) + "c" * (n % 2) for n in sizes]), DRIVERS)
+            rng.shuffle(sizes)
+            check(json.dumps([chr(33 + n % 90).replace("\\", "x").replace('"', "y") * n for n in sizes]), DRIVERS)
+            for count in range(1, 10):
+                check(json.dumps([str(i) * (40 * i + 1) for i in range(count)]), DRIVERS)
+            check(json.dumps(["é\n" * n for n in range(0, 90)]), DRIVERS)
+
             malformed = [b"", b"   ", b"[1,]", b"[+2]", b"[00]", b"[1.]", b"[1e]", b'["\xc0\x80"]',
                          b'{"a":0 "b":1}', b'{"a":false,}', b'{"a":"\\ud800"}', b'{}[]',
                          b'["\\u0000"]', b"[1e999]", b"[" * 129 + b"]" * 129, b"[{}",
@@ -196,11 +255,18 @@ class Checks(unittest.TestCase):
                     malformed.append(b'["ok\\n\\' + bytes([code]) + b'x"]')
             for tail in (b'\\', b'\\n', b'\\u', b'\\u123', b'\\ud800\\u1234', b'\\ud800'):
                 malformed.append(b'"prefix\\n\\r' + tail)
+            # Errors after a full column must still reject the whole document.
+            for count in (1023, 1024, 2047, 2048, 2049):
+                for item in (b"1", b'"s"', b'{"k":0}', b"[]"):
+                    body = b",".join([item] * count)
+                    malformed.extend([b"[" + body + b",]", b"[" + body, b"[" + body + b"}", b"[" + body + b"]]",
+                                      b"[" + body + b",01]", b"[" + body + b',"\\x"]'])
             for bad in malformed:
                 data.write_bytes(bad)
-                run = subprocess.run([OUT / "vela-json", data, "1"], capture_output=True, timeout=20)
-                self.assertEqual(run.returncode, 1, (bad, run.stderr))
-                self.assertNotIn(b"iters=", run.stdout, bad)
+                for exe in VELA:
+                    run = subprocess.run([OUT / exe, data, "1"], capture_output=True, timeout=20)
+                    self.assertEqual(run.returncode, 1, (exe, bad[:200], run.stderr))
+                    self.assertNotIn(b"iters=", run.stdout, (exe, bad[:200]))
 
 
 if __name__ == "__main__":
