@@ -195,10 +195,17 @@
     b.hi .Ninflate_body
     cmp x14, #2
     b.eq 2f
+    cmp x14, #1
+    b.eq 1f
     cmp x14, #5
     b.ne .Ninflate_body
     ldr x15, [x0, #Ninflate_s_final]
     cbnz x15, .Ninflate_body
+    b 2f
+1:  cbnz x4, .Ninflate_body         // a stored block starts at a whole byte
+    ldr x15, [x0, #Ninflate_s_length]
+    cmp x15, #16, lsl #12
+    b.hs .Ninflate_body             // its length is still to be read
     // Distinct arrays cannot overlap. Leave a caller that managed it to Vela.
 2:  ldr x8, [x0, #Ninflate_s_mask]
     sub x15, x8, #255
@@ -251,6 +258,8 @@
     mov x7, x5
     cmp x17, #5
     b.eq .Ninflate_block
+    cmp x17, #1
+    b.eq .Ninflate_stored_rest
 
 // Refill first where a long code may have left fewer than 11 bits.
 .Ninflate_again:
@@ -351,9 +360,20 @@
     csel x12, x20, xzr, ne
     b .Ninflate_tail
 
-// Move the rest of the input, at most 327 bytes, to the frame.
+// Move the rest of the input, at most 334 bytes, to the frame. First return
+// the whole bytes in the bit buffer, since a stored block may start in them.
 // Uses x15 to x17, x19 and v0 to v3, and restarts the count of turns.
 .Ninflate_bounce:
+    and x4, x4, #63
+    lsr x16, x4, #3
+    sub x17, x1, x14
+    cmp x16, x17
+    csel x16, x16, x17, lo
+    sub x1, x1, x16
+    sub x4, x4, x16, lsl #3
+    mov x16, #-1
+    lsl x16, x16, x4
+    bic x3, x3, x16
     add x15, sp, #Ninflate_f_input
     movi v0.2d, #0
     mov x16, x15
@@ -595,8 +615,7 @@
     ldp x19, x20, [sp], #96
     ret
 
-// The block ended. Start the next one here if it has Huffman codes and a
-// complete header.
+// The block ended. Start the next one here if its header is complete.
 .Ninflate_end:
     cbnz x12, .Ninflate_undo        // a length without a distance
     Ninflate_real .Ninflate_undo
@@ -827,9 +846,82 @@
     mov x7, x5
     b .Ninflate_again
 
+// Copy a stored block as far as both buffers go.
+.Ninflate_stored_rest:
+    mov x19, x1
+    ldr x16, [x0, #Ninflate_s_length]
+    b 1f
+.Ninflate_stored:
+    and x4, x4, #63
+    sub x4, x4, #3
+    and x21, x3, #1
+    lsr x3, x3, #3
+    and x15, x4, #7
+    sub x4, x4, x15
+    lsr x3, x3, x15
+    and x16, x3, #65535
+    ubfx x17, x3, #16, #16
+    eor x17, x17, x16
+    mov w19, #65535
+    cmp x17, x19
+    b.ne .Ninflate_wait_header
+    sub x4, x4, #32
+    sub x19, x1, x4, lsr #3         // where the data starts
+    add x17, x10, #8
+    cmp x19, x17
+    b.hi .Ninflate_wait_header
+    // A forged state can hold more bits than the header takes.
+    ldr x17, [sp, #Ninflate_f_bounced]
+    cmp x17, #0
+    add x17, sp, #Ninflate_f_input
+    csel x17, x17, x14, ne
+    cmp x19, x17
+    b.lo .Ninflate_wait_header
+    str x21, [x0, #Ninflate_s_final]
+1:  mov x3, #0
+    mov x4, #0
+    add x17, x10, #8
+    sub x17, x17, x19
+    cmp x16, x17
+    csel x20, x16, x17, lo
+    add x17, x11, #Ninflate_room
+    sub x17, x17, x2
+    cmp x20, x17
+    csel x20, x20, x17, lo
+    sub x12, x16, x20               // what remains for later
+    add x1, x19, x20
+    subs x20, x20, #64
+    b.lo 3f
+2:  ldp q0, q1, [x19], #32
+    ldp q2, q3, [x19], #32
+    stp q0, q1, [x2], #32
+    stp q2, q3, [x2], #32
+    subs x20, x20, #64
+    b.hs 2b
+3:  adds x20, x20, #64
+    b.eq 6f
+    cmp x20, #16
+    b.lo 5f
+4:  ldr q0, [x19], #16
+    str q0, [x2], #16
+    sub x20, x20, #16
+    cmp x20, #16
+    b.hs 4b
+    cbz x20, 6f
+5:  ldrb w17, [x19], #1
+    strb w17, [x2], #1
+    subs x20, x20, #1
+    b.ne 5b
+6:  mov x15, #1
+    cbnz x12, .Ninflate_leave
+    ldr x16, [x0, #Ninflate_s_final]
+    cbnz x16, .Ninflate_wait
+    b .Ninflate_block
+
 .Ninflate_simple:
     cmp w16, #1
-    b.ne .Ninflate_wait_header      // stored, or an error
+    b.lo .Ninflate_stored
+    b.hi .Ninflate_wait_header      // an error
     lsr x3, x3, #3
     sub w4, w4, #3
     Ninflate_real .Ninflate_wait_header
@@ -1144,7 +1236,7 @@
 // Decode one raw stream that starts at byte x1 of x0 into x2, from its start to
 // its end. The state lives on the stack, so nothing is allocated or cleared.
 // The kernel reads no table before it has built it. Anything but a complete
-// stream in Huffman blocks starts again in the Vela code.
+// stream starts again in the Vela code.
 // hook user_9600_flate_inflateWhole .Ninflate_whole
 .set Ninflate_w_state, Ninflate_s_words * 8 + 32
 .set Ninflate_w_pages, Ninflate_w_state / 4096

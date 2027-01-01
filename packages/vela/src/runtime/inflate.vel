@@ -570,7 +570,7 @@ fn inflateRun(mut s: u64[], data: u8[], mut out: u8[]) -> u64 {
     while true {
         phase = s[inflatePhase]
         status = inflateGo
-        if phase == inflateSymbol || phase == inflateBlock { inflateFast(mut s, data, mut out) }
+        if phase == inflateSymbol || phase == inflateBlock || phase == inflateStored { inflateFast(mut s, data, mut out) }
         phase = s[inflatePhase]
         if phase == inflateSymbol {
             entry = inflateNext(mut s, data, false)

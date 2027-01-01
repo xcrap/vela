@@ -83,6 +83,10 @@ int main(void) {
             state[IN] = next() % (n + 1) / (1 + next() % 8);
             state[OUT] = next() % (m + 1) / (1 + next() % 8);
             state[BEGIN] = state[OUT] / (1 + next() % 3);
+            if (turn % 5 == 2) {  // in the middle of a stored block
+                state[PHASE] = 1; state[COUNT] = next() % 8 ? 0 : 8; state[BITS] = 0; state[FINAL] = next() % 2;
+                state[LENGTH] = next() % 8 ? next() % (next() % 2 ? 100 : 65536) : 65536 + (next() >> next() % 64);
+            }
         }
         const void *data = view(in, n);
         int bad = turn % 16 == 7 ? 1 + next() % (m ? 10 : 8) : 0;  // no bytes overlap nothing
@@ -91,7 +95,7 @@ int main(void) {
         if (bad == 2) state[IN] = n + 1 + (next() >> (1 + next() % 60));
         if (bad == 3) state[OUT] = m + 1 + (next() >> (1 + next() % 60));
         if (bad == 4) state[BEGIN] = state[OUT] + 1 + (next() >> (1 + next() % 60));
-        if (bad == 5) state[PHASE] = next() % 2 ? 0 : 6 + next();
+        if (bad == 5) state[PHASE] = next() % 2 ? 0 : 6 + (next() >> 1);
         if (bad == 6) state[-1] = next() % WORDS;
         if (bad == 7) s = (uint64_t *)((uint64_t)state | 1ull << 63);
         if (bad == 8) to = (uint8_t *)((uint64_t)out | 1ull << 63);
@@ -111,7 +115,7 @@ int main(void) {
         need(state[IN] <= n && state[OUT] <= m && state[OUT] >= start, "position out of range");
         need(state[COUNT] < 64 && (state[COUNT] < 8 || state[IN] == 0), "whole bytes left in the bit buffer");
         need(!(state[BITS] >> state[COUNT]), "stray bits above the count");
-        need(state[PHASE] == 2 || state[PHASE] == 3 || state[PHASE] == 5, "unknown phase");
+        need((state[PHASE] == 1 && state[LENGTH] < 65536) || state[PHASE] == 2 || state[PHASE] == 3 || state[PHASE] == 5, "unknown phase");
         need(!memcmp(copy, out, start), "changed earlier output");
         for (int i = 0; i < 18; i++) if (i == 0 || i == BEGIN || (i > 7 && i != LENGTH)) need(state[i] == old[i], "changed a state word it does not own");
     }
@@ -144,8 +148,10 @@ int main(void) {
         static uint8_t body[OUTPUT];
         size_t size = next() % (turn % 32 ? 1500 : 60000), room = turn % 4 == 1 ? next() % 1600 : size + (turn & 8 ? next() % 300 : 0);
         for (size_t k = 0; k < size; k++) body[k] = turn % 3 ? "etaoin shrdlu,.\n"[next() % (1 + turn % 16)] : k < 40 ? next() : body[k - 1 - next() % 40];
+        // Noise between text makes stored blocks follow coded ones.
+        if (turn % 7 == 3) for (size_t k = 0; k < size; k++) if (k / 300 % 2) body[k] = next();
         z_stream z = {0};
-        need(!deflateInit2(&z, 1 + turn % 9, 8, -15, 1 + turn % 9, turn % 5 == 2 ? Z_FIXED : turn % 5 == 3 ? Z_HUFFMAN_ONLY : 0), "deflateInit2");
+        need(!deflateInit2(&z, turn % 10, 8, -15, turn % 7 == 3 ? 1 : 1 + turn % 9, turn % 5 == 2 ? Z_FIXED : turn % 5 == 3 ? Z_HUFFMAN_ONLY : 0), "deflateInit2");
         size_t from = next() % 3 * (next() % 12);
         uint8_t *packed = copy;
         z.next_in = body; z.avail_in = size; z.next_out = packed; z.avail_out = OUTPUT;
