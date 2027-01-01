@@ -23,6 +23,8 @@ from plan_test import ROOT, TOOLS, environment
 HERE = Path(__file__).resolve().parent
 NEEDED = unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
 LOWEST = -2**63
+# The budget of a thread, see budget.vel.
+WHOLE = 1 << int(re.search(r"fn whole\(\) -> u64 \{ return 1 << (\d+) \}", (HERE / "budget.vel").read_text())[1])
 TYPES = {"u64": ("ulong", 64, "w[i]", "k", "big[i] = {}"),
          "i64": ("long", 64, "i64(w[i])", "s", "big[i] = u64({})"),
          "u32": ("uint", 32, "a[i]", "q", "out[i] = {}")}
@@ -221,6 +223,7 @@ typedef std::atomic<uint> atomic_uint;
 struct uint2 { uint low, high; uint2(uint a, uint b) : low(a), high(b) {} };
 template <typename T, typename F> T as_type(F x) { return std::bit_cast<T>(x); }
 inline ulong clz(ulong x) { return x == 0 ? 64 : __builtin_clzl(x); }
+inline uint subsat(uint x, uint y) { return x > y ? x - y : 0; }
 inline uint ctz(uint x) { return x == 0 ? 32 : __builtin_ctz(x); }
 inline void atomic_store_explicit(atomic_uint *to, uint x, std::memory_order) { *to = x; }
 namespace precise { using std::sqrt; }
@@ -233,6 +236,7 @@ CALLS = """
 static const ulong words[] = {WORDS};
 static const ulong factors[] = {FACTORS};
 static const uint floats[] = {FLOATS};
+static const uint shares[] = {1, 3, 2048, WHOLE - 1, WHOLE}, budgets[] = {0, 1, 2, 1000, 8192, WHOLE - 1, WHOLE};
 template <typename T> static void integers(const char *name) {
     for (ulong x : factors) for (ulong y : factors) {
         const T a = T(x), b = T(y);
@@ -262,6 +266,16 @@ int main() {
             vela_add(a, b, trap), vela_sub(a, b, trap), vela_mul(a, b, trap), vela_div(a, b, trap), vela_sqrt(a, trap);
         }
     }
+    for (uint each : shares) for (uint left : budgets) {
+        uint rest = left;
+        const bool enough = vela_turn(each, rest);
+        printf("turn %u %u %d %u\\n", each, left, enough, rest);
+        for (ulong from : factors) for (ulong to : factors) {
+            uint after = left;
+            const ulong end = vela_span(from, to, each, after);
+            printf("span %u %u %lu %lu %lu %u\\n", each, left, from, to, end, after);
+        }
+    }
     for (uint trap = 0; trap < 16; trap++) {
         atomic_uint fault{0};
         vela_report(&fault, trap);
@@ -275,7 +289,8 @@ for i in 0..w.len {{
     out[i] = f32Bits(sqrt(f[i] + x) - f[i] * x / f32(f64(w[i])) * f32(f64(s))) ^ u32(w[i])
     f[i] = f32(f64(f[i]))
     t = 0
-    for j in 0..i {{ t = t + j * k }}
+    for j in 0..i / k {{ t = t + j * k }}
+    while t % 7 != 3 {{ t = t + 1 }}
     big[i] = big[i] + t
 }}
 }}
@@ -315,7 +330,7 @@ class Helpers(unittest.TestCase):
             (Path(directory) / "metal_stdlib").write_text(LIBRARY)
             code = Path(directory) / "helpers.cpp"
             calls = CALLS
-            for name, numbers in {"WORDS": self.words, "FACTORS": self.factors, "FLOATS": self.floats}.items():
+            for name, numbers in {"WORDS": self.words, "FACTORS": self.factors, "FLOATS": self.floats, "WHOLE": [WHOLE]}.items():
                 calls = calls.replace(name, ", ".join(f"{x}ul" for x in numbers))
             code.write_text(text + calls)
             program = Path(directory) / "helpers"
@@ -335,7 +350,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(done.stderr, "")
         self.assertEqual(done.returncode, 0)
         lines = [line.split() for line in done.stdout.splitlines()]
-        self.assertEqual(len(lines), 3 * len(self.factors)**2 + len(self.words) + len(self.floats) + 16)
+        self.assertEqual(len(lines), (3 + 5 * 7) * len(self.factors)**2 + 5 * 7 + len(self.words) + len(self.floats) + 16)
 
         def signed(x):
             return x - 2**64 if x >> 63 else x
@@ -360,6 +375,13 @@ class Helpers(unittest.TestCase):
                 size = x & 0x7FFFFFFF
                 want = [truncated(x, 0, 2**64 - 1), truncated(x, LOWEST, 2**63 - 1), x | 0x400000 if size > 0x7F800000 else x,
                         8 if 0 < size < 0x800000 or size > 0x7F800000 else 0]
+            elif kind == "turn":
+                each, left, *got = numbers
+                want = [int(left > each), max(left - each, 0)]
+            elif kind == "span":
+                each, left, start, end, *got = numbers
+                cost = max(end - start, 0) * each
+                want = [0, 0] if cost > left else [end, left - cost]
             else:
                 trap, *got = numbers
                 want = [0 if trap == 0 else (trap & -trap).bit_length()]

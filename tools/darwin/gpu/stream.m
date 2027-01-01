@@ -99,7 +99,8 @@ static void finish_oldest(void) {
     if (commands.status != MTLCommandBufferStatusCompleted || vela_gpu_fails("command"))
         refuse(vela_gpu_command_failure(commands));
     uint32_t code = *vela_gpu_fault_word();
-    if (code) refuse((struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = code });
+    if (code) refuse((struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = code,
+        .detail = code == VELA_GPU_FAULT_LONG ? "an iteration ran too long" : NULL });
     double ns = MAX((commands.GPUEndTime - commands.GPUStartTime) * 1e9, 1);
     stream.done.gpu_ns += (uint64_t)ns;
     if (stream.broken.reason) return;

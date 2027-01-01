@@ -6,6 +6,7 @@
 // emission, bit 1 if it takes the trap word, bit 2 if it can set it and bit 3
 // if it returns a checked float. At each of its parameters it has bit 0 for a
 // checked float.
+import budget
 import combine
 import facts
 import prelude
@@ -15,7 +16,7 @@ import tree
 
 fn reset(words: stringVector, mut p: u64[]) {
     facts.release(mut p, 0)
-    for i in 1..11 {
+    for i in 1..13 {
         if i != 7 { p[i] = 0 }
     }
     for i in 0..words.len { p[4096+words.len+i] = 0 }
@@ -48,6 +49,8 @@ fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut i
     traps = facts.survey(words, d, nodes, mut kinds, info, mut p, root)
     info[f] = 1
     if traps || facts.loops(nodes, root) { info[f] = 3 }
+    if facts.pays(words, nodes, kinds, info, p, root) { info[f] = 19 }
+    info[f+1] = budget.work(words, nodes, kinds, info, root)
     result = d[f+7]
     if result == 25 && !returnsRaw(words, nodes, kinds, info, mut p, root) {
         info[f] = info[f] | 8
@@ -72,6 +75,7 @@ fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut i
     }
     if info[f] & 2 != 0 {
         if d[f+6] > 0 { spelling.add(mut out, ", ") }
+        if info[f] & 16 != 0 { spelling.add(mut out, "thread uint &left, ") }
         spelling.add(mut out, "thread uint &trap")
         // An argument may already have set the word.
         p[2] = 1
@@ -176,10 +180,7 @@ fn kernel(
     for j in 0..plans[r+8] {
         if facts.repeats(d, nodes, plans[r+9+3*free+j]) { steered = true }
     }
-    if steered && plans[r+6] & 8 != 0 {
-        facts.line(mut out, p)
-        spelling.add(mut out, "if (*(const device uint *)fault != 0) return;")
-    }
+    if plans[r+6] & 16 != 0 { p[11] = 1 }
     facts.survey(words, d, nodes, mut kinds, info, mut p, bodyOf(nodes, outer))
     // Write the body aside, then declare only what it uses.
     body = byteVector()
@@ -203,6 +204,16 @@ fn kernel(
         facts.helper(mut p, prelude.report())
         facts.line(mut body, p)
         spelling.add(mut body, "vela_report(fault, trap);")
+    }
+    // Other threads may be about to use up their budget like the one that
+    // reported. Without this read, each of them would take as long.
+    if p[12] != 0 || (steered && plans[r+6] & 8 != 0) {
+        facts.line(mut out, p)
+        spelling.add(mut out, "if (*(const device uint *)fault != 0) return;")
+    }
+    if p[12] != 0 {
+        facts.line(mut out, p)
+        spelling.add(mut out, "uint left = " + text(budget.whole()) + "u;")
     }
     if p[9] != 0 {
         facts.line(mut out, p)

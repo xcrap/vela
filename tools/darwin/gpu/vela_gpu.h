@@ -47,6 +47,7 @@ enum {
     VELA_GPU_FAULT_DIVIDE = 2,
     VELA_GPU_FAULT_RANGE = 3,
     VELA_GPU_FAULT_FLOAT = 4, // subnormal or NaN, where bits could differ
+    VELA_GPU_FAULT_LONG = 5,  // an iteration did more than one thread may
 };
 
 struct vela_gpu_kernel {

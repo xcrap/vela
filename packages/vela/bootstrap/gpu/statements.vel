@@ -1,5 +1,6 @@
 // Write the statements of the checked version of a kernel. facts.vel describes
 // the state p.
+import budget
 import expressions
 import facts
 import prelude
@@ -164,11 +165,59 @@ fn element(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector,
     facts.bind(mut p, name, slot)
 }
 
+// Let a turn of a loop pay, see budget.vel. It is false when nothing is left.
+// This comes before any other test. Behind the guard the count would depend on
+// it, which cost a Mandelbrot kernel 4 percent instead of 1.
+fn turn(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    facts.helper(mut p, prelude.turn())
+    p[12] = 1
+    spelling.add(mut out, "vela_turn(" + text(budget.copies(words, nodes, kinds, info, n) * budget.each(words, nodes, kinds, info, n)) + ", left) && ")
+}
+
+// Finish the call that lets a range pay for all its steps. If that is too
+// much, the range has none.
+fn share(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    facts.helper(mut p, prelude.span())
+    p[12] = 1
+    spelling.add(mut out, ", " + text(budget.each(words, nodes, kinds, info, n)) + ", left)")
+}
+
 // Start the condition of a loop that a trap has to end.
 fn guard(mut p: u64[], mut out: byteVector, guarded: bool) {
     if !guarded { return }
     p[9] = 1
     spelling.add(mut out, "trap == 0 && ")
+}
+
+// Take the step to the next copy of a loop's body, and leave if there is none.
+fn again(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, counter: u64) {
+    kind = nodes[5*n] & 255
+    first = nodes[5*n+3]
+    facts.line(mut out, p)
+    if kind == tree.kindWhile() {
+        spelling.add(mut out, "if (!(")
+        expressions.value(words, d, nodes, kinds, info, mut p, mut out, first, false)
+        spelling.add(mut out, ")) {")
+    } else if kind == tree.kindRange() {
+        spelling.variable(words, mut out, nodes[5*n+2])
+        spelling.add(mut out, "++;")
+        facts.line(mut out, p)
+        spelling.add(mut out, "if (")
+        spelling.variable(words, mut out, nodes[5*n+2])
+        spelling.add(mut out, " >= end" + text(counter) + ") {")
+    } else {
+        spelling.add(mut out, "i" + text(counter) + "++;")
+        facts.line(mut out, p)
+        spelling.add(mut out, "if (i" + text(counter) + " >= ")
+        facts.lengthOf(words, mut p, mut out, nodes[5*nodes[5*first+4]+2])
+        spelling.add(mut out, ") {")
+    }
+    p[4] = p[4]+1
+    facts.line(mut out, p)
+    spelling.add(mut out, "break;")
+    p[4] = p[4]-1
+    facts.line(mut out, p)
+    spelling.add(mut out, "}")
 }
 
 fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
@@ -178,13 +227,19 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     names = p[0]
     each = 0
     guarded = false
+    pays = kind == tree.kindWhile() || budget.counted(words, nodes, kinds, info, p, n)
+    early = pays && (kind == tree.kindWhile() || budget.leaves(nodes, nodes[5*budget.body(nodes, n)+3], false))
+    // A loop that pays for each turn ends by itself when a loop in it has used
+    // up the budget. Every other one has to look at the trap word then.
+    risky = p[2] != 0 || facts.surveyed(kinds, n) || (!early && facts.inner(words, nodes, kinds, info, p, n))
     facts.line(mut out, p)
     if kind == tree.kindWhile() {
-        guarded = p[2] != 0 || facts.surveyed(kinds, n)
+        guarded = risky
         spelling.add(mut out, "while (")
+        turn(words, nodes, kinds, info, mut p, mut out, n)
         guard(mut p, mut out, guarded)
         p[2] = 0
-        expressions.value(words, d, nodes, kinds, info, mut p, mut out, first, guarded)
+        expressions.value(words, d, nodes, kinds, info, mut p, mut out, first, true)
         spelling.add(mut out, ") {")
     } else if kind == tree.kindRange() {
         name = nodes[5*n+2]
@@ -195,9 +250,16 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
         spelling.add(mut out, " = ")
         expressions.value(words, d, nodes, kinds, info, mut p, mut out, first, false)
         spelling.add(mut out, ", " + end + " = ")
+        if pays && !early {
+            spelling.add(mut out, "vela_span(")
+            spelling.variable(words, mut out, name)
+            spelling.add(mut out, ", ")
+        }
         expressions.value(words, d, nodes, kinds, info, mut p, mut out, body, false)
+        if pays && !early { share(words, nodes, kinds, info, mut p, mut out, n) }
         spelling.add(mut out, "; ")
-        guarded = p[2] != 0 || facts.surveyed(kinds, n)
+        guarded = risky || p[2] != 0
+        if early { turn(words, nodes, kinds, info, mut p, mut out, n) }
         guard(mut p, mut out, guarded)
         p[2] = 0
         spelling.variable(words, mut out, name)
@@ -211,19 +273,45 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
         each = p[1]
         target = nodes[5*body+2]
         body = first
-        guarded = p[2] != 0 || facts.surveyed(kinds, n) || facts.operand(words, p, nodes[5*n+2])
-        spelling.add(mut out, "for (ulong i" + text(each) + " = 0; ")
+        guarded = risky || facts.operand(words, p, nodes[5*n+2])
+        spelling.add(mut out, "for (ulong i" + text(each) + " = 0")
+        if pays && !early {
+            spelling.add(mut out, ", end" + text(each) + " = vela_span(0, ")
+            facts.lengthOf(words, mut p, mut out, target)
+            share(words, nodes, kinds, info, mut p, mut out, n)
+        }
+        spelling.add(mut out, "; ")
+        if early { turn(words, nodes, kinds, info, mut p, mut out, n) }
         guard(mut p, mut out, guarded)
         p[2] = 0
         spelling.add(mut out, "i" + text(each) + " < ")
-        facts.lengthOf(words, mut p, mut out, target)
+        if pays && !early { spelling.add(mut out, "end" + text(each)) }
+        else { facts.lengthOf(words, mut p, mut out, target) }
         spelling.add(mut out, "; i" + text(each) + "++) {")
     }
     p[4] = p[4]+1
     p[6] = p[6]+1
     before = p[3]
-    if each != 0 { element(words, nodes, mut p, mut out, n, each) }
-    statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*body+3], 0)
+    count = 1
+    if early { count = budget.copies(words, nodes, kinds, info, n) }
+    inside = p[0]
+    counter = p[1]
+    for copy in 0..count {
+        if copy > 0 { again(words, d, nodes, kinds, info, mut p, mut out, n, counter) }
+        if count > 1 {
+            facts.line(mut out, p)
+            spelling.add(mut out, "{")
+            p[4] = p[4]+1
+        }
+        if each != 0 { element(words, nodes, mut p, mut out, n, each) }
+        statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*body+3], 0)
+        if count > 1 {
+            p[4] = p[4]-1
+            facts.line(mut out, p)
+            spelling.add(mut out, "}")
+            facts.release(mut p, inside)
+        }
+    }
     p[6] = p[6]-1
     p[4] = p[4]-1
     facts.line(mut out, p)
@@ -232,6 +320,11 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     // An iteration may leave before the store that tests the word, so a check
     // anywhere in the loop keeps the word untested.
     if guarded || p[3] != before { p[2] = 1 }
+    if pays {
+        facts.checks(mut p)
+        facts.line(mut out, p)
+        spelling.add(mut out, "if (left == 0) trap |= 16u;")
+    }
 }
 
 fn block(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {

@@ -14,8 +14,9 @@
 // kinds belongs to the planner except for bit 36, set here on a node whose
 // subtree contains a check, and for bits 31 and 38, see prove. info runs parallel to the declarations d. At a
 // function it has bit 0 after emission, bit 1 if it takes the trap word, bit
-// 2 if it can set it and bit 3 if it returns a checked float. At each of its
-// parameters it has bit 0 for a checked float.
+// 2 if it can set it, bit 3 if it returns a checked float and bit 4 if it takes
+// the budget. The next word holds the operations of one call, see budget.vel.
+// At each of its parameters it has bit 0 for a checked float.
 //
 // p[0]  names in scope, listed from p[64]
 // p[1]  temporaries so far
@@ -28,11 +29,14 @@
 // p[8]  one if the function returns a checked float
 // p[9]  one if the text so far mentions the trap word
 // p[10] one inside the body of a kernel with reductions, see combine.vel
+// p[11] one in a kernel whose ranges pay nothing, see budget.vel
+// p[12] one if the text so far mentions what is left of the budget
 // The slot of every name follows at p[4096], then a word per name that is
 // one if the name is an f32 operand in the current kernel or function. A slot
 // holds the type in its low byte, bit 8 for a checked float, bit 9 for the
 // element of a mutable loop, its index in bits 16..31 and its array above.
 // Bit 10 says that the text uses the length of an array.
+import budget
 import indices
 import spelling
 import tree
@@ -270,6 +274,27 @@ fn walk(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64
     }
     if traps { kinds[n] = kinds[n] | (1 << 36) }
     return traps
+}
+
+// Whether a node needs the budget of its thread.
+fn pays(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindWhile() { return true }
+    if (kind == tree.kindRange() || kind == tree.kindEach()) && budget.counted(words, nodes, kinds, info, p, n) { return true }
+    if kind == tree.kindCall() && kinds[n] >> 40 != 0 && info[kinds[n] >> 40] & 16 != 0 { return true }
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { return false }
+    if kind == tree.kindBinary() && pays(words, nodes, kinds, info, p, nodes[5*n+2]) { return true }
+    return inner(words, nodes, kinds, info, p, n)
+}
+
+// The same for what stands inside a node.
+fn inner(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
+    child = nodes[5*n+3]
+    while child != 0 {
+        if pays(words, nodes, kinds, info, p, child) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
 }
 
 fn loops(nodes: u64[], n: u64) -> bool {

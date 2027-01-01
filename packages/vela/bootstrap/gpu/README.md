@@ -33,6 +33,7 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `batch.vel` | Loops over time steps that wait for the device once |
 | `rewrite.vel` | The wrapped source and extern declarations |
 | `shader.vel` | Metal functions for a plan |
+| `budget.vel` | How much one thread may do inside its loops |
 | `prelude.vel` | Metal helpers for operations whose Vela meaning differs from the device's |
 | `table.vel` | The assembly tables |
 | `semantics.md` | CPU behavior at each edge that a shader must copy or report |
@@ -87,3 +88,4 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 3. `f32` results must match the CPU bit for bit. Apple GPUs flush subnormal numbers and replace NaN payloads, so a shader that meets either one reports a fault. `precise::sqrt` is required. The default `sqrt` is not correctly rounded.
 4. There is no `f64` on the device. A loop that needs it stays on the CPU.
 5. Never select a loop by a function name, a file name or an input size known from a benchmark.
+6. Every loop in a shader has an end that Metal's compiler can see. It may remove a loop without one and go on with an invented number, as [semantics.md](semantics.md#loops-that-never-end) shows. So every `while` pays for each turn from a budget of its thread. In a kernel without `VELA_GPU_BOUNDED`, ranges pay from the same budget, except short ones with fixed ends. All inner loops of a thread share one budget of 2^22 operations, also those in called functions. A thread without enough left reports `VELA_GPU_FAULT_LONG`, and the original loop runs on the CPU. `budget.vel` has the share of each operation and the measurements behind it, and `trap_order.py` refuses a `while` that does not pay.

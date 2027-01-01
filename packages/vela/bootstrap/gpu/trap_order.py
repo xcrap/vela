@@ -9,6 +9,12 @@ finds a test that is missing or stands too early in any program, and needs no
 device. A line that it does not know is an error, because skipping it could
 hide one.
 
+Every while loop also has to pay for each turn, see budget.vel, because Metal's
+compiler assumes that loops end. The line behind a loop that pays has to note in
+trap that the budget ran out, and nothing may fill it up again. The reader calls
+such a trap spent. A loop that pays for each turn needs no other guard against
+it, because nothing is left for its next turn.
+
 It cannot see a check that was never written, such as an index that nobody
 compares with a length, or a value that is wrong without a trap.
 """
@@ -16,8 +22,11 @@ import re
 
 SET = {"trap": re.compile(r"\btrap \|= "), "low": re.compile(r"\blow = min\(")}
 PASSED = re.compile(r"[(,] ?((?:trap|low)(?:, low)?)\)")
-TESTS = {"trap != 0": "trap", "low < vela_enough": "low"}
-GUARDS = {"trap == 0": "trap", "low >= vela_enough": "low"}
+TESTS = {"trap != 0": {"trap", "spent"}, "low < vela_enough": {"low"}}
+GUARDS = {"trap == 0": {"trap", "spent"}, "low >= vela_enough": {"low"}}
+TURN = re.compile(r"vela_turn\(\d+, left\)")
+SPAN = re.compile(r" = vela_span\(.*, \d+, left\)")
+SPENT = "if (left == 0) trap |= 16u;"
 FUNCTION = re.compile(r"^(kernel void|static \w+) (vela_k\d+|quick_k\d+|q?\d*f?_\w+)\(([^{]*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 DECLARED = re.compile(r"(const )?(ulong|long|uint|int|float|bool|uchar) \w+ = .*;")
 ASSIGNED = re.compile(r"\w+ (\|)?= .*;")
@@ -37,6 +46,9 @@ class Reader:
         self.lines = [line.strip() for line in body.splitlines()]
         self.problems, self.stores, self.exits, self.tests = {}, set(), set(), set()
         # An argument may have trapped before the function starts.
+        filled = [i for i, line in enumerate(self.lines) if re.match(r"(const )?uint left\b|left\b", line)]
+        if filled != [i for i in filled[:1] if kind != "function" and self.lines[i].startswith("uint ") and "{" not in "".join(self.lines[:i])]:
+            raise Unknown(f"{name}: a budget that is filled up again")
         at, marks, left = self.block(0, frozenset({"trap"} if kind == "function" else ()))
         if at != len(self.lines) or left:
             raise Unknown(f"{name}: unbalanced text")
@@ -57,14 +69,15 @@ class Reader:
         return noted(text, self.harmless)
 
     def guarded(self, line):
-        """What is certainly fine when the body starts, and the text that runs
-        after this was checked."""
+        """What is certainly fine when the body starts, the text that runs
+        after this was checked, and whether the loop pays."""
         condition = line.split("; ")[1] if line.startswith("for (") else line[len("while ("):]
-        fine = set()
-        while (part := condition.split(" && ")[0]) in GUARDS:
-            fine.add(GUARDS[part])
+        fine, pays = set(), line.startswith("for (") and SPAN.search(line.split("; ")[0]) is not None
+        while (part := condition.split(" && ")[0]) in GUARDS or TURN.fullmatch(part):
+            fine |= GUARDS.get(part, {"spent"})
+            pays = pays or part not in GUARDS
             condition = condition[len(part) + 4:]
-        return fine, condition
+        return fine, condition, pays
 
     def tested(self, condition):
         """What is certainly fine if the condition is false."""
@@ -73,7 +86,7 @@ class Reader:
             depth += (c == "(") - (c == ")")
             if depth == 0 and condition.startswith(" || ", i):
                 parts, start = parts + [condition[start:i]], i + 4
-        return frozenset(TESTS[part] for part in parts + [condition[start:]] if part in TESTS)
+        return frozenset().union(*(TESTS.get(part, ()) for part in parts + [condition[start:]]))
 
     def block(self, at, marks):
         """Follow the lines up to the end of the block. Return where it ends,
@@ -88,17 +101,24 @@ class Reader:
             if re.fullmatch(r"(for|while) \(.*\) \{", line):
                 # A trap of an earlier iteration does not get past the guard.
                 # The condition behind it may find another one.
-                fine, condition = self.guarded(line)
+                fine, condition, pays = self.guarded(line)
+                if line.startswith("while (") and not pays:
+                    self.problems[at, "pays"] = f"{self.name}: a turn that costs nothing: {line}"
                 inside, before = marks | noted, None
                 while inside != before:
                     before = inside
                     after, end, gone = self.block(at + 1, (inside - fine) | self.noted(condition))
                     inside = inside | gone | (end or frozenset())
-                if "trap" in inside and "trap" not in fine:
+                if (inside & {"trap", "spent"}) - fine:
                     self.loose(at, line)
                 self.close(after)
+                if pays:
+                    after, inside = after + 1, inside | {"spent"}
+                    if self.lines[after:after + 1] != [SPENT]:
+                        self.problems[at, "spent"] = f"{self.name}: nothing notes that the budget ran out: {line}"
+                        after -= 1
                 # The body may not run at all.
-                at, marks = after + 1, marks | inside
+                at, marks = after + 1, marks | noted | inside
             elif line == "do {":
                 # The body of a kernel with reductions. It runs once, and what
                 # was open at a break in it is open behind it.
@@ -106,6 +126,13 @@ class Reader:
                 if self.lines[after:after + 1] != ["} while (false);"]:
                     raise Unknown(f"{self.name}: a do loop without its end")
                 at, marks = after + 1, gone | (end or frozenset())
+            elif line == "{":
+                # One copy of the body of a short loop, see budget.copies.
+                after, marks, gone = self.block(at + 1, marks)
+                self.close(after)
+                at, left = after + 1, left | gone
+            elif re.fullmatch(r"\w+\+\+;", line):
+                at += 1
             elif found := re.fullmatch(r"if \((.*)\) \{", line):
                 at, marks, gone = self.branch(at, found[1], marks)
                 left = left | gone
@@ -120,7 +147,7 @@ class Reader:
             elif re.fullmatch(r"if \((quick_k\d+\(.*\)|\*\(const device uint \*\)fault != 0)\) return;", line) and not marks:
                 at += 1
             elif re.fullmatch(r"vela_report\(fault, .*\);", line):
-                at, marks = at + 1, marks - {"trap", "low"}
+                at, marks = at + 1, marks - {"trap", "spent", "low"}
             elif line == "return false;" and self.kind == "quick":
                 self.again(at, marks)
                 at, marks = at + 1, None

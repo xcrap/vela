@@ -1,7 +1,8 @@
 // Metal helpers for the operations whose Vela meaning differs from the
 // device's. shader.vel writes only the ones a program uses, in this order.
 // Bits of the trap word are 1 for a bad index, 2 for a zero divisor, 4 for a
-// value out of range and 8 for an f32 that the device would change.
+// value out of range, 8 for an f32 that the device would change and 16 for a
+// thread that has used up its budget, see budget.vel.
 fn report() -> u64 { return 0 }
 fn take() -> u64 { return 1 }
 fn plus() -> u64 { return 2 }
@@ -19,7 +20,9 @@ fn toWord() -> u64 { return 13 }
 fn toSigned() -> u64 { return 14 }
 fn quiet() -> u64 { return 15 }
 fn apart() -> u64 { return 16 }
-fn count() -> u64 { return 17 }
+fn turn() -> u64 { return 17 }
+fn span() -> u64 { return 18 }
+fn count() -> u64 { return 19 }
 
 // Metal fuses a product and a sum even in its safe mode unless contraction
 // is off. Vela rounds each operation.
@@ -122,6 +125,19 @@ fn code(id: u64) -> string {
         // The same number. See sums in facts.vel.
         return "\nstatic ulong vela_apart(ulong x) { return as_type<ulong>(uint2(uint(x), uint(x >> 32))); }\n" +
             "static long vela_apart(long x) { return long(vela_apart(ulong(x))); }\n"
+    }
+    if id == turn() {
+        // This stands in the condition of short loops, so it must stay small. The
+        // line behind the loop sets the trap word if nothing is left.
+        return "\nstatic bool vela_turn(uint each, thread uint &left) {\n" +
+            "    left = subsat(left, each);\n    return left != 0;\n}\n"
+    }
+    if id == span() {
+        // The end of a range, or zero if its steps are more than is left.
+        return "\nstatic ulong vela_span(ulong from, ulong to, uint each, thread uint &left) {\n" +
+            "    if (from >= to) return to;\n    const ulong steps = to - from;\n" +
+            "    if (steps > left || ulong(uint(steps)) * each > left) { left = 0; return 0; }\n" +
+            "    left -= uint(steps) * each;\n    return to;\n}\n"
     }
     return "\nstatic uint vela_quiet(uint bits) {\n" +
         "    return (bits & 0x7fffffffu) > 0x7f800000u ? bits | 0x00400000u : bits;\n}\n"
