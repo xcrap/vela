@@ -26,9 +26,9 @@ inflate.mutate|python3.12 -B packages/vela/tests/io_inflate.py Decompression.tes
 inflate.fixed|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_fixed_codes
 inflate.header|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_random_headers Decompression.test_large_buffers Decompression.test_forged_states
 batch.results|python3.12 -B packages/vela/tests/io_batch.py Batch.test_counts_and_workers Batch.test_ten_thousand_items Batch.test_text Batch.test_public_calls Batch.test_nested
-batch.large|python3.12 -B packages/vela/tests/io_batch.py Batch.test_large_results Batch.test_many_results_wrap_their_queues Batch.test_slow_consumer_bounds_memory
+batch.large|python3.12 -B packages/vela/tests/io_batch.py Batch.test_large_results Batch.test_many_results_wrap_their_queues Batch.test_slow_consumer_bounds_memory Batch.test_results_that_start_on_a_page
 batch.crash|python3.12 -B packages/vela/tests/io_batch.py Batch.test_crashes_only_lose_their_item Batch.test_killed_workers Batch.test_parent_death Batch.test_consumer_failures_leave_no_worker
-batch.hostile|python3.12 -B packages/vela/tests/io_batch.py Batch.test_hostile_workers Batch.test_hostile_arguments Batch.test_repeated_calls_leak_nothing Batch.test_system_limits_fall_back
+batch.hostile|python3.12 -B packages/vela/tests/io_batch.py Batch.test_hostile_workers Batch.test_hostile_arguments Batch.test_repeated_calls_leak_nothing Batch.test_system_limits_fall_back Batch.test_delivered_results_never_change Batch.test_windows_split_and_detach
 constants|python3.12 -B packages/vela/bootstrap/core/constant_test.py Constants.test_limit Constants.test_checked_graph Constants.test_invalid_constants
 compress.streams|python3.12 -B packages/vela/tests/io_compress.py Compression.test_streams_decode_and_bodies_agree Compression.test_large_inputs
 compress.blocks|python3.12 -B packages/vela/tests/io_compress.py Compression.test_fixed_codes_for_every_byte Compression.test_fixed_codes_for_pairs_across_the_nine_bit_boundary Compression.test_fixed_codes_for_lengths_around_symbol_280 Compression.test_block_types_follow_each_other
