@@ -256,6 +256,28 @@ class Regex(unittest.TestCase):
         self.assertEqual(same[0], same[1])
 
 
+    def test_damaged_lanes(self):
+        """A damaged row or column in any lane of the marking kernel must
+        reach the Vela body, which reports it. It must never hang."""
+        def run(job):
+            engine, seed = job
+            try:
+                proc = subprocess.run([TOOL, "lanes-" + engine, str(seed)], capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                return "no answer within 60 s"
+            return proc.returncode, proc.stdout, proc.stderr
+        seeds = range(SEED * 1200, SEED * 1200 + 180)
+        with ThreadPoolExecutor(6) as pool:
+            mine = list(pool.map(run, [("regex", n) for n in seeds]))
+            reference = list(pool.map(run, [("reference", n) for n in seeds]))
+        for seed, a, b in zip(seeds, mine, reference):
+            self.assertEqual(a, b, f"seed {seed}, kind {seed % 12}")
+        for kind in range(12):
+            # The Vela body skips a line whose row has any bit above 23, so
+            # only the other kinds trap. Kind 8 has no damage.
+            codes = {a[0] for a in reference[kind::12]}
+            self.assertEqual(codes, {0 if kind in (1, 2, 8, 9, 10) else 70}, f"kind {kind}")
+
     def test_damaged_tables(self):
         """Any program can pass its own tables to the helpers. Both builds
         must print the same or trap the same."""

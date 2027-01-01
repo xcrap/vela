@@ -874,7 +874,13 @@
     and x0, x16, #7
     ubfx x1, x16, #8, #3
     stp x0, x30, [sp, #112]
-    bl .Nregex_mark_drain
+    // A lane whose next load is out of range needs a flag in its row as the
+    // reason. Otherwise the row or the map is damaged, and returning to the
+    // lane would repeat the step forever.
+    tbnz x16, #12, 1f
+    lsr w2, w17, #29
+    cbz w2, .Nregex_mark_bad
+1:  bl .Nregex_mark_drain
     ldr x30, [sp, #120]
     ldp x0, x1, [sp, #128]
     ldp x2, x3, [sp, #144]

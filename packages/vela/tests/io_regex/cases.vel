@@ -95,6 +95,77 @@ fn regexDamaged(seed: u64) {
         print(regex.candidate(data, from, stop, filters, draw(mut r, 2), shape))
     }
 }
+
+// The end of the group of lines that one lane takes from an offset. Keep
+// this equal to the kernel, so that a case can aim at the seam.
+fn regexGroupEnd(data: u8[], from: u64) -> u64 {
+    size = (data.len - from) / 8
+    if size < 1024 { size = 1024 }
+    if size >= data.len - from { return data.len }
+    i = from + size
+    while i < data.len && data[i] != 10 { i = i + 1 }
+    if i == data.len { return i }
+    return i + 1
+}
+
+// Mark at least 64 KiB of lines, so that all six lanes are busy. One byte,
+// z, occurs once and is the only way to the damage.
+fn regexLanes(seed: u64) {
+    r = array(1)
+    r[0] = seed * 0x9e3779b97f4a7c15 + 1
+    kind = seed % 12
+    data = heap(65536 + draw(mut r, 150000))
+    for i in 0..data.len {
+        data[i] = 'a' + draw(mut r, 4)
+        if draw(mut r, 64) == 0 { data[i] = 10 }
+    }
+    spot = draw(mut r, data.len)
+    if kind == 6 || kind == 7 {
+        spot = data.len - 1 - (kind - 6)
+        data[data.len - 1] = 10
+    }
+    if kind > 8 {
+        // Aim at the last line of one of the groups.
+        end = regexGroupEnd(data, 0)
+        for i in 0..draw(mut r, 20) { if end < data.len { end = regexGroupEnd(data, end) } }
+        spot = end - 2
+        data[end - 1] = 10
+    }
+    data[spot] = 'z'
+
+    columns = 6
+    map = u32s(512)
+    for i in 0..512 { map[i] = u32(1 + i % 3) }
+    map[256 + 10] = u32(0)
+    map[256 + 'z'] = u32(4)
+    table = u32s(5 * columns)
+    for i in 0..table.len {
+        table[i] = u32(draw(mut r, 4) * columns)
+        if draw(mut r, 20) == 0 { table[i] = u32(1 << (30 + draw(mut r, 2))) }
+        if i % columns == 0 { table[i] = u32(draw(mut r, 2) << 30) }
+        // The last row only ends with its line.
+        if i >= 4 * columns { table[i] = u32(4 * columns) }
+    }
+    // Row 0 survives most lines, so that the byte is seen.
+    for i in 1..4 { table[i] = u32(0) }
+    bad = table.len + draw(mut r, 9)
+    if kind == 1 || kind == 10 { bad = (1 + draw(mut r, 31)) << 24 }
+    if kind == 2 { bad = 0x1fffffff }
+    if kind == 9 { bad = 0x40ffffff }
+    for i in 0..4 { table[i * columns + 4] = u32(bad) }
+    if kind == 3 { map[256 + 'z'] = u32(bad) }
+    if kind == 4 { map[256 + 'z'] = u32(1 << draw(mut r, 32)) }
+    if kind == 5 || kind == 11 {
+        for i in 0..4 { table[i * columns + 4] = u32(4 * columns) }
+        table[4 * columns] = u32(bad)
+    }
+    if kind == 8 { for i in 0..4 { table[i * columns + 4] = u32(0) } }
+    bits = array((data.len + 63) / 64)
+    print(regex.mark(data, 0, data.len, map, table, mut bits))
+    sum = 0
+    for word in bits { sum = sum * 31 + word }
+    print(sum)
+}
 // END ENGINE
 
 fn regexReason(pattern: string) -> string {
@@ -124,6 +195,12 @@ fn main() {
             else { referenceDamaged(seed) }
             seed = seed + 2
         }
+        return
+    }
+    if arg(1) == "lanes-regex" || arg(1) == "lanes-reference" {
+        number = scan.integer(arg(2), 0)
+        if arg(1) == "lanes-regex" { regexLanes(u64(number.value)) }
+        else { referenceLanes(u64(number.value)) }
         return
     }
     if arg(1) == "error" {
