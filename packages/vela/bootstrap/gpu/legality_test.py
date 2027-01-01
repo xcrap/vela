@@ -675,7 +675,7 @@ for step in 0..n { add(view(out, step * k, 100), mut c) }
 for e in c { print(u64(e)) }""", [Run(n=5), Run(n=5, k=100)]),
     "trap before a bad view": ("""
 c = u32s(64)
-for i in 0..64 { c[i] = u32(3) }
+for i in 0..64 { c[i] = u32(2) }
 for step in 0..n {
     for i in 0..64 { c[i] = c[i] - u32(1) }
     divided(mut out, view(c, step * 32, 32))
