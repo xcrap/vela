@@ -5,7 +5,7 @@
 The output of each file is printed in one piece when it ends. The last line
 names the case of metal.py, the device and the number of tests that ran. A file
 that fails, crashes or reports no result makes the command fail. Without FILE,
-run everything that needs more than the planner and the launcher.
+run all files except the four that test the planner and the launcher.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -22,15 +22,20 @@ import unittest
 import metal
 
 ROOT = Path(__file__).resolve().parents[4]
-GPU = "packages/vela/bootstrap/gpu/"
-# The slowest come first, so that none of them is left to run alone.
-FILES = [
-    GPU + "failure_test.py", GPU + "batch_test.py", GPU + "differential_test.py", GPU + "legality_test.py",
-    GPU + "numeric_test.py", GPU + "shader_test.py", GPU + "fallback_test.py",
-    "tools/darwin/gpu/bridge_test.py", "tools/darwin/gpu/memory_test.py",
-    "examples/gpu/image/image_test.py", "examples/gpu/matrix/matrix_test.py", "examples/gpu/particles/particles_test.py",
-]
+# An earlier step of the Mac job names these.
+LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
+# These take longest and start first, so that none of them is left to run alone.
+SLOW = ["failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
 LIMIT = 900  # seconds for one file
+
+
+def rest():
+    """Find the files instead of listing them, so that a new one cannot be forgotten."""
+    found = [*ROOT.glob("packages/vela/bootstrap/gpu/*_test.py"), *ROOT.glob("tools/darwin/gpu/*_test.py"),
+             *ROOT.glob("examples/gpu/*/*_test.py")]
+    rank = {name: at for at, name in enumerate(SLOW)}
+    return [str(path.relative_to(ROOT)) for path in sorted(found, key=lambda path: (rank.get(path.name, len(SLOW)), path))
+            if path.name not in LAUNCHER]
 
 
 def run_one(file, report):
@@ -78,7 +83,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("files", nargs="*", metavar="FILE")
     options = parser.parse_args()
-    files = [str(Path(file).resolve().relative_to(ROOT)) for file in options.files] or FILES
+    files = [str(Path(file).resolve().relative_to(ROOT)) for file in options.files] or rest()
     mac = metal.mac()
     failed, ran, skipped = [], 0, 0
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(options.jobs) as pool:
