@@ -203,6 +203,13 @@ fn main() {
         else { referenceLanes(u64(number.value)) }
         return
     }
+    if arg(1) == "count-regex" || arg(1) == "count-reference" || arg(1) == "count-tiny" {
+        text = readBlob(arg(3))?
+        if arg(1) == "count-regex" { print(regex.count(regex.compile(arg(2))?, text)) }
+        else if arg(1) == "count-tiny" { print(tiny.count(tiny.compile(arg(2))?, text)) }
+        else { print(reference.count(reference.compile(arg(2))?, text)) }
+        return
+    }
     if arg(1) == "error" {
         print(regexReason(arg(2)))
         return

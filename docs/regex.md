@@ -1,6 +1,6 @@
 # Regular expressions
 
-`import regex` searches byte buffers. The time for a search grows linearly with the input for every pattern. There is no backtracking, so a pattern such as `(a*)*b` cannot hang a program. `matches`, `find` and the line calls read the input a fixed number of times at most. `count` and a loop over `find` start again after each match, so a pattern that reads far ahead and then settles for a short match, such as `a[^z]*z|a`, can take quadratic time over all matches.
+`import regex` searches byte buffers. The time for a search grows linearly with the input for every pattern. There is no backtracking, so a pattern such as `(a*)*b` cannot hang a program. `matches`, `find` and the line calls read the input a fixed number of times at most. Going through all matches can take longer. See [Limits](#limits).
 
 ```vela
 import regex
@@ -89,5 +89,7 @@ A search works on bytes and accepts any data, including invalid UTF-8. A charact
 `compile` returns a failure with the reason and the byte offset for an invalid pattern. It also refuses a pattern over 16,384 bytes, a program over 8,192 instructions, a repeat count over 1,000 and groups more than 128 deep. Backreferences, named groups and look-around are not supported.
 
 Most patterns get a complete table when they are compiled. If that table would pass 65,536 entries, each search builds the rows it needs in a table of that size. When the rows do not fit, the search continues without a table. It is slower then, but still linear.
+
+`count` and a loop over `find` begin a new search after each match. A pattern that reads far ahead and then settles for a short match can therefore take quadratic time over all matches. For `a[^z]*z|a` on 80,000 times the letter `a`, a loop over `find` used 1.1 seconds of CPU time on an Apple M4 Pro, four times as much as for 40,000. `count` used 9 milliseconds, because it remembers where earlier searches read on in vain. It only does so for patterns that have a complete table and cannot match the empty text. Patterns such as `a(a{40})*z|a`, which can be in many states at the same offset, gain less.
 
 The search looks for byte sequences that every match must contain and only examines the places or lines that have one. On Apple silicon the scanning loops use NEON. Every other target runs the same search in Vela and gives the same answers.

@@ -1139,11 +1139,11 @@ fn addFilter(found: vector, at: u64, slot: u64, mut filters: u8[], mut reaches: 
     set = array(4)
     worst = array(windowBytes)
     for p in 0..size {
-        worst[p] = none
+        worst[p] = 0
         for i in 0..count {
             for j in 0..4 { set[j] = found[at + 3 + i * windowWords + p * 4 + j] }
-            value = surprise(set, 0)
-            if value < worst[p] { worst[p] = value }
+            value = frequency(set, 0)
+            if value > worst[p] { worst[p] = value }
         }
     }
     for p in 0..size {
@@ -1156,8 +1156,11 @@ fn addFilter(found: vector, at: u64, slot: u64, mut filters: u8[], mut reaches: 
                 }
             }
         }
-        // Rare bytes come first.
-        worst[p] = 64 - worst[p]
+        // A search looks at the low half of a byte first. Digits share
+        // theirs with most letters, for example.
+        for j in 0..4 { set[j] = 0 }
+        for c in 0..256 { if filters[base + (c & 15)] != 0 { set[c >> 6] = set[c >> 6] | (1 << (c & 63)) } }
+        worst[p] = worst[p] + frequency(set, 0) / 2
     }
     reaches[slot] = probes(worst, size)
     reaches[slot + 4] = found[at]
@@ -1874,14 +1877,7 @@ fn count(p: Pattern, data: u8[]) -> u64 {
         }
         return total
     }
-    if p.complete {
-        end = tableEnd(p, data, 0, false)
-        while end != none {
-            total = total + 1
-            end = tableEnd(p, data, end, false)
-        }
-        return total
-    }
+    if p.complete { return countTable(p, data) }
     table = lazyRows(p.columns)
     memo = lazyMemo(p.code.len, p.columns)
     end = lazyEnd(p, data, 0, false, mut table, mut memo)
@@ -1890,6 +1886,111 @@ fn count(p: Pattern, data: u8[]) -> u64 {
         end = lazyEnd(p, data, end, false, mut table, mut memo)
     }
     return total
+}
+
+fn countTable(p: Pattern, data: u8[]) -> u64 {
+    total = 0
+    at = 0
+    while at < data.len && byLines(p) {
+        filter = bestFilter(p)
+        if data.len - at > 16384 { filter = sampleFilters(p, data, at) }
+        if filter.shape == 0 { break }
+        until = at + stretchBytes
+        while at < until && at < data.len {
+            hit = filteredEnd(p, data, at, until, none, filter, false)
+            if hit.end != none {
+                total = total + 1
+                if total % checkEvery == checkEvery / 4 && readsFar(p, data, at, hit.end) { return total + countPatiently(p, data, hit.end) }
+            }
+            at = hit.at
+        }
+    }
+    if at >= data.len { return total }
+    end = prefixEnd(p, data, at, false)
+    while end != none {
+        total = total + 1
+        if total % checkEvery == checkEvery / 4 && readsFar(p, data, at, end) { return total + countPatiently(p, data, end) }
+        at = end
+        end = prefixEnd(p, data, at, false)
+    }
+    return total
+}
+
+// How many bytes a search may read past its match before count prepares for
+// a pattern that does so each time, and how many matches lie between checks.
+const patience = 4096
+const checkEvery = 256
+
+// Whether a search reads far past the end of its match, in hope of a longer
+// one. Matches far apart are not worth the check.
+fn readsFar(p: Pattern, data: u8[], from: u64, end: u64) -> bool {
+    if end - from > patience || data.len - end <= patience { return false }
+    row = firstRow(p, contextBefore(data, from))
+    if row == isDead { return false }
+    for i in from..end + patience {
+        next = columnOf(p.next, row + columnOf(p.map, data[i]))
+        if (next & isDead) != 0 { return false }
+        row = next & rowBits
+    }
+    return true
+}
+
+// Count the matches of a pattern such as a[^z]*z|a. After each match the
+// search has read on in vain, and the next one reads the same bytes again.
+// It usually reaches the same row at the same offset. Remember some of them.
+// A row that an earlier search had behind its match has no match ahead.
+// near covers 64 KiB in steps of 16 bytes and far 128 MiB in steps of 32 KiB.
+fn countPatiently(p: Pattern, data: u8[], from: u64) -> u64 {
+    near = array(8192)
+    far = array(8192)
+    for i in 0..8192 {
+        near[i] = 0
+        far[i] = 0
+    }
+    total = 0
+    at = from
+    while true {
+        last = patientEnd(p, data, at, p.map, p.next, mut near, mut far)
+        if last == none { return total }
+        total = total + 1
+        at = last
+    }
+    return total
+}
+
+fn patientEnd(p: Pattern, data: u8[], from: u64, map: u32[], table: u32[], mut near: u64[], mut far: u64[]) -> u64 {
+    last = none
+    row = firstRow(p, contextBefore(data, from))
+    if row == isDead { return none }
+    i = from
+    while true {
+        if (i & 15) == 0 && i != from {
+            if (i & 32767) == 0 { if known(mut far, i >> 15, i, row, from) { return last } }
+            else if i - from < 65536 && known(mut near, i >> 4, i, row, from) { return last }
+        }
+        column = 0
+        if i < data.len { column = u64(map[data[i]]) }
+        next = u64(table[row + column])
+        if (next & isMatched) != 0 { last = i }
+        if i == data.len || (next & isDead) != 0 { return last }
+        row = next & rowBits
+        i = i + 1
+    }
+    return last
+}
+
+// Whether an earlier search was in this row at this offset. Otherwise keep
+// it, unless the place still holds an offset that is ahead. Searches from
+// different offsets can be in different rows, as in a(aa)*z|a, so the row
+// takes part in the choice of the place.
+fn known(mut seen: u64[], step: u64, at: u64, row: u64, from: u64) -> bool {
+    slot = (step + ((row * 0x9e3779b1) >> 20)) & 4095
+    if seen[slot * 2] == at && seen[slot * 2 + 1] == row { return true }
+    if seen[slot * 2] <= from {
+        seen[slot * 2] = at
+        seen[slot * 2 + 1] = row
+    }
+    return false
 }
 
 // Bytes that a search without a table may read before it builds one.
@@ -1928,9 +2029,89 @@ fn startFrom(p: Pattern, data: u8[], end: u64, floor: u64) -> u64 {
 // A filter must expect to skip at least 128 bytes each time it stops.
 const goodFilter = 14
 
+fn tableEnd(p: Pattern, data: u8[], from: u64, early: bool) -> u64 {
+    if !byLines(p) { return prefixEnd(p, data, from, early) }
+    // Try the filter that suits most text on a few lines before taking a
+    // sample.
+    filter = bestFilter(p)
+    at = from
+    tries = 24
+    while filter.shape != 0 {
+        hit = filteredEnd(p, data, at, at + stretchBytes, tries, filter, early)
+        if hit.end != none || hit.at >= data.len { return hit.end }
+        at = hit.at
+        tries = none
+        if data.len - at > 16384 { filter = sampleFilters(p, data, at) }
+    }
+    return prefixEnd(p, data, at, early)
+}
+
+// Whether to skip whole lines that lack a window. Matches must stay inside
+// one line. If the start of a match is rare and nothing else is known, going
+// from one possible start to the next is simpler.
+fn byLines(p: Pattern) -> bool {
+    if !p.lined || p.anchored { return false }
+    return p.prefixes == 0 || wordAt(p.reaches, 4) < goodFilter || otherWindow(p, 0) != 0
+}
+
+// The end of a match or none, and where to go on.
+struct Hit {
+    end: u64
+    at: u64
+}
+
+// A line that goes on for longer than this after a filter hit is read
+// through the table. Looking for its end again after each match would take
+// quadratic time.
+const lineReach = 1024
+
+// Search the lines that hold a window, until one begins after a limit or too
+// many had no match. Only for patterns whose matches stay inside one line.
+// For those the end of a line is as good as the end of the text.
+fn filteredEnd(p: Pattern, data: u8[], from: u64, until: u64, tries: u64, filter: Filter, early: bool) -> Hit {
+    other = otherWindow(p, filter.slot)
+    at = from
+    left = tries
+    while at < until && at < data.len && left != 0 {
+        left = left - 1
+        hit = candidate(data, at, data.len, p.filters, filter.slot, filter.shape)
+        if hit == data.len { return Hit(none, data.len) }
+        begin = lineStart(data, hit, at)
+        if other != 0 {
+            // Go to the line of the next other window, if that is a later
+            // one. The rarer window then sets the pace.
+            next = candidate(data, begin, data.len, p.filters, other, wordAt(p.reaches, other))
+            if next == data.len { return Hit(none, data.len) }
+            if next > hit {
+                end = newline(data, hit, next)
+                if end < next {
+                    at = lineStart(data, next, end + 1)
+                    continue
+                }
+            }
+        }
+        reach = data.len
+        if reach - hit > lineReach { reach = hit + lineReach }
+        stop = newline(data, hit, reach)
+        if stop == reach && reach < data.len {
+            far = prefixEnd(p, data, begin, early)
+            if far == none { return Hit(none, data.len) }
+            return Hit(far, far)
+        }
+        at = stop + 1
+        first = prefixStart(p, data, begin, stop, filter.slot, hit)
+        if first == none { continue }
+        row = firstRow(p, contextBefore(data, first))
+        if row == isDead { continue }
+        w = walk(view(data, 0, stop), first, p.map, p.next, row, none, early)
+        if w.last != none { return Hit(w.last, w.last) }
+    }
+    return Hit(none, at)
+}
+
 // Use a prefix filter wherever no match has begun, unless it stops too
 // often to be worth its calls.
-fn tableEnd(p: Pattern, data: u8[], from: u64, early: bool) -> u64 {
+fn prefixEnd(p: Pattern, data: u8[], from: u64, early: bool) -> u64 {
     at = from
     if p.prefixes != 0 && wordAt(p.reaches, 4) >= goodFilter {
         offsets = wordAt(p.reaches, 0)
@@ -2047,18 +2228,26 @@ fn bestFilter(p: Pattern) -> Filter {
 // or none if the line lacks another window. This costs far less than
 // walking the line through the table.
 fn matchStart(p: Pattern, data: u8[], begin: u64, stop: u64, slot: u64, hit: u64) -> u64 {
-    start = begin
-    if p.prefixes != 0 {
-        start = hit
-        if slot != 0 {
-            start = candidate(data, begin, stop, p.filters, 0, wordAt(p.reaches, 0))
-            if start == stop { return none }
-        }
-    }
-    other = wordAt(p.reaches, 8)
-    if other == slot { other = wordAt(p.reaches, 9) }
+    start = prefixStart(p, data, begin, stop, slot, hit)
+    if start == none { return none }
+    other = otherWindow(p, slot)
     if other != 0 && candidate(data, begin, stop, p.filters, other, wordAt(p.reaches, other)) == stop { return none }
     return start
+}
+
+fn prefixStart(p: Pattern, data: u8[], begin: u64, stop: u64, slot: u64, hit: u64) -> u64 {
+    if p.prefixes == 0 { return begin }
+    if slot == 0 { return hit }
+    start = candidate(data, begin, stop, p.filters, 0, wordAt(p.reaches, 0))
+    if start == stop { return none }
+    return start
+}
+
+// A second window worth a check, or 0.
+fn otherWindow(p: Pattern, slot: u64) -> u64 {
+    other = wordAt(p.reaches, 8)
+    if other == slot { return wordAt(p.reaches, 9) }
+    return other
 }
 
 // How often the bytes of one column of a pattern occur in a sample.

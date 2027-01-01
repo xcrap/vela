@@ -33,7 +33,7 @@ def setUpModule():
     module = (ROOT / "packages/vela/src/runtime/regex.vel").read_text()
     (WORK / "src/reference.vel").write_text(module)
     for name, value in (("lazyTable", 700), ("brief", 5), ("blockBytes", 64), ("stretchBytes", 300),
-                        ("goodFilter", 2), ("smallTable", 300)):
+                        ("goodFilter", 2), ("smallTable", 300), ("lineReach", 30), ("patience", 12), ("checkEvery", 1)):
         module, n = re.subn(rf"const {name} = \d+", f"const {name} = {value}", module)
         assert n == 1, name
     (WORK / "src/tiny.vel").write_text(module)
@@ -255,6 +255,31 @@ class Edges(Checks):
                  ("(.*)(.*)(.*)(.*)(.*)x", b"y" * 20000, [0]), ("[ab]{1,200}c", b"ab" * 4000, [0]),
                  ("a.*b.*c.*d", b"abc" * 9000, [0])]
         self.compare(cases, "pathological")
+
+    def test_reading_far_ahead(self):
+        """Searches that read on past each match in vain. count remembers
+        where earlier ones have been. find starts afresh each time."""
+        r = random.Random(f"{SEED}-4")
+        def text(size, letters, weights):
+            return "".join(r.choices(letters, weights, k=size)).encode()
+        cases = []
+        for pattern in ("a[^z]*z|a", "(?s)a.*z|[ab]", r"a[^z\n]*z|a", r"[ab](c|[^z]*zz)?", r"\ba[^z]*z\b|a\B|b",
+                        "a(?:b[^z]*z)?|b", "a([ab]{2})*z|a", "[ab]([ab]{7})*z|[ab]"):
+            cases += [(pattern, text(5500, "abz", (9, 9, z)), [0, 2000]) for z in (0, .01, 1)]
+            cases += [(pattern, text(9000, "ab \nz", (9, 9, 1, .1, .005)), [0])]
+        self.compare(cases, "far")
+        # Longer than what the count remembers of one search.
+        # In the second pattern searches from odd and even offsets are in
+        # different rows.
+        for pattern, size, tail, expected in (
+                ("a[^z]*z|a", 70000, b"", 70000), ("a[^z]*z|a", 400000, b"", 400000),
+                ("a[^z]*z|a", 400000, b"z" + b"ba" * 50000, 1 + 50000), ("a(aa)*z|a", 400000, b"", 400000),
+                ("a(aa)*z|a", 200001, b"z" + b"ba" * 50000, 1 + 50000), ("a(aa)*z|a", 200000, b"z", 2)):
+            (WORK / "far.txt").write_bytes(b"a" * size + tail)
+            for engine in ("regex", "reference", "tiny"):
+                proc = subprocess.run([TOOL, "count-" + engine, pattern, WORK / "far.txt"], capture_output=True,
+                                      text=True, timeout=100)
+                self.assertEqual(proc.stdout, f"{expected}\n", (engine, pattern, size))
 
     def test_syntax(self):
         for pattern, reason in {
