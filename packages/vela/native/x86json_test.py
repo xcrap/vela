@@ -130,6 +130,10 @@ class JsonScans(NativeCase):
                                     for end in (b"x", b"\x0b", b"\r \ty"))
                     raw += b"".join(b"q" * n + b'"' for n in range(32))
                     raw += (b"z" * 63 + b'"') * 18
+                    # Distinct high-bit bytes expose dropped or repeated
+                    # lanes, even at unaligned ends and consecutive stops.
+                    raw += b"".join(bytes(range(128, 128+n)) + b'\\"'
+                                    for n in (15, 16, 17, 31, 32, 33, 47, 48, 63, 64, 65))
                 raw += b"z" * max(0, len(doc) - len(raw))
                 if width == 0:
                     doc = raw = b""

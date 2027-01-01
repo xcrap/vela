@@ -587,10 +587,45 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A fresh vector starts at zero and the phase repeats every 16 bytes.
+// Broadcast one window of the 32-byte table, then write full blocks
+// and one masked tail. RDX is a positive byte count below 4 KiB.
+// Only ZMM16 and k1 are scratch. Rebuild R11 on the SSE2 path because
+// the width probe can clobber it before the end-address calculation.
+fn initialBytes(values: Series, mut out: u8[], at: u64) -> u64 {
+    p = x86.scanWidth(mut out, at)
+    plain = x86.op(mut out, p, 0x83f8030f85)
+    p = plain+4
+    if values.seed != 0 { p = x86.load(mut out, p, 7, values.seed) }
+    else { p = x86.op(mut out, p, 0x31ff) }
+    p = x86.op(mut out, p, 0x83e70f)
+    table = x86.op(mut out, p, 0x488d05)
+    p = x86.op(mut out, table+4, 0x62e27d485a0438) // vbroadcasti32x4 zmm16,[rax+rdi]
+    p = x86.op(mut out, p, 0x89d1f7d9)
+    p = x86.op(mut out, p, 0x48c7c0ffffffff)
+    p = x86.op(mut out, p, 0x48d3e8) // all ones >> (-count & 63)
+    loop = x86.op(mut out, p, 0xc4e1fb92c8)
+    tail = x86.op(mut out, loop, 0x83ea4076)
+    p = x86.op(mut out, tail+1, 0x62c17f487f02)
+    p = x86.op(mut out, p, 0x4983c240eb)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[tail] = p-tail-1
+    p = x86.op(mut out, p, 0x62c17f497f02) // vmovdqu8 [r10]{k1},zmm16
+    done = x86.op(mut out, p, 0xe9)
+    x86control.rel(mut out, table, done+4)
+    for k in 0..32 { out[done+4+k] = values.offset + (k & values.mask) }
+    p = done+36
+    x86control.rel(mut out, plain, p)
+    p = x86.op(mut out, p, 0x4d8d1c12)
+    p = maskedBytes(values, mut out, p)
+    x86control.rel(mut out, done, p)
+    return p
+}
+
 // A newly allocated, fully initialized word vector starts at zero.
 // Its first eight wrapping products are constants. AVX512F can advance
 // eight lanes at once and mask the last store, even for short vectors.
-// ZMM16..19 hold no guest registers. Keep the existing SSE2 and scalar
+// ZMM16..21 hold no guest registers. Keep the existing SSE2 and scalar
 // paths on machines without wide vector state.
 fn initialProducts(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, at, 0x4d89d8)                 // preserve end across scanWidth
@@ -605,7 +640,20 @@ fn initialProducts(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x62e2fd487cd0)           // zmm18 = 8*step
     p = x86.op(mut out, p, 0x89d1f7d983e107)         // ecx = (-count) & 7
     p = x86.op(mut out, p, 0xb8ff000000d3e8)
-    loop = x86.op(mut out, p, 0xc5f892c8)             // k1 = 255 >> ecx
+    // Keep 1..16 words for the existing tail. Prepare the second
+    // group while storing the first, with wrapping addition per lane.
+    pairs = x86.op(mut out, p, 0xc5f892c8) // k1 = 255 >> ecx
+    last = x86.op(mut out, pairs, 0x83fa1076)
+    p = x86.op(mut out, last+1, 0x62a1f540efd8)
+    p = x86.op(mut out, p, 0x62a1f540d4e2) // zmm20 = products + stride
+    p = x86.op(mut out, p, 0x62c1fe487f1a)
+    p = x86.op(mut out, p, 0x62a1dd40efe8) // zmm21 = next products ^ seed
+    p = x86.op(mut out, p, 0x62a1dd40d4ca) // zmm17 = next products + stride
+    p = x86.op(mut out, p, 0x62c1fe487f6a01)
+    p = x86.op(mut out, p, 0x83ea104983ea80eb) // count -= 16, r10 -= -128
+    p = x86.put(mut out, p, 1, pairs-p-1)
+    out[last] = p-last-1
+    loop = p
     p = x86.op(mut out, loop, 0x62a1f540efd8)        // zmm19 = products ^ seed
     tail = x86.op(mut out, p, 0x83ea0876)            // final 1..8 words
     p = x86.op(mut out, tail+1, 0x62c1fe487f1a)
@@ -614,7 +662,7 @@ fn initialProducts(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.put(mut out, p, 1, loop-p-1)
     out[tail] = p-tail-1
     p = x86.op(mut out, p, 0x62c1fe497f1a)           // store only active words
-    done = x86.op(mut out, p, 0xc5f877e9)
+    done = x86.op(mut out, p, 0xe9)
     p = done+4
     x86control.rel(mut out, table, p)
     for lane in 0..8 { p = x86.put(mut out, p, 8, lane*values.step) }
@@ -840,7 +888,8 @@ fn initialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
         p = x86.put(mut out, p, 4, displacement)
     } else { p = x86.store(mut out, p, 14, source(src, values.call-1)) }
     p = x86.op(mut out, p, 0x4889da31f64d89c2) // count, zero start, payload
-    if bytes {
+    if bytes && values.mask < 16 { p = initialBytes(values, mut out, p) }
+    else if bytes {
         p = x86.op(mut out, p, 0x4d8d1c12)
         p = maskedBytes(values, mut out, p)
     } else {

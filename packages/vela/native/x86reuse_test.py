@@ -10,6 +10,7 @@ from x86comparison_test import CORE, LINKER
 from x86row_test import load, MASK
 
 
+JOIN = bytes.fromhex("49 8d 9f 00 04 00 00 49 8b 32 48 8b 4e f8")
 FUSED = bytes.fromhex("62 f2 fd 48 55 c9 62 f1 fd 48 d4 c1")
 PROBE = bytes.fromhex("31 c0 0f a2 83 f8 07 0f 82")
 POPCNT = bytes.fromhex("49 89 da b8 01 00 00 00 0f a2 f7 c1 00 00 80 00 0f 84")
@@ -72,10 +73,68 @@ def program(n, op="and", *, same=False, size=None):
     return "\n".join(lines + ["ldp x29, x30, [sp], #16", "ret", ""])
 
 
+def join_program(fields, sep, *, allocated=False, repeat=False, walk=True):
+    """Use a stack vector of unpadded literals and an order-sensitive scalar reduction."""
+    body = [".text", ".Lmanaged_pair_scans:", "vc_main:", "stp x29, x30, [sp, #-16]!",
+            "sub sp, sp, #240", "mov x19, sp", "add x20, x19, #32",
+            f"mov x0, #{len(fields)}", "stp x0, x0, [x19]", "str x20, [x19, #16]"]
+    data = [".section .rodata"]
+    for i, part in enumerate([*fields, sep]):
+        name = f".piece{i}"
+        data += [f".quad {len(part)}", name + ":"]
+        if part:
+            data.append(".byte " + ", ".join(map(str, part)))
+        body += [f"adrp x1, {name}", f"add x1, x1, :lo12:{name}"]
+        if i < len(fields):
+            body.append(f"str x1, [x20, #{8*i}]")
+    body += ["mov x0, x19", "mov x23, #97", "mov x11, #59", "mov x2, #36", "mov x16, #29"]
+    if repeat:
+        body += ["add x20, x19, #176", "add x4, x20, #24", "mov x6, #2",
+                 "stp x6, x6, [x20]", "str x4, [x20, #16]", "stp x1, x1, [x4]",
+                 "mov x21, #0", "mov x22, #2"]
+    joined = sep.join(fields)
+    total = len(joined)
+    if walk:
+        for b in joined:
+            total = (total * 17 + b) & MASK
+    body += ["bl .combine"]
+    if fields and fields[-1]:
+        last = fields[-1]
+        lane = min(len(last) & -len(last), 8)
+        tail = int.from_bytes(last[-lane:], "little")
+        name = f".piece{len(fields)-1}"
+        body += ["b.ne vc_trap", "b.lo vc_trap", "b.mi vc_trap", "b.vs vc_trap",
+                 f"adrp x5, {name}", f"add x5, x5, :lo12:{name}", f"add x5, x5, #{len(last)}",
+                 "cmp x3, x5", "b.ne vc_trap", "cbnz x2, vc_trap", *load(5, tail),
+                 "cmp x9, x5", "b.ne vc_trap", f"cmp x10, #{len(last)}", "b.ne vc_trap"]
+    body += [*load(4, total), "cmp x0, x4", "b.ne vc_trap", "cmp x23, #97", "b.ne vc_trap",
+             "cmp x11, #59", "b.ne vc_trap", "cmp x16, #29", "b.ne vc_trap", "adrp x5, .Kused",
+             "ldr x4, [x5, :lo12:.Kused]", ("cbz" if allocated else "cbnz") + " x4, vc_trap",
+             ".done:", "add sp, sp, #240", "ldp x29, x30, [sp], #16", "ret",
+             ".observe:", "ret", ".combine:", "stp x29, x30, [sp, #-16]!",
+             "stp x23, x24, [sp, #-16]!"]
+    if repeat:
+        body += [".outer:", "mov x1, x21", "mov x0, x20", "str x1, [sp, #-16]!",
+                 "bl vc_vector_slot", "ldr x1, [sp], #16", "ldr x0, [x0]", "mov x1, x0", "mov x0, x19"]
+    body += ["bl vc_join_text", "mov x23, x0", "mov x0, x23", "ldur x0, [x0, #-8]",
+             "mov x3, x1", "mov x8, x0"]
+    if walk:
+        body += ["mov x7, #17", "movz x0, #0", "mov x12, x0", "mov x0, x23", "ldur x0, [x0, #-8]",
+                 "mov x25, x0", "mov x0, x12", "mov x24, x0", "mov x1, x25", "mov x0, x24",
+                 "cmp x0, x1", "b.hs .finish", ".Lrepeat77:", "mov x1, x0", "mov x0, x23",
+                 "add x0, x0, x1", "ldrb w0, [x0]", "mul x8, x8, x7", "add x8, x8, x0",
+                 "add x0, x24, #1", "mov x24, x0", "mov x1, x25", "cmp x0, x1",
+                 "b.lo .Lrepeat77", ".finish:"]
+    if repeat:
+        body += ["add x21, x21, #1", "mov x1, x22", "cmp x21, x1", "b.lo .outer"]
+    body += ["mov x0, x8", "ldp x23, x24, [sp], #16", "ldp x29, x30, [sp], #16", "ret"]
+    return "\n".join([*body, *data, ""])
+
+
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class ArrayReduction(unittest.TestCase):
     def execute(self, source, *, status=0, fused=True, capacity=234881024,
-                changed=None, paths=False):
+                changed=None, paths=False, joined=False):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -100,6 +159,7 @@ class ArrayReduction(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             image = exe.read_bytes()
             self.assertEqual(FUSED in image, fused)
+            self.assertEqual(JOIN in image, joined)
             if paths:
                 for pattern in (PROBE, POPCNT):
                     # Preserve the displacement while forcing the scalar
@@ -109,6 +169,40 @@ class ArrayReduction(unittest.TestCase):
                     exe.write_bytes(image[:end-2] + b"\x90\xe9" + image[end:])
                     result = subprocess.run([exe], capture_output=True, timeout=5)
                     self.assertEqual(result.returncode, status, result.stderr)
+
+    def test_short_join(self):
+        for width in range(4, 9):
+            for sep in (b"|", b"::", "→".encode(), b" / /"):
+                fields = [b"wide", b"more!", b"12345678"[:width]]
+                self.execute(join_program(fields, sep, repeat=True), fused=False, joined=True)
+        for walk in (False, True):
+            self.execute(join_program([b"abcdefgh"]*16, b"long", walk=walk),
+                         fused=False, joined=True, capacity=224)
+
+    def test_join_fallback(self):
+        for fields, sep in (([], b""), ([b""], b"-"), ([b"first", b"", b"head"], b"::"),
+                            ([b"good", b"x", b"last"], b"/"), ([b"123456789"], b"-"),
+                            ([b"abcd"]*17, b"-"), ([b"wide"], b""), ([b"wide"], b"-----")):
+            source = join_program(fields, sep, allocated=bool(fields))
+            self.execute(source, fused=False, joined=True)
+        # Tight capacity must retain allocation failures.
+        source = join_program([b"abcdefgh"]*16, b"long", allocated=True)
+        self.execute(source, fused=False, capacity=208)
+        self.execute(source, fused=False, capacity=192, status=70)
+
+    def test_join_escape_and_layout(self):
+        source = join_program([b"four", b"five5"], b"::", allocated=True, repeat=True)
+        for change in ("mov x5, x23", "bl .observe", "str x23, [x19, #8]", "mov x23, x23"):
+            self.execute(source.replace("mov x3, x1", change+"\nmov x3, x1"), fused=False)
+        self.execute(source.replace(".outer:", ".outer:\nmov x4, x23"), fused=False)
+        for changed in (("vc_join_text:\n", "vc_join_text:\n    mov x0, x0\n"),
+                        (".Vjoin_done:\n", ".Vjoin_done:\n    mov x0, x0\n"),
+                        (".quad .Karena_end - .Karena", ".quad 1048576")):
+            self.execute(source, changed=changed, fused=False)
+        # A branch to the ordinary consumer must see its incoming result.
+        source = join_program([b"five5"], b"/", allocated=True)
+        source = source.replace("bl vc_join_text", "bl vc_join_text\nb .alt\nbl vc_join_text\n.alt:")
+        self.execute(source, fused=False, joined=True)
 
     def test_reduction(self):
         for op in OPS:

@@ -292,9 +292,12 @@ class SmallArrays(unittest.TestCase):
         # the spare NUL and padding, and the sentinel after the extent.
         for mode, capacity, count in (("pair", 2, 2), ("pair", 4, 2), ("words", 5, 3),
                                      *(("words", n, n) for n in range(1, 18)), ("words", 32, 32),
+                                     *(("words", n, n) for n in (23, 24, 31, 33, 48, 49)),
                                      ("bytes", 1, 1), ("bytes", 15, 15), ("bytes", 16, 16),
-                                     ("bytes", 33, 33), ("bytes", 40, 37)):
-            byte = mode == "bytes"
+                                     ("bytes", 33, 33), ("bytes", 40, 37),
+                                     *(("bytes", n, n) for n in (63, 64, 65, 127, 128, 129)),
+                                     *(("seeded", n, n) for n in (1, 15, 64, 65, 144))):
+            byte = mode in ("bytes", "seeded")
             width = 1 if byte else 8
             extent = (capacity * width + 32) & -16
             allocate = ["bl vc_bytes"] if byte else [
@@ -317,6 +320,10 @@ class SmallArrays(unittest.TestCase):
                 value = ["mov x0, x19", "and x0, x0, #15"] if byte else [
                     "mov x0, x23", "mov x12, x0", "mov x0, x19", "movz x1, #3", "mul x0, x0, x1",
                     "mov x1, x0", "mov x0, x12", "eor x0, x0, x1"]
+                if mode == "seeded":
+                    value = ["movz x0, #86", "mov x12, x0", "mov x0, x23", "mov x1, x19",
+                             "add x0, x0, x1", "and x0, x0, #7", "mov x1, x0", "mov x0, x12",
+                             "add x0, x0, x1"]
                 code.extend(["mov x21, x0" if byte else "str x0, [x29, #8]", "movz x0, #0",
                              "mov x12, x0", "mov x0, x22", "mov x20, x0", "mov x0, x12",
                              "mov x19, x0", "mov x1, x20", "mov x0, x19", "cmp x0, x1",
@@ -329,6 +336,8 @@ class SmallArrays(unittest.TestCase):
                              "cbnz x28, .checked", "mov x28, #1", "sub x19, x19, #1", "ret",
                              ".checked:", "mov x21, x21" if byte else "ldr x21, [x29, #8]"])
                 values = [i & 15 if byte else 17 ^ (i * 3) for i in range(count)]
+                if mode == "seeded":
+                    values = [86 + ((17 + i) & 7) for i in range(count)]
             code.extend(["mov x4, sp", "cmp x0, x4", "b.ne vc_trap", "cmp x21, x4", "b.ne vc_trap",
                          "cmp x2, x22", "b.ne vc_trap", f"cmp x9, #{91 if byte else capacity}",
                          "b.ne vc_trap", "ldp x4, x5, [sp]", "cmp x4, x22", "b.ne vc_trap",
@@ -347,7 +356,11 @@ class SmallArrays(unittest.TestCase):
                 image = self.execute(body, initializers=1)
                 guard = bytes.fromhex("4d 89 c3 83 f8 03 0f 85")
                 self.assertEqual(image.count(guard), int(mode == "words"))
-                if mode == "words" and count in (3, 8, 17):
+                if byte:
+                    guard = bytes.fromhex("83 f8 03 0f 85")
+                    self.assertIn(bytes.fromhex("62 c1 7f 49 7f 02"), image)
+                    self.assertEqual(image.count(guard), 1)
+                if (mode == "words" and count in (3, 8, 17, 33)) or (byte and count in (1, 64, 65)):
                     # Exercise the original paths even on AVX-512 hosts.
                     # Force the width test to decline, never to accept.
                     with tempfile.TemporaryDirectory() as work:

@@ -616,10 +616,12 @@ fn main() {
             data.extend(len(raw).to_bytes(2, "little") + raw + lower + mixed + bad)
         self.compare(HEX_PROGRAM, data, (
             "c4 e3 fd 00 04 06 d8",  # vpermq encode
+            "62 f2 7d 48 30 54 06 01",  # vpmovzxbw second encode block
             "c4 c2 75 04 d3",        # vpmaddubsw decode
             "62 d2 3d 48 75 c1",     # vpermi2b digit lookup
             "62 f2 1d 48 7d d3",     # vpermt2b low-byte packing
-        ), (("avx2", "f7 c1 02 00 00 00", 1),
+        ), (("avx512bw", "f7 c1 02 00 00 00", 1),
+            ("avx2", "81 e1 00 00 01 c0", 3),
             ("scalar", "81 e1 00 00 00 18", 4)))
 
     def test_utf8(self):

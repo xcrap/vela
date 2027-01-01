@@ -1086,20 +1086,22 @@ fn main() {
             runtime.write_bytes(subprocess.check_output(["sh", x86comparison_test.CORE / "runtime.sh"]))
             entry = folder / "scatter.vel"
             raw, final = folder / "raw.s", folder / "final.s"
-            for case in ("normal", "nan", "first", "second", "both", "later", "underflow",
-                         "overlap", "live", "shuffle", "unaligned", "edge", "tail", "five"):
+            for case in ("normal", "nan", "first", "second", "third", "both", "later", "underflow",
+                         "dependent", "overlap", "live", "shuffle", "unaligned", "edge", "tail", "five"):
                 # With zero weights, selected rows coincide after the first
                 # iteration. A later collision needs forwarded registers.
                 changed = ""
                 if case == "nan":
                     changed = "a[14] = 0x7ff0000000000032\n    a[15] = 0xfff8000000000033"
-                elif case in ("first", "second", "both", "later", "underflow"):
+                elif case in ("first", "second", "third", "both", "later", "underflow"):
                     changed = ("for i in 0..a.len { a[i] = 0 }\n    a[7] = floatBits(1.0)"
                                "\n    a[14] = floatBits(2.0)\n    a[21] = floatBits(8.0)")
                     if case in ("first", "both"):
                         changed += "\n    a[10] = floatBits(-8.0)"
                     if case in ("second", "both"):
                         changed += "\n    a[17] = floatBits(-16.0)"
+                    if case == "third":
+                        changed += "\n    a[24] = floatBits(-64.0)"
                     if case == "later":
                         changed += "\n    a[17] = floatBits(-8.0)"
                     if case == "underflow":
@@ -1126,11 +1128,15 @@ fn main() {
                 # Force a store to a later input, keep the second ratio's
                 # divisor alive, or require XMM0 to read a high lane. Each
                 # change blocks lifting. A one-word shift remains eligible.
-                if case in ("overlap", "live", "shuffle", "unaligned"):
+                if case in ("dependent", "overlap", "live", "shuffle", "unaligned"):
                     start, fixed = listing.split(".Lfixed", 1)
                     body, end = fixed.split("cbnz x3, .Lfixed", 1)
                     if case == "unaligned":
                         body = re.sub(r"\[x2, #(\d+)\]", lambda m: f"[x2, #{int(m[1])+8}]", body)
+                    elif case == "dependent":
+                        # The second norm uses the first updated triple.
+                        for off in (112, 120, 128):
+                            body = body.replace(f"ldr x1, [x2, #{off}]", f"ldr x1, [x2, #{off-32}]", 1)
                     elif case == "overlap":
                         body = body.replace("mov x2, x4\n", "mov x2, x4\nstr x0, [x2, #128]\n"
                                            "str x0, [x2, #184]\n")
@@ -1160,6 +1166,12 @@ fn main() {
                 self.assertEqual(packed in image, expected, case)
                 triples = bytes.fromhex("b8 07 00 00 00 c5 f8 92 d0")  # kmovw k2,eax
                 self.assertEqual(triples in image, expected, case)
+                # VPSLLQ and VPTESTNMQ cover all four signs and zero divisors.
+                wide = bytes.fromhex("c5 fd 73 f1 01 62 f2 fe 28 27 c8")
+                groups = 2 if case == "five" else 1
+                if not expected or case == "dependent":
+                    groups = 0
+                self.assertEqual(image.count(wide), groups, case)
                 if case == "five":
                     # Force the CPU feature and OS state probes to fail.
                     for guard, reject in (("81 e3 00 00 01 80", "81 e3 00 00 01 00"),

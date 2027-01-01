@@ -1116,15 +1116,20 @@ fn fields(g: u64[], end: u64, read: bool, mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A preview may read only unchanged inputs. Aliases were resolved to
+// their reaching definitions by triples, including every earlier store.
+fn independentNorm(g: u64[], i: u64) -> bool {
+    v = g[i+right]
+    return g[v] != load && g[g[v+left]] == load && g[g[v+right]] == load
+}
+
 // Preview a second, independent reduction in the upper lane. Both
 // source operands must be original words. No register needed by the
 // ordinary execution order can be overwritten by this preview.
 fn nextNorm(g: u64[], end: u64, i: u64) -> u64 {
     j = i+width
     while j < end && g[j] != checked { j = j+width }
-    if j >= end || g[i+left] != g[j+left] { return 0 }
-    v = g[j+right]
-    if g[v] == load || g[g[v+left]] != load || g[g[v+right]] != load { return 0 }
+    if j >= end || g[i+left] != g[j+left] || !independentNorm(g, j) { return 0 }
     return j
 }
 
@@ -1140,12 +1145,123 @@ fn reduce(mut out: u8[], at: u64, b: u64, peer: u64) -> u64 {
     return vectorOp(mut out, p, 0x58, 0, 1, 0, true)
 }
 
+// Issue groups of four independent ratios before any row updates, with
+// a final pair if needed. Slots below first list checks in program order.
+// Each check's slot records its packed register and lane. Reserve from the
+// last group backwards, requiring a register untouched through its final
+// extraction. Leave the existing allocator and paired fallback intact.
+fn ratioPlan(g: u64[], end: u64, count: u64, mut plan: u64[]) -> bool {
+    if count < 4 || (count & 1) != 0 { return false }
+    freeUntil = array(32)
+    for r in 4..32 { freeUntil[r] = end }
+    j = count
+    i = end
+    while i > width {
+        i = i-width
+        r = g[i+host]
+        if i < first || g[i] == load { freeUntil[r] = 0 }
+        else if r != 0 { freeUntil[r] = i }
+        if g[i] == checked {
+            if !independentNorm(g, i) { return false }
+            j = j-1
+            plan[j] = i
+        }
+    }
+    j = count
+    while j > 0 {
+        size = 4
+        if (j & 3) != 0 { size = 2 }
+        limit = plan[j-1]
+        reg = 0
+        for r in 4..32 {
+            if freeUntil[r] > limit {
+                reg = r
+                break
+            }
+        }
+        if reg == 0 { return false }
+        freeUntil[reg] = 0
+        j = j-size
+        for k in 0..size {
+            check = plan[j+k]
+            if g[check+left] != g[limit+left] { return false }
+            plan[check] = reg+k*32
+        }
+    }
+    return true
+}
+
+// Keep sqrt, multiplication and division separately rounded. Shift
+// out both signs before the exact zero test. A zero in any lane replays
+// the entire iteration, including the original checks in source order.
+fn ratio(a: u64, dest: u64, wide: bool, mut failAt: vector, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if wide {
+        p = ymm(mut out, p, 0x51, 1, 0, 0)
+        p = ymm(mut out, p, 0x59, 1, 0, 1)
+        p = x86.op(mut out, p, 0xc5fd73f101)
+        p = x86.op(mut out, p, 0x62f2fe2827c8)
+    } else {
+        p = vectorOp(mut out, p, 0x51, 1, 0, 0, true)
+        p = vectorOp(mut out, p, 0x59, 1, 0, 1, true)
+        p = x86.op(mut out, p, 0xc5f973f101)
+        p = x86.op(mut out, p, 0x62f2fe0827c8)
+    }
+    p = x86.op(mut out, p, 0xc5f898c90f85)
+    push(mut failAt, p)
+    if wide { return ymm(mut out, p+4, 0x5e, dest, a, 1) }
+    return vectorOp(mut out, p+4, 0x5e, dest, a, 1, true)
+}
+
+fn previewPair(g: u64[], plan: u64[], j: u64, mut out: u8[], at: u64) -> u64 {
+    p = at
+    for k in 0..2 {
+        v = g[plan[j+k]+right]
+        p = ymm(mut out, p, g[v], 2+k, g[g[v+left]+host], g[g[v+right]+host])
+    }
+    return reduce(mut out, p, 2, 3)
+}
+
+fn previewRatios(g: u64[], plan: u64[], count: u64, mut failAt: vector, mut out: u8[], at: u64) -> u64 {
+    p = at
+    j = 0
+    while j < count {
+        i = plan[j]
+        dest = plan[i]
+        p = previewPair(g, plan, j, mut out, p)
+        j = j+2
+        wide = j < count
+        if wide {
+            p = ymm(mut out, p, 0x28, dest, 0, 0)
+            p = previewPair(g, plan, j, mut out, p)
+            // VSHUFF64X2 selects the low half of each pair in order.
+            head = evex(0, dest, 0, true) ^ 0x20020
+            p = x86.op(mut out, p, (head << 24) | 0x23c000)
+            j = j+2
+        }
+        p = ratio(g[g[i+left]+host], dest, wide, mut failAt, mut out, p)
+    }
+    return p
+}
+
+fn ratioLane(mut out: u8[], at: u64, dest: u64, source: u64) -> u64 {
+    if source < 32 { return splat(mut out, at, dest, source) }
+    reg = source & 31
+    head = evex(dest, 0, reg, true) ^ 0x20020
+    // VPERMPD with a repeated two-bit selector broadcasts one lane.
+    op = 0x01c000 | ((dest & 7) << 11) | ((reg & 7) << 8) | ((source >> 5)*0x55)
+    return x86.op(mut out, at, (head << 24) | op)
+}
+
 fn tripleBody(g: u64[], end: u64, images: u64[], count: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, at, 0xb807000000) // mov eax,7
     p = x86.op(mut out, p, 0xc5f892d0) // kmovw k2,eax
     p = fields(g, end, true, mut out, p)
     entry = p
     failAt = vector()
+    plan = array(end)
+    early = ratioPlan(g, end, count, mut plan)
+    if early { p = previewRatios(g, plan, count, mut failAt, mut out, p) }
     next = 0
     i = first
     while i < end {
@@ -1153,7 +1269,8 @@ fn tripleBody(g: u64[], end: u64, images: u64[], count: u64, mut out: u8[], at: 
         b = g[g[i+right]+host]
         r = g[i+host]
         if g[i] == checked {
-            if next == i {
+            if early { p = ratioLane(mut out, p, r, plan[i]) }
+            else if next == i {
                 p = ymm(mut out, p, 0x28, r, 0, 3)
                 next = 0
             } else {
@@ -1163,14 +1280,7 @@ fn tripleBody(g: u64[], end: u64, images: u64[], count: u64, mut out: u8[], at: 
                     p = ymm(mut out, p, g[v], 3, g[g[v+left]+host], g[g[v+right]+host])
                     p = reduce(mut out, p, b, 3)
                 } else { p = reduce(mut out, p, b, 0) }
-                p = vectorOp(mut out, p, 0x51, 1, 0, 0, true)
-                p = vectorOp(mut out, p, 0x59, 1, 0, 1, true)
-                // Shift out both signs before the exact zero test.
-                p = x86.op(mut out, p, 0xc5f973f101)
-                p = x86.op(mut out, p, 0x62f2fe0827c8)
-                p = x86.op(mut out, p, 0xc5f898c90f85)
-                push(mut failAt, p)
-                p = vectorOp(mut out, p+4, 0x5e, 0, a, 1, true)
+                p = ratio(a, 0, false, mut failAt, mut out, p)
                 if next != 0 { p = x86.op(mut out, p, 0xc4e3fd01d855) } // vpermpd ymm3,ymm0,0x55
                 p = splat(mut out, p, r, 0)
             }

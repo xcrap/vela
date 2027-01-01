@@ -170,6 +170,42 @@ fn tables(mut out: u8[], at: u64, encode: bool) -> u64 {
     return p+192
 }
 
+// scanWidth has already checked OS support and cached the result
+// before allocation. AVX-512BW handles two 32-byte halves per trip.
+// As in the AVX2 loop, an overlapping final trip stays inside both
+// buffers and writes identical bytes. Return the jump to vzeroupper.
+fn wideDigits(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4881f900100000) // 4096 input bytes
+    short = x86.op(mut out, p, 0x0f82)
+    p = x86.op(mut out, short+4, 0x4180bf1802000003) // cached scan width == 3
+    ordinary = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, ordinary+4, 0x62527d487802) // zmm8 = nibble mask
+    p = x86.op(mut out, p, 0x62527d485a8a) // zmm9 = four copies of the alphabet
+    p = x86.put(mut out, p, 4, 1)
+    loop = x86.op(mut out, p, 0x488d51c031c0)
+    p = x86.op(mut out, loop, 0x62f27d48300406) // widen 32 bytes to words
+    p = x86.op(mut out, p, 0x62f1754871f008) // low digit in the high byte
+    p = x86.op(mut out, p, 0x62f17d4871d004) // high digit in the low byte
+    p = x86.op(mut out, p, 0x62d3754825c0a8) // (high | low) & mask
+    p = x86.op(mut out, p, 0x62f2354800c0) // vpshufb selects ASCII digits
+    p = x86.op(mut out, p, 0x62f17f487f0447)
+    p = x86.op(mut out, p, 0x62f27d4830540601) // repeat for the upper 32 bytes
+    p = x86.op(mut out, p, 0x62f1654871f208)
+    p = x86.op(mut out, p, 0x62f16d4871d204)
+    p = x86.op(mut out, p, 0x62d3654825d0a8)
+    p = x86.op(mut out, p, 0x62f2354800d2)
+    p = x86.op(mut out, p, 0x62f17f487f544701)
+    p = x86.op(mut out, p, 0x4883c0404839d076)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x4839c87405)
+    p = x86.op(mut out, p, 0x4889d0eb)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    encoded = x86.op(mut out, p, 0xe9)
+    x86control.rel(mut out, short, encoded+4)
+    x86control.rel(mut out, ordinary, encoded+4)
+    return encoded
+}
+
 // VBMI maps the low seven bits of each byte through two 64-byte
 // tables. Reject bit 7 in either the original byte or the lookup result.
 // Return a branch to the common success/clear path, with ZF set on
@@ -244,10 +280,9 @@ fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     table = x86.op(mut out, p, 0x4c8d15)
     p = table+4
     wide = 0
-    if !encode {
-        wide = widePairs(mut out, p)
-        p = wide+4
-    }
+    if encode { wide = wideDigits(mut out, p) }
+    else { wide = widePairs(mut out, p) }
+    p = wide+4
     p = x86.op(mut out, p, 0xc4427d7802) // mask
     p = x86.op(mut out, p, 0xc4427d5a4a01) // alphabet or bias
     if !encode {
@@ -273,6 +308,7 @@ fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
         p = x86.op(mut out, p, 0xb8010000007404) // return true if zero
         p = x86.op(mut out, p, 0x31c0f3aa) // false, clear entire output
     }
+    if encode { x86control.rel(mut out, wide, p) }
     p = x86.op(mut out, p, 0xc5f877) // vzeroupper
     p = x86.sync(mut out, p, false)
     if !encode { p = x86.store(mut out, p, 0, 0) }

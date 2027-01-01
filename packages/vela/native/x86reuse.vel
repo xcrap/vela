@@ -1,4 +1,4 @@
-// Public: index emit
+// Public: index emit shortJoins smallJoin
 // Elide a temporary word array between a full binary fill and a
 // population count. Keep the ordinary allocation and both checked
 // loops at their original entries for all misses and alternate entries.
@@ -216,4 +216,214 @@ fn emit(src: u8[], i: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[
     p = x86.op(mut out, p, 0x4c89d3)
     for j in 0..bail.len { x86control.rel(mut out, bail[j], p) }
     return p
+}
+
+// x86text has verified both join loops and the entire copy helper.
+// Also require the exact nonempty prologue, return sequence and
+// managed allocator, including its immutable arena capacity.
+fn shortJoins(src: u8[], symbols: dict, data: u64, size: u64, mut scans: u64[]) {
+    i = symbols["vc_join_text"] / 4
+    a = symbols["vc_bytes"] / 4
+    if i < 80 || i+39 >= scans.len || scans[i] != 0 || a < 80 || a >= scans.len ||
+       scans[a] != ((11 << 32) | 5) || scans[i+11] != 131 || scans[i+24] != 132 ||
+       x86row.word(src,i) != 0xf9400009 || (x86row.word(src,i+1) & 0xff00001f) != 0xb4000009 ||
+       x86row.word(src,i+2) != 0xa9bd53f3 || x86row.word(src,i+3) != 0xa9015bf5 ||
+       x86row.word(src,i+4) != 0xa9027bf7 || x86row.word(src,i+5) != 0xf9400813 ||
+       x86row.word(src,i+6) != 0xaa0903f4 || x86row.word(src,i+7) != 0xaa0103f5 ||
+       x86row.word(src,i+8) != 0xf85f82a9 || x86row.word(src,i+9) != 0xd2800000 ||
+       x86row.word(src,i+10) != 0xd2800016 || x86row.word(src,i+34) != 0xaa1703e0 ||
+       x86row.word(src,i+35) != 0xa9415bf5 || x86row.word(src,i+36) != 0xa9427bf7 ||
+       x86row.word(src,i+37) != 0xa8c353f3 || x86row.word(src,i+38) != 0xd65f03c0 { return }
+    if symbols[".Karena_end"]-symbols[".Karena"] < 224 || !capacity(src, symbols, data, size) { return }
+    for k in 80..scans.len-1 {
+        w = x86row.word(src,k)
+        if w >> 26 == 37 && k+x86control.signedBits(w,26) == i && scans[k] == 0 &&
+           transient(src, k, scans) { scans[k] = 62 << 32 }
+    }
+}
+
+// The native register bank reserves 64 KiB in both the standalone
+// image and C bridge. The register slots, flags and cached CPU width end before offset 544.
+// Place the length at 1016 and the temporary at 1024..1215. No call
+// can use this space while the result is live. A miss restores the
+// three arguments and falls through to the ordinary call.
+fn smallJoin(symbols: dict, bss: u64, next: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488b0348ffc8)
+    large = x86.op(mut out, p, 0x4883f80f0f87)
+    p = x86.op(mut out, large+4, 0x535657)
+
+    p = x86.op(mut out, p, 0x4c8b5310) // r10 = fields, r11 = end
+    p = x86.op(mut out, p, 0x4d8d5cc208)
+    p = x86.op(mut out, p, 0x488b7ef8488d4fff)
+    // Cache 1..4 separator bytes. The leading bytes in a short load
+    // belong to its own length header and are shifted out.
+    sep = x86.op(mut out, p, 0x4883f9030f87)
+    p = x86.op(mut out, sep+4, 0x8b543efc)
+    p = x86.op(mut out, p, 0xb90400000029f9)
+    p = x86.op(mut out, p, 0xc1e103d3ea)
+    loop = x86.op(mut out, p, 0x498d9f00040000)
+    p = x86.op(mut out, loop, 0x498b32488b4ef8)
+    p = x86.op(mut out, p, 0x4883e904)
+    // Two overlapping dwords cover a 4..8 byte field. Each of the
+    // 1..16 iterations writes at most twelve bytes, including padding.
+    field = x86.op(mut out, p, 0x4883f9040f87)
+    p = x86.op(mut out, field+4, 0x8b068903)
+    p = x86.op(mut out, p, 0x8b040e89040b)
+    p = x86.op(mut out, p, 0x89540b04) // separator, including temporary padding
+    p = x86.op(mut out, p, 0x488d443904) // item length + separator length
+    p = x86.op(mut out, p, 0x4801c34983c208)
+    p = x86.op(mut out, p, 0x4d39da72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x4829fb) // drop the final separator
+    p = x86.op(mut out, p, 0x498d8700040000)
+    p = x86.op(mut out, p, 0x4829c3)
+    // Require space for even the largest aligned request before
+    // eliding allocation. The soft limit may trigger collection,
+    // which can only decrease the used extent.
+    p = x86.op(mut out, p, 0x4c8b15)
+    p = x86control.rel(mut out, p, bss+(symbols[".Kused"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4981fa)
+    p = x86.put(mut out, p, 4, symbols[".Karena_end"]-symbols[".Karena"]-224)
+    full = x86.op(mut out, p, 0x0f87)
+    p = x86.op(mut out, full+4, 0x488958f84889c3)
+    // Reproduce x1 = end of the last field, x10 = its length,
+    // x9 = the final .Kcopy transfer, x2 = 0 and NZCV for equality.
+    p = x86.op(mut out, p, 0x488d79044801fe)
+    p = x86.store(mut out, p, 7, 10)
+    p = x86.op(mut out, p, 0x0fb646ff)
+    byte = x86.op(mut out, p, 0x40f6c70175)
+    p = x86.op(mut out, byte+1, 0x0fb746fe)
+    half = x86.op(mut out, p, 0x40f6c70275)
+    p = x86.op(mut out, half+1, 0x8b46fc)
+    word = x86.op(mut out, p, 0x40f6c70475)
+    p = x86.op(mut out, word+1, 0x488b46f8)
+    out[byte] = p-byte-1
+    out[half] = p-half-1
+    out[word] = p-word-1
+    p = x86.store(mut out, p, 0, 9)
+    p = x86.op(mut out, p, 0x4883c41831fff5)
+    p = x86.save(mut out, p)
+    p = x86.op(mut out, p, 0x488d05)
+    p = x86control.rel(mut out, p, next)
+    p = x86.store(mut out, p, 0, 30)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, next)
+    x86control.rel(mut out, full, p)
+    x86control.rel(mut out, sep, p)
+    x86control.rel(mut out, field, p)
+
+    p = x86.op(mut out, p, 0x5f5e5b)
+    x86control.rel(mut out, large, p)
+    return p
+}
+
+fn local(r: u64) -> bool { return r >= 19 && r <= 28 }
+
+// Accept only straight-line scalar code. Check every source and
+// destination, including the implicit destination read of MOVK.
+fn integer(w: u64, reserved: u64) -> bool {
+    left = (w >> 5) & 31
+    right = (w >> 16) & 31
+    out = w & 31
+    if x86row.compare(w) { return (reserved & ((1 << left) | (1 << right))) == 0 }
+    if out == 31 || (reserved & (1 << out)) != 0 { return false }
+    if x86row.moveZero(w) || x86row.insert(w) { return true }
+    if x86row.copy(w) { return (reserved & (1 << right)) == 0 }
+    if left == 31 || (reserved & (1 << left)) != 0 { return false }
+    if (w & 0xffc00000) == 0x91000000 || (w & 0xff800000) == 0x92000000 { return true }
+    if (reserved & (1 << right)) != 0 { return false }
+    op = w & 0xffe0fc00
+    return op == 0x8b000000 || op == 0xcb000000 || op == 0x9b007c00 ||
+           op == 0xca000000 || op == 0x8a000000 || op == 0xaa000000
+}
+
+// The one allowed outer back edge must enter straight-line argument
+// setup. Tag 26 verifies the checked slot helper, including its bounds
+// trap. Its spill, call, reload and read touch only x0, x1, x9, x30 and
+// SP. Test both address sources, including the final vector move.
+fn nextJoin(src: u8[], first: u64, call: u64, scans: u64[], reserved: u64) -> bool {
+    if first < 80 || first >= call || call-first > 48 { return false }
+    k = first
+    while k < call {
+        if scans[k] == ((26 << 32) | 6) {
+            if k+6 != call || x86row.word(src,k) != 0xf81f0fe1 ||
+               x86row.word(src,k+1) >> 26 != 37 || x86row.word(src,k+2) != 0xf84107e1 ||
+               x86row.word(src,k+3) != 0xf9400000 || x86row.word(src,k+4) != 0xaa0003e1 {
+                return false
+            }
+            k = k+5
+        }
+        if !integer(x86row.word(src,k), reserved) { return false }
+        k = k+1
+    }
+    return true
+}
+
+// Prove a complete for-byte traversal. Both branches use the same
+// bound, the index starts at zero and the scalar body cannot access
+// the index, bound or pointer. There are no other memory operations.
+fn consume(src: u8[], at: u64, end: u64, ptr: u64) -> u64 {
+    if at+20 > end { return 0 }
+    n = x86row.word(src,at+4) & 31
+    idx = x86row.word(src,at+6) & 31
+    if !local(n) || !local(idx) || n == idx || n == ptr || idx == ptr ||
+       x86row.word(src,at) != 0xd2800000 || x86row.word(src,at+1) != 0xaa0003ec ||
+       x86row.word(src,at+2) != (0xaa0003e0 | (ptr << 16)) ||
+       x86row.word(src,at+3) != 0xf85f8000 || x86row.word(src,at+4) != (0xaa0003e0 | n) ||
+       x86row.word(src,at+5) != 0xaa0c03e0 || x86row.word(src,at+6) != (0xaa0003e0 | idx) ||
+       x86row.word(src,at+7) != (0xaa0003e1 | (n << 16)) ||
+       x86row.word(src,at+8) != (0xaa0003e0 | (idx << 16)) || x86row.word(src,at+9) != 0xeb01001f ||
+       x86row.word(src,at+11) != 0xaa0003e1 || x86row.word(src,at+12) != (0xaa0003e0 | (ptr << 16)) ||
+       x86row.word(src,at+13) != 0x8b010000 || x86row.word(src,at+14) != 0x39400000 { return 0 }
+    skip = x86row.word(src,at+10)
+    final = at+10+x86control.signedBits(skip >> 5,19)
+    if final > end || final < at+20 || (skip & 0xff00001f) != 0x54000002 ||
+       x86row.word(src,final-5) != (0x91000400 | (idx << 5)) ||
+       x86row.word(src,final-4) != (0xaa0003e0 | idx) ||
+       x86row.word(src,final-3) != (0xaa0003e1 | (n << 16)) ||
+       x86row.word(src,final-2) != 0xeb01001f ||
+       x86row.word(src,final-1) != (0x54000003 | (((at+12-final)&0x7ffff) << 5)) { return 0 }
+    for j in at+15..final-5 {
+        if !integer(x86row.word(src,j), (1 << ptr) | (1 << n) | (1 << idx)) { return 0 }
+    }
+    return final
+}
+
+// Only the saved local may hold the temporary, and the next
+// instruction must kill its other copy in x0. Restrict its uses to
+// length reads and checked traversals. Both paths of the outer loop
+// must either overwrite it at this call or restore it in the epilogue.
+fn transient(src: u8[], i: u64, scans: u64[]) -> bool {
+    end = i+96
+    if end > scans.len-1 { end = scans.len-1 }
+    if i+4 >= end { return false }
+    ptr = x86row.word(src,i+1) & 31
+    if !local(ptr) || x86row.word(src,i+1) != (0xaa0003e0 | ptr) { return false }
+    after = x86row.word(src,i+2)
+    if !x86row.moveZero(after) && (!x86row.copy(after) || source(src,i+2) == 0) { return false }
+    if (after & 31) != 0 { return false }
+    k = i+2
+    outer = false
+    while k < end {
+        w = x86row.word(src,k)
+        if w == 0xd2800000 {
+            tail = consume(src,k,end,ptr)
+            if tail != 0 {
+                k = tail
+                continue
+            }
+        }
+        if w == (0xaa0003e0 | (ptr << 16)) && k+1 < end && x86row.word(src,k+1) == 0xf85f8000 {
+            k = k+2
+            continue
+        }
+        if (w & 0xff00001f) == 0x54000003 {
+            if outer || !nextJoin(src,k+x86control.signedBits(w >> 5,19),i,scans,1 << ptr) { return false }
+            outer = true
+        } else if !integer(w,1 << ptr) {
+            return returns(src,k,scans.len-1,1 << ptr)
+        }
+        k = k+1
+    }
+    return false
 }
