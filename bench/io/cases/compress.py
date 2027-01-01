@@ -1,5 +1,6 @@
 """DEFLATE compression. Every program reads a file, writes one zlib stream and
-prints its length and CRC-32. corpus(ctx) is the shared input recipe for the
+prints its length and CRC-32. The "short" cases cut a file into messages that
+each become a stream, with one compressor state for all of them. corpus(ctx) is the shared input recipe for the
 compression, decompression and batch comparisons."""
 import hashlib
 import importlib.util
@@ -17,6 +18,7 @@ ROOT = IO.parents[1]
 MIB = 1 << 20
 LEVELS = (1, 6, 9)
 FILES = ("source", "log", "table", "events", "macho", "random", "mixed")
+MESSAGES = (200, 1000, 4096)
 DEFLATE = Path("/opt/homebrew/opt/libdeflate")
 
 
@@ -81,6 +83,26 @@ def corpus(ctx):
     return paths
 
 
+def messages(ctx):
+    """Half a MiB each of source, log, table and JSON, to cut into messages."""
+    path = ctx.data / "messages.bin"
+    parts = corpus(ctx)
+    path.write_bytes(b"".join(parts[name].read_bytes()[-MIB // 2:] for name in ("source", "log", "table", "events")))
+    return path
+
+
+def decode(stream, size):
+    """Every message of a file of zlib streams, each of at most size bytes."""
+    at = 0
+    while at < len(stream):
+        decoder = zlib.decompressobj()
+        window = stream[at:at + 2 * size + 100]
+        yield decoder.decompress(window)
+        if not decoder.eof:
+            raise ValueError("a stream has no end")
+        at += len(window) - len(decoder.unused_data)
+
+
 def build_rust(ctx):
     target = ctx.work / "cargo"
     env = dict(ctx.env, CARGO_TARGET_DIR=str(target), RUSTFLAGS="-C target-cpu=native")
@@ -134,6 +156,18 @@ def build(ctx):
                 if zlib.decompress(stream) != body or told != [b"%d" % len(stream), b"%d" % zlib.crc32(stream)]:
                     raise ValueError(f"{tool} level {level} damaged {name}")
                 sizes.setdefault(name, {}).setdefault(str(level), {})[tool] = len(stream)
+    path = messages(ctx)
+    body = path.read_bytes()
+    for size in MESSAGES:
+        for level in LEVELS:
+            for tool, program in programs.items():
+                out = ctx.work / "stream"
+                told = ctx.run(program, level, path, out, size).split()
+                stream = out.read_bytes()
+                pieces = list(decode(stream, size))
+                if b"".join(pieces) != body or len(pieces) != -(-len(body) // size) or told != [b"%d" % len(stream), b"%d" % zlib.crc32(stream)]:
+                    raise ValueError(f"{tool} level {level} damaged messages of {size} bytes")
+                sizes.setdefault(f"short-{size}", {}).setdefault(str(level), {})[tool] = len(stream)
     (ctx.work / "compress-sizes.json").write_text(json.dumps(sizes, indent=1) + "\n")
 
 
@@ -146,4 +180,7 @@ def cases(ctx):
     from harness import Case
     return [Case(f"compress-{level}-{name}", {tool: [program, level, path] for tool, program in PROGRAMS.items()},
                  answer, path.stat().st_size, native=("vela", "rust-miniz", "rust-zlibrs", "blood"))
-            for level in LEVELS for name, path in corpus(ctx).items()]
+            for level in LEVELS for name, path in corpus(ctx).items()] + [
+        Case(f"compress-short-{level}-{size}", {tool: [program, level, path, "-", size] for tool, program in PROGRAMS.items()},
+             answer, path.stat().st_size, native=("vela", "rust-miniz", "rust-zlibrs", "blood"))
+        for path in [messages(ctx)] for level in LEVELS for size in MESSAGES]

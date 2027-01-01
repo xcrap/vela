@@ -1,12 +1,41 @@
 import flate
 
-// A zlib stream from Vela's flate module. Usage: compress LEVEL FILE [OUTPUT].
-// Prints the stream's length and CRC-32.
+// zlib streams from Vela's flate module.
+// Usage: compress LEVEL FILE [OUTPUT [SIZE]]. With SIZE, every SIZE bytes of the
+// file become a stream of their own. An OUTPUT of - writes nothing. Prints the
+// length and CRC-32 of all streams.
 fn main() {
     level = arg(1)
-    if level.len != 1 { fail("expected LEVEL FILE [OUTPUT]") }
+    if level.len != 1 { fail("expected LEVEL FILE [OUTPUT [SIZE]]") }
     input = readBlob(arg(2))?
-    output = flate.zlib(input, level[0] - '0')?
-    print(text(output.len) + " " + text(flate.crc32(output, 0)))
-    if arg(3) != "" { writeBlob(arg(3), output)? }
+    path = arg(3)
+    keep = path != "" && path != "-"
+    if arg(4) == "" {
+        output = flate.zlib(input, level[0] - '0')?
+        print(text(output.len) + " " + text(flate.crc32(output, 0)))
+        if keep { writeBlob(path, output)? }
+        return
+    }
+    digits = arg(4)
+    size = 0
+    for i in 0..digits.len { size = size * 10 + digits[i] - '0' }
+    work = flate.workspace()
+    out = heap(flate.bound(size))
+    room = 0
+    if keep { room = input.len + input.len / size * 32 + 64 }
+    all = heap(room)
+    from = 0
+    total = 0
+    sum = 0
+    while from < input.len {
+        count = input.len - from
+        if count > size { count = size }
+        n = flate.zlibInto(view(input, from, count), level[0] - '0', mut out, mut work)?
+        sum = flate.crc32(view(out, 0, n), sum)
+        if keep { for i in 0..n { all[total + i] = out[i] } }
+        total = total + n
+        from = from + count
+    }
+    print(text(total) + " " + text(sum))
+    if keep { writeBlob(path, snapshot(all, 0, total)?)? }
 }

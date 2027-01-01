@@ -1,14 +1,37 @@
 namespace compress
 
-/// Blood's standard library compressor. Usage: compress LEVEL FILE [OUTPUT].
-/// Prints the zlib stream's length and CRC-32.
+/// Blood's standard library compressor. Usage: compress LEVEL FILE [OUTPUT [SIZE]].
+/// With SIZE, every SIZE bytes of the file become a stream of their own, and
+/// one scratch serves them all. An OUTPUT of - writes nothing. Prints the
+/// length and CRC-32 of all zlib streams.
 pub fn main() fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let level = std.num.parse_u64(args[0]) catch { _ => 6 }
+        let level = (std.num.parse_u64(args[0]) catch { _ => 6 }).to_u8()
         let input = std.sys.Fs.read(args[1])?
-        let output = std.compress.deflate.deflate_zlib_level(input, level.to_u8())
-        std.sys.Stdio.write_out("${output.len()} ${std.hash.crc32(output)}\n")?
-        if args.len() > 2 { std.sys.Fs.write(args[2], output)? }
+        let keep = args.len() > 2 && args[2] != "-"
+        if args.len() < 4 {
+            let output = std.compress.deflate.deflate_zlib_level(input, level)
+            std.sys.Stdio.write_out("${output.len()} ${std.hash.crc32(output)}\n")?
+            if keep { std.sys.Fs.write(args[2], output)? }
+        } else {
+            let size = std.num.parse_u64(args[3]) catch { _ => 1000 }
+            let scratch = std.compress.deflate.CompressScratch.new()
+            let output: Vec<u8> = Vec.new()
+            let all: Vec<u8> = Vec.new()
+            let at = 0u64
+            let total = 0u64
+            let sum = 0u32
+            while at < input.len() {
+                let end = if input.len() - at < size { input.len() } else { at + size }
+                output.clear()
+                total += std.compress.deflate.deflate_zlib_level_with_scratch_into(input[at..end], level, mut scratch, mut output)
+                sum = std.hash.crc32_from(sum, output)
+                if keep { all.append_copy(output) }
+                at = end
+            }
+            std.sys.Stdio.write_out("${total} ${sum}\n")?
+            if keep { std.sys.Fs.write(args[2], all)? }
+        }
     }
 }
