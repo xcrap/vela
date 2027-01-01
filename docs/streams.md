@@ -114,7 +114,7 @@ fn main() {
     for i in 0..1_000_000 {
         builder.appendU64(mut out, i)
         push(mut out, '\n')
-        fs.drain(mut out, 65536)?
+        fs.drain(mut out, 131072)?
     }
     fs.drain(mut out, 0)?
 }

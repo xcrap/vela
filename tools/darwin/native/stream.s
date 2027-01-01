@@ -285,7 +285,8 @@
     tbz x1, #63, 1f
     ldr x9, [x9]
 1:  cbz x2, .Nstream_put_done
-    ldp x10, x11, [x0]
+    ldr x10, [x0]                   // see the pair loads in assembly.vel
+    ldr x11, [x0, #8]
     adds x12, x10, x2
     b.cs .Nstream_put_body
     cmp x12, x11
@@ -446,83 +447,85 @@
 .text
 
 // drain(out, least) usually finds too little to write.
+.p2align 4
 .Nstream_drain:
     ldr x9, [x0]
     cbz x9, 1f
     cmp x9, x1
     b.hs .Nstream_drain_body
-1:  mov x0, #0
-    b vc_success
+1:
+    adrp x0, .Vsmall
+    add x0, x0, :lo12:.Vsmall
+    ret
 
-// builder.appendU64(out, value): count the digits with a table of powers,
-// then store pairs from the right. The Vela body grows a full vector.
+// builder.appendU64(out, value): up to three groups of eight digits. One
+// register holds a group, which splits into fours, pairs and digits with a
+// multiplication by a reciprocal at each step. Paul Khuong describes the
+// method in "How to print integers really fast" (2017). The Vela body grows
+// a full vector.
+.p2align 4
 .Nstream_decimal:
-    ldp x9, x10, [x0]
+    ldr x9, [x0]
+    ldr x10, [x0, #8]
     subs x10, x10, x9
     b.lo .Nstream_decimal_body
     cmp x10, #20
     b.lo .Nstream_decimal_body
-    orr x11, x1, #1
-    clz x11, x11
-    mov x12, #64
-    sub x11, x12, x11
-    mov x12, #1233                 // log10(2) * 4096
-    mul x11, x11, x12
-    lsr x11, x11, #12
-    adrp x12, .Nstream_powers
-    add x12, x12, :lo12:.Nstream_powers
-    ldr x13, [x12, x11, lsl #3]
-    cmp x1, x13
-    cinc x11, x11, hs              // digits
-    ldr x13, [x0, #16]
-    add x13, x13, x9
-    add x9, x9, x11
+    ldr x10, [x0, #16]
+    add x11, x10, x9
+    mov x9, #0                      // groups after this one
+    mov x2, #0x0100000000000000     // keeps the last digit of a zero
+    mov w12, #0xe100
+    movk w12, #0x05f5, lsl #16      // 100,000,000
+    cmp x1, x12
+    b.hs .Nstream_long
+.Nstream_group:
+    mov w14, #0x8bad
+    movk w14, #0x68db, lsl #16      // ceil(2^44 / 10,000)
+    umull x13, w1, w14
+    lsr x13, x13, #44
+    mov w14, #10000
+    msub w1, w13, w14, w1
+    orr x13, x13, x1, lsl #32
+    mov w14, #10486                 // ceil(2^20 / 100)
+    mul x15, x13, x14
+    lsr x15, x15, #20
+    and x15, x15, #0x0000007f0000007f
+    mov w14, #100
+    msub x13, x15, x14, x13
+    orr x13, x15, x13, lsl #16
+    mov w14, #103                   // ceil(2^10 / 10)
+    mul x15, x13, x14
+    lsr x15, x15, #10
+    and x15, x15, #0x000f000f000f000f
+    mov w14, #10
+    msub x13, x15, x14, x13
+    orr x13, x15, x13, lsl #8       // the first digit is the low byte
+    orr x14, x13, x2
+    rbit x14, x14
+    clz x14, x14
+    and x14, x14, #56               // bits of leading zeros
+    orr x13, x13, #0x3030303030303030
+    lsr x13, x13, x14
+    str x13, [x11], #8
+    sub x11, x11, x14, lsr #3
+    cbnz x9, .Nstream_following
+    sub x9, x11, x10
     str x9, [x0]
-    add x13, x13, x11              // the end of the number
-    adrp x12, .Nstream_pairs
-    add x12, x12, :lo12:.Nstream_pairs
-    cmp x1, #100
-    b.lo 2f
-    mov x14, #0xf5c3               // ceil(2^66 / 25)
-    movk x14, #0x5c28, lsl #16
-    movk x14, #0xc28f, lsl #32
-    movk x14, #0x28f5, lsl #48
-    mov x15, #100
-1:  lsr x10, x1, #2
-    umulh x10, x10, x14
-    lsr x10, x10, #2
-    msub x11, x10, x15, x1
-    ldrh w11, [x12, x11, lsl #1]
-    strh w11, [x13, #-2]!
-    mov x1, x10
-    cmp x1, #100
-    b.hs 1b
-2:  cmp x1, #10
-    b.lo 3f
-    ldrh w11, [x12, x1, lsl #1]
-    strh w11, [x13, #-2]
     ret
-3:  add w1, w1, #48
-    strb w1, [x13, #-1]
-    ret
-
-.section .rodata
-.p2align 3
-.Nstream_powers:
-    .quad 0, 10, 100, 1000
-    .quad 10000, 100000, 1000000, 10000000
-    .quad 100000000, 1000000000, 10000000000, 100000000000
-    .quad 1000000000000, 10000000000000, 100000000000000, 1000000000000000
-    .quad 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000
-.Nstream_pairs:
-    .ascii "00010203040506070809"
-    .ascii "10111213141516171819"
-    .ascii "20212223242526272829"
-    .ascii "30313233343536373839"
-    .ascii "40414243444546474849"
-    .ascii "50515253545556575859"
-    .ascii "60616263646566676869"
-    .ascii "70717273747576777879"
-    .ascii "80818283848586878889"
-    .ascii "90919293949596979899"
-.text
+.Nstream_following:
+    subs x9, x9, #1
+    csel x1, x4, x3, eq
+    mov x2, #1                      // later groups keep their zeros
+    b .Nstream_group
+.Nstream_long:
+    udiv x13, x1, x12
+    msub x4, x13, x12, x1           // the last eight digits
+    mov x1, x13
+    mov x9, #1
+    cmp x13, x12
+    b.lo .Nstream_group
+    udiv x1, x13, x12
+    msub x3, x1, x12, x13           // the eight before them
+    mov x9, #2
+    b .Nstream_group

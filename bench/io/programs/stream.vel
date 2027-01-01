@@ -85,7 +85,7 @@ fn emit(count: u64) -> Result<u64> {
     for i in 0..count {
         builder.appendU64(mut out, i)
         push(mut out, '\n')
-        fs.drain(mut out, 65536)?
+        fs.drain(mut out, 131072)?
     }
     return fs.drain(mut out, 0)
 }

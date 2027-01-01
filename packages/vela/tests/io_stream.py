@@ -474,6 +474,10 @@ class Direct(Stream, unittest.TestCase):
             want += [(n + d - 2) & MASK for d in range(5)]
             n, step = step, step * 2 & MASK
         want += [10 ** i + d - 1 for i in range(20) for d in range(3)]
+        n = 1
+        for i in range(20000):
+            n = n * 6364136223846793005 + 1442695040888963407 & MASK
+            want.append(n >> i % 64)
         want = "".join(f"{v} " for v in want)
         want += "".join(f"{i * 7919} {-i}\n" for i in range(12000))
         self.assertEqual(self.run_all("decimal")[1].decode(), want)
