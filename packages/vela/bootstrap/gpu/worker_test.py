@@ -85,6 +85,38 @@ fn main() {
 }
 """
 
+# In the default mode the first loop only starts the device setup on another
+# thread. The worker then starts in the middle of it.
+EARLY = "import net\n" + LOOPS + """
+fn handle(mut channel: Socket) {
+    buf = bytes(1)
+    done = work("early")
+    if !done.ok { fail(done.error) }
+    buf[0] = done.value & 127
+    sent = net.write(mut channel, buf, 0, 1)
+    if !sent.ok || sent.value != 1 { fail("missing reply") }
+}
+
+fn worker() -> Result<u64> {
+    task = net.socket()
+    net.spawn(mut task, handle)?
+    message = [1]
+    net.wait(mut task, false, net.now() + 60000)?
+    if net.read(mut task, mut message, 0, 1)? != 1 { fail("worker closed") }
+    print(message[0])
+    return net.join(mut task, net.now() + 60000)
+}
+
+fn main() {
+    large = u32s(1200000)
+    step(mut large, u32(1))
+    print(worker()?)
+    for r in 0..40 { step(mut large, u32(r)) }
+    print(worker()?)
+    print(chain(mut large))
+}
+"""
+
 POOL = "import net\n" + LOOPS + """
 fn job(name: string) -> Result {
     found = work(name)?
@@ -134,7 +166,7 @@ fn main() {
 
 
 class Workers(Case):
-    def compare(self, text, *args, workers):
+    def compare(self, text, *args, workers, repeat=1):
         file = self.write("workers.vel", text)
         with ThreadPoolExecutor(2) as pool:
             list(pool.map(lambda flags: self.vela("build", file, *flags), (["-o", "cpu"], ["--with-gpu", "-o", "gpu"])))
@@ -147,7 +179,7 @@ class Workers(Case):
         cpu = run("cpu")
         self.assertEqual(cpu.returncode, 0, cpu.stderr)
         gpu, skipped = self.work / "gpu", missing_device(self.work / "gpu")
-        for mode in ("off", "force", "force", ""):
+        for mode in ["off", "force", "force"] + [""] * repeat:
             done = run("gpu", VELA_GPU_TRACE="1", VELA_GPU=mode)
             self.assertEqual((done.returncode, sorted(done.stdout.split("\n"))), (0, sorted(cpu.stdout.split("\n"))),
                              f"{mode}\n{done.stderr}")
@@ -169,6 +201,9 @@ class Workers(Case):
 
     def test_first_dispatch_beside_a_worker(self):
         self.compare(SPAWN, "late", workers=3)
+
+    def test_worker_during_setup(self):
+        self.compare(EARLY, workers=2, repeat=12)
 
     def test_pool(self):
         self.compare(POOL, workers=3)
