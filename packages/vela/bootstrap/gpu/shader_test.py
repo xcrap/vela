@@ -357,6 +357,69 @@ class Scalars(unittest.TestCase):
 
 
 CONTROL = """
+fn k_skipped(a: f32[], k: u64, mut b: f32[]) {
+    for i in 0..b.len {
+        x = a[i]
+        y = f32(0.0)
+        for j in 0..4 {
+            if j == k {
+                y = x
+                continue
+            }
+            b[i] = f32(3.0)
+        }
+        if y > f32(0.0) { b[i] = f32(1.0) } else { b[i] = f32(2.0) }
+    }
+}
+
+fn k_stopped(a: f32[], k: u64, mut b: f32[]) {
+    for i in 0..b.len {
+        x = a[i]
+        y = f32(0.0)
+        for j in 0..4 {
+            if j == k {
+                y = x
+                break
+            }
+            b[i] = f32(3.0)
+        }
+        if y > f32(0.0) { b[i] = f32(1.0) } else { b[i] = f32(2.0) }
+    }
+}
+
+// Only the sum after the loop makes y an operand. Inside the loop its bits
+// decide about a store.
+fn k_steered(a: f32[], k: u64, mut b: f32[]) {
+    for i in 0..b.len {
+        x = a[i]
+        y = f32(0.0)
+        for j in 0..4 {
+            if f32Bits(y) == u32(0) && j > k { b[i] = f32(5.0) }
+            if j == k {
+                y = x
+                continue
+            }
+        }
+        b[i] = b[i] + y
+    }
+}
+
+fn k_passed(a: f32[], data: f32[], mut b: f32[]) {
+    for i in 0..b.len {
+        last = a[i]
+        for j in 0..3 {
+            for x in data {
+                if f32Bits(x) == u32(7) { continue }
+                last = x
+                break
+            }
+            if j == 1 { continue }
+            b[i] = a[i]
+        }
+        if last > f32(0.0) { b[i] = f32(1.0) } else { b[i] = f32(2.0) }
+    }
+}
+
 const limit = 7
 const half = 0.5
 
@@ -593,6 +656,33 @@ class Control(unittest.TestCase):
                 self.same(name, [a, good, [0] * 500], 500)
                 faults, _ = self.program.on_device(name, [a, bad, [0] * 500], 500)
                 self.assertEqual(faults, [BOUNDS if j >= 300 else 0 for j in bad])
+
+    def test_checks_survive_continue_and_break(self):
+        """An iteration that leaves early still reports the trap it found."""
+        a = [0x3f800000, 1, 0xbf800000, 0x80000001, 0, 0x7fffff, 0x40490fdb]
+        bad = [FLOAT if 0 < x & 0x7fffffff < 0x800000 else 0 for x in a]
+        for name in ("k_skipped", "k_stopped", "k_steered"):
+            for k in range(5):
+                with self.subTest(name, k=k):
+                    values = [a, k, [0x40000000] * len(a)]
+                    faults, (got,) = self.program.on_device(name, values, len(a))
+                    (want,) = self.program.on_cpu(name, values)
+                    self.assertEqual(faults, bad if k < 4 else [0] * len(a))
+                    self.assertEqual([x for x, f in zip(got, faults) if not f], [x for x, f in zip(want, faults) if not f])
+                    if name == "k_steered" and k < 4:
+                        # The CPU leaves these elements alone until the sum.
+                        self.assertEqual([x for x, f in zip(got, faults) if f], [0x40000000] * sum(1 for f in faults if f))
+        for data, fault in (([7, 0x3f800000], 0), ([7, 9], FLOAT), ([7, 7], 0)):
+            with self.subTest("k_passed", data=data):
+                plain = [0x3f800000, 0xbf800000]
+                values = [plain, data, [0, 0]]
+                faults, (got,) = self.program.on_device("k_passed", values, 2)
+                (want,) = self.program.on_cpu("k_passed", values)
+                if fault or data[1] == 7:
+                    # x is an operand here or not, a fault is allowed either way.
+                    self.assertTrue(got == want or FLOAT in faults)
+                else:
+                    self.assertEqual((faults, got), ([0, 0], want))
 
     def test_loops_and_branches(self):
         a = [word() for _ in range(3000)]

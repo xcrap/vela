@@ -211,6 +211,7 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     }
     p[4] = p[4]+1
     p[6] = p[6]+1
+    before = p[3]
     if each != 0 { element(words, nodes, mut p, mut out, n, each) }
     statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*body+3], 0)
     p[6] = p[6]-1
@@ -218,8 +219,9 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     facts.line(mut out, p)
     spelling.add(mut out, "}")
     facts.release(mut p, names)
-    // A trap may be what ended the loop. Without the test there is none.
-    if guarded { p[2] = 1 }
+    // An iteration may leave before the store that tests the word, so a check
+    // anywhere in the loop keeps the word untested.
+    if guarded || p[3] != before { p[2] = 1 }
 }
 
 fn block(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
