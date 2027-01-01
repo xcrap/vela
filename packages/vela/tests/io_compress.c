@@ -16,7 +16,7 @@ static uint64_t (*const kernels[])(void) = {KERNELS};
 #undef K
 #define K(name) #name,
 static const char *const names[] = {KERNELS};
-enum { COUNT = sizeof kernels / sizeof *kernels, WORDS = 80752, PAGE = 16384, MARK = 0x5ca1ab1e };
+enum { COUNT = sizeof kernels / sizeof *kernels, WORDS = 97136, PAGE = 16384, MARK = 0x5ca1ab1e };
 
 // What a body label does here: report that the kernel declined.
 uint64_t handed_over(void) { return MARK; }
@@ -92,14 +92,16 @@ int main(void) {
         memcpy(whole[i] - 8, &sizes[i], 8);
         bytes = fenced(sizes[i]);
         uint64_t span = 1;
+        uint64_t noise = i % 3 ? 0x700 : 0x7ff00;
         for (size_t at = 0; at < sizes[i]; at++) {
             uint64_t x = draw();
-            whole[i][at] = at >= span && x & 0x700 ? whole[i][at - span] : 97 + x % 20;
+            whole[i][at] = at >= span && x & noise ? whole[i][at - span] : 97 + x % 20;
             if (!(x >> 20 & 255)) span = 1 + (x >> 30) % 40000;
         }
         memcpy(bytes, whole[i], sizes[i]);
         views[i][0] = sizes[i]; views[i][1] = (uint64_t)bytes; views[i][2] = 0;
     }
+    int further = which("packIndexLong"), deep = which("packDeep");
     int index = which("packIndex"), search = which("packSearch"), greedy = which("packGreedy");
     for (int round = 0; round < 400000; round++) {
         int i = draw() % SIZES;
@@ -109,7 +111,7 @@ int main(void) {
         if (count > 200 && draw() % 8) count = draw() % 200;
         // Forged words are undone after each call, so the state stays real.
         uint64_t *forged[4], was[4];
-        int forgeries = 0;
+        int forgeries = 0, target = draw() % COUNT;
         work[-1] = WORDS;
         uint64_t near = size - from >= 16 ? size - from - 15 : 0;
         if (near > count) near = count;
@@ -118,10 +120,11 @@ int main(void) {
             call(search, (uint64_t[]){data, (uint64_t)work, from, near, stride, 0});
         }
         for (uint64_t k = (near + stride - 1) / stride; k < (count + stride - 1) / stride + 2; k++) work[12800 + k] = 0;
+        uint64_t size_hashed = draw() & 1 ? 8 : 5;
+        if (near && target == deep) call(further, (uint64_t[]){data, (uint64_t)work, from, near, size_hashed, 0});
         work[3] = from;
         work[4] = draw() % 20;
         uint64_t first = work[4];
-        int target = draw() % COUNT;
         if (strcmp(names[target], "packChoose") && target != greedy) call(greedy, (uint64_t[]){data, (uint64_t)work, from, count, stride, 0});
         // Prices and codes that are valid but arbitrary.
         for (int k = 0; k < 256; k++) work[976 + k] = (48 + draw() % 800) << 25;
@@ -143,6 +146,7 @@ int main(void) {
         if (target == greedy && draw() % 4 == 0) work[4] = 32768 - draw() % 6;
         uint64_t args[6] = {data, (uint64_t)work, from, count, stride, 8 * (draw() & 1)};
         if (!strcmp(names[target], "packEntropy")) { args[0] = (uint64_t)work; args[1] = 16; args[2] = 336; }
+        if (target == further || target == deep) { args[3] = near; args[4] = size_hashed; }
         if (!strcmp(names[target], "packLiterals")) args[3] = from + count;
         if (!strcmp(names[target], "packPrice")) {
             args[0] = (uint64_t)work;
@@ -157,9 +161,9 @@ int main(void) {
         if (!strcmp(names[target], "packWrite")) { args[1] = (uint64_t)outs[r]; args[2] = (uint64_t)work; args[3] = from; args[4] = first; args[5] = work[4]; }
         // Forge words anywhere a kernel reads, its length, or an argument.
         if (draw() % 4) {
-            static const int starts[] = {0, 656, 0, 12800, 12800, 12800, 45600, 976, 1536, 4608, 16}, spans[] = {6, 320, 6, 40, 400, 400, 400, 576, 547, 8192, 320};
+            static const int starts[] = {0, 656, 0, 12800, 12800, 29200, 80752, 45600, 976, 1536, 4608, 16}, spans[] = {6, 320, 6, 40, 400, 400, 16384, 400, 576, 547, 8192, 320};
             for (int n = draw() % 4; n >= 0; n--) {
-                int k = draw() % 11;
+                int k = draw() % 12;
                 uint64_t *word = work + starts[k] + draw() % spans[k];
                 forged[forgeries] = word;
                 was[forgeries++] = *word;

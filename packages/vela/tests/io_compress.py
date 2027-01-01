@@ -179,7 +179,7 @@ class Compression(unittest.TestCase):
         sums = (RUNTIME / "checksum.vel").read_text()
         body = (RUNTIME / "flate.vel").read_text()
         (cls.work / "plain.vel").write_text(body + "\n" + re.sub(r"(?m)^(// Public.*|import .*)\n", "", sums))
-        for name in ("streams", "pieces", "hostile"):
+        for name in ("streams", "pieces", "large", "hostile"):
             if name == "hostile" and not APPLE:
                 continue
             (cls.work / f"{name}.vel").write_text(PROGRAMS[name])
@@ -207,6 +207,32 @@ class Compression(unittest.TestCase):
         with ThreadPoolExecutor(4) as pool:
             count = sum(pool.map(one, enumerate(inputs())))
         self.assertGreater(count, 90)
+
+    def test_large_inputs(self):
+        """One stream far longer than the window. VELA_LARGE=120 makes it 377 MB."""
+        tiles = int(os.environ.get("VELA_LARGE", "12"))
+        rng = random.Random(5)
+        seed = (records(rng, 1_500_000) + rng.randbytes(700_000) + bytes(300_000) + records(rng, 645_727))[:3_145_727]
+        (self.work / "seed").write_bytes(seed)
+
+        def tile(k):
+            turn = k * 7919 % len(seed)
+            return seed[turn:] + seed[:turn - 1] + bytes([k & 255]) if turn else seed[:-1] + bytes([k & 255])
+
+        for level in (1, 6, 9):
+            size = int(run(self.work / "large", self.work / "seed", tiles, level, self.work / "big"))
+            self.assertLess(size, len(seed) * tiles // 2)
+            decoder, rest, k, trailer = zlib.decompressobj(31), b"", 0, b""
+            for part in range((size + 16777215) // 16777216):
+                packed = (self.work / f"big.{part}").read_bytes()
+                trailer = (trailer + packed)[-8:]
+                for at in range(0, len(packed), 1 << 18):
+                    rest += decoder.decompress(packed[at:at + (1 << 18)])
+                    while len(rest) >= len(seed):
+                        self.assertTrue(rest[:len(seed)] == tile(k), (level, k))
+                        rest, k = rest[len(seed):], k + 1
+            self.assertTrue(decoder.eof and not rest and not decoder.unused_data and k == tiles, (level, k, len(rest)))
+            self.assertEqual(int.from_bytes(trailer[4:], "little"), len(seed) * tiles)
 
     def pieces(self, cases, level, module="flate"):
         """Streams for many inputs from one process. A tuple of inputs asks for one block each."""
@@ -321,6 +347,7 @@ import scan
 
 fn same(a: u64[], b: u64[], level: u64) {
     // Kernels may leave anything in packTree and in packScratch at the end.
+    for i in 80752..a.len { if a[i] != b[i] { fail("tables differ for level " + text(level)) } }
     for i in 0..78688 { if (i < 3220 || i >= 4608) && a[i] != b[i] { fail("workspaces differ at " + text(i) + " for level " + text(level)) } }
 }
 
@@ -426,6 +453,44 @@ fn main() {
 
 
 PROGRAMS["pieces"] = pieces()
+PROGRAMS["large"] = """import flate
+
+// Usage: large SEED TILES LEVEL OUTPUT. Compress TILES rotated copies of SEED.
+fn number(s: string) -> u64 {
+    n = 0
+    for i in 0..s.len { n = n * 10 + u64(s[i] - '0') }
+    return n
+}
+fn main() {
+    seed = readBlob(arg(1))?
+    tiles = number(arg(2))
+    data = heap(seed.len * tiles)
+    at = 0
+    for k in 0..tiles {
+        turn = k * 7919 % seed.len
+        for i in turn..seed.len {
+            data[at] = seed[i]
+            at = at + 1
+        }
+        for i in 0..turn {
+            data[at] = seed[i]
+            at = at + 1
+        }
+        data[at - 1] = k & 255
+    }
+    out = heap(flate.bound(data.len))
+    work = flate.workspace()
+    n = flate.gzipInto(data, number(arg(3)), mut out, mut work)?
+    for k in 0..(n + 16777215) / 16777216 {
+        size = 16777216
+        if size > n - k * 16777216 { size = n - k * 16777216 }
+        part = heap(size)
+        for i in 0..size { part[i] = out[k * 16777216 + i] }
+        writeBlob(arg(4) + "." + text(k), freeze(part))?
+    }
+    print(text(n))
+}
+"""
 
 
 def hostile():
@@ -433,6 +498,8 @@ def hostile():
     calls = {
         "packIndex": "packIndex(data, mut work, a, b, c, d)",
         "packSearch": "packSearch(data, mut work, a, b, c)",
+        "packIndexLong": "packIndexLong(data, mut work, a, b, c)",
+        "packDeep": "packDeep(data, mut work, a, b)",
         "packGreedy": "packGreedy(data, mut work, a, b, c)",
         "packChoose": "packChoose(data, mut work, a, b, c)",
         "packEntropy": "packEntropy(work, a, b)",
@@ -495,6 +562,8 @@ fn area(mut seed: u64[], k: u64) -> u64 {
     if k == 4 { return 4608 + x % 8192 }
     if k == 5 { return 16 + x % 320 }
     if k == 6 { return 656 + x % 320 }
+    if k == 7 { return 29200 + x % 1000 }
+    if k == 8 { return 80752 + x % 16384 }
     return 1536 + x % 547
 }
 
@@ -508,18 +577,21 @@ fn main() {
     if draw(mut seed) % 4 == 0 { size = draw(mut seed) % 40 }
     buffer = heap(size)
     span = 1 + draw(mut seed) % 200
+    noise = 0x700
+    if draw(mut seed) % 3 == 0 { noise = 0x7ff00 }
     for i in 0..size {
         x = draw(mut seed)
         buffer[i] = 97 + x % 20
-        if i >= span && x & 0x700 != 0 { buffer[i] = buffer[i - span] }
+        if i >= span && x & noise != 0 { buffer[i] = buffer[i - span] }
         if x >> 20 & 1023 == 0 { span = 1 + (x >> 30) % 300 }
     }
     data = snapshot(buffer, 0, size)?
     room = flate.bound(size)
     if draw(mut seed) % 3 == 0 { room = draw(mut seed) % 400 }
     out = heap(room)
-    words = 80752
+    words = 97136
     if draw(mut seed) % 30 == 0 { words = draw(mut seed) % words }
+    if draw(mut seed) % 30 == 0 { words = draw(mut seed) % 1600 }
     work = array(words)
     // Real state for one segment, with the codes and sequences of a block.
     a = 16384 * (draw(mut seed) % (size / 16384 + 1))
@@ -527,7 +599,7 @@ fn main() {
     if b > 16384 { b = 16384 }
     c = 1 << (draw(mut seed) % 3)
     d = 8 * (draw(mut seed) % 2)
-    if work.len == 80752 {
+    if work.len == 97136 {
         plain.packReset(mut work)
         work[3] = a
         level = 1
@@ -550,6 +622,18 @@ fn main() {
             work[3] = a
             work[4] = draw(mut seed) % 20
             if draw(mut seed) % 4 == 0 { work[4] = 32760 }
+        }
+        if name == "packIndexLong" || name == "packDeep" {
+            for i in 80752..97136 { work[i] = draw(mut seed) }
+            c = 8
+            if d == 0 { c = 5 }
+            b = 0
+            if size - a > 15 { b = size - a - 15 }
+            if b > 16384 { b = 16384 }
+        }
+        if name == "packDeep" {
+            if a >= 16384 { plain.packIndexLong(data, mut work, a - 16384, 16384, c) }
+            plain.packIndexLong(data, mut work, a, b, c)
         }
         if name == "packSearch" || name == "packIndex" { if draw(mut seed) & 1 == 0 && b > 32 { b = b - 32 } }
         if name == "packWrite" { b = first
@@ -584,9 +668,9 @@ fn main() {
     }
     // Damage: a few words where this helper reads, or an argument.
     harm = draw(mut seed) % 8
-    if harm > 1 && work.len == 80752 {
+    if harm > 1 && work.len == 97136 {
         for i in 0..1 + draw(mut seed) % 3 {
-            k = draw(mut seed) % 8
+            k = draw(mut seed) % 10
             at = area(mut seed, k)
             if draw(mut seed) & 1 == 0 { work[at] = nasty(mut seed) } else { work[at] = work[at] ^ (1 << (draw(mut seed) % 64)) }
         }
@@ -603,7 +687,7 @@ fn main() {
     result = 0
 """ + body + """    // Everything a call may change, except output past the end it reports.
     hash = result
-    for i in 0..work.len { if work.len != 80752 || (i < 78688 && (name != "packLengths" || i < 3220 || i >= 4608)) { hash = (hash ^ work[i]) * 0x100000001b3 + (hash >> 29) } }
+    for i in 0..work.len { if work.len != 97136 || ((i < 78688 || i >= 80752) && (name != "packLengths" || i < 3220 || i >= 4608)) { hash = (hash ^ work[i]) * 0x100000001b3 + (hash >> 29) } }
     n = 0
     if work.len != 0 { n = work[0] }
     if n > out.len { n = out.len }

@@ -8,6 +8,8 @@
 //
 // hook user_9600_flate_packIndex .Ndeflate_index
 // hook user_9600_flate_packSearch .Ndeflate_search
+// hook user_9600_flate_packIndexLong .Ndeflate_long
+// hook user_9600_flate_packDeep .Ndeflate_deep
 // hook user_9600_flate_packEntropy .Ndeflate_entropy
 // hook user_9600_flate_packGreedy .Ndeflate_greedy
 // hook user_9600_flate_packLiterals .Ndeflate_literals
@@ -16,7 +18,7 @@
 // hook user_9600_flate_packLengths .Ndeflate_sizes
 // hook user_9600_flate_packWrite .Ndeflate_write
 
-.equ PACK_WORDS, 80752
+.equ PACK_WORDS, 97136
 .equ PACK_CURSOR, 3 * 8
 .equ PACK_SEQUENCES, 4 * 8
 .equ PACK_TALLY, 16 * 8
@@ -31,6 +33,7 @@
 .equ PACK_LIST, 45600 * 8
 .equ PACK_LIST_SIZE, 32768
 .equ PACK_SCRATCH, 78688 * 8
+.equ PACK_DEEP, 80752 * 8
 
 // Leave for the Vela body unless \work is an ordinary array of full size.
 .macro DWORK work, temp, limit, body
@@ -434,6 +437,297 @@
     b.eq 84f
 .Ndeflate_near1:
     DSTEPS 1, 1
+
+// packIndexLong(data, work, from, count, size)
+// The shift that drops all but five bytes moves into the multiplier.
+.macro DLONG i
+    ldr x10, [x0, #\i]
+    mul x10, x10, x9
+    lsr x10, x10, #51
+    ldr x11, [x5, x10, lsl #3]
+    add x12, x2, #\i
+    str x11, [x4, #8 * \i]
+    bfi x12, x11, #16, #48
+    str x12, [x5, x10, lsl #3]
+.endm
+
+.Ndeflate_long_leave:
+    b .Ndeflate_long_body
+.p2align 4
+.Ndeflate_long:
+    DWORK x1, x9, x10, .Ndeflate_long_leave
+    DBYTES x0, x6, x7
+    cmp x3, #4, lsl #12
+    b.hi .Ndeflate_long_leave
+    cmp x2, x7
+    b.hi .Ndeflate_long_leave
+    sub x8, x7, x2
+    add x9, x3, #7                  // 8 bytes from the last position
+    cmp x8, x9
+    b.lo .Ndeflate_long_leave
+    movz x9, #0x7c15
+    movk x9, #0x7f4a, lsl #16
+    movk x9, #0x79b9, lsl #32
+    movk x9, #0x9e37, lsl #48
+    DAREA x5, x1, PACK_DEEP
+    cmp x4, #8
+    b.eq 1f
+    lsl x9, x9, #24
+    add x5, x5, #16, lsl #12        // behind 8192 rows
+1:  DAREA x4, x1, PACK_COSTS
+    add x0, x6, x2
+    subs x3, x3, #4
+    b.lo 3f
+2:  DLONG 0
+    DLONG 1
+    DLONG 2
+    DLONG 3
+    add x0, x0, #4
+    add x2, x2, #4
+    add x4, x4, #32
+    subs x3, x3, #4
+    b.hs 2b
+3:  adds x3, x3, #4
+    b.eq 5f
+4:  DLONG 0
+    add x0, x0, #1
+    add x2, x2, #1
+    add x4, x4, #8
+    subs x3, x3, #1
+    b.ne 4b
+5:  ret
+
+// packDeep(data, work, from, count)
+// The distances are clamped as in packSearch, so that no load leaves the input
+// whatever the rows contain, and matches already at packFound are compared but
+// never followed. x0 points at the current byte, x1 at its match, x5 is the
+// distance from there to its old row, x6 the end of the input, x7 the length
+// of the best match here and x8 minus its distance.
+.macro DFULL bit, offset, careful
+    tbz x16, #\bit, 79f
+    add x14, x0, \offset
+    mov x9, #16
+.if \careful
+75: add x15, x9, #16
+    cmp x15, x17
+    b.hi 77f
+.else
+75:
+.endif
+    ldr q4, [x0, x9]
+    ldr q5, [x14, x9]
+    cmeq v4.16b, v4.16b, v5.16b
+    shrn v4.8b, v4.8h, #4
+    fmov x15, d4
+    mvn x15, x15
+    cbnz x15, 76f
+    add x9, x9, #16
+.if \careful
+    b 75b
+.else
+    cmp x9, #258
+    b.lo 75b
+    mov w9, #258
+    b 78f
+.endif
+76: rbit x15, x15
+    clz x15, x15
+    add x9, x9, x15, lsr #2
+.if \careful
+    b 78f
+77: cmp x9, x17
+    b.hs 78f
+    ldrb w15, [x0, x9]
+    ldrb w4, [x14, x9]
+    cmp w15, w4
+    b.ne 78f
+    add x9, x9, #1
+    b 77b
+.else
+    cmp x9, #258
+    mov w15, #258
+    csel x9, x9, x15, lo
+.endif
+78: cmp x9, x7
+    csel x7, x9, x7, hi
+    csel x8, \offset, x8, hi
+79:
+.endm
+
+.macro DDEEP near
+.p2align 4
+1:  cmp x7, #64
+    b.hi 5f
+    ldr d0, [x1, x5]
+    sub v0.4h, v0.4h, v1.4h
+    smin v0.4h, v0.4h, v31.4h
+.if \near
+    smax v0.4h, v0.4h, v26.4h
+.endif
+    fmov x9, d0
+    sxth x10, w9
+    sbfx x11, x9, #16, #16
+    sbfx x12, x9, #32, #16
+    asr x13, x9, #48
+    ldr q2, [x0]
+    ldr q3, [x0, x10]
+    ldr q4, [x0, x11]
+    ldr q5, [x0, x12]
+    ldr q6, [x0, x13]
+    cmeq v3.16b, v3.16b, v2.16b
+    cmeq v4.16b, v4.16b, v2.16b
+    cmeq v5.16b, v5.16b, v2.16b
+    cmeq v6.16b, v6.16b, v2.16b
+    bit v3.16b, v4.16b, v28.16b
+    bit v3.16b, v5.16b, v29.16b
+    bit v3.16b, v6.16b, v30.16b
+    shrn v3.8b, v3.8h, #4
+    fmov x14, d3
+    mvn x14, x14
+    orr x14, x14, x14, lsl #4
+    orr x14, x14, x14, lsl #8
+    orr x14, x14, x14, lsl #16
+    orr x14, x14, x14, lsl #32
+    mvn x14, x14
+    lsr x16, x14, #60               // candidates equal in all 16 bytes
+    clz x14, x14
+    cbnz x16, 3f
+    ubfiz x12, x14, #4, #2
+    lsr x12, x9, x12
+    sxth x8, w12
+    mov w9, #16
+    sub x7, x9, x14, lsr #2
+    // Equal bytes before both ends, as in packSearch.
+2:
+.if \near
+    add x12, x2, x8
+    cmp x12, #16
+    csel x12, x8, xzr, hs
+    csetm x14, hs
+    sub x13, x0, #16
+    csel x13, x13, x0, hs
+    ldr q4, [x13]
+    ldr q5, [x13, x12]
+.else
+    add x12, x0, x8
+    ldur q4, [x0, #-16]
+    ldur q5, [x12, #-16]
+.endif
+    cmeq v4.16b, v4.16b, v5.16b
+    shrn v4.8b, v4.8h, #4
+    fmov x12, d4
+    mvn x12, x12
+    clz x12, x12
+    lsr x12, x12, #2
+.if \near
+    and x12, x12, x14
+.endif
+    mov w14, #258
+    sub x14, x14, x7
+    cmp x12, x14
+    csel x12, x12, x14, lo
+    // Compare lengths, then distances.
+    ldr x9, [x1]
+    and x10, x9, #0x1ff0000
+    sub x10, x10, w9, uxth
+    add x11, x8, x7, lsl #16
+    sub x13, x11, x8, lsl #1
+    add x13, x13, x12, lsl #32
+    cmp x11, x10
+    ccmp x7, #3, #0, gt
+    csel x13, x13, x9, hi
+    str x13, [x1], #8
+    add x0, x0, #1
+    add x2, x2, #1
+    add v1.4h, v1.4h, v27.4h
+.if \near
+    sqsub v26.4h, v26.4h, v27.4h
+.endif
+    subs x3, x3, #1
+    b.ne 1b
+    ret
+// Measure the candidates that match in all 16 bytes, the first one first.
+3:  sub x17, x6, x0
+    mov x7, #0
+    cmp x17, #274
+    b.lo 4f
+    DFULL 3, x10, 0
+    DFULL 2, x11, 0
+    DFULL 1, x12, 0
+    DFULL 0, x13, 0
+    b 2b
+4:  mov w9, #258
+    cmp x17, x9
+    csel x17, x17, x9, lo
+    DFULL 3, x10, 1
+    DFULL 2, x11, 1
+    DFULL 1, x12, 1
+    DFULL 0, x13, 1
+    b 2b
+// The rest of a long match, which may have been cut off at 258 bytes.
+5:  sub x7, x7, #1
+    sub x9, x6, x0
+    cmp x7, #257
+    b.ne 2b
+    cmp x9, #258
+    b.lo 2b
+    add x10, x0, x8
+    ldrb w9, [x0, #257]
+    ldrb w10, [x10, #257]
+    cmp w9, w10
+    cinc x7, x7, eq
+    b 2b
+.endm
+
+.Ndeflate_deep_leave:
+    b .Ndeflate_deep_body
+.p2align 4
+.Ndeflate_deep:
+    DWORK x1, x9, x10, .Ndeflate_deep_leave
+    DBYTES x0, x6, x7
+    cbz x3, .Ndeflate_deep_leave
+    cmp x3, #4, lsl #12
+    b.hi .Ndeflate_deep_leave
+    cmp x2, x7
+    b.hi .Ndeflate_deep_leave
+    sub x8, x7, x2
+    add x9, x3, #15                 // 16 bytes from the last position
+    cmp x8, x9
+    b.lo .Ndeflate_deep_leave
+    add x0, x6, x2
+    add x6, x6, x7
+    DAREA x1, x1, PACK_FOUND
+    movz x5, #((PACK_COSTS - PACK_FOUND) & 0xffff)
+    movk x5, #((PACK_COSTS - PACK_FOUND) >> 16), lsl #16
+    mov x7, #0
+    mov x8, #0
+    cbnz x2, .Ndeflate_deep_enter
+    // Position zero has nothing before it.
+    add x0, x0, #1
+    add x1, x1, #8
+    mov x2, #1
+    subs x3, x3, #1
+    b.eq .Ndeflate_deep_done
+.Ndeflate_deep_enter:
+    dup v1.4h, w2
+    movi v31.2d, #0xffffffffffffffff
+    movi v28.16b, #0x44
+    movi v29.16b, #0x22
+    movi v30.16b, #0x11
+    movi v27.4h, #1
+    mov w9, #(32768 + 16)           // 16 bytes before the farthest candidate
+    cmp x2, x9
+    b.lo .Ndeflate_deep_near
+    DDEEP 0
+.Ndeflate_deep_near:
+    neg x9, x2
+    mov x10, #-32768
+    cmp x9, x10
+    csel x9, x9, x10, gt
+    dup v26.4h, w9
+    DDEEP 1
+.Ndeflate_deep_done:
+    ret
 
 // packEntropy(work, a, b)
 // Four counts at a time, each below 2^32. v * log2(v) uses the fixed-point

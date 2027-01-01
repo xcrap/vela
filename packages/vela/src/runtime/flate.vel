@@ -33,13 +33,16 @@ const packSizes = 2880     // code lengths, 288, 32 and 19
 const packTree = 3220      // for building codes, where kernels may leave anything
 const packRows = 4608      // 8192 rows, four 16-bit positions each
 const packFound = 12800    // old rows, then one match for each search
-const packCosts = 29200    // one for each position, or the runs of a block header
+const packCosts = 29200    // one for each position, old rows for packDeep, or
+                           // the runs of a block header
 const packList = 45600     // sequences of the current block
 const packListSize = 32768
 const packNone = 78368     // 320 zero counts
 const packScratch = 78688  // 16 KiB and a little, where kernels may leave anything
-const packWords = 80752
-const packKinds = 150
+const packDeepRows = 80752 // two more tables of 8192 rows for levels 7 to 9
+const packWords = 97136
+const packKinds = 150      // literals in use from which three bytes are indexed
+const packNice = 64        // see packDeep
 
 // The largest possible output of any function and level. A block never costs
 // more than its stored form, five bytes for each piece of up to 65535 bytes.
@@ -253,6 +256,66 @@ fn packEmit(data: u8[], mut work: u64[], start: u64, length: u64, far: u64) {
         work[symbol] = work[symbol] + 1
         symbol = packTally + 288 + packSlot(work, far - 1)
         work[symbol] = work[symbol] + 1
+    }
+}
+
+// Enter count positions into a second table under the hash of their first 8
+// bytes, or a third under 5, and keep the old rows at packCosts.
+fn packIndexLong(data: u8[], mut work: u64[], from: u64, count: u64, size: u64) {
+    rows = packDeepRows
+    shift = 0
+    if size != 8 {
+        rows = packDeepRows + 8192
+        shift = 24
+    }
+    for i in 0..count {
+        row = rows + (((scan.little64(data, from + i) << shift) * 0x9e3779b97f4a7c15) >> 51)
+        old = work[row]
+        work[row] = (old << 16) | ((from + i) & 65535)
+        work[packCosts + i] = old
+    }
+}
+
+// Look for longer matches than packSearch found, or equal ones nearer by, and
+// measure all four candidates in full. Behind a position with a match of more
+// than packNice bytes, its rest is good enough. That also keeps the work on
+// repetitive input in proportion to its length.
+fn packDeep(data: u8[], mut work: u64[], from: u64, count: u64) {
+    best = 0
+    far = 0
+    for i in 0..count {
+        at = from + i
+        reach = at
+        if reach > packWindow { reach = packWindow }
+        limit = data.len - at
+        if limit > 258 { limit = 258 }
+        if best > packNice {
+            best = best - 1
+            if best == 257 && limit == 258 && data[at + 257] == data[at + 257 - far] { best = 258 }
+        } else {
+            best = 0
+            far = 0
+            if reach != 0 {
+                row = work[packCosts + i]
+                for way in 0..4 {
+                    d = packDistance(at, (row >> (16 * way)) & 65535, reach)
+                    n = packSame(data, at - d, at, limit)
+                    if n > best {
+                        best = n
+                        far = d
+                    }
+                }
+            }
+        }
+        old = work[packFound + i]
+        size = (old >> 16) & 511
+        if best > 3 && (best > size || (best == size && far < old & 65535)) {
+            back = 0
+            if at >= far + 16 {
+                while back < 16 && back + best < 258 && data[at - 1 - back] == data[at - 1 - back - far] { back = back + 1 }
+            }
+            work[packFound + i] = far | (best << 16) | (back << 32)
+        }
     }
 }
 
@@ -847,6 +910,14 @@ fn packPart(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
         work[packSequences] = 0
     }
     packSearch(data, mut work, from, searched, stride)
+    if level > 6 {
+        packIndexLong(data, mut work, from, searched, 8)
+        packDeep(data, mut work, from, searched)
+    }
+    if level > 8 {
+        packIndexLong(data, mut work, from, searched, 5)
+        packDeep(data, mut work, from, searched)
+    }
     for k in (searched + stride - 1) / stride..(count + stride - 1) / stride { work[packFound + k] = 0 }
     packPrice(mut work)
     packChoose(data, mut work, from, count, stride)
@@ -865,6 +936,9 @@ fn packStream(data: u8[], level: u64, mut out: u8[], start: u64, mut work: u64[]
     if level > 9 { return failure("compression level must be from 0 to 9") }
     if work.len < packWords { return failure("compression workspace is too small") }
     packReset(mut work)
+    if level > 6 {
+        for i in packDeepRows..packWords { work[i] = 0 }
+    }
     work[packOut] = start
     if level == 0 {
         pieces = (data.len + 65534) / 65535
