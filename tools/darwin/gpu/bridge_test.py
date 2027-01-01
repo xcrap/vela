@@ -77,6 +77,8 @@ class Bridge(unittest.TestCase):
         self.assertEqual(int(summary["dispatches"]), len(self.of("dispatch")))
         self.assertEqual(summary["fallbacks"], "0")
         self.assertTrue(summary["device"].startswith("Apple_"))
+        # Even if the program ends before the last kernel is compiled.
+        self.assertGreater(int(summary["setup_ns"]), 0)
 
     def test_planes_through_views(self):
         self.run_case("planes", mode="require")
@@ -264,8 +266,15 @@ class Bridge(unittest.TestCase):
                               ("family", r"unsupported_device_Apple_\w+,_which_lacks_Apple7")):
             self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL=point)
             self.assertRegex(self.one_fallback("device")["detail"], f"^{detail}$")
-        # An ordinary build has no such switch.
+        # A test build can use a device without Apple7, but not without a device.
+        self.run_case("trap", mode="require", program="failing", VELA_GPU_FAIL="family", VELA_GPU_ANY_DEVICE="1")
+        self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL="device", VELA_GPU_ANY_DEVICE="1")
+        self.one_fallback("device")
+        # An ordinary build has no such switches.
         self.run_case("trap", mode="require", VELA_GPU_FAIL="device")
+        for name in (b"VELA_GPU_FAIL", b"VELA_GPU_ANY_DEVICE"):
+            self.assertNotIn(name, (self.work / "driver").read_bytes())
+            self.assertIn(name, (self.work / "failing").read_bytes())
 
     def test_a_crashed_compiler_loses_only_the_kernel_at_fault(self):
         for nth in range(1, 5):

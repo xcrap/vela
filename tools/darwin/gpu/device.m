@@ -19,7 +19,7 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static struct entry *entries;
 static id<MTLCommandQueue> queue;
 static char device_name[64] = "none";
-static uint64_t setup_ns;
+static uint64_t setup_began, setup_ns; // setup_ns is 0 until the last kernel is compiled
 static bool finished;
 
 static struct vela_gpu_refusal refuse(enum vela_gpu_reason reason, NSError *error, const char *detail) {
@@ -44,6 +44,11 @@ static id<MTLDevice> find_device(struct vela_gpu_refusal *refusal) {
     bool unsupported = vela_gpu_fails("family");
     for (id<MTLDevice> device in devices)
         if (!unsupported && [device supportsFamily:MTLGPUFamilyApple7]) return device;
+#ifdef VELA_GPU_TEST
+    // To try the tests on a virtual Mac. What they find there says nothing
+    // about a program, which refuses such a device.
+    if (devices.count && getenv("VELA_GPU_ANY_DEVICE")) return devices[0];
+#endif
     // A virtual Mac can have a device of another family.
     NSString *why = @"no Metal device";
     if (devices.count)
@@ -117,7 +122,6 @@ static bool compile(id<MTLLibrary> library, uint64_t index, bool again) {
 // little longer than one, and a program tends to need the others soon. After
 // a crash, those that were lost get another chance one by one.
 static void prepare(void) {
-    uint64_t began = vela_gpu_clock();
     id<MTLLibrary> library = nil;
     struct vela_gpu_refusal broken = open_library(&library);
     bool *lost = calloc(vela_gpu_kernel_count, sizeof *lost);
@@ -137,7 +141,7 @@ static void prepare(void) {
         if (vela_gpu_kernels[index].flags & (VELA_GPU_BEGIN | VELA_GPU_END))
             settle(index, (struct entry){ .settled = true, .refusal = broken });
     pthread_mutex_lock(&lock);
-    setup_ns = vela_gpu_clock() - began;
+    setup_ns = vela_gpu_clock() - setup_began;
     pthread_mutex_unlock(&lock);
 }
 
@@ -145,6 +149,7 @@ void vela_gpu_begin_setup(void) {
     if (entries) return;
     entries = calloc(vela_gpu_kernel_count, sizeof *entries);
     if (!entries) vela_gpu_stop("out of memory");
+    setup_began = vela_gpu_clock();
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool { prepare(); }
         pthread_mutex_lock(&lock);
@@ -193,11 +198,11 @@ void vela_gpu_retire(uint64_t index, struct vela_gpu_refusal refusal) {
 
 id<MTLCommandQueue> vela_gpu_queue(void) { return queue; }
 
-// Setup may still run when the process exits.
+// Setup may still run when the process exits. Then this is the time so far.
 uint64_t vela_gpu_setup(char *name, size_t size) {
     pthread_mutex_lock(&lock);
     strlcpy(name, device_name, size);
-    uint64_t elapsed = setup_ns;
+    uint64_t elapsed = setup_ns || !entries ? setup_ns : vela_gpu_clock() - setup_began;
     pthread_mutex_unlock(&lock);
     return elapsed;
 }
