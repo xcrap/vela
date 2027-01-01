@@ -19,6 +19,8 @@ Each domain folder (`matrix`, `image`, `particles`) holds one program per langua
 {"blur": {"about": "3 by 3 box blur of packed pixels", "sizes": [1024, 65536, 1048576], "reps": 20}}
 ```
 
+The optional key `"metal_modes": ["batch"]` adds a second Metal run that passes the mode as a fourth argument. Use it when a different way to submit the same work could be faster, such as all steps in one command buffer.
+
 ## Arguments
 
 `WORKLOAD SIZE REPS`. Rust takes a fourth argument, the number of threads. Bad arguments exit with a nonzero status.
@@ -44,6 +46,8 @@ checksum 8026467504136239071
 Start with `h = 14695981039346656037`. For every output element in index order compute `h = (h ^ w) * 1099511628211`, wrapping modulo 2^64. `w` is the value of a `u8` or `u32`, or the 32 raw bits of an `f32`, zero extended. With several output arrays continue the same `h` in a fixed order that is the same in every language. Compute it once, after the last repetition and outside the timed part.
 
 Rust and Blood must keep the output of every repetition alive, for example with `std::hint::black_box`, so that no repetition can be removed.
+
+Hand-written Metal must round like the CPU. Compile with `MTLMathModeSafe` and put `#pragma METAL fp contract(off)` at the top of the shader source. Safe math alone still fuses `x * y + z` into one rounding.
 
 ## Evidence of device execution
 
