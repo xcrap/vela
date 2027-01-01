@@ -31,6 +31,8 @@ python3 -B bench/homepage/media/run.py replay --json .build/media.json
 
 Vela loads every input before the first codec call. The file adapter checks the size of each open regular file and reads directly into the caller’s buffer. It retries interrupted or partial reads and checks for a premature end or an extra byte. For compression it retains all original bytes. For inflate it reads each original in full into the 64 MiB output buffer and keeps its length. It stores all compressed bytes separately for the three passes. The shared adapter fills the entire output buffer before processing starts. Vela requests transparent huge pages for large stream buffers on Linux and uses ordinary pages if the hint is unavailable. All reads and buffer setup remain inside the measured process.
 
+The self-hosted native bridge copies a byte view to give it a length prefix. To avoid a full stream copy on every pass, Vela lends the entire input buffer to a [range check](span.c) with the start and exclusive end of one member. The adapter verifies both offsets before passing that exact byte range to the same codec function as Rust. The image drivers still pass one complete image per call.
+
 ## Sampling and replay
 
 `check` validates the full fixtures and records answers in `checks.json`. `trial` verifies build and input hashes before and after the run. Each sample starts a new process and includes startup, input reads, allocation, codec or parser work, validation output and teardown. No file caches are flushed. A balanced four-way Latin square rotates execution order and all workers in one round share a single logical CPU. Images and Canada run eight rounds each. The other cases run four each.

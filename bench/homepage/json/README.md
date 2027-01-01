@@ -53,6 +53,13 @@ python3 bench/homepage/json/run.py .build/transform
 python3 bench/homepage/json/run.py .build/transform --turns 20 --json .build/transform.json
 ```
 
-The second command only checks the outputs. The third needs macOS, because it
-reads cycles from the process counters. A verdict uses the sign test and the
-3% margin of [the native suite](../../run.py).
+The second command only checks the outputs. On macOS the third command reads
+cycles from the process counters. A verdict uses the sign test and the 3%
+margin of [the native suite](../../run.py).
+
+On Linux the same command reports median CPU nanoseconds per input byte.
+The runner waits for each child and takes the difference in user and system
+CPU time from `getrusage(RUSAGE_CHILDREN)`. It checks every output in each
+pair and keeps all samples, including negative differences caused by noise.
+These descriptive measurements stay out of the strict CPU score. Run
+`python3 -B bench/homepage/json/test_run.py` to check the measurement code.

@@ -22,6 +22,7 @@ JPEG, WEBP = "photo_4k_420_q85.jpg", "ui_4k_vp8l.webp"
 INPUTS = ["canada.txt", "corpus/floats_hard.txt", f"corpus/{JPEG}", f"corpus/{WEBP}",
           *(f"silesia/{file}" for file in SILESIA)]
 WORKERS = "vcodec vfloats zdriver imgbench float_bench rust zlib images fast_float".split()
+DRIVERS = ("codec.c", "files.c", "span.c", "codec.vel", "floats.vel", "codec.link", "floats.link", "worker.rs")
 
 
 def sha(path):
@@ -30,8 +31,7 @@ def sha(path):
 
 
 def sources():
-    files = [HERE / name for name in ("codec.vel", "codec.c", "files.c", "floats.vel", "worker.rs",
-                                      "codec.link", "floats.link", "prepare.py", "sources.json")]
+    files = [HERE / name for name in (*DRIVERS, "prepare.py", "sources.json")]
     return {str(p.relative_to(ROOT)): sha(p) for p in [*files, DECIMAL]}
 
 
@@ -103,7 +103,7 @@ def prepare(work, cache):
         benches / "float-url/float/cpp/main.cpp", "-o", "bin/fast_float")
     run("bin/images", "gen", "corpus")
 
-    for name in ("codec.c", "files.c", "codec.vel", "floats.vel", "codec.link", "floats.link", "worker.rs"):
+    for name in DRIVERS:
         shutil.copyfile(HERE / name, work / "driver" / name)
     shutil.copyfile(DECIMAL, work / "driver/decimal.vel")
     for name in ("floats", "codec"):

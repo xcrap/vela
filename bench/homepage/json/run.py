@@ -6,13 +6,16 @@ splitting it into strings, the first growth of the output buffer and printing
 the result are in both, so they cancel out.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import resource
 import statistics
 import subprocess
 import sys
+import tempfile
 
 import corpora
 from build import FLAGS, HERE, ROOT, streams
@@ -59,15 +62,32 @@ def verify(table, want, rounds):
                                  f"expected {want[at-30:at+30]!r}, {run.stderr[-200:]!r}")
 
 
+def child_cpu(command):
+    """CPU of one serial child, including system time. Only this runner reaps it."""
+    def total():
+        u = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return round((u.ru_utime + u.ru_stime) * 1e9)
+
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        start = total()
+        child = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=120)
+        elapsed = total() - start
+        out.seek(0)
+        err.seek(0)
+        return child.returncode, out.read(), err.read(), {"cpu_ns": elapsed}
+
+
 def measure(table, want, rounds, turns):
-    samples = {name: {"cycles": [], "instructions": [], "cpu_ns": []} for name in table}
+    clock = counters.measure if counters.available else child_cpu
+    keys = ("cycles", "instructions", "cpu_ns") if counters.available else ("cpu_ns",)
+    samples = {name: {key: [] for key in keys} for name in table}
     names = list(table)
     for turn in range(turns):
         order = names[turn % len(names):] + names[:turn % len(names)]
         for name in order if turn % 2 else order[::-1]:
             # Release the lock between programs, other work may be waiting.
             with lock.exclusive():
-                pair = [counters.measure([*table[name], str(n)]) for n in (1, rounds + 1)]
+                pair = [clock([*table[name], str(n)]) for n in (1, rounds + 1)]
             if any(status or stdout != want for status, stdout, _, _ in pair):
                 raise ValueError(f"{name} changed its output")
             for key, values in samples[name].items():
@@ -76,7 +96,15 @@ def measure(table, want, rounds, turns):
 
 
 def report(case, size, samples):
-    """Return rows of cycles per input byte and a verdict against each rival."""
+    """Linux reports descriptive CPU costs. Only macOS can judge by cycles."""
+    if "cycles" not in samples["vela"]:
+        print(f"{case}, {size} bytes")
+        rows = {}
+        for name, sample in samples.items():
+            value = statistics.median(sample["cpu_ns"]) / size
+            rows[name] = {"cpu_ns_per_byte": value}
+            print(f"  {name:24} {value:7.3f} CPU ns/byte" + ("  (checks less)" if name in PARTIAL else ""))
+        return rows
     ours = samples["vela"]["cycles"]
     row = {}
     for name, sample in samples.items():
@@ -105,6 +133,9 @@ if __name__ == "__main__":
     extra = [(name, Path(binary).resolve()) for name, binary in (item.split("=", 1) for item in args.also)]
     result = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "flags": FLAGS, "load_1m": os.getloadavg()[0], "cases": {}}
+    if not counters.available:
+        result.update(clock="child user + system CPU ns", platform=sys.platform,
+                      partial=sorted(PARTIAL), turns=args.turns, binaries_sha256={})
     for case, (mode, path, want) in corpora.write(directory, directory / "citm_catalog.json").items():
         if args.case and not any(text in case for text in args.case):
             continue
@@ -115,7 +146,13 @@ if __name__ == "__main__":
         if not args.turns:
             print(f"{case}: {len(table)} programs match the oracle")
             continue
+        if not counters.available:
+            for name, (program, *_) in table.items():
+                result["binaries_sha256"][name] = streams.digest(Path(program))
         samples = measure(table, want, rounds, args.turns)
         result["cases"][case] = {"bytes": size, "rounds": rounds, "samples": samples, "summary": report(case, size, samples)}
+        if not counters.available:
+            result["cases"][case].update(input_sha256=streams.digest(path),
+                                         output_sha256=hashlib.sha256(want).hexdigest())
     if args.json:
         args.json.write_text(json.dumps(result, indent=1) + "\n")

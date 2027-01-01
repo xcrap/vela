@@ -46,6 +46,10 @@ fn index(symbols: dict, mut scans: u64[]) {
         }
     }
     if insertion >= 320 && insertion == symbols[".Kset_string"] && hasKey(symbols, ".Lmanaged_pair_scans") {
+        shared = symbols[".Kshared_index_v1"]
+        if shared >= 320 && shared/4 < scans.len-1 && (shared & 3) == 0 {
+            scans[shared/4] = 146
+        }
         for k in 0..3 {
             label = "vc_index_intern"
             if k == 1 { label = "vc_index_set" }
@@ -78,6 +82,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 116 { return shortKeys(kind, false, 0, mut out, at) }
     if kind == 117 || kind == 118 { return orderedEntry(kind == 117, mut out, at) }
     if kind == 119 { return rangeBatch(mut out, at) }
+    if kind == 146 { return sharedIndex(mut out, at) }
     if kind >= 141 && kind <= 143 { return indexedKey(kind, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
 }
@@ -95,6 +100,12 @@ fn orderedEntry(key: bool, mut out: u8[], at: u64) -> u64 {
     else { p = x86.op(mut out, p, 0xbf08000000) }
     p = x86.op(mut out, p, 0x488b43f8488b4b10) // header length and ordered storage
     p = x86.store(mut out, p, 0, 9)
+    if !key {
+        ordinary = x86.op(mut out, p, 0xa80274) // shared order has separate values
+        p = x86.op(mut out, ordinary+1, 0x488b4320488b1cf0)
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+        out[ordinary] = p-ordinary-1
+    }
     word = x86.op(mut out, p, 0xa80175)         // wordMap has an odd header length
     p = x86.op(mut out, word+1, 0x488b04f1)     // rax = entries[index]
     if key { p = x86.op(mut out, p, 0x488b18) }
@@ -228,6 +239,43 @@ fn storeEntry(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// The runtime checked both maps and installed the shared order. Use
+// one-based u32 links and visit every entry, including collisions. A
+// fresh values buffer is zero-filled, so only assignments need stores.
+fn sharedIndex(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x41514154)       // save R9 and R12
+    p = x86.load(mut out, p, 1, 3)           // count
+    p = x86.load(mut out, p, 0, 4)           // mode
+    p = x86.load(mut out, p, 10, 5)          // heads
+    p = x86.load(mut out, p, 11, 6)          // next
+    p = x86.load(mut out, p, 7, 7)           // mask
+    p = x86.op(mut out, p, 0x4531c04531e4)   // i = 0, sum = 0
+    intern = x86.op(mut out, p, 0x4885c075)
+    p = intern+1
+    done = 0
+    for mode in 0..2 {
+        if mode == 1 { out[intern] = p-intern-1 }
+        loop = p
+        p = x86.op(mut out, p, 0x4a8b14c38b4210) // entry = order[i], hash
+        p = x86.op(mut out, p, 0x21f8458b0c82)   // bucket, old head
+        p = x86.op(mut out, p, 0x47890c83)       // next[i] = old head
+        if mode == 0 { p = x86.op(mut out, p, 0x4e8904c6) } // values[i] = i
+        p = x86.op(mut out, p, 0x4d01c449ffc0)   // sum += i, ++i
+        p = x86.op(mut out, p, 0x458904824939c8) // heads[bucket] = i
+        p = x86.op(mut out, p, 0x72)
+        p = x86.put(mut out, p, 1, loop-p-1)
+        if mode == 0 {
+            done = x86.op(mut out, p, 0xeb)
+            p = done+1
+        }
+    }
+    out[done] = p-done-1
+    p = x86.op(mut out, p, 0x488b324c89e7)   // final key, sum
+    p = x86.op(mut out, p, 0x415c4159)
+    p = x86.op(mut out, p, 0xbb01000000)     // success
+    return x86.op(mut out, p, 0x41ffa7f0000000)
+}
+
 // The range helper checks both dictionaries before allocating a batch.
 // Keep its source cursor, destination entries and bucket heads in GPRs.
 // There are no calls or collection points until this batch is published.
@@ -335,6 +383,9 @@ fn shortKeys(kind: u64, direct: bool, target: u64, mut out: u8[], at: u64) -> u6
     hint = kind == 110 || kind == 111
     insert = kind == 116
     p = x86.op(mut out, at, 0x48837bf804)        // four-word string dictionary
+    if kind == 109 {
+        p = x86.op(mut out, p, 0x740548837bf806) // reads also accept shared order
+    }
     other = x86.op(mut out, p, 0x0f85)
     p = x86.op(mut out, other+4, 0x488b4ef8)     // rcx = key length
     longKey = x86.op(mut out, p, 0x4883f9100f87)
@@ -355,6 +406,27 @@ fn shortKeys(kind: u64, direct: bool, target: u64, mut out: u8[], at: u64) -> u6
     noTable = x86.op(mut out, p, 0x4d85db0f84)
     p = noTable+4
     if !hint { p = x86.op(mut out, p, 0x49ffca4921c2) } // (capacity-1) & hash
+    compare = 0
+    sharedMiss = 0
+    if kind == 109 {
+        // A shared order has u32 chains and no write hint. Reuse an
+        // identical immutable key, leaving distinct pointers with equal
+        // hashes to the full content comparison in the runtime.
+        ordinary = x86.op(mut out, p, 0x807bf80675)
+        p = x86.op(mut out, ordinary+1, 0x478b1493488b5308) // head, capacity
+        chain = x86.op(mut out, p, 0x4d8d1c93) // links follow heads
+        sharedMiss = x86.op(mut out, chain, 0x4585d20f84)
+        p = x86.op(mut out, sharedMiss+4, 0x41ffca488b5310) // index, order
+        hit = x86.op(mut out, p, 0x4a8b14d248393274) // compare key identity
+        compare = x86.op(mut out, hit+1, 0x3942100f84)
+        p = x86.op(mut out, compare+4, 0x478b1493eb)
+        p = x86.put(mut out, p, 1, chain-p-1)
+        out[hit] = p-hit-1
+        p = x86.op(mut out, p, 0x488b5b204a8b1cd3) // values[index]
+        p = x86.op(mut out, p, 0x89c6)
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+        out[ordinary] = p-ordinary-1
+    }
     probe = x86.op(mut out, p, 0x4f8b14d3)      // r10 = buckets[r10]
     noEntry = x86.op(mut out, probe, 0x4d85d20f84)
     p = noEntry+4
@@ -410,8 +482,10 @@ fn shortKeys(kind: u64, direct: bool, target: u64, mut out: u8[], at: u64) -> u6
         p = x86control.rel(mut out, p, target)
     }
     if kind == 109 {
+        x86control.rel(mut out, sharedMiss, p)
         p = x86.op(mut out, p, 0x31db89c6)       // rbx = 0 / esi = hash
         p = x86.op(mut out, p, 0x41ffa7f0000000)
+        x86control.rel(mut out, compare, p)
     }
     x86control.rel(mut out, other, p)
     x86control.rel(mut out, longKey, p)

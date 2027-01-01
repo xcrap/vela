@@ -654,6 +654,19 @@ fn main() {
             corpus.extend(fields.ljust(40, b"\x80"))
         self.compare("""
 import scan
+fn finalPair(data: u8[], start: u64, stop: u64, last: u64, end: u64) -> bool {
+    a = scan.varint(data, start, stop)
+    if a.end == 0 { return false }
+    b = scan.varint(data, a.end, stop)
+    if b.end == 0 { return false }
+    c = scan.varint(data, b.end, stop)
+    if c.end == 0 { return false }
+    d = scan.varint(data, c.end, stop)
+    if d.end == 0 { return false }
+    value = d.value
+    next = d.end
+    return value == last && next == end
+}
 fn check(data: u8[], start: u64, stop: u64, values: u64[], ends: u64[]) -> u64 {
     a = scan.varint(data, start, stop)
     if a.end == 0 { return 1 }
@@ -683,6 +696,8 @@ fn main() {
             values[j] = value
             ends[j] = start + data[pos+8]
         }
+        if !finalPair(data, start, start+40, values[3], ends[3]) { fail("fourth field") }
+        if finalPair(data, start, ends[3]-1, values[3], ends[3]) { fail("incomplete field") }
         if check(data, start, start+40, values, ends) != 0 { fail("full") }
         if check(data, start, ends[3], values, ends) != 0 { fail("short tail") }
         if check(data, start, data.len+1, values, ends) != 1 { fail("invalid stop") }
@@ -699,7 +714,7 @@ fn main() {
     }
     print(data.len)
 }
-""", corpus, ("62 f2 7d a9 63 c9",), (("no-vbmi2", "81 e1 40 00 00 00", 2),
+""", corpus, ("62 f2 7d a9 63 c9", "8d 04 c5 08 08 08 08"), (("no-vbmi2", "81 e1 40 00 00 00", 2),
                                        ("scalar", "f7 c3 00 01 00 00", 2)))
 
     def test_varint_invalid_source_index(self):

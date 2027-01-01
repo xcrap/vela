@@ -3,6 +3,7 @@ import ctypes as c
 import json
 from pathlib import Path
 import random
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -65,6 +66,32 @@ class Provider(unittest.TestCase):
             self.dictionary_frames()
             self.fold_tails(folder, metadata)
 
+    def standalone_unpack(self, folder, library):
+        # The standalone bridge passes a Vela byte view as one argument.
+        # Enter through a checked Vela caller instead of fabricating its ABI.
+        for module in ("binary.vel", "common.vel", "timer.vel"):
+            shutil.copyfile(build.HERE / "vela" / module, folder / module)
+        main = folder / "main.vel"
+        main.write_text("""import binary
+import scan
+
+fn main() {
+    frame = readBlob(arg(1))?
+    limit = scan.integer(arg(2), 0)
+    print(binary.unpack(view(frame, 0, frame.len), frame.len, u64(limit.value)))
+}
+""")
+        inputs = build.standalone_object(main, folder / "main.o")
+        exe = folder / "unpack"
+        subprocess.run(["c++", *inputs, library, *build.LINK, "-o", exe], check=True)
+        path = folder / "frame.zst"
+
+        def unpack(frame, cap):
+            path.write_bytes(frame)
+            return int(subprocess.check_output([exe, path, str(cap)]))
+
+        return unpack
+
     def fold_tails(self, folder, metadata):
         # Exercise the actual Vela unpack loop and adapter with input sizes
         # on both sides of each 8-byte and 16-byte boundary.
@@ -73,15 +100,18 @@ class Provider(unittest.TestCase):
         b3 = Path(crate["manifest_path"]).parent / "c"
         asm = folder / "binary.s"
         library = folder / "unpack.dylib"
-        subprocess.run([build.ROOT / "vela", "asm", build.HERE / "vela/binary.vel",
-                        "-o", asm], check=True, env=build.reference_env())
         objects = []
+        if not build.standalone():
+            subprocess.run([build.ROOT / "vela", "asm", build.HERE / "vela/binary.vel",
+                            "-o", asm], check=True, env=build.reference_env())
+            objects.append(asm)
         sources = [native / "timer.c", *build.blake3_sources(b3)]
-        if build.LINUX_X86:
+        if build.LINUX_X86 and not build.standalone():
             runtime = folder / "runtime.o"
             subprocess.run(["cc", *build.CPU, *build.RUNTIME_FLAGS, "-DVX_NO_MAIN", "-fPIC", "-c",
                             build.ROOT / "packages/vela/src/core.c", "-o", runtime], check=True)
             objects.append(runtime)
+        if build.LINUX_X86:
             cc, linker, extra = "cc", ["c++", "-shared", "-Wl,-z,defs", "-fPIC"], ["-lcrypto"]
         else:
             cc, linker, extra = "clang", ["clang++", "-dynamiclib"], []
@@ -106,14 +136,20 @@ extern "C" {
 """)
             extra = [*extra, wrap, "-Wl,--wrap=madvise"]
         subprocess.run([*linker, *build.CPU, "-std=c++20", "-I", b3,
-                        "-I", folder / "zstd-provider", native / "binary.cpp", asm,
+                        "-I", folder / "zstd-provider", native / "binary.cpp",
                         *objects, folder / "test.dylib", *extra, "-o", library], check=True)
         adapter = c.CDLL(str(library))
         if build.LINUX_X86:
             self.check_pages(adapter)
-        unpack = getattr(adapter, "vx_user.unpack" if build.LINUX_X86 else "unpack")
-        unpack.argtypes = [PTR, SIZE, SIZE, SIZE]
-        unpack.restype = c.c_uint64
+        if build.standalone():
+            unpack = self.standalone_unpack(folder, library)
+        else:
+            fn = getattr(adapter, "vx_user.unpack" if build.LINUX_X86 else "unpack")
+            fn.argtypes = [PTR, SIZE, SIZE, SIZE]
+            fn.restype = c.c_uint64
+
+            def unpack(frame, cap):
+                return fn(frame, len(frame), len(frame), cap)
         rng = random.Random(463)
         mask = (1 << 64) - 1
         for size in [*range(66), 127, 128, 129, 4097, 131079]:
@@ -126,7 +162,7 @@ extern "C" {
             for byte in raw[end:]:
                 h = ((h ^ byte) * 0x100000001b3) & mask
             for cap in (size, size + 27):
-                self.assertEqual(unpack(frame, len(frame), len(frame), cap), h, (size, cap))
+                self.assertEqual(unpack(frame, cap), h, (size, cap))
 
     def check_pages(self, adapter):
         import mmap

@@ -203,6 +203,80 @@ fn main() {
             self.assertEqual(asm.count("bl vc_index_range\n"), 2)
             self.assertEqual(output, expected + "2049\n2049\n2049\n")
 
+    def test_complete_order_independent_values(self):
+        # A hint just above half capacity can still fit a complete range.
+        # Grow the source, then both copies. New and old values, equal
+        # fresh strings and full hash collisions must remain independent.
+        program = """
+fn intern(keys: dict, mut ids: dict) -> u64 {
+    sum = ~0
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        sum = sum + internKey(mut ids, key)
+    }
+    return sum
+}
+fn assign(keys: dict, mut copy: dict) {
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        copy[key] = i
+    }
+}
+fn main() {
+    for n in 1024..1026 {
+        keys = dict(n)
+        keys["abcda03fd209"] = 17
+        keys["abcd5d18a202"] = 18
+        keys[""] = 33
+        keys["São Miguel and Pico"] = 44
+        for i in 4..n { keys[text(i)] = ~i }
+        ids = dict(n/2 + 1)
+        copy = dict(n)
+        print(intern(keys, mut ids))
+        assign(keys, mut copy)
+        keys["growth"] = 91
+        keys["abcda03fd209"] = 88
+        copy["abcd5d18a202"] = 77
+        ids["abcda03fd209"] = ~0
+        if hasKey(ids, "growth") || hasKey(copy, "growth") || copy["growth"] != 0 { fail("new source key") }
+        for phase in 0..2 {
+            if phase == 1 {
+                ids["new"] = 19
+                copy["new"] = 29
+                if ids["new"] != 19 || copy["new"] != 29 { fail("growth") }
+            }
+            for i in 0..n {
+                key = text(i)
+                expected = i
+                value = 0
+                if i == 0 {
+                    key = "abcda03fd209"
+                    value = ~0
+                }
+                if i == 1 {
+                    key = "abcd5d18a202"
+                    expected = 77
+                }
+                if i == 2 { key = "" }
+                if i == 3 { key = "São Miguel and Pico" }
+                if !hasKey(ids, key) || internKey(mut ids, key) != i { fail("id") }
+                if copy[key] != expected || valueAt(copy, i) != expected { fail("copy") }
+                if copy[keyAt(keys, i)] != expected { fail("identity") }
+                if ids[key] != value || valueAt(ids, i) != value { fail("intern") }
+                if keyAt(copy, i) != key || keyAt(ids, i) != key { fail("key") }
+            }
+            if keys["abcda03fd209"] != 88 || keys["abcd5d18a202"] != 18 { fail("changed source") }
+        }
+    }
+}
+"""
+        for native in (True, False):
+            if not native:
+                self.runtime.write_text(self.runtime.read_text().replace(".Kentry_batches_v3:", ""))
+            _, asm, output = self.verify(program)
+            self.assertEqual(asm.count("bl vc_index_range\n"), 2)
+            self.assertEqual(output, "523775\n524799\n")
+
     def test_indexed_range_word_maps_and_side_effects(self):
         # Numeric keys have a different storage layout. A second body
         # operation must also prevent replacing the entire loop.

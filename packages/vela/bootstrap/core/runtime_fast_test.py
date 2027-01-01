@@ -277,6 +277,84 @@ class RuntimeFast(unittest.TestCase):
     b.lo .check_range
 """, capacity=524288)
 
+    def test_dictionary_shared_order_survives_collection_and_reset(self):
+        # Reset the source and force collection before probing the copy.
+        # The old order must also survive collections between detach batches.
+        runtime = arena_test.kernel(327680)
+        runtime = runtime.replace(".Krange_batch:\n", ".Krange_batch:\n    bl .pressure\n")
+        for native in (False, True):
+            marker = ".Lmanaged_pair_scans:" if native else ""
+            code = runtime
+            if native and X86:
+                code = code.replace(".Kshared_index_v1:\n", ".Kshared_index_v1:\n    b vc_trap\n")
+            with patch.object(arena_test, "kernel", return_value=code):
+                self.probe(f"""
+{marker}
+    mov x0, #1025
+    bl vc_dict_capacity
+    mov x19, x0
+    mov x20, #0
+.fill_order:
+    mov x0, x20
+    bl vc_number
+    mov x1, x0
+    mov x0, x19
+    bl vc_intern
+    add x20, x20, #1
+    cmp x20, #1025
+    b.lo .fill_order
+    mov x0, #1025
+    bl vc_dict_capacity
+    mov x21, x0
+    mov x0, x19
+    mov x1, #0
+    mov x2, x21
+    mov x3, #1025
+    mov x4, #0
+    bl vc_index_range
+    cbz x0, vc_trap
+    ldur x9, [x21, #-8]
+    cmp x9, #6
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #0
+    bl vc_reset_dict
+    {arena_test.clear(21)}
+    bl .pressure
+    mov x0, x21
+    mov x1, #1024
+    bl vc_key_at
+    mov x22, x0
+    mov x0, x21
+    mov x1, x22
+    bl vc_get
+    cmp x0, #1024
+    b.ne vc_trap
+    mov x0, x21
+    mov x1, #1
+    bl vc_reset_dict
+    mov x0, x21
+    mov x1, x22
+    bl vc_get
+    cbnz x0, vc_trap
+    mov x0, x21
+    mov x1, x22
+    mov x2, #77
+    bl vc_set
+    mov x0, #1025
+    bl vc_number
+    mov x1, x0
+    mov x0, x21
+    bl vc_intern
+    cmp x0, #1025
+    b.ne vc_trap
+    mov x0, x21
+    mov x1, #1024
+    bl vc_value_at
+    cmp x0, #77
+    b.ne vc_trap
+""", capacity=327680)
+
     def test_dictionary_batches_survive_collection(self):
         # A reserved 256-key dictionary fits here only if entries share
         # storage. Reprobe by value after collection and reset all values

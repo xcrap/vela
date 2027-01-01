@@ -13,6 +13,40 @@ import run
 
 
 class Rejections(unittest.TestCase):
+    def test_stream_range(self):
+        # A stub codec verifies that the adapter lends the original storage
+        # and forwards the exact output capacity, even for an empty end view.
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            main = Path(directory) / "check.c"
+            main.write_text("""
+#include <stdint.h>
+#include <stdlib.h>
+
+uint64_t vx_ext_transformPart(const uint8_t *, uint64_t, uint64_t, uint64_t,
+                              uint8_t *, uint64_t);
+static uint8_t src[5], dst[7];
+static uint64_t start, stop;
+
+uint64_t vx_ext_transform(const uint8_t *p, uint64_t n, uint8_t *out, uint64_t room) {
+    if (start > stop || stop > sizeof src) exit(3);
+    if (p != src + start || n != stop - start || out != dst || room != sizeof dst) exit(4);
+    return 17;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) return 1;
+    start = strtoull(argv[1], NULL, 10);
+    stop = strtoull(argv[2], NULL, 10);
+    return vx_ext_transformPart(src, sizeof src, start, stop, dst, sizeof dst) != 17;
+}
+""")
+            exe = Path(directory) / "check"
+            subprocess.run(["cc", "-O3", main, WORK / "driver/span.c", "-o", exe], check=True)
+            for start, stop, status in ((0, 5, 0), (1, 4, 0), (5, 5, 0), (4, 3, 2),
+                                        (0, 6, 2), (6, 6, 2), (1, 2**64 - 1, 2)):
+                proc = subprocess.run([exe, str(start), str(stop)])
+                self.assertEqual(proc.returncode, status, (start, stop))
+
     def test_bad_stream(self):
         with tempfile.TemporaryDirectory() as directory:
             raw = Path(directory) / "raw"

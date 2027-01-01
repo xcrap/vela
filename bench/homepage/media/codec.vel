@@ -6,6 +6,7 @@ extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64
 extern fn preferHugePages(mut data: u8[])
 extern fn beginCodec(mode: u64, mut out: u8[])
 extern fn transform(input: u8[], mut out: u8[]) -> u64
+extern fn transformPart(input: u8[], start: u64, stop: u64, mut out: u8[]) -> u64
 extern fn closeCodec()
 
 fn number(s: string) -> u64 {
@@ -82,7 +83,7 @@ fn streams(mode: u64, rounds: u64, dir: string, mut out: u8[]) {
     for r in 0..rounds {
         total = 0
         for i in 0..n {
-            written = transform(view(files, offsets[i], offsets[i+1] - offsets[i]), mut out)
+            written = transformPart(files, offsets[i], offsets[i+1], mut out)
             if mode == 0 {
                 if written != raw[i+1] - raw[i] { fail("bad decoded length") }
                 if r == 0 { digest = hash(view(out, 0, written), digest) }

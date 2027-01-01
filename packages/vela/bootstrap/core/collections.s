@@ -85,8 +85,8 @@ vc_push:
 // and next pointer. The hash uses W registers, and the index fits
 // because even the ordered table is bounded by vc_array at 2^23
 // words. Values and both pointers keep all 64 bits.
-// Header lengths 4 (dict)
-// and 5 (wordMap) select the representation without reserving any
+// Header lengths 4 (dict), 5 (wordMap) and 6 (shared dictionary order)
+// select the representation without reserving any
 // key or value as a sentinel.
 vc_dict:
     mov x0, #4
@@ -102,10 +102,17 @@ vc_value_at:
     cmp x1, x9
     b.hs .Kdict_bounds
     ldur x9, [x0, #-8]
+    cbz x2, .Kordered
+    tbnz x9, #1, .Kshared_value
+.Kordered:
     ldr x0, [x0, #16]
     tbnz x9, #0, .Kword_at
     ldr x0, [x0, x1, lsl #3]
     ldr x0, [x0, x2]
+    ret
+.Kshared_value:
+    ldr x0, [x0, #32]
+    ldr x0, [x0, x1, lsl #3]
     ret
 .Kword_at:
     add x0, x0, x1, lsl #4
@@ -173,17 +180,23 @@ vc_index_range:
     ldr x10, [x0]
     cmp x3, x10
     b.hi .Krange_miss
+    sub x12, x10, x9
     ldp x10, x11, [x2]
     cbnz x10, .Krange_miss
     cmp x9, x11
     b.hi .Krange_miss
+    cbz x12, .Kshare_order
+.Krange_copy:
     stp x19, x20, [sp, #-80]!
     stp x21, x22, [sp, #16]
     stp x23, x24, [sp, #32]
     stp x25, x30, [sp, #48]
     stp x0, x2, [sp, #64]
+    mov x19, x0
+    tbnz x4, #1, .Krange_ready
     ldr x19, [x0, #16]
     add x19, x19, x1, lsl #3
+.Krange_ready:
     mov x20, x2
     mov x21, x9
     mov x22, x4
@@ -199,7 +212,10 @@ vc_index_range:
     add x4, x24, #1024
     cmp x4, x21
     csel x4, x4, x21, lo
+    cmp x22, #2
+    b.eq .Krestore_batch
     bl .Krange_batch_v2
+.Krange_published:
     str x24, [x20]
     cmp x24, x21
     b.lo .Krange_batch
@@ -215,7 +231,70 @@ vc_index_range:
     mov x0, #0
     ret
 
+// A complete range can retain the source order array. Key pointers and
+// hashes are immutable, growth preserves the prefix and reset replaces
+// the array. Never follow a source link or read a source value. The
+// destination keeps its own values and two capacity-sized u32 arrays
+// (bucket heads and next links, one-based) in the two reserved buffers.
+.Kshare_order:
+    ldr x0, [x0, #16]
+    ldp x1, x5, [x2, #16]
+    str x0, [x2, #16]
+    str x1, [x2, #32]
+    mov x10, #6
+    stur x10, [x2, #-8]
+    str x3, [x2]
+    add x6, x5, x11, lsl #2
+    sub x7, x11, #1
+    mov x8, #0
+    mov x9, #0
+.Kshared_index_v1:
+    ldr x10, [x0, x8, lsl #3]
+    ldr w11, [x10, #16]
+    and x11, x11, x7
+    ldr w12, [x5, x11, lsl #2]
+    str w12, [x6, x8, lsl #2]
+    cbnz x4, .Kshared_intern
+    str x8, [x1, x8, lsl #3]
+.Kshared_intern:
+    add x9, x9, x8
+    add x8, x8, #1
+    str w8, [x5, x11, lsl #2]
+    cmp x8, x3
+    b.lo .Kshared_index_v1
+    mov x0, #1
+    ldr x1, [x10]
+    mov x2, x9
+    ret
+
+// Before appending a new key restore independent batches in place.
+// The old order is rooted across allocations. Each value is consumed
+// before the same slot receives its new entry pointer.
+.Kdetach_order:
+    ldp x3, x9, [x0]
+    ldp x10, x11, [x0, #16]
+    ldr x12, [x0, #32]
+    str x12, [x0, #16]
+    str xzr, [x0, #32]
+    mov x12, #4
+    stur x12, [x0, #-8]
+.Kclear_heads:
+    sub x9, x9, #1
+    str xzr, [x11, x9, lsl #3]
+    cbnz x9, .Kclear_heads
+    mov x2, x0
+    mov x0, x10
+    mov x1, #0
+    mov x4, #2
+    mov x9, x3
+    b .Krange_copy
+.Krestore_batch:
+    bl .Krange_insert
+    b .Krange_published
 .Krange_batch_v2:
+    // Keep the native batch entry separate. Restoring arbitrary
+    // values must not select the native copy or intern kernel.
+    b .Krange_insert
 .Krange_insert:
     ldr x9, [x19], #8
     ldr x10, [x9]
@@ -224,6 +303,9 @@ vc_index_range:
     ldr x13, [x2, x12, lsl #3]
     cmp x22, #0
     csel x14, x23, xzr, eq
+    tbz x22, #1, .Krange_write
+    ldr x14, [x1, x24, lsl #3]
+.Krange_write:
     stp x10, x14, [x0]
     str w11, [x0, #16]
     str w24, [x0, #20]
@@ -245,11 +327,16 @@ vc_get:
     bl .Kfind
     ldp x9, x30, [sp], #16
     cbz x0, .Kmissing
+    ldur x10, [x9, #-8]
+    tbnz x10, #1, .Kread_shared
     ldr x10, [x9, #8]
     ldr x11, [x9, #24]
     str x0, [x11, x10, lsl #3]
     ldr x0, [x0, #8]
 .Kmissing:
+    ret
+.Kread_shared:
+    ldr x0, [x0]
     ret
 
 vc_has:
@@ -283,6 +370,8 @@ vc_has:
     b.ne .Khash
 .Kbucket:
     eor w21, w21, w21, lsr #16
+    ldur x9, [x0, #-8]
+    tbnz x9, #1, .Kshared_probe
     ldr x19, [x0, #24]
     cbz x19, .Kfound
     ldr x9, [x0, #8]
@@ -311,6 +400,42 @@ vc_has:
     ldp x21, x30, [sp, #16]
     ldp x19, x20, [sp], #32
     ret
+
+// Return the address of the matching value. A hash collision always
+// compares the complete immutable string, just as in .Kprobe.
+.Kshared_probe:
+    stp x22, x23, [sp, #-32]!
+    stp x24, x25, [sp, #16]
+    ldr x9, [x0, #8]
+    ldp x22, x10, [x0, #16]
+    ldr x23, [x0, #32]
+    add x24, x10, x9, lsl #2
+    sub x9, x9, #1
+    and x9, x9, x21
+    ldr w25, [x10, x9, lsl #2]
+    mov x19, #0
+.Kshared_chain:
+    cbz x25, .Kshared_done
+    sub x25, x25, #1
+    ldr x9, [x22, x25, lsl #3]
+    ldr w10, [x9, #16]
+    cmp x10, x21
+    b.ne .Kshared_next
+    ldr x0, [x9]
+    cmp x0, x20
+    b.eq .Kshared_hit
+    mov x1, x20
+    bl vc_equal
+    cbnz x0, .Kshared_hit
+.Kshared_next:
+    ldr w25, [x24, x25, lsl #2]
+    b .Kshared_chain
+.Kshared_hit:
+    add x19, x23, x25, lsl #3
+.Kshared_done:
+    ldp x24, x25, [sp, #16]
+    ldp x22, x23, [sp], #32
+    b .Kfound
 
 // All three operations need a single lookup. Bit 0 requests an
 // owned copy on insertion. Bit 1 returns the insertion index and
@@ -400,14 +525,30 @@ vc_set_local:
     bl .Kfind
     cbz x0, .Kinsert
     ldr x9, [sp, #40]
+    ldur x10, [x19, #-8]
+    tbnz x10, #1, .Kupdate_shared
     tbnz x9, #1, .Kindex
     str x21, [x0, #8]
     b .Kdone
 .Kindex:
     ldr w0, [x0, #20]
     b .Kdone
+.Kupdate_shared:
+    tbnz x9, #1, .Kshared_id
+    str x21, [x0]
+    b .Kdone
+.Kshared_id:
+    ldr x9, [x19, #32]
+    sub x0, x0, x9
+    lsr x0, x0, #3
+    b .Kdone
 .Kinsert:
     mov x22, x1
+    ldur x9, [x19, #-8]
+    tbz x9, #1, .Kinsert_owned
+    mov x0, x19
+    bl .Kdetach_order
+.Kinsert_owned:
     ldr x9, [sp, #40]
     tbz x9, #0, .Kowned_key
     mov x1, x20
@@ -496,8 +637,16 @@ vc_dict_capacity:
     lsr x9, x0, #22
     cbnz x9, .Kallocation_error
     stp x0, x30, [sp, #-32]!
+    // Reserve room for a separate values pointer on large dictionaries.
+    // The logical header stays four words until a complete range arrives.
+    cmp x0, #513
     mov x0, x1
+    b.lo .Knew_header
+    tbnz x1, #0, .Knew_header
+    mov x0, #6
+.Knew_header:
     bl vc_array
+    stur x1, [x0, #-8]
     ldr x9, [sp]
     cbz x9, .Kdict_ready
     mov x10, #8
@@ -685,9 +834,24 @@ vc_dict_capacity:
 // JSON projection resets values, preserving keys. Full indexing drops
 // the previous tables. Escaped immutable strings remain valid.
 vc_reset_dict:
+    ldur x9, [x0, #-8]
+    tbz x9, #1, .Kreset_normal
+    cbnz x1, .Kzero_shared
+    str xzr, [x0, #32]
+    mov x9, #4
+    stur x9, [x0, #-8]
+.Kreset_normal:
     cbnz x1, .Kzero_values
     stp xzr, xzr, [x0]
     stp xzr, xzr, [x0, #16]
+    ret
+.Kzero_shared:
+    ldr x1, [x0]
+    ldr x0, [x0, #32]
+.Kclear_shared:
+    sub x1, x1, #1
+    str xzr, [x0, x1, lsl #3]
+    cbnz x1, .Kclear_shared
     ret
 .Kzero_values:
     ldr x1, [x0]

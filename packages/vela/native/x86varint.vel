@@ -352,15 +352,24 @@ fn group(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p+4, 0x4c8d143349bb)
     p = x86.put(mut out, p, 8, 0x7f7f7f7f7f7f7f7f)
     p = x86.op(mut out, p, 0x31c9)
-    // EAX holds widths minus one, EDX the relative ends. Each start
+    // Each checked byte in EAX is now a width minus one in 0..7.
+    // Scale all four at once. The result bytes are in 8..64, so none
+    // can carry into its neighbour. BZHI reads just the low byte.
+    p = x86.op(mut out, p, 0x8d04c508080808) // lea eax,[rax*8+0x08080808]
+    unpack = unpacks(src, dest, pairs[3], offsets.len-1)
+    // EAX holds bit counts, EDX the relative ends. Each start
     // is at most 24, so all four loads fit the checked 32-byte block.
     // The pair stores overwrite every argument spill except the third
     // end, which the final call leaves one slot below its own result.
     for slot in 0..4 {
-        p = x86.op(mut out, p, 0x498b1c0a0fb6c8) // word from previous end, last byte
-        p = x86.op(mut out, p, 0x8d0ccd08000000) // bit count = width * 8
-        p = x86.op(mut out, p, 0xc4c2f0f5cb) // bzhi rcx,r11,rcx
+        p = x86.op(mut out, p, 0x498b1c0a) // word from previous end
+        p = x86.op(mut out, p, 0xc4c2f8f5cb) // bzhi rcx,r11,rax
         p = x86.op(mut out, p, 0xc4e2e2f5d9) // pext rbx,rbx,rcx
+        // Forward the final value before RBX is reused for the end.
+        // unpacks rejects overwriting the final pair's register here.
+        if slot == 3 && unpack {
+            p = x86.store(mut out, p, 3, x86row.word(src,dest+2) & 31)
+        }
         p = x86.op(mut out, p, 0x49895ef00fb6ca)
         p = x86.op(mut out, p, 0x488d1c0e49895ef8)
         p = x86.op(mut out, p, 0x4d8d76f0)
@@ -369,10 +378,14 @@ fn group(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
         if slot != 3 { p = x86.op(mut out, p, 0xc1e808c1ea08) }
     }
     p = x86.op(mut out, p, 0x4889de)
+    if unpack {
+        p = x86.store(mut out, p, 3, x86row.word(src,dest+5) & 31)
+        dest = dest+6
+    }
     if x86row.word(src,i+6) == 0xf100001f {
         p = x86.op(mut out, p, 0x49c78700020000)
         p = x86.put(mut out, p, 4, 1)
-        p = x86.op(mut out, p, 0x31db)
+        if !unpack { p = x86.op(mut out, p, 0x31db) }
     }
     p = x86.op(mut out, p, 0x488d05)
     p = x86control.rel(mut out, p, offsets[pairs[6]+1])
