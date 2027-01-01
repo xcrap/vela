@@ -52,7 +52,9 @@ class Checksums(unittest.TestCase):
     def test_decoder_kernel_on_forged_states(self):
         source = self.work / "decoder.s"
         source.write_text(apple_syntax(NATIVE / "inflate.s") +
-                          ".globl _kernel_inflate\n.p2align 2\n_kernel_inflate:\n    b .Ninflate\n.Ninflate_body:\n    mov x0, #1\n    ret\n")
+                          "".join(
+            f".globl _kernel_{name}\n.p2align 2\n_kernel_{name}:\n    b {label}\n{label}_body:\n    mov x0, #1\n    ret\n"
+            for name, label in (("inflate", ".Ninflate"), ("slide", ".Ninflate_slide"))))
         run("/usr/bin/clang", "-O2", HERE / "io_inflate.c", source, "-lz", "-o", self.work / "decoder")
         self.assertEqual(run(self.work / "decoder", timeout=250), b"ok 1 1 1\n")
 

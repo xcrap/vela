@@ -12,6 +12,7 @@
 #include <zlib.h>
 // The stub behind the kernel's fallback returns 1. The kernel keeps x0.
 uint64_t kernel_inflate(uint64_t *state, const void *data, uint8_t *out);
+uint64_t kernel_slide(uint8_t *out, uint64_t from, uint64_t count);
 enum { WORDS = 6864, PHASE = 1, BITS, COUNT, IN, OUT, BEGIN, FINAL, LENGTH = 11, FIXED = 18, JOINED, TABLES = 720 };
 static uint64_t cell[4];
 static uint64_t seed = 88172645463325252u;
@@ -110,6 +111,26 @@ int main(void) {
         need(state[PHASE] == 2 || state[PHASE] == 3 || state[PHASE] == 5, "unknown phase");
         need(!memcmp(copy, out, start), "changed earlier output");
         for (int i = 0; i < 18; i++) if (i == 0 || i == BEGIN || (i > 7 && i != LENGTH)) need(state[i] == old[i], "changed a state word it does not own");
+    }
+    // Every refused call must come back untouched, every other one must move
+    // the bytes that a plain loop moves and nothing beyond them.
+    for (int turn = 0; turn < 40000; turn++) {
+        size_t m = (turn % 8 ? next() % 400 : next() % OUTPUT) & ~7ull;
+        uint8_t *out = out_end - m;
+        uint64_t from = next() % (m + 1), count = next() % (m - from + 1);
+        if (turn % 4 == 0) count = m - from;
+        for (size_t i = 0; i < m; i++) out[i] = copy[i] = next();
+        ((uint64_t *)out)[-1] = m;
+        int bad = turn % 5 == 1 ? 1 + next() % 4 : 0;
+        uint8_t *to = out;
+        if (bad == 1) from = m + 1 + (next() >> next() % 64) % (~0ull - m);
+        if (bad == 2) count = m - from + 1 + (next() >> next() % 64) % (~0ull - m);
+        if (bad == 3) { from = 64 + next() % 64; count = 0 - from; }  // the sum wraps to zero
+        if (bad == 4) to = (uint8_t *)((uint64_t)out | 1ull << 63);
+        int refused = kernel_slide(to, from, count) == 1;
+        need(refused == !!bad, "slide judged its arguments wrongly");
+        if (!bad) for (size_t i = 0; i < count; i++) copy[i] = copy[from + i];
+        need(!memcmp(copy, out, m), "slide moved the wrong bytes");
     }
     printf("ok %d %d %d\n", ran > 30000, refused > 3000, moved > 10000000);
 }

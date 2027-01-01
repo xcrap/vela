@@ -906,3 +906,32 @@
     mov x16, #1
     str x16, [x0, #Ninflate_s_joined]
     ret
+
+// Move count bytes at x1 in the buffer x0 down to its start. The source is
+// never below the target, so copying forward is right for any distance.
+// hook user_9600_flate_inflateSlide .Ninflate_slide
+.p2align 4
+.Ninflate_slide:
+    tbnz x0, #63, .Ninflate_slide_body
+    ldur x3, [x0, #-8]
+    cmp x1, x3
+    b.hi .Ninflate_slide_body
+    sub x3, x3, x1
+    cmp x2, x3
+    b.hi .Ninflate_slide_body
+    add x1, x0, x1
+    subs x2, x2, #64
+    b.lo 2f
+1:  ldp q0, q1, [x1], #32
+    ldp q2, q3, [x1], #32
+    stp q0, q1, [x0], #32
+    stp q2, q3, [x0], #32
+    subs x2, x2, #64
+    b.hs 1b
+2:  adds x2, x2, #64
+    b.eq 4f
+3:  ldrb w3, [x1], #1
+    strb w3, [x0], #1
+    subs x2, x2, #1
+    b.ne 3b
+4:  ret
