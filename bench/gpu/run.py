@@ -127,11 +127,16 @@ def checked(program, workload, size, reps, expected):
 
 
 def reference(programs, workload, size):
-    """Run every program once, untimed. All of them must agree."""
-    sums = {p.name: launch(p, workload, size, 1)["checksum"] for p in programs}
+    """Run every program once, untimed. All of them must agree.
+
+    Return the checksum and what each device program ran on the device.
+    """
+    runs = {p.name: launch(p, workload, size, 1) for p in programs}
+    sums = {name: result["checksum"] for name, result in runs.items()}
     if len(set(sums.values())) != 1:
         raise Rejected("checksums differ: " + ", ".join(f"{k} {v}" for k, v in sums.items()))
-    return next(iter(sums.values()))
+    places = {p.name: runs[p.name]["samples"][0]["places"] for p in programs if p.evidence in build.KERNELS}
+    return next(iter(sums.values())), places
 
 
 def rounds(programs, workload, size, reps, count, expected, turn, rng):
@@ -222,7 +227,8 @@ def measure(programs, workload, sizes, options, work, turn):
     for size in sizes:
         row = {"size": size}
         try:
-            expected = row["checksum"] = reference(programs, workload, size)
+            expected, row["places"] = reference(programs, workload, size)
+            row["checksum"] = expected
             if not options.check:
                 if cold is None and options.cold:
                     starts = cold_starts(programs, workload, size, options.cold, expected, turn, rng, work)
@@ -288,6 +294,11 @@ def show(domain, result, out=None):
     title = f"{domain}/{result['workload']}"
     for entry in result["rejected"]:
         print(f"{title} size {entry['size']} REJECTED: {entry['reason']}", file=out)
+    if result["rows"]:
+        last = result["rows"][-1]
+        for name, places in last["places"].items():
+            print(f"{title} size {last['size']}, {name} ran on the device: " +
+                  ", ".join(f"{place} ({count}x)" for place, count in places.items()), file=out)
     if not any("warm" in row for row in result["rows"]):
         print(f"{title}: {len(result['rows'])} sizes give the same checksum in every program", file=out)
         return

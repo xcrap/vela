@@ -65,8 +65,10 @@ NATIVE = '''
 #include <stdlib.h>
 #include <string.h>
 const char source[] = "kernel void bench_fill(uint i) {}";
-const char *volatile name = "bench_fill";
+const char *volatile prefix = "bench_";
 int main(int argc, char **argv) {
+    char name[32];
+    snprintf(name, sizeof name, "%sfill", prefix);
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc < 4 || strcmp(argv[1], "fill")) return 2;
     if (!strstr(source, name)) return 3;
@@ -118,6 +120,7 @@ class Protocol(unittest.TestCase):
                     2, "vela-gpu")
         self.assertEqual([s["gpu_ns"] for s in got["samples"]], [80, 40])
         self.assertEqual([s["dispatches"] for s in got["samples"]], [2, 1])
+        self.assertEqual([s["places"] for s in got["samples"]], [{"fill n=8": 2}, {"fill n=8": 1}])
         self.assertEqual(got["checksum"], 11)
         self.assertEqual(got["trace_summary"], "device=M dispatches=6")
 
@@ -199,6 +202,7 @@ class Runs(Workers):
         self.assertEqual(result["rows"][0]["kernel_median_ns"], {"vela-gpu": 40})
         out = io.StringIO()
         run.show("matrix", {**result, "workload": "fill"}, out)
+        self.assertIn("matrix/fill size 4096, vela-gpu ran on the device: fill n=8 (1x)", out.getvalue())
         self.assertIn("against vela: 2 wins, 1 losses, 0 inconclusive. Wins from size 1024 on.", out.getvalue())
         # Each program runs once per round, in an order that changes.
         runs = result["rows"][0]["warm_runs"]
@@ -230,7 +234,7 @@ class Runs(Workers):
         with open(self.lock, "a") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
             result = self.measure([self.fake("vela"), self.fake("blood")], check=True)
-        self.assertEqual(result["rows"], [{"size": 8, "checksum": 11}])
+        self.assertEqual(result["rows"], [{"size": 8, "checksum": 11, "places": {}}])
 
     def test_report(self):
         (self.tmp / "matrix").mkdir()

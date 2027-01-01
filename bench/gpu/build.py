@@ -19,8 +19,9 @@ BLOOD_FLAGS = ["--release", "--opt", "3"]
 METAL_FLAGS = ["-O3", "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation"]
 BLOOD = Path.home() / "Library/Developer/Blood/bin/blood"
 # Kernel names as they occur in the shader source and in the tables that look
-# them up. The digit or letter after the prefix avoids unrelated strings.
-KERNELS = {"vela-gpu": re.compile(rb"vela_k(?=[0-9])"), "metal": re.compile(rb"bench_(?=[A-Za-z0-9])")}
+# them up. Generated names always have a number. A Metal program may keep the
+# bare prefix in a string of its own and add the rest while it runs.
+KERNELS = {"vela-gpu": re.compile(rb"vela_k(?=[0-9])"), "metal": re.compile(rb"bench_")}
 
 
 def blood():

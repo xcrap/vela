@@ -83,10 +83,15 @@ def parse(output, reps, evidence):
             if gpu == 0:
                 raise Rejected(f"dispatch without device time: {line}")
             current["dispatches"] += 1
+            # One small loop on the device does not mean that the main loop
+            # ran there. Keep the names so that a reader can tell.
+            place = f"{values.get('place', '?')} n={values.get('n', '?')}"
+            current["places"][place] = current["places"].get(place, 0) + 1
             current["gpu_ns"] += gpu
             current["copied_bytes"] += whole(values, "copied_bytes", line)
         elif line == "begin" and current is None:
-            current = {"wall_ns": 0, "gpu_ns": 0, "dispatches": 0, "copied_bytes": 0, "fallbacks": []}
+            current = {"wall_ns": 0, "gpu_ns": 0, "dispatches": 0, "copied_bytes": 0,
+                       "places": {}, "fallbacks": []}
         elif word == "sample" and current is not None and NUMBER.fullmatch(rest) and int(rest) > 0:
             current["wall_ns"] = int(rest)
             samples.append(current)
