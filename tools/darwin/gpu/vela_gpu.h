@@ -1,0 +1,63 @@
+// The boundary between a program built with --with-gpu and the Metal bridge.
+// vela-gpu emits the tables below as assembly next to the rewritten program.
+// Ordinary builds contain none of this and link no framework.
+#ifndef VELA_GPU_H
+#define VELA_GPU_H
+#include <stdint.h>
+
+// One byte per call argument. Bits 0 and 1 hold the access, bits 2 and 3 the
+// base two logarithm of the element size in bytes.
+enum {
+    VELA_GPU_SCALAR = 0,
+    VELA_GPU_READ = 1,
+    VELA_GPU_WRITE = 2,      // every access is a store, never a load
+    VELA_GPU_READ_WRITE = 3, // loads and stores only at the same index
+    VELA_GPU_ACCESS = 3,
+    VELA_GPU_SIZE_SHIFT = 2,
+};
+
+// Kernel flags.
+enum {
+    VELA_GPU_MAY_FAULT = 1, // the shader can write the fault word
+};
+
+// Values of the fault word. Any nonzero value discards the device result and
+// makes the caller run the original loop, which reports the exact failure.
+enum {
+    VELA_GPU_FAULT_BOUNDS = 1,
+    VELA_GPU_FAULT_DIVIDE = 2,
+    VELA_GPU_FAULT_RANGE = 3,
+    VELA_GPU_FAULT_FLOAT = 4, // subnormal or NaN, where bits could differ
+};
+
+struct vela_gpu_kernel {
+    const char *name;     // function in the Metal source
+    const char *place;    // enclosing Vela function, for traces
+    const uint8_t *roles; // count bytes, see above
+    uint64_t count;       // number of call arguments
+    uint64_t dims;        // 1 or 2
+    uint64_t flags;
+};
+
+extern const struct vela_gpu_kernel vela_gpu_kernels[];
+extern const uint64_t vela_gpu_kernel_count;
+extern const char vela_gpu_source[]; // NUL terminated Metal source
+extern const uint64_t vela_gpu_source_size;
+
+// Argument i is at args[-2 * i], because the compiler saves one word per
+// 16-byte stack slot. Argument 0 is an estimate of the scalar operations in
+// the whole loop. Arguments 1 and 2 are the first index and the end of the
+// outer range. With two dimensions, 3 and 4 bound the inner range. The free
+// scalars and arrays follow in the order of their roles.
+//
+// An array is the address of its first element with the element count in the
+// preceding word. With bit 63 set it is a view descriptor instead. Clear the
+// bit, read the element address from the word there and the count before it.
+//
+// Return 1 after the device wrote every result. Return 0 to have the caller
+// run the loop on the CPU. All arrays then hold what the loop must see.
+uint64_t vela_gpu_run(uint64_t kernel, const uint64_t *args);
+
+// Called before the runtime returns a mapping to the system.
+void vela_gpu_unmap(uint64_t address, uint64_t size);
+#endif

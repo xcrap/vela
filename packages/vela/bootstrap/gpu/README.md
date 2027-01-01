@@ -1,0 +1,41 @@
+# The GPU planner
+
+`vela-gpu` runs only for `--with-gpu`. It reads a program that the ordinary compiler has already accepted, finds counted loops whose iterations are independent and wraps each one in a call to the [Metal bridge](../../../../tools/darwin/gpu/vela_gpu.h). Ordinary builds never start this tool and never link Metal.
+
+```text
+vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report
+```
+
+`PROGRAM.vel` is the flattened source from the package loader. `OUT.vel` is the same program with every selected loop rewritten as follows. The original loop stays in place, so the CPU can always run it.
+
+```text
+if !vx_gpu_0(work, start, end, k, a, mut out) { for i in start..end { ... } }
+```
+
+A matching declaration `extern fn vx_gpu_0(...) -> bool` is appended. `OUT.s` holds the Metal source and the kernel table declared in `vela_gpu.h`. `OUT.report` has one line per counted loop with the function, the decision and the reason.
+
+## Files
+
+| File | Concern |
+| --- | --- |
+| `main.vel` | Arguments and output files |
+| `program.vel` | Parse the flattened program into declarations, interned names and syntax trees |
+| `plan.vel` | Types, legality, free variables, cost and the choice of loops |
+| `rewrite.vel` | The wrapped source and extern declarations |
+| `shader.vel` | Metal functions for a plan |
+| `table.vel` | The assembly tables |
+
+## Shader calling convention
+
+- `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count.
+- `buffer(1)` is `device atomic_uint *fault`.
+- `buffer(2 + k)` is the k-th array argument in call order.
+- The thread position supplies the offset from `args[1]`, and from `args[3]` in a second dimension.
+
+## Rules that keep results exact
+
+1. A loop is eligible only if every store goes to an index that no other iteration can use, and no iteration loads an element that another one stores.
+2. A possible trap never executes on the device. The thread stores a fault code and returns. The bridge discards the result and the original loop runs on the CPU, where it stops with the ordinary message and status.
+3. `f32` results must match the CPU bit for bit. Apple GPUs flush subnormal numbers and replace NaN payloads, so a shader that meets either one reports a fault. `precise::sqrt` is required. The default `sqrt` is not correctly rounded.
+4. There is no `f64` on the device. A loop that needs it stays on the CPU.
+5. Never select a loop by a function name, a file name or an input size known from a benchmark.
