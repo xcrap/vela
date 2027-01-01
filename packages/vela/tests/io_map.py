@@ -178,14 +178,18 @@ class Maps(unittest.TestCase):
 
     @unittest.skipUnless(DARWIN, "needs the native kernel")
     def test_dead_mappings(self):
-        # Dropping 1000 mappings of 1 MiB must not leave them all behind.
-        # A larger heap may keep more, in proportion to its size.
-        for mode, most in (("dead", 128), ("live", 400)):
-            proc = self.start(mode, self.file("dead_ones", b"y" * MIB))
+        # Dropping 1000 mappings of 1 MiB must not leave them all behind. A
+        # larger heap may keep more, in proportion to its size. A collection
+        # may have just run, so look after several counts and take the most.
+        def left(*args):
+            proc = self.start(args[0], path, *args[1:])
             found = regions(proc.pid, "dead_ones")
             out, err = proc.communicate(b"")
             self.assertEqual((proc.returncode, out, err), (0, b"", b""))
-            self.assertTrue(1 <= len(found) <= most, (mode, len(found)))
+            return len(found)
+        path = self.file("dead_ones", b"y" * MIB)
+        self.assertIn(left("dead"), range(1, 129))
+        self.assertIn(max(left("live", n) for n in (200, 350, 500, 700, 900, 1200)), range(129, 401))
 
     @unittest.skipUnless(DARWIN, "needs the native kernel")
     def test_budget(self):

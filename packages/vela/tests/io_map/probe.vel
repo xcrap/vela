@@ -14,6 +14,12 @@ fn pause(word: string) -> Result {
     return readFile("/dev/stdin")
 }
 
+fn count(digits: string) -> u64 {
+    n = 0
+    for c in digits { n = n * 10 + c - '0' }
+    return n
+}
+
 fn checksum(data: u8[]) -> u64 {
     sum = data.len
     for b in data { sum = sum * 31 + b }
@@ -146,7 +152,7 @@ fn main() {
         // A large heap makes collections rare. Nothing may be lost or kept.
         kept = stringVector()
         for i in 0..300_000 { push(mut kept, "item " + text(i)) }
-        for i in 0..1500 {
+        for i in 0..count(arg(3)) {
             data = fs.map(arg(2))?
             if data[i * 600] != 121 { fail("bytes changed") }
         }
