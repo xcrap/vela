@@ -132,9 +132,11 @@ python3 -B bench/gpu/run.py --json .build/gpu.json
 
 - **Cold start** is a whole process, once with a shader that macOS has never compiled and once with the cached shader.
 - **Warm** is one repetition in a process that is already running. Elapsed time and device time are listed separately.
-- **Complete** is a whole process with start, input, copies, work and output.
+- **Complete** is a whole process with start, input, copies, work and output. Some workloads add large sizes that keep one CPU core busy for seconds. They are measured only this way.
 
-A size is rejected if any program returns a different checksum or if a device run lacks its dispatch line. For each rival the report names the smallest size from which the device version wins at every larger size, or says that there is none.
+Where a CPU program can do the same work in a better order, that version is measured beside the plain loops and has its own column. A matrix product by rows is the main example.
+
+A size is rejected if any program returns a different checksum or if a device run lacks its dispatch line. For each rival the report names the smallest size from which the device version wins at every larger size, or says that there is none. The [protocol](../bench/gpu/PROTOCOL.md#measure) describes how to split the full run into short parts and how to compare two revisions of the compiler.
 
 ## Limits
 
@@ -148,10 +150,12 @@ A size is rejected if any program returns a different checksum or if a device ru
 
 | Check | State |
 | --- | --- |
-| A plain build and a flagged build without an eligible loop link no GPU framework | Checked |
+| A plain build and a flagged build without an eligible loop contain no GPU code and link no GPU framework | Checked by [flag_test.py](../packages/vela/bootstrap/gpu/flag_test.py) |
 | The example in this guide gives the same result on the CPU and the device | Checked by [guide_test.py](../bench/gpu/guide_test.py) |
-| Vela on the device, Vela on the CPU, Rust, Blood and hand-written Metal agree | Checked for 20 workloads with 4 to 7 sizes each, with a completed dispatch over the whole size |
-| A bounds error and a zero divisor fall back and stop like an ordinary build | Checked with one small program each |
-| Device results around workgroup sizes, with views and with overlapping arrays | Open |
-| Failed commands and lost devices leave the inputs intact | Open |
+| Vela on the device, Vela on the CPU, Rust, Blood and hand-written Metal agree | Checked for 20 workloads with 4 to 7 sizes each by `run.py --check`, with a completed dispatch over the whole size |
+| Random loops give the same result on the CPU and the device, with sizes around 32, 64, 256, 1024 and 4096, views and inputs that overlap | Checked by [differential_test.py](../packages/vela/bootstrap/gpu/differential_test.py) |
+| Rows that overlap and arrays that share memory with a written one fall back to the CPU | Checked by [plan_test.py](../packages/vela/bootstrap/gpu/plan_test.py) and [memory_test.py](../tools/darwin/gpu/memory_test.py) |
+| A failed bounds check, division or conversion stops the program like an ordinary build | Checked by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) at three sizes |
+| A failure of the device, shader, memory or command leaves the inputs intact and the CPU finishes the loop | Checked with injected failures by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) and [bridge_test.py](../tools/darwin/gpu/bridge_test.py) |
+| A real device loss or GPU timeout during a command | Open, only simulated |
 | Cold, warm and complete measurements on an idle Mac | Open |
