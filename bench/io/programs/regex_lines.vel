@@ -15,39 +15,35 @@ fn flush(out: u8[], held: u64) -> Result {
     return success("")
 }
 
-// Add a line to out, which holds used bytes, and return the new number.
-fn add(data: u8[], start: u64, size: u64, held: u64, mut out: u8[]) -> Result<u64> {
-    used = held
-    if size + 1 > out.len - used {
-        flush(out, used)?
-        used = 0
-    }
-    if size + 1 > out.len {
-        print(scan.asText(view(data, start, size))?)
-        return success(0)
-    }
-    copyBytes(mut out, used, data, start, size)
-    out[used + size] = 10
-    return success(used + size + 1)
-}
-
 fn block(p: regex.Pattern, data: u8[], mode: string, held: u64, mut out: u8[]) -> Result<Totals> {
     if mode == "count" { return success(Totals(regex.countLines(p, data), 0)) }
     if mode == "total" { return success(Totals(regex.count(p, data), 0)) }
-    used = held
+    spans = vector()
     total = 0
     if mode == "matches" {
         hit = regex.find(p, data, 0)
         while hit.found {
-            used = add(data, hit.start, hit.end - hit.start, used, mut out)?
+            push(mut spans, hit.start)
+            push(mut spans, hit.end)
             total = total + 1
             hit = regex.find(p, data, hit.end)
         }
-        return success(Totals(total, used))
+    } else { total = regex.lines(p, data, mut spans) }
+    used = held
+    for i in 0..total {
+        start = spans[i * 2]
+        size = spans[i * 2 + 1] - start
+        if size + 1 > out.len - used {
+            flush(out, used)?
+            used = 0
+        }
+        if size + 1 > out.len { print(scan.asText(view(data, start, size))?) }
+        else {
+            copyBytes(mut out, used, data, start, size)
+            out[used + size] = 10
+            used = used + size + 1
+        }
     }
-    spans = vector()
-    total = regex.lines(p, data, mut spans)
-    for i in 0..total { used = add(data, spans[i * 2], spans[i * 2 + 1] - spans[i * 2], used, mut out)? }
     return success(Totals(total, used))
 }
 
