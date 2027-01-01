@@ -60,4 +60,8 @@ uint64_t vela_gpu_run(uint64_t kernel, const uint64_t *args);
 
 // Called before the runtime returns a mapping to the system.
 void vela_gpu_unmap(uint64_t address, uint64_t size);
+
+// Called before the process exits. The runtime leaves through _exit, which
+// runs no atexit handler. Prints the trace summary once and does nothing else.
+void vela_gpu_exit(void);
 #endif
