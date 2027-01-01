@@ -17,7 +17,7 @@ class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
                 sweep_probe=False, split=True, mapped_bounds=True, mark=True, live=True,
-                trap=True):
+                trap=True, initializers=0):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -111,15 +111,110 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(bytes.fromhex("48 81 fb e0 0f 00 00 0f 83") in image, arrays)
             self.assertEqual(bytes.fromhex("48 81 fb f8 03 00 00 0f 83") in image, arrays)
             emitted = 3 * int(arrays) + int(matched) * (3 if wrappers else 1)
-            self.assertEqual(image.count(bytes.fromhex("48 ff c8 48 39 d0 73")), emitted)
+            self.assertEqual(image.count(bytes.fromhex("48 ff c8 48 39 d0 73")), emitted + initializers)
+            self.assertEqual(image.count(bytes.fromhex("49 83 ee 20 49 89 1e 49 89 5e 08 4d 89 46 10")),
+                             initializers)
             ends = bytes.fromhex("f3 0f 7f 03 f3 0f 7f 44 13 f0 83 ea 20 76")
             probe = bytes.fromhex("b8 40 11 00 00 29 d0 c1 e8 04 4c 8b 14 c1")
-            self.assertEqual(image.count(probe), emitted)
-            self.assertEqual(image.count(bytes.fromhex("4e 8d 94 19")), emitted)
+            self.assertEqual(image.count(probe), emitted + initializers)
+            self.assertEqual(image.count(bytes.fromhex("4e 8d 94 19")), emitted + initializers)
             self.assertEqual(image.count(ends), emitted + int(recycle))
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
+
+    def test_local_initializers(self):
+        # Dirty every payload byte. Check active values, unused capacity,
+        # the spare NUL and padding, and the sentinel after the extent.
+        for mode, capacity, count in (("pair", 2, 2), ("pair", 4, 2), ("words", 1, 1),
+                                     ("words", 7, 7), ("words", 32, 32), ("words", 5, 3),
+                                     ("bytes", 1, 1), ("bytes", 15, 15), ("bytes", 16, 16),
+                                     ("bytes", 33, 33), ("bytes", 40, 37)):
+            byte = mode == "bytes"
+            width = 1 if byte else 8
+            extent = (capacity * width + 32) & -16
+            allocate = ["bl vc_bytes"] if byte else [
+                "lsr x9, x0, #23", "cbz x9, .fits", "b .Kallocation_error", ".fits:", "bl vc_array"]
+            code = ["adrp x24, .Karena", "add x24, x24, :lo12:.Karena", "mov x25, #-1",
+                    *(f"str x25, [x24, #{i}]" for i in range(16, extent+1, 8)),
+                    f"mov x4, #{extent}", "adrp x5, .Alimit", "str x4, [x5, :lo12:.Alimit]",
+                    "add x4, x24, x4", "adrp x5, .Adirty_end", "str x4, [x5, :lo12:.Adirty_end]",
+                    "sub sp, sp, #16", "mov x29, sp", "mov x23, #17", "mov x28, #0", "mov x9, #91",
+                    f"mov x22, #{count}", f"mov x0, #{capacity}", "stp xzr, x0, [sp, #-32]!",
+                    "stp xzr, xzr, [sp, #16]", "cbz x0, .empty", *allocate, "str x0, [sp, #16]",
+                    ".empty:", "mov x0, sp"]
+            if mode == "pair":
+                code.extend(["mov x21, x0", "mov x0, x23", "add x0, x0, #1", "mov x1, x0",
+                             "mov x0, x21", "bl vc_push", "mov x0, x23", "mov x1, x22",
+                             "eor x0, x0, x1", "mov x1, x0", "mov x0, x21", "bl vc_push",
+                             "b.pl vc_trap", "b.hs vc_trap", "cmp x1, #19", "b.ne vc_trap"])
+                values = [18, 19]
+            else:
+                value = ["mov x0, x19", "and x0, x0, #15"] if byte else [
+                    "mov x0, x23", "mov x12, x0", "mov x0, x19", "movz x1, #3", "mul x0, x0, x1",
+                    "mov x1, x0", "mov x0, x12", "eor x0, x0, x1"]
+                code.extend(["mov x21, x0" if byte else "str x0, [x29, #8]", "movz x0, #0",
+                             "mov x12, x0", "mov x0, x22", "mov x20, x0", "mov x0, x12",
+                             "mov x19, x0", "mov x1, x20", "mov x0, x19", "cmp x0, x1",
+                             "b.hs .done", ".Lrepeat93:", *value, "mov x1, x0",
+                             "mov x0, x21" if byte else "ldr x0, [x29, #8]",
+                             "bl vc_push_byte" if byte else "bl vc_push", "add x19, x19, #1",
+                             "mov x1, x20", "cmp x19, x1", "b.lo .Lrepeat93", ".done:",
+                             "b.ne vc_trap", "b.lo vc_trap", "cmp x1, x22", "b.ne vc_trap",
+                             "cmp x19, x22", "b.ne vc_trap", "cmp x20, x22", "b.ne vc_trap",
+                             "cbnz x28, .checked", "mov x28, #1", "sub x19, x19, #1", "ret",
+                             ".checked:", "mov x21, x21" if byte else "ldr x21, [x29, #8]"])
+                values = [i & 15 if byte else 17 ^ (i * 3) for i in range(count)]
+            code.extend(["mov x4, sp", "cmp x0, x4", "b.ne vc_trap", "cmp x21, x4", "b.ne vc_trap",
+                         "cmp x2, x22", "b.ne vc_trap", f"cmp x9, #{91 if byte else capacity}",
+                         "b.ne vc_trap", "ldp x4, x5, [sp]", "cmp x4, x22", "b.ne vc_trap",
+                         f"cmp x5, #{capacity}", "b.ne vc_trap", "ldp x6, x7, [sp, #16]",
+                         "cbnz x7, vc_trap", "cmp x6, x12", "b.ne vc_trap", "add x4, x24, #16",
+                         "cmp x4, x6", "b.ne vc_trap", "ldp x4, x5, [x24]",
+                         f"cmp x4, #{extent+1}", "b.ne vc_trap", f"cmp x5, #{capacity}", "b.ne vc_trap"])
+            for i, value in enumerate(values):
+                read = f"ldrb w4, [x6, #{i}]" if byte else f"ldr x4, [x6, #{8*i}]"
+                code.extend([read, f"cmp x4, #{value}", "b.ne vc_trap"])
+            for i in range(count * width, extent - 16):
+                code.extend([f"ldrb w4, [x6, #{i}]", "cbnz x4, vc_trap"])
+            code.extend([f"ldr x4, [x24, #{extent}]", "cmp x4, x25", "b.ne vc_trap", "add sp, sp, #48"])
+            with self.subTest(mode=mode, capacity=capacity, count=count):
+                body = "\n".join(code)
+                self.execute(body, initializers=1)
+                if capacity in (2, 7, 15):
+                    self.execute(body, marker=False)
+                    self.execute(body.replace("mov x0, sp", "mov x0, sp\nmov x0, x0"))
+                    self.execute(body, bound=False)
+                if mode == "words" and count == 7:
+                    # An alternate entry inside the constructor must run
+                    # the complete scalar path, including the original BL.
+                    alternate = body.replace("stp xzr, x0, [sp, #-32]!",
+                                             "stp xzr, x0, [sp, #-32]!\nb .alt\n"
+                                             "stp xzr, x0, [sp, #-32]!\n.alt:")
+                    self.execute(alternate, initializers=1)
+                    # Direct the frame slot at the header padding. Its
+                    # original store must still be visible on a miss.
+                    alias = body.replace("mov x29, sp", "sub x29, sp, #16")
+                    self.execute(alias.replace("cbnz x7, vc_trap", "cmp x7, x21\nb.ne vc_trap"),
+                                 initializers=1)
+                if mode == "pair" and capacity == 2:
+                    # An empty vector must grow on its first push. One
+                    # free slot still requires growth on the second push.
+                    for small in (0, 1):
+                        growing = body.replace("mov x0, #2", f"mov x0, #{small}")
+                        growing = growing.split("b.pl vc_trap")[0] + """
+    ldp x4, x5, [sp]
+    cmp x4, #2
+    b.ne vc_trap
+    ldr x6, [sp, #16]
+    ldp x7, x8, [x6]
+    cmp x7, #18
+    b.ne vc_trap
+    cmp x8, #19
+    b.ne vc_trap
+    add sp, sp, #48
+"""
+                        self.execute(growing, initializers=1)
 
     def test_vector_pair(self):
         # Exercise every small payload extent, including coincident and

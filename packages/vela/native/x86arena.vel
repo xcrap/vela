@@ -1,4 +1,4 @@
-// Public: index emit clearBlocks
+// Public: index emit clearBlocks reserve abandon
 // Only the managed allocator with the matching header and bin contract
 // opts into this path. Bootstrap bump allocators keep their own ABI.
 import x86
@@ -857,6 +857,37 @@ fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 9 { return insertFree(mut out, at) }
     if kind == 10 || kind == 14 { return sweepRuns(mut out, at, kind == 14) }
     if kind == 11 { return recycle(symbols, bss, mut out, at) }
+    slot = reserve(symbols, bss, kind, mut out, at)
+    p = slot.next
+    if kind == 0 || kind == 5 || kind == 6 {
+        p = x86.op(mut out, p, 0xffc2) // allocated bit
+        p = x86.op(mut out, p, 0x49891249895a08) // allocated extent, logical length
+        // vc_bytes preserves x9. The array wrappers return their count there.
+        if kind != 5 { p = x86.store(mut out, p, 3, 9) }
+        p = x86.op(mut out, p, 0x498d5a1083ea11) // rbx = payload, edx = extent - 16
+        p = clearPayload(mut out, p)
+    } else { p = installPair(kind, mut out, p) }
+    p = x86.op(mut out, p, 0x41ffa7f0000000)     // return via x30
+    abandon(slot, mut out, p)
+    return p
+}
+
+// A successful reservation provides the header in R10 and its full
+// aligned extent in EDX. No allocator state changes on a miss.
+struct Reservation {
+    next: u64
+    large: u64
+    rebin: u64
+    full: u64
+}
+
+fn abandon(slot: Reservation, mut out: u8[], p: u64) {
+    x86control.rel(mut out, slot.large, p)
+    x86control.rel(mut out, slot.rebin, p)
+    x86control.rel(mut out, slot.full, p)
+}
+
+fn reserve(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> Reservation {
     p = at
     if kind == 0 { p = x86.op(mut out, p, 0x4881fbfc010000) } // words >= 508
     else if kind == 6 { p = x86.op(mut out, p, 0x4881fbf8030000) } // lanes >= 1016
@@ -931,17 +962,5 @@ fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     out[carved] = p-carved-1
     out[linked] = p-linked-1
     out[popped] = p-popped-1
-    if kind == 0 || kind == 5 || kind == 6 {
-        p = x86.op(mut out, p, 0xffc2) // allocated bit
-        p = x86.op(mut out, p, 0x49891249895a08) // allocated extent, logical length
-        // vc_bytes preserves x9. The array wrappers return their count there.
-        if kind != 5 { p = x86.store(mut out, p, 3, 9) }
-        p = x86.op(mut out, p, 0x498d5a1083ea11) // rbx = payload, edx = extent - 16
-        p = clearPayload(mut out, p)
-    } else { p = installPair(kind, mut out, p) }
-    p = x86.op(mut out, p, 0x41ffa7f0000000)     // return via x30
-    x86control.rel(mut out, large, p)
-    x86control.rel(mut out, rebin, p)
-    x86control.rel(mut out, full, p)
-    return p
+    return Reservation(p, large, rebin, full)
 }

@@ -1,8 +1,9 @@
-// Public: index emit pushes pair arguments localSource loadLocal
+// Public: index emit pushes initialize pair arguments localSource loadLocal
 // Write counted values into the unused space of a managed word or byte
 // vector. Leave growth to the ordinary push and reproduce the scalar
 // loop's exit state when a batch finishes the entire range.
 import x86
+import x86arena
 import x86integer
 import x86row
 import x86control
@@ -147,7 +148,10 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
         values = series(src, first, scans.len)
         append = words
         if values.mask != 0 { append = bytes }
-        if matches(src, first, append, values, scans) { scans[first] = 14 << 32 }
+        if matches(src, first, append, values, scans) {
+            scans[first] = 14 << 32
+            counted(src, first, values, symbols, mut scans)
+        }
     }
 }
 
@@ -239,6 +243,10 @@ fn pushes(src: u8[], symbols: dict, mut scans: u64[]) {
         if prev != 0 && first == (scans[prev] & 255) &&
            x86row.word(src, i-2) == x86row.word(src, i+n-2) {
             scans[prev] = tag + first + (first << 16)
+            if prev >= 90 && vectorStart(src, prev-10, false, symbols, scans) &&
+               x86row.word(src, prev-1) == (0xaa0003e0 | source(src, prev+first-2)) {
+                scans[prev-10] = (50 << 32) | (scans[prev] & 0xffffffff)
+            }
             scans[i] = 0
             prev = 0
         } else { prev = i }
@@ -575,5 +583,170 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
         x86control.rel(mut out, slotHeader, p)
         x86control.rel(mut out, slotData, p)
     }
+    return p
+}
+
+// A stack-local vector starts empty, with x0 capacity and a separately
+// allocated buffer. Require the exact managed small allocation path.
+fn vectorStart(src: u8[], i: u64, bytes: bool, symbols: dict, scans: u64[]) -> bool {
+    call = i+6
+    target = symbols["vc_array"] / 4
+    expected = 11 << 32
+    if bytes {
+        call = i+3
+        target = symbols["vc_bytes"] / 4
+        expected = expected | 5
+    } else {
+        failSize = x86row.word(src, i+5)
+        if x86row.word(src, i+3) != 0xd357fc09 || x86row.word(src, i+4) != 0xb4000049 ||
+           failSize >> 26 != 5 || 4*(i+5+x86control.signedBits(failSize, 26)) != symbols[".Kallocation_error"] {
+            return false
+        }
+    }
+    // The allocator index has already checked the managed ABI,
+    // small-request bounds, free chains and cached split behavior.
+    if target < 80 || target >= scans.len || scans[target] != expected { return false }
+    for j in i..call+4 { if scans[j] != 0 { return false } }
+    return x86row.word(src, i) == 0xa9be03ff && x86row.word(src, i+1) == 0xa9017fff &&
+           x86row.word(src, i+2) == (0xb4000000 | ((call-i) << 5)) &&
+           x86row.word(src, call) == (0x94000000 | ((target-call) & 0x3ffffff)) &&
+           x86row.word(src, call+1) == 0xf9000be0 && x86row.word(src, call+2) == 0x910003e0
+}
+
+// The series matcher has checked every push and the loop back edge.
+// Here we require an empty vector, a zero start, and the same vector
+// and counter throughout. Verify the bound against capacity at runtime.
+fn counted(src: u8[], first: u64, values: Series, symbols: dict, mut scans: u64[]) {
+    bytes = values.mask != 0
+    start = first-20
+    if bytes { start = first-17 }
+    if start < 80 || !vectorStart(src, start, bytes, symbols, scans) { return }
+    read = x86row.word(src, values.call-1)
+    input = source(src, first-8)
+    limit = source(src, values.call+2)
+    if !local(input) { return }
+    if frame(read) {
+        if x86row.word(src, first-11) != (read-0x400000) { return }
+    } else {
+        header = source(src, values.call-1)
+        if input == header || x86row.word(src, first-11) != (0xaa0003e0 | header) { return }
+    }
+    for j in first-10..first { if scans[j] != 0 { return } }
+    if x86row.word(src, first-10) == 0xd2800000 && x86row.word(src, first-9) == 0xaa0003ec &&
+       x86row.word(src, first-8) == (0xaa0003e0 | (input << 16)) &&
+       x86row.word(src, first-7) == (0xaa0003e0 | limit) &&
+       x86row.word(src, first-6) == 0xaa0c03e0 &&
+       x86row.word(src, first-5) == (0xaa0003e0 | values.counter) &&
+       x86row.word(src, first-4) == (0xaa0003e1 | (limit << 16)) &&
+       x86row.word(src, first-3) == (0xaa0003e0 | (values.counter << 16)) &&
+       x86row.word(src, first-2) == 0xeb01001f &&
+       x86row.word(src, first-1) == (0x54000002 | ((values.call+6-first) << 5)) {
+        scans[start] = (50 << 32) | (first-start)
+    }
+}
+
+// Install the managed array and stack-local header. The aligned
+// payload has 1..16 spare bytes. Clear the last 16 before writing
+// every logical element. No code in the fill can call or collect.
+fn install(bytes: bool, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x8d4201498902)          // physical extent and flag
+    p = x86.op(mut out, p, 0x49895a084d8d4210)        // length, r8 = payload
+    if !bytes { p = x86.store(mut out, p, 3, 9) }
+    p = x86.op(mut out, p, 0x660fefc0)
+    p = x86.op(mut out, p, 0xf3410f7f4412f0)          // zero spare and padding
+    p = x86.op(mut out, p, 0x4983ee2049891e)          // sp -= 32, final count
+    p = x86.op(mut out, p, 0x49895e084d894610)        // capacity and data
+    return x86.op(mut out, p, 0x49c7461800000000)     // header padding
+}
+
+fn resume(link: u64, next: u64, flags: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0xb8)
+    p = x86.put(mut out, p, 4, flags)
+    p = x86.store(mut out, p, 0, 64)
+    p = x86.op(mut out, p, 0x488d05)
+    p = x86control.rel(mut out, p, link)
+    p = x86.store(mut out, p, 0, 30)
+    p = x86.op(mut out, p, 0xe9)
+    return x86control.rel(mut out, p, next)
+}
+
+fn initialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    // Keep the entire stack header above the arena, the bin heads
+    // and both allocation limits. Frame slots must be higher still.
+    p = x86.op(mut out, at, 0x488d05)
+    p = x86control.rel(mut out, p, bss+(symbols[".Adirty_end"] & 0xffffffff)+40)
+    stack = x86.op(mut out, p, 0x4939c60f82)
+    first = (tag >> 16) & 255
+    n = tag & 255
+    // A nonzero first span is the existing pair matcher's proof
+    // that both pushes use only promoted locals and one header.
+    if first != 0 {
+        push = i+10
+        different = x86.op(mut out, stack+4, 0x4883fb020f85) // require exactly two words
+        slot = x86arena.reserve(symbols, bss, 0, mut out, different+4)
+        p = install(false, mut out, slot.next)
+        p = x86.op(mut out, p, 0x4889df) // final count in x2
+        p = x86.store(mut out, p, 14, source(src, push+first-2))
+        p = arguments(src, push, first, mut out, p)
+        p = x86.op(mut out, p, 0x498930)
+        p = arguments(src, push+first, n-first, mut out, p)
+        p = x86.op(mut out, p, 0x49897008)
+        p = resume(offsets[push+n], offsets[push+n], 0x82, mut out, p) // 1 < 2
+        x86control.rel(mut out, stack, p)
+        x86control.rel(mut out, different, p)
+        x86arena.abandon(slot, mut out, p)
+        return p
+    }
+    // A counted tag stores the distance to the verified loop.
+    body = i+n
+    values = series(src, body, offsets.len)
+    read = x86row.word(src, values.call-1)
+    delta = ((read >> 10) & 4095) * 8
+    bytes = values.mask != 0
+    kind = 0
+    minimum = 2
+    if bytes {
+        kind = 5
+        minimum = 1
+    }
+    p = x86.load(mut out, stack+4, 0, source(src, body-8))
+    mismatch = x86.op(mut out, p, 0x4839c30f85)
+    p = x86.op(mut out, mismatch+4, 0x4883fb)
+    p = x86.put(mut out, p, 1, minimum)
+    short = x86.op(mut out, p, 0x0f82)
+    overlap = 0
+    p = short+4
+    if frame(read) {
+        // A reloaded frame slot must lie above the new stack header.
+        p = x86.op(mut out, p, 0x488d85)
+        p = x86.put(mut out, p, 4, delta)
+        overlap = x86.op(mut out, p, 0x4c39f00f82)
+        p = overlap+4
+    }
+    space = x86arena.reserve(symbols, bss, kind, mut out, p)
+    p = install(bytes, mut out, space.next)
+    if frame(read) {
+        p = x86.op(mut out, p, 0x4c89b5)
+        p = x86.put(mut out, p, 4, delta)
+    } else { p = x86.store(mut out, p, 14, source(src, values.call-1)) }
+    p = x86.op(mut out, p, 0x4889da31f64d89c2) // count, zero start, payload
+    if bytes {
+        p = x86.op(mut out, p, 0x4d8d1c12)
+        p = maskedBytes(values, mut out, p)
+    } else {
+        p = x86.op(mut out, p, 0x4d8d1cd2)
+        if values.seed != 0 { p = products(values, mut out, p) }
+        else { p = indices(mut out, p) }
+    }
+    p = x86.store(mut out, p, 3, values.counter)
+    p = x86.store(mut out, p, 3, source(src, values.call+2))
+    p = x86.op(mut out, p, 0x4889de4889df) // x1 = bound, x2 = count
+    p = x86.op(mut out, p, 0x4c89f34c8b4310) // x0 = header, x12 = data
+    p = resume(offsets[values.call+1], offsets[values.call+5], 0x43, mut out, p)
+    x86control.rel(mut out, stack, p)
+    x86control.rel(mut out, mismatch, p)
+    x86control.rel(mut out, short, p)
+    if frame(read) { x86control.rel(mut out, overlap, p) }
+    x86arena.abandon(space, mut out, p)
     return p
 }
