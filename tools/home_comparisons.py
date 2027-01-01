@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-streams")
+CURRENT = REPORTS.with_name("v0.9-linux-direct")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -141,7 +141,7 @@ def streams(sample):
         require(all(len(s) == 12 for s in row["ns"].values()), key)
     return group("json", "JSON", "Stream JSON.",
                  "Time per full pass includes a share of startup and file loading. We check all 13 counters for each reader. "
-                 "Vela batches compact numeric arrays and hashes decoded strings. Blood uses Pull, Rust uses serde_json "
+                 "Vela scans flat objects, batches numeric rows and hashes decoded strings. Blood uses Pull, Rust uses serde_json "
                  "and simdjson reuses its On Demand parser.", JSON, rows)
 
 
