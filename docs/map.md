@@ -67,7 +67,7 @@ These are medians of 8 rounds on an M4 Pro with a load average near 100. That is
 
 - **One byte of a large file:** use `fs.mapSparse`. At 1 GiB it needs 8 ms, `fs.map` 42 ms and Rust `fs::read` 132 ms. Plain memmap2 needs 2 ms. Its shared mapping follows later writes to the file. Vela's private mapping costs about 4 ms per GiB of cached pages.
 - **A file that is not cached:** `fs.map` starts reading the whole file at once. At 256 MiB it took 62 ms, as long as a Rust stream or `fs::read`. `fs.mapSparse` took 536 ms, because it loads pages only as the program reaches them.
-- **A 1 GiB file that is not cached:** reading through a small buffer is better. In 18 paired runs `fs.map` took 562 ms and a Rust stream 215 ms, for the same CPU time.
+- **A 1 GiB file that is not cached:** reading through a small buffer is better. In 18 paired runs on a busy Mac `fs.map` took 562 ms and a Rust stream 215 ms, for the same CPU time. Most of the difference is not the SSD. While a C program touched the mapped pages, it ran for 17 ms and waited 147 ms for a processor core, and it waited even longer when the file was cached. Filling the cache with reads before mapping was slower.
 - **Memory:** dead mappings stay until a collection. A loop over 1 MiB files peaked at 108 MB, against 3 to 5 MB in Rust and Blood. These are clean pages that macOS can drop.
 
 For the cold runs each sample read a new APFS clone. It has no cached pages of its own, although the SSD may have cached the blocks.
