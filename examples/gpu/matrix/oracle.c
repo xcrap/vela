@@ -85,5 +85,21 @@ int main(int argc, char **argv) {
             uint32_t word = (uint32_t)(sum % 4294967296u);
             put(&word, 1);
         }
+
+    // The parts that results.vel passes as views, element by element.
+    x = numbers(1, elements);
+    y = numbers(2, elements);
+    size_t skip = elements < 3 ? elements : 3;
+    for (size_t i = 0; i + skip < elements; i++) {
+        float one = rounded((double)x[i + skip] * y[i + skip / 2]);
+        put(&one, 1);
+    }
+    put(out + (rows ? cols : 0), rows ? (rows - 1) * cols : 0); // the product without its first row
+    v = numbers(5, inner + 1);
+    for (size_t i = 1; i < rows; i++) {
+        float sum = 0;
+        for (size_t j = 0; j < inner; j++) sum = rounded((double)sum + rounded((double)a[i * inner + j] * v[j + 1]));
+        put(&sum, 1);
+    }
     return fclose(file) != 0;
 }

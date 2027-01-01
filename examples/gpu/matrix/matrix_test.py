@@ -24,8 +24,12 @@ PLANNER = ROOT / "packages/vela/bootstrap/gpu/main.vel"
 SIZES = [
     (0, 0, 0, 0), (1, 1, 1, 1), (5, 0, 3, 4), (6, 3, 0, 4), (7, 3, 4, 0),
     (2, 1, 9, 1), (17, 7, 1, 5), (63, 13, 17, 11), (1025, 33, 65, 31),
-    (100003, 127, 129, 131), (1 << 20, 300, 257, 311),
+    (100003, 127, 129, 131), (131071, 40, 50, 60), (262147, 64, 64, 64), (524289, 31, 200, 33),
+    (1 << 20, 300, 257, 311),
 ]
+# Without VELA_GPU, the first size is too small for the device. In the second one
+# the matrix products are long enough to wait for the shader compiler.
+SMALL, LARGE = (1025, 33, 65, 31), (1000003, 700, 640, 720)
 # The functions of linear.vel with one offered loop each. A trace names them with
 # the module in front.
 KERNELS = {"linear_" + name for name in
@@ -33,7 +37,8 @@ KERNELS = {"linear_" + name for name in
 
 
 def run(*args, status=0, **env):
-    p = subprocess.run(args, capture_output=True, text=True, timeout=300, env={**os.environ, **env})
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+    p = subprocess.run(args, capture_output=True, text=True, timeout=300, env={**inherited, **env})
     if p.returncode != status:
         raise AssertionError(f"{args} returned {p.returncode}\n{p.stdout}{p.stderr}")
     return p
@@ -43,7 +48,8 @@ def sections(size):
     elements, rows, inner, cols = size
     return [("multiply", elements), ("scaleAdd", elements), ("unusual", elements),
             ("timesVector", rows), ("product", rows * cols), ("transpose", rows * inner),
-            ("productWords", rows * cols)]
+            ("productWords", rows * cols), ("multiply views", max(elements - 3, 0)),
+            ("product view", max(rows - 1, 0) * cols), ("timesVector views", max(rows - 1, 0))]
 
 
 def trace(stderr, word):
@@ -115,9 +121,24 @@ class Matrix(unittest.TestCase):
                     continue
                 done = {line["place"] for line in trace(stderr, "dispatch") if int(line["gpu_ns"]) > 0}
                 self.assertEqual(KERNELS - done, set(), stderr)
+                # The calls with views differ from the others in their element count.
+                counts = {(line["place"], int(line["n"])) for line in trace(stderr, "dispatch")}
+                elements, rows, _, cols = size
+                views = {("linear_multiply", elements - 3), ("linear_product", (rows - 1) * cols),
+                         ("linear_timesVector", rows - 1)}
+                self.assertEqual(views - counts, set(), stderr)
                 # multiply runs a second time with a NaN and subnormal numbers.
                 lost = [line["place"] for line in trace(stderr, "fallback")]
                 self.assertEqual(lost, ["linear_multiply"], stderr)
+
+    def test_the_default_mode_on_both_sides_of_the_threshold(self):
+        program = self.flagged("results")
+        stderr = self.compare(program, SMALL, VELA_GPU_TRACE="1")
+        self.assertEqual(trace(stderr, "dispatch"), [], stderr)
+        self.assertEqual({line["reason"] for line in trace(stderr, "fallback")}, {"cost"}, stderr)
+        stderr = self.compare(program, LARGE, VELA_GPU_TRACE="1")
+        done = {line["place"] for line in trace(stderr, "dispatch") if int(line["gpu_ns"]) > 0}
+        self.assertLessEqual({"linear_product", "linear_productWords"}, done, stderr)
 
     def test_the_flag_keeps_the_output(self):
         program = self.flagged("main")

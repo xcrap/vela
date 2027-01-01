@@ -31,6 +31,38 @@ fn putWords(mut file: byteVector, values: u32[]) {
     for i in 0..values.len { putWord(mut file, u64(values[i])) }
 }
 
+fn least(a: u64, b: u64) -> u64 {
+    if a < b { return a }
+    return b
+}
+
+// The same operations on parts of larger arrays. The views start at an odd
+// element, and an array with too few elements gives an empty view.
+fn putParts(mut file: byteVector, elements: u64, rows: u64, inner: u64, cols: u64) {
+    x = f32s(elements)
+    y = f32s(elements)
+    inputs.numbers(1, mut x)
+    inputs.numbers(2, mut y)
+    skip = least(elements, 3)
+    each = f32s(elements - skip)
+    linear.multiply(view(x, skip, each.len), view(y, skip / 2, each.len), mut each)
+    put(mut file, each)
+
+    a = f32s(rows * inner)
+    b = f32s(inner * cols)
+    inputs.numbers(3, mut a)
+    inputs.numbers(4, mut b)
+    top = least(rows, 1)
+    part = f32s((rows - top) * cols)
+    linear.product(view(a, top * inner, (rows - top) * inner), b, rows - top, inner, cols, mut part)
+    put(mut file, part)
+    column = f32s(inner + 1)
+    inputs.numbers(5, mut column)
+    moved = f32s(rows - top)
+    linear.timesVector(view(a, top * inner, (rows - top) * inner), view(column, 1, inner), mut moved)
+    put(mut file, moved)
+}
+
 fn main() {
     path = arg(1)
     elements = size(2)
@@ -75,6 +107,8 @@ fn main() {
     whole = u32s(rows * cols)
     linear.productWords(left, right, rows, inner, cols, mut whole)
     putWords(mut file, whole)
+
+    putParts(mut file, elements, rows, inner, cols)
 
     data = heap(file.len)
     for i in 0..file.len { data[i] = file[i] }
