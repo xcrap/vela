@@ -72,6 +72,20 @@ class Dashboard(unittest.TestCase):
         with self.assertRaises(ValueError):
             charts.native_table(full, repeat)
 
+    def test_filtered_gaps_use_each_rival_before_rounding(self):
+        full = json.loads((charts.CURRENT / "full.json").read_bytes())
+        for name, case in full["cases"].items():
+            ns = case["median_ns"]
+            row = charts.elapsed_table({name: case}, 1, "full")
+            for rival in ("blood", "rust"):
+                attr = f'data-behind-{rival}="'
+                if ns["vela"] > ns[rival]:
+                    self.assertIn(attr, row)
+                    gap = float(row.split(attr)[1].split('"')[0])
+                    self.assertEqual(gap, ns["vela"] / ns[rival] - 1)
+                else:
+                    self.assertNotIn(attr, row)
+
     def test_repeat_requires_two_outright_leads(self):
         win = dict(vela=9, blood=10, rust=12)
         self.assertTrue(charts.led_twice(win, win))

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-probes")
+CURRENT = REPORTS.with_name("v0.9-linux-intern")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -634,8 +634,8 @@ def elapsed_table(cases, rotations, caption, repeated_leads=(), repeated_losses=
             if name in repeated_losses:
                 confirmed = ' data-trailed-twice'
             ns = cases[name]["median_ns"]
-            slower = "".join(f" data-behind-{rival}" for rival in ("blood", "rust")
-                             if ns["vela"] > ns[rival])
+            slower = "".join(f' data-behind-{rival}="{ns["vela"] / ns[rival] - 1}"'
+                             for rival in ("blood", "rust") if ns["vela"] > ns[rival])
             row = f'<tr id="{anchor}" data-result="{result}"{slower}{confirmed}>'
             title = escape(name)
         else:

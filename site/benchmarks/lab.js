@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-probes/public/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-intern/public/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -142,8 +142,22 @@ function prepareRivals() {
     if (key === 'twice') return row.hasAttribute('data-led-twice');
     return key === 'all' || row.dataset.result === key;
   }
+  const body = document.querySelector('#speed tbody');
+  const column = document.querySelector('#speed thead th:last-child');
+  const original = new Map(rows.map(row => [row,row.lastElementChild.textContent]));
+  const labels = {blood:'Blood',rust:'Rust'};
   function select(key) {
-    for (const row of rows) row.hidden = !matches(row,key);
+    const rival = labels[key];
+    column.textContent = rival ? 'vs ' + rival : 'Vela gap';
+    // Always sort on the original medians, even when the displayed times round to a tie.
+    const gap = row => Number(row.getAttribute('data-behind-' + key));
+    const ordered = rival ? [...rows].sort((a,b) => gap(b) - gap(a)) : rows;
+    for (const row of ordered) {
+      row.hidden = !matches(row,key);
+      const pct = rival ? gap(row) * 100 : 0;
+      row.lastElementChild.textContent = pct ? '+' + (pct < 0.05 ? '<0.1' : pct.toFixed(1)) + '%' : original.get(row);
+      body.append(row);
+    }
     for (const button of picker.children) button.setAttribute('aria-pressed',String(button.value === key));
   }
   for (const [key,label] of filters) {
@@ -183,6 +197,6 @@ fetch('lab.json').then(response=>{
 }).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-probes';
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-intern';
   revealRival();
 });
