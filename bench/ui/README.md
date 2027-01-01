@@ -2,7 +2,7 @@
 
 ## Matched layout and text
 
-The [latest matched run](../results/ui-m4-pro-matched-shared/README.md) recorded **15 wins in 15 comparisons** against BloodUI, GPUI and Rune on an Apple M4 Pro. A 3,000-row resize took 0.258 and 0.421 ms. Previously unseen order labels took 278.0 and 271.5 ns per label. Repeated labels took 9.8 and 13.7 ns. These results cover retained geometry and initialized-font shaping only. Full application frames, GPU execution, font loading, general multilingual shaping and input latency are outside this comparison.
+The [clean checkout](../results/ui-m4-pro-matched-clean/README.md) recorded **15 wins in 15 comparisons** against BloodUI, GPUI and Rune on an Apple M4 Pro. A 3,000-row resize took 0.247 and 0.259 ms. Previously unseen order labels took 153.0 and 212.9 ns per label. Repeated labels took 13.0 and 12.4 ns. These results cover retained geometry and initialized-font shaping only. Full application frames, GPU execution, font loading, general multilingual shaping and input latency are outside this comparison.
 
 | Implementation | Wins | Mixed | Losses | What changed |
 |---|---:|---:|---:|---|
@@ -12,14 +12,15 @@ The [latest matched run](../results/ui-m4-pro-matched-shared/README.md) recorded
 | [Equal cells and batch shaping](../results/ui-m4-pro-matched-batch/README.md) | 15 | 0 | 0 | Reuse the measured number of flexible cells and collect handles through a single checked batch call. Only Vela reserved the full output capacity. |
 | [Same capacity for all engines](../results/ui-m4-pro-matched-reserved/README.md) | 14 | 1 | 0 | All adapters reserve an output slot per input inside the timer. Repeated labels tied Rune in the first pass, missing the strict threshold. |
 | [Adjacent labels](../results/ui-m4-pro-matched-shared/README.md) | 15 | 0 | 0 | Vela reuses the handle for a consecutive equal label within a checked batch. The capacity and measurement protocol stay the same. |
+| [Clean checkout](../results/ui-m4-pro-matched-clean/README.md) | 15 | 0 | 0 | Repeat after merging compiler changes, including a vector update optimization. The UI sources, adapters and font match the adjacent-label run. |
 
-Vela computes positions from cached advances only when the font's layout tables and Core Text probe allow independent glyphs. Other lines fall back to Core Text. The first 64 new labels included initial font analysis and took **0.90 and 1.01 ms per batch**. This falls in the same three warm-ups discarded for every engine. The warm-ups are in the [raw samples](../results/ui-m4-pro-matched-shared/results.json). Cold here means new strings with an initialized font. It does not describe the first use of a font.
+Vela computes positions from cached advances only when the font's layout tables and Core Text probe allow independent glyphs. Other lines fall back to Core Text. The first 64 new labels included initial font analysis and took **1.72 and 0.85 ms per batch**. This falls in the same three warm-ups discarded for every engine. The warm-ups are in the [raw samples](../results/ui-m4-pro-matched-clean/results.json). Cold here means new strings with an initialized font. It does not describe the first use of a font.
 
-The latest run used the [updated UI package](https://github.com/xcrap/vela-ui/commit/805492710337c6ad02fd1607114be21cc35839a5) and three peer adapter changes. Revision fields record the base commits at the start of the run. The source digests identify the actual benchmark adapters, desktop modules and native code. Recompute the medians and verdicts from the checked-in samples with the following commands. The second command also verifies that those local sources match the measured version.
+The clean run used [Vela 86b68a4](https://github.com/xcrap/vela/tree/86b68a461617ca520c76073984a06ca166f2e6fe) with the [updated UI package](https://github.com/xcrap/vela-ui/commit/805492710337c6ad02fd1607114be21cc35839a5). Earlier runs used local changes. Their revision fields record the base commits at the start of each run. The source digests identify the actual benchmark adapters, desktop modules and native code. Recompute the medians and verdicts from the checked-in samples with the following commands. The second command also verifies that those local sources match the measured version.
 
 ```sh
 python3 -B bench/ui/audit_matched.py bench/results/ui-m4-pro-matched-*/results.json
-python3 -B bench/ui/audit_matched.py --sources bench/results/ui-m4-pro-matched-shared/results.json
+python3 -B bench/ui/audit_matched.py --sources bench/results/ui-m4-pro-matched-clean/results.json
 ```
 
 Run the following after checking out the [pinned peers](#run-the-suite). The script stages source from Git outside each checkout, adds benchmark entry points, builds optimized binaries and reuses Cargo's target caches. It writes all medians, raw samples, source digests, toolchains and machine load to a new directory. Without `--strict` an ordinary timing loss produces a report and exits successfully. Invalid results always fail.
