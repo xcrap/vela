@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from unittest import mock
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fuzz  # noqa: E402
@@ -125,6 +126,41 @@ class Plans(unittest.TestCase):
     def test_unknown_driver_is_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
             fuzz_drivers.ready(hostile.Library(fuzz.ROOT), ["nothing"])
+
+
+class Flate(unittest.TestCase):
+    """The flate drivers must notice wrong fixed codes, without a Vela build."""
+    def test_short_inputs_cover_every_value_and_length(self):
+        found = list(fuzz_drivers.short_inputs())
+        self.assertEqual({d[0] for d in found if len(d) == 2}, set(range(256)))
+        self.assertLessEqual(set(range(1, 301)), {len(d) for d in found})
+
+    def test_a_stream_with_wrong_fixed_codes_is_refused(self):
+        # An encoder that forgot symbols 286 and 287 wrote this for bb bb.
+        bad = "1f8b08000000000004ffdbbe1d00880f5b1a02000000"
+        driver = fuzz_drivers.Deflate()
+        driver.fixed = 0
+        *_, right = driver.request(b"\xbb\xbb", 2, 1)
+        good = zlib.compressobj(9, zlib.DEFLATED, 31, 9, zlib.Z_FIXED)
+        good = good.compress(b"\xbb\xbb") + good.flush()
+        self.assertFalse(right("33 " + bad))
+        self.assertTrue(right("33 " + good.hex()))
+        self.assertFalse(right("3 " + good.hex()))  # larger than the promised bound
+        self.assertFalse(right("error"))
+        self.assertEqual(driver.fixed, 2)
+
+    def test_zlib_reads_every_hand_made_stream(self):
+        for form in range(3):
+            for plain in fuzz_drivers.short_inputs():
+                data = fuzz_drivers.fixed_stream(plain, form)
+                self.assertEqual(fuzz_drivers.first_block(data, form), 1)
+                self.assertEqual(fuzz_drivers.python_inflate(data, form, len(plain)), plain)
+
+    def test_python_side_rejects_what_zlib_rejects(self):
+        data = zlib.compress(b"abc")
+        self.assertEqual(fuzz_drivers.python_inflate(data, 1, 3), b"abc")
+        for bad, limit in ((data, 2), (data[:-1], 3), (data + b"x", 3), (data[:-1] + b"x", 3), (b"", 3)):
+            self.assertIsNone(fuzz_drivers.python_inflate(bad, 1, limit))
 
 
 class Capping(unittest.TestCase):

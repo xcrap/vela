@@ -31,6 +31,15 @@ from harness import ROOT, quiet  # noqa: E402
 WORKERS = 6
 
 
+def fixtures(folder):
+    """Something behind each one-letter path: a file, a large file, a folder and a link."""
+    (folder / "a").write_bytes(b"one\ntwo\n\nlast")
+    (folder / "b").write_bytes(bytes(range(256)) * 5000)
+    (folder / "c").mkdir()
+    (folder / "c" / "inner").write_bytes(b"x")
+    (folder / "d").symlink_to("b")
+
+
 class Gate:
     """Every build and every tested program runs inside this. It admits WORKERS
     at once and fewer while the machine is busy, checked before each start."""
@@ -118,14 +127,16 @@ class Hooks:
 
     def both(self, symbol, calls):
         """Run one list of calls in each build, as (status, output per call, stderr)."""
-        with tempfile.TemporaryDirectory(dir=self.work) as folder:
-            jobs = Path(folder, "jobs")
-            jobs.write_text("".join(" ".join(c) + "\n" for c in calls))
-            found = []
-            for kind in ("kernel", "plain"):
-                got = run([self.work / f"{symbol}.{kind}", jobs], folder, 20)
+        found = []
+        for kind in ("kernel", "plain"):
+            with tempfile.TemporaryDirectory(dir=self.work) as folder:
+                jobs = Path(folder, "jobs")
+                jobs.write_text("".join(" ".join(c) + "\n" for c in calls))
+                if "string" in self.plans[symbol].kinds:
+                    fixtures(Path(folder))
+                got = run([self.work / f"{symbol}.{kind}", jobs.name], folder, 20)
                 found.append(got and (got[0], got[1].split(b"call ")[1:], got[2]))
-            return found
+        return found
 
     def compare(self, symbol, calls):
         """Yield (arguments, outcome) for every call. A trap ends the process, so
@@ -141,6 +152,12 @@ class Hooks:
                 else:
                     yield calls[0], "the kernel build did not finish"
                 return
+            if symbol in hostile.BY_DESIGN:
+                alike = kernel[0] == plain[0] >= 0 and len(kernel[1]) == len(plain[1])
+                for call in calls[:len(plain[1])]:
+                    yield call, None if alike else f"ended with {kernel[0]} and {plain[0]}"
+                calls = calls[max(1, len(plain[1])):]
+                continue
             reached = max(1, min(len(kernel[1]), len(plain[1])))
             for call, a, b in zip(calls, kernel[1][:reached - 1], plain[1]):
                 yield call, None if a == b else f"kernel printed {a} and plain {b}"
@@ -173,6 +190,8 @@ def hook_round(hooks, seed, seconds, failures):
                         failures.append({"symbol": symbol, "arguments": arguments, "seed": seed, "what": what})
     for symbol, (calls, traps, slow) in tally.items():
         note = f", {slow} too slow to judge" if slow else ""
+        if symbol in hostile.BY_DESIGN:
+            note += f". Answers differ by design, {hostile.BY_DESIGN[symbol]}"
         print(f"  {symbol:38} {calls} calls, {traps} trapped in both builds{note}")
 
 
@@ -213,7 +232,11 @@ def main():
             print(f"hooked functions: {len(hooks.plans)} covered, {len(uncovered)} uncovered", flush=True)
             hook_round(hooks, seed, share, failures)
         for driver in drivers:
-            driver.start(root, work)
+            try:
+                driver.start(root, work)
+            except RuntimeError as error:
+                failures.append({"driver": driver.name, "seed": seed, "what": f"its program does not build. {error}"})
+                continue
             count = 0
             end = time.monotonic() + share
             rng = random.Random(f"{driver.name} {seed}")

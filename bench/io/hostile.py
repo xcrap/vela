@@ -14,6 +14,16 @@ from pathlib import Path
 WORD = 1 << 64
 # Managed functions reached through a builtin instead of a module member.
 BUILTINS = {"thawBlob": "thaw({0})", "sortWords": "sort({0})", "sortBytes": "sort({0})"}
+# Kernels that answer something the portable body cannot know. Both builds still
+# run, and a crash or a trap in only one of them is still a failure.
+BY_DESIGN = {
+    "user_9600_batch_hostCores": "the body reads a Linux file",
+    "user_9600_batch_windowOpen": "only the kernel can share memory",
+    "user_9600_fs_walkSettled": "only the kernel can recognize the file system",
+    "user_9600_fs_streamClone": "only the kernel can clone a file",
+}
+# Runtime routines that a hook may replace, with the built-in that calls them.
+BUILTINS = {"vc_contains": ("", "contains", "contains", ["s: string", "part: string"], "bool")}
 SLOTS = 5  # Program arguments per parameter: size, mode, seed, view start, view length.
 
 
@@ -33,6 +43,22 @@ def strip(text):
     return re.sub(r"//[^\n]*", "", text)
 
 
+def enclosed(text, start):
+    """Comma-separated items up to the closing parenthesis, and where it ends."""
+    items, depth, last = [], 0, start
+    for i in range(start, len(text)):
+        if text[i] in "([<":
+            depth += 1
+        elif text[i] in ")]" and depth or text[i] == ">" and text[i - 1] != "-":
+            depth -= 1
+        elif text[i] == ")" or text[i] == "," and not depth:
+            items.append(" ".join(text[last:i].split()))
+            last = i + 1
+            if text[i] == ")":
+                return [x for x in items if x], last
+    raise ValueError("unbalanced parentheses")
+
+
 class Library:
     """Signatures and records of the bundled runtime modules."""
     def __init__(self, root):
@@ -41,9 +67,10 @@ class Library:
         groups = {m: f.split() for m, f in re.findall(
             r'module == "(\w+)" \{\s*filenames\(runtime, "([^"]+)"', loader)}
         alias = dict(re.findall(r'if key == "(\w+)" \{ return "((?:scan|hex)\.\w+)" \}', loader))
-        for name in ("scan", "regex", "batch", "net", "fs", "flate"):
+        standard = loader.split("fn standard(", 1)[1].split("\n}", 1)[0]
+        for name in re.findall(r'name == "(\w+)"', standard):
             groups.setdefault(name, [name])
-        self.functions, self.records = {}, {}
+        self.functions, self.records, self.enums = dict(BUILTINS), {}, {}
         for module, files in groups.items():
             for file in files:
                 self.read(module, runtime / (file + ".vel"), lambda name: (f"user_9600_{module}_{name}", f"{module}.{name}"))
@@ -61,14 +88,23 @@ class Library:
         text = strip(path.read_text())
         for name, body in re.findall(r"^struct (\w+)\s*\{(.*?)\}", text, re.M | re.S):
             self.records[module, name] = re.findall(r"(\w+)\s*:\s*([\w.]+(?:<[\w.\[\]]+>)?(?:\[\])?)", body)
-        for name, params, kind in re.findall(r"^fn (\w+)\((.*?)\)\s*(?:->\s*([^\n{]+?))?\s*\{", text, re.M | re.S):
-            symbol, call = naming(name)
-            self.functions[symbol] = (module, name, call, " ".join(params.split()), kind.strip())
+        for name, body in re.findall(r"^enum (\w+)\s*\{(.*?)\}", text, re.M | re.S):
+            self.enums[module, name] = len(re.findall(r"\w+", body))
+        for m in re.finditer(r"^fn (\w+)\(", text, re.M):
+            params, after = enclosed(text, m.end())
+            kind = re.match(r"\s*(?:->\s*([^\n{]+?))?\s*\{", text[after:])
+            symbol, call = naming(m[1])
+            self.functions[symbol] = (module, m[1], call, params, (kind and kind[1] or "").strip())
 
     def record(self, module, kind):
         if "." in kind:
             module, kind = kind.split(".")
         return (module, kind) if (module, kind) in self.records else None
+
+    def choices(self, module, kind):
+        if "." in kind:
+            module, kind = kind.split(".")
+        return (module, kind, self.enums.get((module, kind)))
 
 
 HELPERS = """
@@ -144,7 +180,19 @@ fn hostileText(w: u64[], k: u64) -> string {
     }
     return out
 }
+fn hostileVector(w: u64[], k: u64, mut out: byteVector) {
+    x = hostileNext(w[k + 2])
+    for i in 0..w[k] {
+        push(mut out, hostileValue(w[k + 1], x, i, 255))
+        x = hostileNext(x)
+    }
+}
 fn hostileSum(data: u8[]) -> u64 {
+    h = 14695981039346656037 + data.len
+    for c in data { h = (h ^ c) * 1099511628211 }
+    return h
+}
+fn hostileSumVector(data: byteVector) -> u64 {
     h = 14695981039346656037 + data.len
     for c in data { h = (h ^ c) * 1099511628211 }
     return h
@@ -161,7 +209,8 @@ fn hostileSumHalves(data: u32[]) -> u64 {
 }
 """
 MAKERS = {"u8[]": "hostileBytes", "u64[]": "hostileWords", "u32[]": "hostileHalves"}
-SUMS = {"u8[]": "hostileSum", "u64[]": "hostileSumWords", "u32[]": "hostileSumHalves", "Blob": "hostileSum"}
+SUMS = {"u8[]": "hostileSum", "u64[]": "hostileSumWords", "u32[]": "hostileSumHalves", "Blob": "hostileSum",
+        "byteVector": "hostileSumVector"}
 
 
 class Plan:
@@ -173,9 +222,9 @@ class Plan:
         self.module, self.name, self.call, text, self.result = library.functions[symbol]
         if not self.call:
             raise Uncovered("no user call reaches it by name")
-        self.kinds, self.setup, self.marks = [], [], []
+        self.kinds, self.setup, self.marks, self.handlers = [], [], [], []
         self.params = []
-        for item in (p.strip() for p in text.split(",") if p.strip()):
+        for item in text:
             name, kind = (x.strip() for x in item.split(":", 1))
             changed = name.startswith("mut ")
             self.params.append((self.make(kind), kind, changed))
@@ -186,6 +235,13 @@ class Plan:
         """Add the statements that build one value and return its name."""
         name = f"p{len(self.setup)}x"
         slot = 2 + SLOTS * len(self.kinds)
+        if kind.startswith(("fn(", "scoped fn(")):
+            return self.handler(kind)
+        if kind == "byteVector":
+            self.kinds.append("u8[]")
+            self.setup += [f"{name} = byteVector()", f"hostileVector(w, {slot}, mut {name})"]
+            self.marks.append((name, kind))
+            return name
         if kind in MAKERS:
             value = f"{MAKERS[kind]}(w, {slot})"
             self.marks.append((name, kind))
@@ -206,6 +262,11 @@ class Plan:
             self.marks.append((name, kind))
             return name
         else:
+            owner, enum, count = self.library.choices(self.module, kind)
+            if count:
+                self.kinds.append("u64")
+                self.setup.append(f"{name} = {owner}.{enum}(w[{slot}] % {count})")
+                return name
             found = self.library.record(self.module, kind)
             if not found:
                 raise Uncovered(f"cannot build a {kind}")
@@ -215,6 +276,40 @@ class Plan:
             return name
         self.kinds.append(kind)
         self.setup.append(f"{name} = {value}")
+        return name
+
+    def handler(self, kind):
+        """Write a function of the given type that depends on what it receives.
+        It folds bytes into the state and sometimes stops or fails."""
+        name = f"hostileHandler{len(self.handlers)}"
+        params, after = enclosed(kind, kind.index("(") + 1)
+        result = kind[after:].replace("->", "").strip()
+        lines, given, states = ["h = 7"], [], []
+        for i, param in enumerate(params):
+            kind = param.removeprefix("mut ").strip()
+            if "." not in kind and (self.library.record(self.module, kind) or self.library.choices(self.module, kind)[2]):
+                kind = f"{self.module}.{kind}"
+            given.append(f"{'mut ' if param.startswith('mut ') else ''}a{i}: {kind}")
+            if kind == "u64":
+                lines.append(f"h = h * 31 + a{i}")
+            elif kind in SUMS:
+                lines.append(f"h = h * 31 + {SUMS[kind]}(a{i})")
+            if param == "mut u64[]":
+                states.append(f"if a{i}.len != 0 {{ a{i}[h % a{i}.len] = h }}")
+            elif param == "mut byteVector":
+                states.append(f"push(mut a{i}, h & 255)")
+        lines += states
+        if result == "Result<bool>":
+            lines += ['if h % 67 == 1 { return failure("handler refused") }', "return success(h % 61 != 1)"]
+        elif result == "Result<Blob>":
+            lines += ['if h % 5 == 1 { return failure("handler refused") }', "return success(freeze(heap(h % 70)))"]
+        elif result in ("Result", "Result<string>"):
+            lines += ['if h % 5 == 1 { return failure("handler refused") }', "return success(text(h))"]
+        elif result == "u64":
+            lines.append("return h")
+        elif result:
+            raise Uncovered(f"cannot write a handler that returns {result}")
+        self.handlers.append(f"fn {name}({', '.join(given)}) {'-> ' + result if result else ''} {{\n" + "\n".join(lines) + "\n}\n")
         return name
 
     def show(self, name, kind, depth=0):
@@ -261,7 +356,7 @@ class Plan:
         modules = {self.module} if "{" not in self.call else set()
         if "." in self.call:
             modules = {self.module, self.call.split(".")[0]}
-        lines = [f"import {m}" for m in sorted(modules - {""})] + [HELPERS, "fn hostileCall(w: u64[]) {", "form = w[1]",
+        lines = [f"import {m}" for m in sorted(modules - {""})] + [HELPERS, *self.handlers, "fn hostileCall(w: u64[]) {", "form = w[1]",
                  "before = heap(64)", *self.setup, "after = heap(64)"]
         for i, form in enumerate(self.forms):
             lines.append(f"if form == {i} {{")
