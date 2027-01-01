@@ -1021,7 +1021,13 @@ fn addWindow(run: vector, first: u64, count: u64, mut best: u64[], slot: u64) ->
     return top
 }
 
+// How many nodes to visit in search of windows. Nested groups can ask for
+// far more, since some parts are visited twice. Windows only make a search
+// faster, so a pattern that runs out of visits goes without some of them.
+const visitLimit = 20000
+
 fn closeRun(mut run: vector, mut found: vector) {
+    if found.len >= 1024 * candidateWords { clear(mut run) }
     if run.len != 0 {
         best = array(candidateWords)
         best[0] = addWindow(run, 0, run.len / 4, mut best, 0)
@@ -1033,11 +1039,17 @@ fn closeRun(mut run: vector, mut found: vector) {
 
 // Walk the parts that every match contains. run holds the byte sets seen
 // since the last part of unknown length. found collects the candidates.
-fn gather(nodes: vector, sets: u64[], id: u64, mut run: vector, mut found: vector) {
+// After the last visit every part is of unknown length.
+fn gather(nodes: vector, sets: u64[], id: u64, mut run: vector, mut found: vector, mut visits: u64[]) {
     base = id * nodeWords
     kind = nodes[base]
     first = nodes[base + 1]
-    if kind == u64(Node.Empty) || kind == u64(Node.Look) { return }
+    if nodes[base + 6] == 0 { return }
+    if visits[0] == 0 {
+        closeRun(mut run, mut found)
+        return
+    }
+    visits[0] = visits[0] - 1
     if kind == u64(Node.Set) {
         if run.len >= 32 * 4 { closeRun(mut run, mut found) }
         for i in 0..4 { push(mut run, sets[first * 4 + i]) }
@@ -1046,7 +1058,7 @@ fn gather(nodes: vector, sets: u64[], id: u64, mut run: vector, mut found: vecto
     if kind == u64(Node.Chain) {
         item = first
         while item != none {
-            gather(nodes, sets, item, mut run, mut found)
+            gather(nodes, sets, item, mut run, mut found, mut visits)
             item = nodes[item * nodeWords + 2]
         }
         return
@@ -1059,16 +1071,16 @@ fn gather(nodes: vector, sets: u64[], id: u64, mut run: vector, mut found: vecto
         }
         fixed = nodes[first * nodeWords + 5] == nodes[first * nodeWords + 6]
         if fixed && low <= 8 {
-            for i in 0..low { gather(nodes, sets, first, mut run, mut found) }
+            for i in 0..low { gather(nodes, sets, first, mut run, mut found, mut visits) }
             if nodes[base + 4] != low { closeRun(mut run, mut found) }
         } else {
-            gather(nodes, sets, first, mut run, mut found)
+            gather(nodes, sets, first, mut run, mut found, mut visits)
             closeRun(mut run, mut found)
-            gather(nodes, sets, first, mut run, mut found)
+            gather(nodes, sets, first, mut run, mut found, mut visits)
         }
         return
     }
-    gatherChoice(nodes, sets, id, mut found)
+    gatherChoice(nodes, sets, id, mut found, mut visits)
     // Alternatives of one fixed size also extend the run around them.
     size = nodes[base + 5]
     if size == nodes[base + 6] && size <= windowBytes {
@@ -1078,7 +1090,7 @@ fn gather(nodes: vector, sets: u64[], id: u64, mut run: vector, mut found: vecto
         while item != none {
             part = vector()
             ignored = vector()
-            gather(nodes, sets, item, mut part, mut ignored)
+            gather(nodes, sets, item, mut part, mut ignored, mut visits)
             // A nested run may have been closed early.
             if part.len != size * 4 { for i in 0..size * 4 { merged[i] = none } }
             else { for i in 0..size * 4 { merged[i] = merged[i] | part[i] } }
@@ -1089,7 +1101,7 @@ fn gather(nodes: vector, sets: u64[], id: u64, mut run: vector, mut found: vecto
 }
 
 // One window from each alternative. Surplus windows share a slot.
-fn gatherChoice(nodes: vector, sets: u64[], id: u64, mut found: vector) {
+fn gatherChoice(nodes: vector, sets: u64[], id: u64, mut found: vector, mut visits: u64[]) {
     best = array(candidateWords)
     lowest = none
     count = 0
@@ -1097,7 +1109,7 @@ fn gatherChoice(nodes: vector, sets: u64[], id: u64, mut found: vector) {
     while item != none {
         run = vector()
         inner = vector()
-        gather(nodes, sets, item, mut run, mut inner)
+        gather(nodes, sets, item, mut run, mut inner, mut visits)
         closeRun(mut run, mut inner)
         pick = bestOf(inner, 0)
         if pick == none { return }
@@ -1196,11 +1208,13 @@ fn probes(weights: u64[], size: u64) -> u64 {
 
 // The sets of the first bytes of every match, for a search that needs to
 // know where a match can begin.
-fn prefixOf(nodes: vector, sets: u64[], id: u64, mut run: vector) -> bool {
+fn prefixOf(nodes: vector, sets: u64[], id: u64, mut run: vector, mut visits: u64[]) -> bool {
     base = id * nodeWords
     kind = nodes[base]
     first = nodes[base + 1]
-    if kind == u64(Node.Empty) || kind == u64(Node.Look) { return true }
+    if nodes[base + 6] == 0 { return true }
+    if visits[0] == 0 { return false }
+    visits[0] = visits[0] - 1
     if kind == u64(Node.Set) {
         for i in 0..4 { push(mut run, sets[first * 4 + i]) }
         return run.len < windowBytes * 4
@@ -1208,14 +1222,14 @@ fn prefixOf(nodes: vector, sets: u64[], id: u64, mut run: vector) -> bool {
     if kind == u64(Node.Chain) {
         item = first
         while item != none {
-            if !prefixOf(nodes, sets, item, mut run) { return false }
+            if !prefixOf(nodes, sets, item, mut run, mut visits) { return false }
             item = nodes[item * nodeWords + 2]
         }
         return true
     }
     if kind == u64(Node.Repeat) || kind == u64(Node.Lazy) {
         low = nodes[base + 3]
-        for i in 0..low { if run.len >= windowBytes * 4 || !prefixOf(nodes, sets, first, mut run) { return false } }
+        for i in 0..low { if run.len >= windowBytes * 4 || !prefixOf(nodes, sets, first, mut run, mut visits) { return false } }
         return nodes[base + 4] == low
     }
     shortest = none
@@ -1224,7 +1238,7 @@ fn prefixOf(nodes: vector, sets: u64[], id: u64, mut run: vector) -> bool {
     other = first
     while other != none {
         part = vector()
-        if !prefixOf(nodes, sets, other, mut part) { all = false }
+        if !prefixOf(nodes, sets, other, mut part, mut visits) { all = false }
         if shortest != none && part.len != shortest { all = false }
         if part.len < shortest { shortest = part.len }
         for i in 0..part.len { if i < merged.len { merged[i] = merged[i] | part[i] } }
@@ -1246,9 +1260,11 @@ fn prefixCandidate(nodes: vector, sets: u64[], root: u64, mut found: vector) {
         push(mut items, root)
     }
     lowest = none
+    visits = array(1)
+    visits[0] = visitLimit
     for i in 0..items.len {
         run = vector()
-        prefixOf(nodes, sets, items[i], mut run)
+        prefixOf(nodes, sets, items[i], mut run, mut visits)
         if run.len == 0 { return }
         while run.len > windowBytes * 4 { pop(mut run) }
         part = array(candidateWords)
@@ -1369,7 +1385,9 @@ fn build(pattern: string, room: u64) -> Result<Pattern> {
         }
         run = vector()
         inner = vector()
-        gather(nodes, sets, root, mut run, mut inner)
+        visits = array(1)
+        visits[0] = visitLimit
+        gather(nodes, sets, root, mut run, mut inner, mut visits)
         closeRun(mut run, mut inner)
         skipped = 0
         while windows < 3 {

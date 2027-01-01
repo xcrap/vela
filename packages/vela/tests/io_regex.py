@@ -298,6 +298,23 @@ class Edges(Checks):
                                       text=True, timeout=100)
                 self.assertEqual(proc.stdout, f"{expected}\n", (engine, pattern, size))
 
+    def test_nested_groups(self):
+        """Nested groups that once took exponential time or too much memory
+        in compile, next to a plain pattern with the same matches."""
+        text = WORK / "nested.txt"
+        text.write_text("xaaaab\naabbaac\n\ncabca b\n" * 9)
+        for pattern, plain in (
+                ("(" * 20 + "a" + "|b)" * 20, "[ab]"), ("(" * 120 + "a" + "|b)" * 120, "[ab]"),
+                ("(" * 14 + "a" + "+)" * 14 + "+", "a+"), ("(" * 100 + "a" + "+)" * 100 + "+", "a+"),
+                ("(" * 30 + "a" + "|b)+" * 30, "[ab]+"), ("(" * 40 + "a" + "b?)+" * 40, "a[ab]*"),
+                ("(?m)(((^){1000}){1000}){1000}a", "(?m)^a"), ("(" * 10 + "){8}" * 10 + "a", "a"),
+                ("(?:(?:" * 60 + "a" + "){1}|c)" * 60, "[ac]")):
+            for engine in ("regex", "reference", "tiny"):
+                counts = [subprocess.run([TOOL, "count-" + engine, p, text], capture_output=True, text=True, timeout=20)
+                          for p in (pattern, plain)]
+                self.assertEqual([c.returncode for c in counts], [0, 0], (engine, pattern[:60]))
+                self.assertEqual(counts[0].stdout, counts[1].stdout, (engine, pattern[:60]))
+
     def test_syntax(self):
         for pattern, reason in {
             "(": "missing ) at byte 0", "a)": "unmatched ) at byte 1", "[a": "missing ] at byte 0", "[]": "missing ]",
