@@ -1,9 +1,11 @@
 // Find loops in a flattened program that an Apple GPU can run.
 //
 //   vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report [NAMES]
+//   vela-gpu --explain --text|--json|--warning REPORT PLACES NAMES INPUT ENTRY
 //
 // README.md describes the outputs. Without a suitable loop OUT.vel is a copy
 // of the program and OUT.s is empty.
+import explain
 import indices
 import plan
 import program
@@ -42,6 +44,10 @@ fn names(path: string, mut listed: dict) {
 }
 
 fn main() {
+    if arg(1) == "--explain" {
+        explain.loops()
+        return
+    }
     if arg(4) == "" || arg(6) != "" { fail("usage: vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report [NAMES]") }
     listed = dict()
     if arg(5) != "" { names(arg(5), mut listed) }

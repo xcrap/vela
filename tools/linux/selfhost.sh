@@ -138,16 +138,21 @@ gpu_command() {
     operation=$1
     shift
     case "$operation" in
-        build|run) ;;
-        *) gpu_fail "--with-gpu works only with vela build and vela run" ;;
+        build|run|explain) ;;
+        *) gpu_fail "--with-gpu works only with vela build, vela run and vela explain" ;;
     esac
     [ "$system:$(uname -m)" = Darwin:arm64 ] || gpu_fail "--with-gpu requires Apple Silicon"
-    usage="usage: ./vela build FILE --with-gpu [-o EXE] or ./vela run FILE --with-gpu [-- ARGS...]"
+    case "$operation" in
+        build) usage="usage: ./vela build FILE --with-gpu [-o EXE]" ;;
+        run) usage="usage: ./vela run FILE --with-gpu [-- ARGS...]" ;;
+        *) usage="usage: ./vela explain FILE --with-gpu [--json]" ;;
+    esac
     case "$1" in -*) gpu_fail "$usage" ;; esac
     entry=$1
     shift
     requested=no
     output=
+    json=
     while [ "$#" -gt 0 ]; do
         case "$operation:$1" in
             *:--with-gpu)
@@ -159,6 +164,9 @@ gpu_command() {
                 [ -n "${2-}" ] || gpu_fail "$usage"
                 output=$2
                 shift ;;
+            explain:--json)
+                [ -z "$json" ] || gpu_fail "duplicate --json"
+                json=$1 ;;
             run:--) break ;;
             *:--sqlite|*:--package|*:--native|*:--sysroot|*:--target|*:--no-foreign)
                 gpu_fail "--with-gpu cannot be combined with $1" ;;
@@ -177,7 +185,8 @@ gpu_command() {
     if [ "$(project_imports "$entry")" = sqlite ]; then
         gpu_fail "--with-gpu cannot be combined with import sqlite"
     fi
-    if [ "$operation" = build ] && [ -n "$output" ]; then set -- -o "$output"; fi
+    if [ -n "$output" ]; then set -- -o "$output"; fi
+    if [ -n "$json" ]; then set -- "$json"; fi
     exec sh "$core_dir/hosted.sh" "$operation" "$entry" --with-gpu "$@"
 }
 # An explicit self-hosted command never enters the legacy toolchain,
@@ -255,6 +264,7 @@ vela 0.9.0-dev · standalone compiler
   vela check FILE [--json]            Check a program or library
   vela fix FILE [--write]             Preview or apply checked entry-file edits
   vela explain FILE [--json]          Inspect optimization opportunities
+  vela explain FILE --with-gpu [--json]  Show which loops can run on the GPU and why others cannot
   vela asm FILE [-o FILE.s]           Emit the ARM64 assembly listing
   vela brief FILE [--module NAME | --symbol NAME] [--entry FILE] [--json]
   vela map FILE [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]

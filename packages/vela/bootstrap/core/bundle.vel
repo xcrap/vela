@@ -975,6 +975,52 @@ fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[], 
     }
 }
 
+// Increasing byte offsets in the program, one on each line.
+fn readOffsets(path: string, mut found: vector) {
+    data = readFile(path)?
+    n = 0
+    for c in data {
+        if c == 10 {
+            push(mut found, n)
+            n = 0
+        } else {
+            if c - '0' > 9 { fail("expected byte offsets") }
+            n = n * 10 + c - '0'
+        }
+    }
+}
+
+// The name of a declaration as another module writes it.
+fn sourceName(id: u64, inputs: stringVector, modules: stringVector, meta: u64[]) -> string {
+    module = modules[meta[id+4]]
+    name = identifier(inputs[meta[id]], meta[id+8])
+    if module == "" { return name }
+    return module + "." + name
+}
+
+// Print the source position of every wanted offset in one declaration as
+// LINE COLUMN NAME FILE. Declarations of the library give an empty line.
+fn places(id: u64, wanted: vector, origins: stringVector, inputs: stringVector, modules: stringVector,
+          names: stringVector, mut meta: u64[], edits: u64[]) {
+    start = meta[3]
+    source = inputs[meta[id]]
+    while true {
+        meta[2] = ~0
+        if meta[9] < wanted.len { meta[2] = wanted[meta[9]] + 1 }
+        meta[3] = start
+        meta[4] = 0
+        emit(id, source, names, mut meta, edits, "")
+        if meta[4] == 0 { return }
+        meta[9] = meta[9] + 1
+        if !userModule(modules[meta[id+4]]) { print("") }
+        else {
+            at = diagnostic.place(source, meta[5])
+            print(text(at >> 32) + " " + text(at & 0xffffffff) + " " +
+                sourceName(id, inputs, modules, meta) + " " + origins[meta[id]])
+        }
+    }
+}
+
 // Constants and record field types precede their consumers, independent
 // of the order in which the user supplies the source files.
 fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mut meta: u64[], edits: u64[]) {
@@ -1012,12 +1058,12 @@ fn main() {
     }
     mapping = mode == "--map" || mode == "--symbol" || mode == "--text" ||
         mode == "--text-symbol" || mode == "--brief" || mode == "--brief-json"
-    checking = mode == "--inspect-json" || mode == "--diagnose" || mode == "--check"
+    checking = mode == "--inspect-json" || mode == "--diagnose" || mode == "--check" || mode == "--places"
     inspect = mode == "--inspect" || checking || mapping
     hosted = mode == "--hosted" || mode == "--gpu" || mode == "--native" || mode == "--sqlite" || inspect
     entryArg = 2
     if hosted { entryArg = 3 }
-    if mode == "--diagnose" || mode == "--symbol" || mode == "--text-symbol" { entryArg = 4 }
+    if mode == "--diagnose" || mode == "--symbol" || mode == "--text-symbol" || mode == "--places" { entryArg = 4 }
     root = arg(entryArg - 1)
     if root.len == 0 || root[0] != '/' || arg(entryArg) == "" {
         fail("usage: vela-bundle [--hosted] ROOT ENTRY.vel [SIBLING.vel ...]")
@@ -1053,6 +1099,11 @@ fn main() {
             diagnostic.report(arg(entryArg), "", 0, problem)
             return
         }
+    }
+    wanted = vector()
+    if mode == "--places" {
+        readOffsets(arg(2), mut wanted)
+        meta[2] = ~0
     }
     if mapping { meta[7] = 1 }
     // Only the explicit manifest path may name user-provided externs.
@@ -1172,7 +1223,20 @@ fn main() {
                     if !hasKey(index, key) { continue }
                     suffix = witnesses[index[key]]
                 }
-                emit(id, source, names, mut meta, edits, suffix)
+                if mode == "--places" && meta[id+3] == 'f' {
+                    places(id, wanted, origins, inputs, modules, names, mut meta, edits)
+                } else { emit(id, source, names, mut meta, edits, suffix) }
+            }
+        }
+    }
+    if mode == "--places" {
+        if meta[9] != wanted.len { fail("offset outside every function") }
+        // Names that the program spells differently, as FLAT SOURCE.
+        for i in 1..names.len {
+            id = i * 10
+            if meta[id+5] != 0 && meta[id+3] != 'b' && userModule(modules[meta[id+4]]) {
+                name = sourceName(id, inputs, modules, meta)
+                if name != names[i] { print(names[i] + " " + name) }
             }
         }
     }

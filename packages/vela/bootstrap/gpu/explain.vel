@@ -1,0 +1,148 @@
+// Describe the planner's report with the names and places of the user's
+// modules. The loader finds the places, one line for each loop in the report,
+// followed by the names that the flattened program spells differently.
+import diagnostic
+
+fn until(s: string, start: u64, stop: u64, c: u64) -> u64 {
+    i = start
+    while i < stop && s[i] != c { i = i + 1 }
+    return i
+}
+
+// The start of a field, counting from zero. Fields end at one space.
+fn field(s: string, start: u64, stop: u64, count: u64) -> u64 {
+    i = start
+    for n in 0..count {
+        i = until(s, i, stop, ' ')
+        if i == stop { fail("incomplete loop description") }
+        i = i + 1
+    }
+    return i
+}
+
+fn word(s: string, start: u64, stop: u64, count: u64) -> string {
+    begin = field(s, start, stop, count)
+    return diagnostic.part(s, begin, until(s, begin, stop, ' '))
+}
+
+fn letter(c: u64) -> bool { return (c | 32) - 'a' < 26 || c == '_' || c - '0' < 10 }
+
+// Names in a reason are those of the flattened program.
+fn spelled(reason: string, renamed: dict, sources: stringVector) -> string {
+    result = ""
+    i = 0
+    while i < reason.len {
+        start = i
+        while i < reason.len && letter(reason[i]) { i = i + 1 }
+        if i == start { i = i + 1 }
+        name = diagnostic.part(reason, start, i)
+        if hasKey(renamed, name) { name = sources[renamed[name]] }
+        result = result + name
+    }
+    return result
+}
+
+fn folder(path: string) -> u64 {
+    start = 0
+    for i in 0..path.len { if path[i] == '/' { start = i + 1 } }
+    return start
+}
+
+// The loader resolves the folder of the entry. Print the spelling the user
+// chose for everything below it.
+fn shown(path: string, entry: string, input: string) -> string {
+    n = folder(entry)
+    if path.len < n || diagnostic.part(path, 0, n) != diagnostic.part(entry, 0, n) { return path }
+    return diagnostic.part(input, 0, folder(input)) + diagnostic.part(path, n, path.len)
+}
+
+fn plural(n: u64, noun: string) -> string {
+    if n == 1 { return "1 " + noun }
+    return text(n) + " " + noun + "s"
+}
+
+// vela-gpu --explain --text|--json|--warning REPORT PLACES INPUT ENTRY
+fn loops() {
+    format = arg(2)
+    report = readFile(arg(3))?
+    places = readFile(arg(4))?
+    input = arg(5)
+    total = 0
+    for c in report { if c == 10 { total = total + 1 } }
+    renamed = dict()
+    sources = stringVector()
+    line = 0
+    i = 0
+    while i < places.len {
+        end = until(places, i, places.len, 10)
+        if line >= total {
+            renamed[word(places, i, end, 0)] = sources.len
+            push(mut sources, word(places, i, end, 1))
+        }
+        line = line + 1
+        i = end + 1
+    }
+    if line < total { fail("missing loop positions") }
+
+    lines = stringVector()
+    accepted = 0
+    refused = 0
+    omitted = 0
+    i = 0
+    j = 0
+    while i < report.len {
+        stop = until(report, i, report.len, 10)
+        end = until(places, j, places.len, 10)
+        if end == j { omitted = omitted + 1 }
+        else {
+            decision = word(report, i, stop, 1)
+            kernel = word(report, i, stop, 2)
+            reason = spelled(diagnostic.part(report, field(report, i, stop, 4), stop), renamed, sources)
+            row = word(places, j, end, 0)
+            column = word(places, j, end, 1)
+            owner = word(places, j, end, 2)
+            path = diagnostic.part(places, field(places, j, end, 3), end)
+            if decision == "accepted" { accepted = accepted + 1 }
+            if decision == "refused" { refused = refused + 1 }
+            if format == "--json" {
+                named = "null"
+                if kernel != "-" { named = diagnostic.quote(kernel) }
+                push(mut lines, "{\"file\":" + diagnostic.quote(path) + ",\"line\":" + row + ",\"column\":" + column +
+                    ",\"function\":" + diagnostic.quote(owner) + ",\"decision\":" + diagnostic.quote(decision) +
+                    ",\"kernel\":" + named + ",\"reason\":" + diagnostic.quote(reason) + "}")
+            } else {
+                place = shown(path, arg(6), input) + ":" + row + ":" + column + "  "
+                if format == "--warning" {
+                    if refused <= 3 && decision == "refused" { push(mut lines, "  " + place + owner + ": " + reason) }
+                } else {
+                    if kernel != "-" { reason = kernel + ", " + reason }
+                    push(mut lines, place + "[" + decision + "] " + owner + ": " + reason)
+                }
+            }
+        }
+        i = stop + 1
+        j = end + 1
+    }
+
+    notice = "Static information from the GPU planner, not a profile. An accepted loop still runs on the CPU when it is too small or a check fails. Set VELA_GPU_TRACE=1 when running the program to see each decision."
+    if format == "--json" {
+        print("{\"ok\":true,\"file\":" + diagnostic.quote(input) + ",\"static\":true,\"notice\":" + diagnostic.quote(notice) +
+            ",\"accepted\":" + text(accepted) + ",\"refused\":" + text(refused) + ",\"omitted\":" + text(omitted) +
+            ",\"loops\":[" + joinText(lines, ",") + "]}")
+        return
+    }
+    if format == "--warning" {
+        print("warning: no loop in " + input + " can run on the GPU, building an ordinary CPU executable")
+        if refused == 0 { print("  It has no counted loop, such as `for i in 0..n`.") }
+        else {
+            print(joinText(lines, "\n"))
+            print("  Run vela explain " + input + " --with-gpu to see every loop.")
+        }
+        return
+    }
+    if lines.len != 0 { print(joinText(lines, "\n")) }
+    summary = plural(accepted, "loop") + " accepted and " + text(refused) + " refused."
+    if omitted != 0 { summary = summary + " " + plural(omitted, "library loop") + " not shown." }
+    print(summary)
+    print(notice)
+}

@@ -40,7 +40,8 @@ fn offset(problem: string) -> u64 {
     return n + 1
 }
 
-fn formatted(path: string, s: string, pos: u64, raw: string, jsonMode: bool) -> string {
+// The line and column of a byte position, packed as line << 32 | column.
+fn place(s: string, pos: u64) -> u64 {
     line = 1
     column = 1
     for i in 0..pos {
@@ -50,6 +51,13 @@ fn formatted(path: string, s: string, pos: u64, raw: string, jsonMode: bool) -> 
             column = 1
         } else if (c & 192) != 128 { column = column + 1 }
     }
+    return line << 32 | column
+}
+
+fn formatted(path: string, s: string, pos: u64, raw: string, jsonMode: bool) -> string {
+    at = place(s, pos)
+    line = at >> 32
+    column = at & 0xffffffff
     end = raw.len
     while end != 0 && (raw[end-1] == 10 || raw[end-1] == 13) { end = end - 1 }
     code = "check"

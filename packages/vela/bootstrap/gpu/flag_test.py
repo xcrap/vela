@@ -5,8 +5,14 @@
 
 With --baseline, also compare ordinary listings and executables with another
 built checkout, such as the commit before a change to the toolchain.
+
+Every physical Mac must dispatch. A virtual one, such as a CI runner, may have
+no usable GPU. The tests that need one are then skipped with the reason that
+the program itself gave for staying on the CPU.
 """
 from concurrent.futures import ThreadPoolExecutor
+import functools
+import json
 import os
 from pathlib import Path
 import platform
@@ -47,6 +53,19 @@ def triple_sum():
     for i in range(100000):
         total = (total * 31 + (i * 40503 * 3 + 1) % 2**32) % 2**64
     return f"{total}\n"
+
+
+@functools.cache
+def missing_device(program):
+    """Why a virtual machine cannot run the program's loop on a GPU, if so."""
+    done = subprocess.run(["sysctl", "-n", "kern.hv_vmm_present"], capture_output=True, text=True)
+    if done.stdout.strip() != "1":
+        return None
+    done = subprocess.run([program], env={"HOME": os.environ["HOME"], "VELA_GPU": "force", "VELA_GPU_TRACE": "1"},
+                          capture_output=True, text=True, timeout=300)
+    if "vela-gpu: dispatch " in done.stderr:
+        return None
+    return "no usable GPU in this virtual machine: " + done.stderr.strip().split("\n")[0]
 
 
 def clean(text):
@@ -113,12 +132,18 @@ class Options(Case):
             self.reject("duplicate --with-gpu", "build", file, *args)
         self.reject("duplicate --with-gpu", "run", file, "--with-gpu", "--with-gpu", "--", "a")
         self.reject("duplicate -o", "build", file, "-o", "out", "--with-gpu", "-o", "other")
-        usage = "usage: ./vela build FILE --with-gpu [-o EXE] or ./vela run FILE --with-gpu [-- ARGS...]"
+        self.reject("duplicate --with-gpu", "explain", file, "--with-gpu", "--json", "--with-gpu")
+        self.reject("duplicate --json", "explain", file, "--json", "--with-gpu", "--json")
+        usage = {"build": "usage: ./vela build FILE --with-gpu [-o EXE]",
+                 "run": "usage: ./vela run FILE --with-gpu [-- ARGS...]",
+                 "explain": "usage: ./vela explain FILE --with-gpu [--json]"}
         for args in (("build", "--with-gpu"), ("build", "--with-gpu", file), ("build", file, "--with-gpu", "-o"),
                      ("build", file, "--with-gpu", "-o", ""), ("build", file, "--with-gpu", "--", "a"),
                      ("build", file, "--with-gpu", "extra"), ("run", file, "--with-gpu", "a"),
-                     ("run", file, "--with-gpu", "-o", "out"), ("run", file, "--with-gpu", "--fast")):
-            self.reject(usage, *args)
+                     ("run", file, "--with-gpu", "-o", "out"), ("run", file, "--with-gpu", "--fast"),
+                     ("build", file, "--with-gpu", "--json"), ("explain", "--with-gpu", file),
+                     ("explain", file, "--with-gpu", "-o", "out"), ("explain", file, "--with-gpu", "--", "a")):
+            self.reject(usage[args[0]], *args)
 
     def test_combinations(self):
         for option in (["--sqlite"], ["--package", "ui"], ["--native", "x.link"], ["--no-foreign"],
@@ -129,6 +154,7 @@ class Options(Case):
             self.reject(message, "build", self.source, "--with-gpu", *option, "-o", "out")
             self.reject(message, "build", self.source, *option, "-o", "out", "--with-gpu")
             self.reject(message, "run", self.source, *option, "--with-gpu")
+            self.reject(message, "explain", self.source, *option, "--with-gpu")
         for name, value in (("VELA_DRIVER", "reference"), ("VELA_DRIVER", "legacy"), ("VELA_STAGE", "1"),
                             ("VELA_STAGE", "2")):
             self.reject(f"--with-gpu cannot be combined with {name}={value}",
@@ -140,9 +166,10 @@ class Options(Case):
         self.reject("--with-gpu cannot be combined with import sqlite", "build", entry, "--with-gpu", "-o", "out")
 
     def test_other_commands(self):
-        for command in ("check", "asm", "map", "brief", "explain"):
-            self.reject("--with-gpu works only with vela build and vela run", command, self.source, "--with-gpu")
-        self.reject("--with-gpu works only with vela build and vela run", "test", "--with-gpu")
+        message = "--with-gpu works only with vela build, vela run and vela explain"
+        for command in ("check", "asm", "map", "brief"):
+            self.reject(message, command, self.source, "--with-gpu")
+        self.reject(message, "test", "--with-gpu")
 
     def test_other_hosts(self):
         # The launcher asks uname, so a stand-in can answer as on Linux.
@@ -154,6 +181,7 @@ class Options(Case):
         path = f"{tools}:{os.environ['PATH']}"
         self.reject("--with-gpu requires Apple Silicon", "build", self.source, "--with-gpu", "-o", "out", PATH=path)
         self.reject("--with-gpu requires Apple Silicon", "run", self.source, "--with-gpu", PATH=path)
+        self.reject("--with-gpu requires Apple Silicon", "explain", self.source, "--with-gpu", "--json", PATH=path)
 
 
 class Ordinary(Case):
@@ -379,6 +407,71 @@ int main(void) {
         self.assertEqual((done.returncode, done.stdout), (70, "unmap 0 1 1\nexit hook\n"))
 
 
+class Explain(Case):
+    """Loops appear under their place and names in the user's modules."""
+
+    def setUp(self):
+        super().setUp()
+        # Line endings, wide characters and two loops in one line.
+        self.write("tile.vel", "// A module.\r\nfn note(x: u64) -> u64 {\r\n    print(x)\r\n    return x\r\n}\r\n\r\n"
+                   "fn mark(mut a: u64[]) {\r\n    for i in 0..a.len { a[i] = note(i) * 2 + 1 }\r\n}\r\n")
+        self.entry = self.write("entry.vel", """import tile
+import scan
+fn grid(k: u64, mut a: u64[]) {
+    n = 100
+    if "é" != "e" { for i in 0..n { for j in 0..n { a[i * n + j] = i * j + k } } }
+}
+fn main() {
+    a = array(10000)
+    grid(3, mut a)
+    tile.mark(mut a)
+    for i in 0..3 { print(a[i]) }
+}
+""")
+
+    def test_places(self):
+        done = self.vela("explain", self.entry, "--json", "--with-gpu")
+        self.assertEqual(done.stderr, "")
+        report = json.loads(done.stdout)
+        self.assertEqual((report["ok"], report["file"], report["static"]), (True, str(self.entry), True))
+        rows = [(Path(x["file"]).name, x["line"], x["column"], x["function"], x["decision"], x["kernel"])
+                for x in report["loops"]]
+        self.assertEqual(rows, [("entry.vel", 5, 21, "grid", "accepted", "vela_k0"),
+                                ("entry.vel", 5, 37, "grid", "inner", "vela_k0"),
+                                ("entry.vel", 11, 5, "main", "refused", None),
+                                ("tile.vel", 8, 5, "tile.mark", "refused", None)])
+        self.assertEqual((report["accepted"], report["refused"]), (1, 2))
+        self.assertEqual(report["loops"][3]["reason"], "calls tile.note, which calls print")
+        self.assertEqual(self.vela("explain", self.entry, "--with-gpu", "--json").stdout, done.stdout)
+
+    def test_text(self):
+        # Paths keep the folder as the user wrote it.
+        folder = self.work / "sub"
+        folder.mkdir()
+        for name, prefix in (("entry.vel", ""), ("sub/../entry.vel", "sub/../"), (self.entry, f"{self.work}/")):
+            lines = self.vela("explain", name, "--with-gpu").stdout.splitlines()
+            self.assertEqual(lines[0], f"{prefix}entry.vel:5:21  [accepted] grid: vela_k0, two dimensions")
+            self.assertEqual(lines[3], f"{prefix}tile.vel:8:5  [refused] tile.mark: calls tile.note, which calls print")
+            self.assertEqual(lines[4], "1 loop accepted and 2 refused.")
+        # A module without an entry function has loops too.
+        done = self.vela("explain", "tile.vel", "--with-gpu")
+        self.assertIn("tile.vel:8:5  [refused] mark: calls note, which calls print\n", done.stdout)
+
+    def test_library_loops(self):
+        file = ROOT / "examples/async/race.vel"
+        report = json.loads(self.vela("explain", file, "--with-gpu", "--json").stdout)
+        self.assertEqual(report["loops"], [])
+        self.assertGreater(report["omitted"], 0)
+
+    def test_errors(self):
+        file = self.write("bad.vel", "fn main() {\n    for i in 0..3 { x = y }\n}\n")
+        for json_option in ([], ["--json"]):
+            gpu, cpu = (self.vela("explain", file, *flag, *json_option, status=1) for flag in (["--with-gpu"], []))
+            self.assertEqual((gpu.stdout, gpu.stderr), (cpu.stdout, cpu.stderr))
+        # The ordinary report is a different question and stays as it was.
+        self.assertIn("No remarks for", self.vela("explain", self.entry).stdout)
+
+
 class Flagged(Case):
     """Complete builds with the real planner and bridge."""
 
@@ -386,9 +479,15 @@ class Flagged(Case):
         self.vela("build", self.source, *args, **env)
         return self.work / "out"
 
+    def require_device(self, program):
+        reason = missing_device(program)
+        if reason:
+            self.skipTest(reason)
+
     def test_dispatch(self):
         out = self.built("--with-gpu", "-o", "out")
         self.assertIn("Metal.framework", self.libraries(out))
+        self.require_device(out)
         run = lambda **env: subprocess.run([out], env={"HOME": os.environ["HOME"], **env}, capture_output=True,
                                            text=True, timeout=120)
         done = run(VELA_GPU="require", VELA_GPU_TRACE="1")
@@ -400,9 +499,14 @@ class Flagged(Case):
         done = run(VELA_GPU="off", VELA_GPU_TRACE="1")
         self.assertEqual((done.returncode, done.stdout), (0, triple_sum()), done.stderr)
         self.assertNotIn("vela-gpu: dispatch", done.stderr)
-        # Trace output is opt-in.
-        done = run(VELA_GPU="force")
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, triple_sum(), ""))
+
+    def test_any_machine(self):
+        # Correct with or without a device, and quiet unless asked.
+        out = self.built("--with-gpu", "-o", "out")
+        for mode in ({}, {"VELA_GPU": "off"}, {"VELA_GPU": "force"}):
+            done = subprocess.run([out], env={"HOME": os.environ["HOME"], **mode}, capture_output=True, text=True,
+                                  timeout=300)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, triple_sum(), ""), mode)
 
     def test_exits(self):
         # The summary comes from the hook before _exit, whatever ends the
@@ -422,6 +526,7 @@ fn main() {
 }
 """)
         self.vela("build", file, "--with-gpu", "-o", "gpu")
+        self.require_device(self.work / "gpu")
         self.vela("build", file, "-o", "cpu")
         for word, status, fallbacks in (("", 0, 0), ("fail", 1, 0), ("trap", 70, 0), ("fault", 70, 1)):
             env = {"HOME": os.environ["HOME"], "VELA_GPU": "force", "VELA_GPU_TRACE": "1"}
@@ -447,10 +552,16 @@ fn main() {
     def test_no_eligible_loop(self):
         file = self.write("none.vel", 'fn main() { print("extern fn vx_gpu_0") }\n')
         done = self.vela("build", file, "--with-gpu", "-o", "gpu")
-        self.assertEqual(done.stderr, f"warning: no loop in {file} can run on the GPU, "
-                                      "building an ordinary CPU executable\n")
+        warning = "warning: no loop in %s can run on the GPU, building an ordinary CPU executable\n"
+        self.assertEqual(done.stderr, warning % file + "  It has no counted loop, such as `for i in 0..n`.\n")
         self.vela("build", file, "-o", "cpu")
         self.assertEqual((self.work / "gpu").read_bytes(), (self.work / "cpu").read_bytes())
+        # Name the first reasons and where to find the others.
+        file = self.write("none.vel", "fn main() {\n" + "    for i in 0..3 { print(i) }\n" * 5 + "}\n")
+        lines = self.vela("run", file, "--with-gpu").stderr.splitlines()
+        self.assertEqual(lines[0] + "\n", warning % file)
+        self.assertEqual([line.split("  ")[1] for line in lines[1:4]], [f"{file}:{n}:5" for n in (2, 3, 4)])
+        self.assertEqual(lines[4:], [f"  Run vela explain {file} --with-gpu to see every loop."])
 
     def test_kernel_prefix(self):
         for text in ("fn vx_gpu_0(a: u64) -> bool { return a > 1 }\nfn main() { print(vx_gpu_0(2)) }\n",
@@ -540,6 +651,7 @@ def complete():
 
 if not complete():
     Flagged = unittest.skip("the planner or the Metal bridge is missing")(Flagged)
+    Explain = unittest.skip("the planner or the Metal bridge is missing")(Explain)
 
 if __name__ == "__main__":
     if "--baseline" in sys.argv:

@@ -55,13 +55,13 @@ case "$cmd:${1-}" in
         manifest=$2
         shift 2 ;;
     build:--sqlite|run:--sqlite|asm:--sqlite) foreign=--sqlite; shift ;;
-    build:--with-gpu|run:--with-gpu)
+    build:--with-gpu|run:--with-gpu|explain:--with-gpu)
         foreign=--gpu
         shift
         [ "$target" = arm64-apple-darwin ] || { echo "--with-gpu requires Apple Silicon" >&2; exit 1; }
         [ -z "$reference" ] || { echo "--with-gpu cannot be combined with VELA_DRIVER=reference" >&2; exit 1; }
         case "${1-}" in
-            ''|-o|--) ;;
+            ''|-o|--|--json) ;;
             *) echo "--with-gpu cannot be combined with $1" >&2; exit 1 ;;
         esac ;;
     native-object:*) foreign=--native ;;
@@ -376,6 +376,16 @@ report_failure() {
     fi
     if [ "$json" = yes ]; then cat "$stage/primary"; else cat "$stage/error" >&2; fi
 }
+plan_loops() {
+    run_tool "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report"
+}
+# Name each loop of the plan by its place in the user's modules.
+describe_loops() {
+    LC_ALL=C sort -n "$stage/gpu.report" >"$stage/loops" &&
+        cut -d ' ' -f 1 "$stage/loops" >"$stage/offsets" &&
+        run_tool "$stage/vela-bundle" --places "$stage/offsets" "$root" "$entry" >"$stage/places" &&
+        run_tool "$stage/vela-gpu" --explain "$1" "$stage/loops" "$stage/places" "$input" "$entry"
+}
 if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd" = check ]; }; then
     # Keep compiler output private until a complete check succeeds. On
     # failure replay the loader to translate the token into source space.
@@ -391,7 +401,10 @@ if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd
         report_failure
         exit 1
     fi
-    if [ "$cmd" = explain ]; then
+    if [ "$cmd$foreign" = explain--gpu ]; then
+        plan_loops
+        if [ "$json" = yes ]; then describe_loops --json; else describe_loops --text; fi
+    elif [ "$cmd" = explain ]; then
         . "$here/explain.sh"
     elif [ "$cmd" = check ]; then
         cache_store
@@ -424,14 +437,14 @@ else
     compile_program "$mode" >"$stage/program.s"
 fi
 if [ "$foreign" = --gpu ]; then
-    run_tool "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report"
+    plan_loops
     if grep -q '^extern fn vx_gpu_' "$stage/gpu.vel"; then
         run_tool "$stage/vela-core" --gpu "$stage/gpu.vel" >"$stage/program.s" || {
             echo "internal error: the GPU planner wrote an invalid program. Build without --with-gpu." >&2
             exit 1
         }
     else
-        echo "warning: no loop in $input can run on the GPU, building an ordinary CPU executable" >&2
+        describe_loops --warning >&2
         foreign=
     fi
 fi
