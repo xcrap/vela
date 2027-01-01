@@ -1,0 +1,55 @@
+namespace bloodui
+
+pub extern service SampleClock {
+    fn now(clock: u32) -> u64 = "clock_gettime_nsec_np"
+}
+
+priv fn labels() needs { SampleClock, std.sys.Stdio, std.sys.Fs } fails { FontError } {
+    let system = TextSystem.new()
+    let _ = system.load_font_file("IBM Plex Sans", .Normal, .Normal, "IBMPlexSans-Regular.ttf")?
+    let runs: Vec<FontRun> = [FontRun { len: 10, font: Font { family: "IBM Plex Sans" } }]
+    for mode in 0..2 {
+        let kind = if mode == 1 { "warm" } else { "cold" }
+        for step in 0..24 {
+            let input: Vec<str> = []
+            for k in 0..64 {
+                let id = if mode == 1 { 1234567890u64 } else { 1000000000 + (step*64+k)*7919 }
+                input.push("$id")
+            }
+            let start = SampleClock.now(16)
+            let output: Vec<ShapedLine> = []
+            for k in 0..64 {
+                output.push(system.shape_line(input[k], px(16.0), runs))
+            }
+            let spent = SampleClock.now(16) - start
+            for k in 0..64 {
+                let count = 0u64
+                for run in output[k].runs {
+                    for g in run.glyphs {
+                        let digit = input[k].byte(count).to_u32() - 48
+                        let expected = if digit == 0 { 59u32 } else { 61 + digit }
+                        if g.id.value != expected { fail .InvalidFont }
+                        let delta = g.position.x.value - count.to_f32() * 9.6
+                        if !(delta < 0.1 && delta > -0.1) { fail .InvalidFont }
+                        count += 1
+                    }
+                }
+                if count != 10 { fail .InvalidFont }
+            }
+            std.sys.Stdio.eprintln("TEXT $kind $step 64 $spent")
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, SampleClock } {
+        let result = try {
+            labels()?
+            0u8
+        }
+        match result {
+            .Ok(code) => code
+            .Err(_) => 1
+        }
+    }
+}

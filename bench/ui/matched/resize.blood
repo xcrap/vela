@@ -1,0 +1,62 @@
+namespace bloodui
+
+pub extern service SampleClock {
+    fn now(clock: u32) -> u64 = "clock_gettime_nsec_np"
+}
+
+priv fn check_box(tree: LayoutTree, node: LayoutId, x: u64, y: u64, w: u64, h: u64) fails { LayoutError } {
+    let want = Bounds.new(point(px(x.to_f32()), px(y.to_f32())), size(px(w.to_f32()), px(h.to_f32())))
+    if tree.bounds(node) != .Some(want) { fail .MissingNode }
+}
+
+priv fn resize(rows: u64) needs { SampleClock, std.sys.Stdio } fails { LayoutError } {
+    let tree = LayoutTree.new()
+    let cells: Vec<LayoutId> = []
+    let lines: Vec<LayoutId> = []
+    let height = 40 + rows * 44
+    let header = tree.add_leaf(LayoutStyle { box_size: size<Length>(.Percent(1.0), .Px(40.0)) })
+    lines.push(header)
+    for i in 0..rows {
+        let row: Vec<LayoutId> = []
+        for j in 0..5 {
+            let item = tree.add_leaf(LayoutStyle { box_size: size<Length>(.Percent(0.2), .Px(44.0)) })
+            row.push(item)
+            cells.push(item)
+        }
+        let line = tree.add_node(LayoutStyle { box_size: size<Length>(.Percent(1.0), .Px(44.0)) }, move row)?
+        lines.push(line)
+    }
+    let root = tree.add_node(LayoutStyle { flex_direction: .Column }, lines.clone())?
+    for step in 0..24 {
+        let w = 1100 + step * 75 % 400
+        let space = size<AvailableSpace>(.Definite(w.to_f32()), .Definite(height.to_f32()))
+        let start = SampleClock.now(16)
+        let _ = tree.compute_layout(root, space)?
+        let spent = SampleClock.now(16) - start
+        check_box(tree, root, 0, 0, w, height)?
+        check_box(tree, header, 0, 0, w, 40)?
+        for i in 0..rows {
+            let y = 40 + i * 44
+            check_box(tree, lines[i+1], 0, y, w, 44)?
+            for j in 0..5 {
+                check_box(tree, cells[i*5+j], j*(w/5), y, w/5, 44)?
+            }
+        }
+        std.sys.Stdio.eprintln("SAMPLE $rows $step $w $spent")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, SampleClock } {
+        let result = try {
+            resize(30)?
+            resize(300)?
+            resize(3000)?
+            0u8
+        }
+        match result {
+            .Ok(code) => code
+            .Err(_) => 1
+        }
+    }
+}
