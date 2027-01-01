@@ -167,6 +167,11 @@ for i in 1..n {
     out[i] = out[i] + a[i]
     out[i - 1] = out[i - 1] * u32(3) + a[i]
 }""", CPU),
+    "offsets on both sides": ("for i in 100..n { out[i + k] = out[i - k] * u32(3) + a[i] }", CPU + runs(0, device=False)),
+    "index and its mirror image": ("for i in 0..n { out[300 + i - 200] = out[300 - i] * u32(3) + a[i] }", [Run(), Run(n=100)]),
+    "shifted index and its half": ("for i in 0..n { out[i << 2] = out[i * 2] * u32(3) + a[i] }", [Run(n=100)]),
+    "shifted index and its equal": ("for i in 0..n { out[i << 2] = out[i * 4] * u32(3) + a[i] }", device(n=100)),
+    "element at twice the index": ("for i in 0..n { out[i] = out[i * 2] * u32(3) + a[i] }", [Run(n=200)]),
     "blocks reach backwards": ("""
 for i in 1..100 {
     out[i * 3] = out[i * 3] + a[i]
@@ -242,13 +247,17 @@ for y in 0..n {
     "start of the row": ("for y in 0..n { for z in 0..k { out[y * k + z] = out[y * k] * u32(3) + u32(z) } }", [Run(n=40)]),
     "local of the row": ("""
 for y in 0..n {
+    sum = u32(y)
+    for z in 0..k {
+        sum = sum * u32(3) + a[z]
+        out[y * k + z] = sum
+    }
+}""", [Run(n=40)]),
+    "start of the row in two steps": ("""
+for y in 0..n {
     at = y * k
     at = at + 1
-    sum = u32(y)
-    for z in 0..k - 1 {
-        sum = sum * u32(3) + a[z]
-        out[at + z] = sum
-    }
+    for z in 0..k - 1 { out[at + z] = out[at + z] * u32(3) + u32(z) }
 }""", [Run(n=40)]),
     "position kept from one column to the next": ("""
 for y in 0..n {
@@ -275,6 +284,48 @@ for i in 0..n {
     t = u32(0)
     for e in out { t = t * u32(3) + e }
     out[i] = t
+}""", CPU),
+}
+
+# Ranges that are empty, start late or end beyond 2^64.
+ENDS = {
+    "late start": ("for i in k..k + 400 { out[i - k] = out[i - k] * q + u32(i & 1023) }",
+                   runs(0, 2**32 - 6) + runs(2**63, 2**64 - 401, 2**64 - 400, 2**64 - 399, device=False)),
+    "start after the end": ("for i in n..k { out[i] = out[i] * q }", runs(301, 400) + runs(7, 300, device=False)),
+    "stride from a late start": ("""
+for i in k..k + 30 {
+    at = i * u64(q)
+    if at < 400 { out[at] = out[at] * u32(3) + u32(i & 255) }
+}""", [Run(k=5, device=True), Run(k=5, q=2**31, device=True)] + runs(2**63, 2**64 - 30, device=False)),
+    "rows from a late start": ("""
+for y in k..k + 30 {
+    for z in 0..9 {
+        at = y * 9 + z
+        if at < 400 { out[at] = out[at] * q + u32(y & 255) }
+    }
+}""", runs(0, 5) + runs(2**63, 2**64 - 30, device=False)),
+    "columns from a late start": ("""
+for y in 0..3 {
+    for z in k..k + 90 {
+        at = y * 100 + z
+        out[at] = out[at] * q + u32(y)
+    }
+}""", runs(0, 9) + runs(99, 2**64 - 90, 2**64 - 89, device=False)),
+    "columns without end": ("""
+for y in 0..3 {
+    for z in 0..k {
+        if z == 100 { break }
+        at = y * 100 + z
+        out[at] = out[at] * q + u32(y)
+    }
+}""", runs(0, 1, 100, 2**63, 2**64 - 1, device=False)),
+    "ends at an element": ("for i in 0..n { if w[i] > 390 { break }\n out[i] = out[i] * u32(3) }", CPU),
+    "columns that depend on the row": ("""
+for y in 0..30 {
+    for z in 0..y {
+        at = y * 10 + z
+        if at < 400 { out[at] = out[at] * q + u32(z) }
+    }
 }""", CPU),
 }
 
@@ -308,6 +359,8 @@ for i in 0..n { out[i] = u32((big[i] >> 32) + (big[i] & 0xffffffff) / 2 * 0) ^ u
     "f32 from a wide u64": ("for i in 0..n { f[i] = f32(f64((i + 1 << 60) + (1 << 36) + w[i])) * x }", device()),
     "f32 above two to the 53": ("""
 for i in 0..n { f[i] = f32(f64((big[i] >> 9 | 1 << 54 | 1 << 30) & 0x7ffffffe0000001)) * x }""", device()),
+    "u64 rounded by f64": ("for i in 0..n { big[i] = u64(f64(big[i] >> 1)) + 1 }", CPU),
+    "i64 rounded by f64": ("for i in 0..n { big[i] = u64(i64(f64(i64(big[i] >> 1)))) + 1 }", CPU),
     "length of another array": ("""
 for i in 0..n {
     for j in 0..w.len {
@@ -750,7 +803,8 @@ for step in 0..4 {
 print(t)""", CPU),
 }
 
-GROUPS = {"indices": INDICES, "ranges": RANGES, "traps": TRAPS, "meaning": MEANING, "steps": STEPS, "totals": TOTALS}
+GROUPS = {"indices": INDICES, "ends": ENDS, "ranges": RANGES, "traps": TRAPS, "meaning": MEANING, "steps": STEPS,
+          "totals": TOTALS}
 
 
 def program():
@@ -847,6 +901,9 @@ class Hard(unittest.TestCase):
 
     def test_indices(self):
         self.group("indices")
+
+    def test_ends(self):
+        self.group("ends")
 
     def test_ranges(self):
         self.group("ranges")
