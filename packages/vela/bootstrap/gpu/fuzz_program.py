@@ -171,7 +171,9 @@ class Generator:
             if self.chance(0.3):
                 return ["bits", t, sub("f32")]
             inner = sub("u64")
-            return ["cast", t, inner if self.chance(self.danger) else binary("&", inner, const("u64", 2**32 - 1))]
+            # The compiler refuses a constant that does not fit.
+            risky = inner[0] != "const" and self.chance(self.danger)
+            return ["cast", t, inner if risky else binary("&", inner, const("u64", 2**32 - 1))]
         if pick < 0.26:
             count = const("u64", r.choice((0, 1, 5, 8, 16, 24, 31, 32, 33, 63, 64, 65))) if self.chance(0.7) else sub("u64")
             return ["bin", t, r.choice(("<<", ">>")), sub(t), count]
@@ -411,6 +413,57 @@ class Generator:
                          ("n+3", binary("+", i, u(r.randint(1, 3)))), ("2n+1", binary("*", i, u(2))),
                          ("2n+1", binary("+", binary("*", i, u(2)), u(1)))))
 
+    def reduction(self, body, before, after):
+        """Combine values into an integer from outside the loop.
+
+        Most of them follow the forms that a planner can split between
+        threads. The rest use the variable once more and must be refused."""
+        r = self.random
+        kept = [k for k in self.kept if k[1] in ("u64", "i64", "u32")]
+        if kept and self.chance(0.4):
+            total, t, kind = r.choice(kept)
+        else:
+            t, kind = r.choice((("u64", "sum"), ("u64", "sum"), ("i64", "sum"), ("u32", "sum"), ("u32", "most"), ("u64", "most")))
+            total = self.name("total")
+            start = r.choice((0, 0, 1, 7, 300, 2**31, 2**32 - 1, 2**32, 2**33 + 5, 2**63, 2**64 - 1))
+            start = start & MASK[t] if t != "i64" else r.choice((0, -1, -2**63, 2**63 - 1, 5))
+            before.append(["let", total, const(t, start) if self.chance(0.8) else self.scalar(t)])
+            self.kept.append((total, t, kind))
+        if kind == "sum":
+            op = r.choice("++++--|^&")
+            value = binary(op, var(t, total), self.value(t, 2))
+            if self.chance(0.25):
+                value = binary("+" if op == "-" else "-" if op == "+" else op, value, self.value(t, 1))
+            update = [["set", total, value]]
+        else:
+            value = self.value(t, 2)
+            if t == "u64" and self.chance(0.85):
+                value = binary("&", value, const(t, r.choice((2**32 - 1, 2**32 - 1, 255))))
+            x = value
+            update = []
+            if self.chance(0.6):
+                name = self.name("x")
+                update, x = [["let", name, value]], var(t, name)
+            sides = r.choice(((x, var(t, total)), (var(t, total), x)))
+            update.append(["if", ["cmp", "bool", r.choice(("<", "<=", ">", ">=")), *sides], [["set", total, x]], []])
+        if self.chance(0.1):
+            # Now the order of the iterations matters.
+            value = self.value(t, 1)
+            update.append(r.choice((["set", total, binary("-", value, var(t, total))], ["set", total, binary("*", var(t, total), value)],
+                                    ["set", total, binary("+", var(t, total), binary("&", var(t, total), value))],
+                                    ["if", ["cmp", "bool", "==", binary("&", var(t, total), const(t, 1)), const(t, 1)], [["set", total, value]], []])))
+        if self.chance(0.25):
+            update = [["if", self.value("bool", 2), update, []]]
+        if self.chance(0.15):
+            turn = self.name("j")
+            update = [["for", turn, const("u64", 0), const("u64", r.randint(0, 5)), update]]
+        place = r.randint(0, len(body))
+        body[place:place] = update
+        after.append(["report", ["cast", "u64", var(t, total)] if t == "i64" else var(t, total)])
+
+    def scalar(self, t):
+        return var(t, self.random.choice([n for n, kind in SCALARS if kind == t]))
+
     def loop(self, outputs):
         """One outer loop with a store for each output."""
         r = self.random
@@ -453,6 +506,11 @@ class Generator:
             body.append(["set", carried, binary(r.choice("+*-"), var(t, carried), self.value(t, 2))])
             bits = ["bits", "u32", var(t, carried)] if t == "f32" else var(t, carried)
             after.append(["report", bits])
+        if self.chance(0.3):
+            if self.chance(0.4):
+                body = self.block(0, [])  # nothing but the sums
+            for _ in range(r.choice((1, 1, 2, 3))):
+                self.reduction(body, before, after)
         if self.conflict and self.chance(0.1):
             self.insert(body, ["if", self.value("bool", 2), [["break"]], []])
         if self.grid:
@@ -531,12 +589,14 @@ class Generator:
         turn = self.name("turn")
         self.scope.append((turn, "u64", "scalar"))
         body = []
+        kept, self.kept = self.kept, []  # what a step declares ends with it
         if self.chance(0.3):
             phase = self.name("phase")
             body.append(["let", phase, binary(r.choice("+*"), var("u64", turn), const("u64", r.randint(1, 9)))])
             self.scope.append((phase, "u64", "scalar"))
         for _ in range(r.choice((1, 1, 2, 2, 3))):
-            body += self.loop(r.sample(outputs, r.randint(1, len(outputs))))
+            chosen = r.sample(outputs, r.randint(1, len(outputs)))
+            body += self.function(chosen) if self.chance(0.4) else self.loop(chosen)
         when = ["cmp", "bool", "==", var("u64", turn), const("u64", r.randint(0, 5))]
         if self.chance(0.12):
             self.insert(body, ["if", when, [["fail", "stopped"]], []])
@@ -547,11 +607,42 @@ class Generator:
         if self.chance(0.08):
             self.insert(body, ["if", when, [["break"]], []])
         del self.scope[mark:]
+        self.kept = kept
         return [["for", turn, const("u64", r.choice((0, 0, 1))), const("u64", r.choice((0, 1, 2, 3, 4, 6))), body]]
+
+    def function(self, outputs, depth=0):
+        """The loops of a step in a function of their own, or two deep."""
+        r = self.random
+        outer, kept = self.scope, self.kept
+        scalars = [(n, t) for n, t, level in outer if level == "scalar" and "." not in n and n != "z64"] + [("z64", "u64")]
+        self.scope, self.kept = [(n, t, "scalar") for n, t in scalars], []
+        body = []
+        for _ in range(r.choice((1, 1, 2))):
+            body += self.function(outputs, 1) if depth == 0 and self.chance(0.25) else self.loop(outputs)
+        unlikely = ["cmp", "bool", "==", binary("&", var("u64", "m"), const("u64", 3)), const("u64", r.randint(0, 3))]
+        if self.chance(0.25):
+            self.insert(body, ["if", unlikely, [["return"]], []])
+        if self.chance(0.15):
+            self.insert(body, ["if", unlikely, [["fail", "stopped { in a function"]], []])
+        self.scope, self.kept = outer, kept
+        arrays = []
+        for a in self.arrays:
+            stored = a["mutable"] and stores(body, a["name"])
+            if stored or mentions_array(body, a["name"]) or self.chance(0.2):
+                # Some functions ask for more than they need.
+                arrays.append({"name": a["name"], "element": a["element"], "mut": stored or a["mutable"] and self.chance(0.3)})
+        given = []
+        for n, t in scalars:
+            value = var(t, n)
+            if t in ("u32", "f32") and self.chance(0.15):
+                value = binary("*" if t == "f32" else "^", value, const(t, 0x3F400000 if t == "f32" else 5))
+            given.append(value)
+        return [["do", self.name("part"), arrays, [{"name": n, "type": t} for n, t in scalars], given, body]]
 
     def kernel(self, number):
         r = self.random
         self.cost = 1
+        self.kept = []
         self.grid = self.chance(0.3)
         self.arrays = []
         for k in range(r.randint(1, 3)):
@@ -619,6 +710,19 @@ def mentions(tree, name):
     return tree[:1] == ["var"] and tree[2] == name or any(mentions(part, name) for part in tree)
 
 
+def mentions_array(tree, name):
+    if not isinstance(tree, list):
+        return isinstance(tree, dict) and tree.get("name") == name and "element" in tree
+    return tree[:1] in (["load"], ["len"], ["each"]) and tree[2] == name or any(mentions_array(part, name) for part in tree)
+
+
+def stores(tree, name):
+    """Whether these statements change the array."""
+    if not isinstance(tree, list):
+        return isinstance(tree, dict) and tree.get("name") == name and bool(tree.get("mut"))
+    return tree[:2] == ["store", name] or tree[:1] == ["each"] and tree[2] == name and tree[3] or any(stores(part, name) for part in tree)
+
+
 def exchange(tree, old, new):
     if tree == old:
         return new
@@ -678,7 +782,8 @@ def vela_expr(e):
     raise ValueError(kind)
 
 
-def vela_block(body, depth):
+def vela_block(body, depth, functions):
+    """Lines for these statements. Functions that they call go to functions."""
     pad = "    " * depth
     out = []
     for s in body:
@@ -689,22 +794,27 @@ def vela_block(body, depth):
             out.append(f"{pad}{s[1]}[{vela_expr(s[2])}] = {vela_expr(s[3])}")
         elif kind == "if":
             out.append(f"{pad}if {vela_expr(s[1])} {{")
-            out += vela_block(s[2], depth + 1)
+            out += vela_block(s[2], depth + 1, functions)
             if s[3]:
                 out.append(f"{pad}}} else {{")
-                out += vela_block(s[3], depth + 1)
+                out += vela_block(s[3], depth + 1, functions)
             out.append(f"{pad}}}")
         elif kind == "for":
             out.append(f"{pad}for {s[1]} in {vela_expr(s[2])}..{vela_expr(s[3])} {{")
-            out += vela_block(s[4], depth + 1) + [f"{pad}}}"]
+            out += vela_block(s[4], depth + 1, functions) + [f"{pad}}}"]
         elif kind == "each":
             out.append(f"{pad}for {'mut ' if s[3] else ''}{s[1]} in {s[2]} {{")
-            out += vela_block(s[4], depth + 1) + [f"{pad}}}"]
+            out += vela_block(s[4], depth + 1, functions) + [f"{pad}}}"]
         elif kind == "while":
             out.append(f"{pad}while {vela_expr(s[1])} {{")
-            out += vela_block(s[2], depth + 1) + [f"{pad}}}"]
+            out += vela_block(s[2], depth + 1, functions) + [f"{pad}}}"]
         elif kind == "return":
-            out.append(f"{pad}return {vela_expr(s[1])}")
+            out.append(f"{pad}return {vela_expr(s[1])}" if len(s) > 1 else f"{pad}return")
+        elif kind == "do":
+            given = [f"{'mut ' if a['mut'] else ''}{a['name']}" for a in s[2]] + [vela_expr(e) for e in s[4]]
+            out.append(f"{pad}{s[1]}({', '.join(given)})")
+            taken = [f"{'mut ' if a['mut'] else ''}{a['name']}: {a['element']}[]" for a in s[2]] + [f"{n['name']}: {n['type']}" for n in s[3]]
+            functions.append("\n".join([f"fn {s[1]}({', '.join(taken)}) {{", *vela_block(s[5], 1, functions), "}"]))
         elif kind == "report":
             value = vela_expr(s[1])
             out.append(f"{pad}print({'u64(' + value + ')' if s[1][1] == 'u32' else value})")
@@ -823,15 +933,16 @@ MAKE = {"u8": "heap", "u32": "u32s", "f32": "f32s", "u64": "array"}
 
 
 def vela(program):
+    functions = []
     out = ["struct Pack { gain: f32, bias: u32, step: u64 }", VELA_RUNTIME]
     for h in program["helpers"]:
         out.append(f"fn {h['name']}({', '.join(f'{n}: {t}' for n, t in h['params'])}) -> {h['result']} {{")
-        out += vela_block(h["body"], 1) + ["}"]
+        out += vela_block(h["body"], 1, functions) + ["}"]
     scalars = ", ".join(f"{n}: {t}" for n, t in SCALARS)
     for k in program["kernels"]:
         arrays = ", ".join(f"{'mut ' if a['mutable'] else ''}{a['name']}: {a['element']}[]" for a in k["arrays"])
         out.append(f"fn {k['name']}({arrays}, {scalars}, r: Pack) {{")
-        out += vela_block(k["body"], 1) + ["}"]
+        out += vela_block(k["body"], 1, functions) + ["}"]
         out.append(f"fn run_{k['name']}({scalars}, r: Pack, seed: u64, mode: u64) {{")
         actual = []
         for i, a in enumerate(k["arrays"]):
@@ -849,6 +960,7 @@ def vela(program):
             if not a.get("alias"):
                 out.append(f"    print(sum_{a['element']}({a['name']}))")
         out.append("}")
+    out += functions
     out += ["fn main() {", "    skip = arg(1)", "    from = skip.len"]
     for c, case in enumerate(program["cases"]):
         values = ", ".join(vela_const(t, v) for (_, t), v in zip(SCALARS, case))
@@ -923,6 +1035,7 @@ SUM(sum_f32, float, bits(a[i]), 0)
 class C:
     def __init__(self):
         self.out = []
+        self.functions = []
         self.temps = 0
         self.elements = {}  # a loop variable that stands for an array element
 
@@ -1054,7 +1167,17 @@ class C:
                 self.block(s[2], elements)
                 self.line("}")
             elif kind == "return":
-                self.line(f"return {self.expr(s[1])};")
+                self.line(f"return {self.expr(s[1])};" if len(s) > 1 else "return;")
+            elif kind == "do":
+                given = [f"{a['name']}, {a['name']}_n" for a in s[2]] + [self.expr(e) for e in s[4]]
+                self.line(f"{s[1]}({', '.join(given)});")
+                caller, self.out = self.out, []
+                taken = [f"{C_ELEMENT[a['element']]} *{a['name']}, uint64_t {a['name']}_n" for a in s[2]] + [f"{C_TYPE[n['type']]} {n['name']}" for n in s[3]]
+                self.line(f"static void {s[1]}({', '.join(taken)}) {{")
+                self.block(s[5], elements)
+                self.line("}")
+                self.functions += self.out
+                self.out = caller
             elif kind == "report":
                 self.line(f'printf("%" PRIu64 "\\n", (uint64_t){self.expr(s[1])});')
             elif kind == "fail":
@@ -1076,8 +1199,10 @@ def c(program):
     names = ", ".join(n for n, _ in everything)
     for k in program["kernels"]:
         arrays = ", ".join(f"{C_ELEMENT[a['element']]} *{a['name']}, uint64_t {a['name']}_n" for a in k["arrays"])
+        start, made.functions = len(made.out), []
         made.line(f"static void {k['name']}({arrays}, {scalars}) {{")
         made.block(k["body"], {a["name"]: a["element"] for a in k["arrays"]})
+        made.out[start:start] = made.functions
         made.line("}")
         made.line(f"static void run_{k['name']}({scalars}, uint64_t seed, uint64_t mode) {{")
         actual, sums = {}, []

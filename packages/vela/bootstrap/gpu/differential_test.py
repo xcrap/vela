@@ -130,6 +130,8 @@ class Check:
                     words = line.split()
                     if words[1] == "dispatch":
                         stats["dispatches"] += 1
+                    elif words[1] == "batch":
+                        stats["batches"] += 1
                     elif words[1] == "fallback":
                         stats["fallback " + next((w for w in words if w.startswith("reason=")), "reason=?")] += 1
             found = difference(names, runs)
