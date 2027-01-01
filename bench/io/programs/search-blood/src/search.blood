@@ -40,6 +40,22 @@ pub fn blocks(d: [u8], needle: [u8], size: u64) -> Total {
     Total { count: count, sum: sum }
 }
 
+pub fn repeated(d: [u8], size: u64) -> Total {
+    let count: u64 = 0
+    let sum: u64 = 0
+    for i in 1..d.len() / size {
+        if std.bytes.eq(d[(i - 1) * size..i * size], d[i * size..(i + 1) * size]) {
+            count = count + 1
+            sum = sum + i
+        }
+    }
+    Total { count: count, sum: sum }
+}
+
+pub fn has(d: [u8], needle: [u8]) -> Total {
+    Total { count: if std.bytes.find(d, 0, d.len(), needle) < d.len() { 1 } else { 0 }, sum: 0 }
+}
+
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
     provide { std.sys.Host } {
         let a = std.os.args()
@@ -50,7 +66,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let count: u64 = 0
         let sum: u64 = 0
         for turn in 0..std.num.parse_u64(a[3])? {
-            let t = if mode == "every" { every(data, needle) } else if mode == "lines" { lines(data, needle) } else { blocks(data, needle, size) }
+            let t = if mode == "every" { every(data, needle) } else if mode == "lines" { lines(data, needle) } else if mode == "count" { Total { count: std.bytes.count_byte(data, '\n'), sum: 0 } } else if mode == "repeated" { repeated(data, size) } else if mode == "contains" { has(data, needle) } else { blocks(data, needle, size) }
             count = count + t.count
             sum = sum + t.sum
         }

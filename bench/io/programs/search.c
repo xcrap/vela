@@ -28,6 +28,15 @@ int main(int argc, char **argv) {
             }
             continue;
         }
+        if (!strcmp(argv[1], "repeated")) {
+            for (size_t i = 1; i < n / size; ++i)
+                if (!memcmp(data + (i - 1) * size, data + i * size, size)) ++count, sum += i;
+            continue;
+        }
+        if (!strcmp(argv[1], "contains")) {
+            count += memmem(data, n, argv[3], m) != 0;
+            continue;
+        }
         int lines = !strcmp(argv[1], "lines");
         for (char *at = data; (at = m == 1 ? memchr(at, argv[3][0], (size_t)(end - at))
                                            : memmem(at, (size_t)(end - at), argv[3], m));) {

@@ -75,6 +75,25 @@ def expected(data, mode, needle, size):
             found.append(at)
             end = data.find(b"\n", at + len(needle))
             at = data.find(needle, end) if end >= 0 else -1
+    elif mode == "numbered":
+        found, line, counted, at = [], 1, 0, data.find(needle)
+        while at >= 0:
+            begin = data.rfind(b"\n", 0, at) + 1
+            line += data.count(b"\n", counted, begin)
+            counted = begin
+            found.append(line + begin)
+            end = data.find(b"\n", at)
+            at = data.find(needle, end) if end >= 0 else -1
+    elif mode == "backward":
+        found = [m.start() for m in re.finditer(b"\n", data)]
+    elif mode == "lengths":
+        found = [len(line) ** 2 for line in data.removesuffix(b"\n").split(b"\n")]
+    elif mode == "repeated":
+        found = [i for i in range(1, len(data) // size) if data[(i - 1) * size:i * size] == data[i * size:(i + 1) * size]]
+    elif mode == "count":
+        return data.count(b"\n"), 0
+    elif mode == "contains":
+        return int(needle in data), 0
     else:
         found = [at for at in (data.find(needle, i, i + size) for i in range(0, len(data) // size * size, size)) if at >= 0]
     return len(found), sum(found)
@@ -103,6 +122,13 @@ CASES = (
     ("runs, 32 bytes", "runs", "every", b"a" * 31 + b"b", 20, 0),
     ("runs, 101 bytes", "runs", "every", b"a" * 50 + b"b" + b"a" * 50, 20, 0),
     ("almost runs, 201 bytes", "runs", "every", b"a" * 100 + b"c" + b"a" * 100, 4, 0),
+    ("count newlines", "source", "count", b"", 60, 0),
+    ("line numbers", "source", "numbered", b"return", 20, 0),
+    ("newlines backward", "source", "backward", b"", 4, 0),
+    ("line lengths", "source", "lengths", b"", 10, 0),
+    ("equal blocks of 20", "runs", "repeated", b"", 6, 20),
+    ("equal blocks of 4000", "runs", "repeated", b"", 40, 4000),
+    ("contains, no match", "source", "contains", b"set in the state", 40, 0),
 )
 
 
@@ -115,13 +141,16 @@ def cases(ctx):
         data = loaded[file]
         count, total = expected(data, mode, needle, size)
         rest = [path, needle.decode(), repeat, size]
-        commands = {"vela": [ctx.bin / "search-vela", mode, *rest],
-                    "rust memchr": [ctx.bin / "search-rust", mode, *rest]}
-        if mode != "blocks":
+        commands = {"vela": [ctx.bin / "search-vela", mode, *rest]}
+        if mode != "repeated":
+            commands["rust memchr"] = [ctx.bin / "search-rust", mode, *rest]
+        if mode not in ("blocks", "numbered", "backward"):
             commands["rust std"] = [ctx.bin / "search-rust", mode + "-std", *rest]
-        if (ctx.bin / "search-blood").is_file():
+        # Blood has no reverse search or line table, and libc no count.
+        if mode not in ("numbered", "backward", "lengths") and (ctx.bin / "search-blood").is_file():
             commands["blood"] = [ctx.bin / "search-blood", mode, *rest]
-        commands["C libc"] = [ctx.bin / "search-c", mode, *rest]
+        if mode not in ("count", "numbered", "backward", "lengths"):
+            commands["C libc"] = [ctx.bin / "search-c", mode, *rest]
         # Apple's memmem and Rust's memchr crate need no more than a few
         # seconds on the runs. The answer repeats, so scale it.
         answer = f"{count * repeat} {total * repeat}\n".encode()
