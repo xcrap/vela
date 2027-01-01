@@ -117,7 +117,7 @@ def objects(work):
         parts = [".text\n", between(runtime, "\n.Kvalidate:\n", ".Kinput_error:"),
                  between(runtime, "\nvc_byte_data:\n", "// view(data"),
                  between(runtime, "\nvc_as_text:\n", "// Byte vectors use"),
-                 between(runtime, "\nvc_byte_at:\n", "vc_check_byte:"), EXITS]
+                 between(runtime, "\nvc_byte_at:\n", "// The optimizer proves"), EXITS]
         names = ["text", "as_text", "scan"]
         if prefix == "new":
             if ".Uvalidate:" not in runtime or ".Uscan_body:" not in scan:
