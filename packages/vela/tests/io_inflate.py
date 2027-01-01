@@ -98,5 +98,331 @@ fn main() {
                 self.assertEqual(int(got[2 * i + 1]), zlib.adler32(data, b << 16 | a))
 
 
+# Reads records of [kind, capacity, length, bytes] and reports each decode by
+# the module under test. Kinds 0 to 2 return a Blob, 3 to 5 fill a buffer and
+# 6 to 8 stream the input in uneven pieces through a 64 KiB buffer.
+DECODE = """import MODULE
+
+fn word(data: u8[], at: u64) -> u64 {
+    return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24)
+}
+
+fn whole(kind: u64, data: u8[], limit: u64) -> Result<Blob> {
+    if kind == 0 { return MODULE.inflate(data, limit) }
+    if kind == 1 { return MODULE.unzlib(data, limit) }
+    return MODULE.gunzip(data, limit)
+}
+
+fn into(kind: u64, data: u8[], mut out: u8[]) -> Result<u64> {
+    if kind == 3 { return MODULE.inflateInto(data, mut out) }
+    if kind == 4 { return MODULE.unzlibInto(data, mut out) }
+    return MODULE.gunzipInto(data, mut out)
+}
+
+fn pieces(kind: u64, data: u8[], seed: u64, mut state: u64[], mut out: u8[]) -> Result {
+    at = 0
+    crc = 0
+    total = 0
+    done = false
+    turn = seed
+    while true {
+        turn = turn * 1103515245 + 12345
+        n = (turn >> 16) % 5000
+        if turn & 0x700000 == 0 { n = n % 9 }
+        if n > data.len - at { n = data.len - at }
+        step = MODULE.decode(mut state, view(data, at, n), mut out)?
+        if step.read > n || step.start > step.stop || step.stop > out.len { return failure("impossible step") }
+        at = at + step.read
+        crc = MODULE.crc32(view(out, step.start, step.stop - step.start), crc)
+        total = total + step.stop - step.start
+        done = step.done
+        if at == data.len && step.stop < out.len { break }
+        if done && step.read == 0 && n > 0 { return failure("data after the end of the stream") }
+    }
+    if !done { return failure("truncated stream") }
+    return success(text(total) + " " + text(crc))
+}
+
+fn main() {
+    input = readBlob(arg(1))?
+    lines = stringVector()
+    at = 0
+    while at < input.len {
+        kind = input[at]
+        capacity = word(input, at + 1)
+        size = word(input, at + 5)
+        at = at + 9
+        line = ""
+        if kind < 3 {
+            r = whole(kind, view(input, at, size), capacity)
+            line = r.error
+            if r.ok {
+                body = r.value
+                line = text(body.len) + " " + text(MODULE.crc32(body, 0))
+            }
+        } else if kind < 6 {
+            out = heap(capacity)
+            r = into(kind, view(input, at, size), mut out)
+            line = r.error
+            if r.ok { line = text(r.value) + " " + text(MODULE.crc32(view(out, 0, r.value), 0)) }
+        } else {
+            state = MODULE.decoder(MODULE.Format(kind - 6))
+            out = heap(65536 + capacity % 1000)
+            r = pieces(kind, view(input, at, size), capacity, mut state, mut out)
+            line = r.error
+            if r.ok { line = r.value }
+        }
+        push(mut lines, line)
+        at = at + size
+    }
+    print(joinText(lines, "\\n"))
+}
+"""
+WINDOW = {0: -15, 1: 15, 2: 31}
+
+
+def pack(data, level=6, form=0, strategy=0, memory=8, window=15):
+    maker = zlib.compressobj(level, zlib.DEFLATED, {0: -window, 1: window, 2: window + 16}[form], memory, strategy)
+    return maker.compress(data) + maker.flush()
+
+
+def reference(form, data):
+    """What the module must return: the output, or None if zlib fails. Bytes
+    after the end are an error here, except for another gzip member."""
+    out = b""
+    while True:
+        maker = zlib.decompressobj(WINDOW[form])
+        try:
+            out += maker.decompress(data) + maker.flush()
+        except zlib.error:
+            return None
+        if not maker.eof:
+            return None
+        data = maker.unused_data
+        if not data:
+            return out
+        if form != 2:
+            return None
+
+
+def dictionary_text(rng, size):
+    words = [rng.randbytes(rng.randrange(1, 12)) for _ in range(rng.choice((2, 20, 400)))]
+    out = bytearray()
+    while len(out) < size:
+        out += rng.choice(words) if rng.random() < 0.97 else bytes([rng.randrange(256)]) * rng.randrange(400)
+    return bytes(out[:size])
+
+
+class Decompression(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.work = Path(cls.folder.name)
+        # No hook names the copy, so it always runs the Vela bodies.
+        (cls.work / "plain.vel").write_text((RUNTIME / "inflate.vel").read_text() + "\n" + (RUNTIME / "checksum.vel").read_text())
+        cls.programs = []
+        for module in ("flate", "plain"):
+            (cls.work / f"{module}_main.vel").write_text(DECODE.replace("MODULE", module))
+            run(ROOT / "vela", "build", cls.work / f"{module}_main.vel", "-o", cls.work / module)
+            cls.programs.append(cls.work / module)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def decode(self, records, programs=None):
+        """Run the records through each program in files of at most 12 MiB."""
+        lines, batch, size = [], [], 0
+        for record in records:
+            if batch and size + len(record[2]) + 9 > 12 << 20:
+                lines += self.decode_batch(batch, programs)
+                batch, size = [], 0
+            batch.append(record)
+            size += len(record[2]) + 9
+        return lines + self.decode_batch(batch, programs)
+
+    def decode_batch(self, records, programs):
+        path = self.work / "records"
+        path.write_bytes(b"".join(bytes([kind]) + capacity.to_bytes(4, "little") + len(data).to_bytes(4, "little") + data
+                                  for kind, capacity, data in records))
+        results = [run(program, path, timeout=250).decode().split("\n")[:-1] for program in programs or self.programs]
+        for lines in results:
+            self.assertEqual(len(lines), len(records))
+        for i, lines in enumerate(zip(*results)):
+            self.assertEqual(len(set(lines)), 1, (records[i][:2], records[i][2][:60].hex(), lines))
+        return results[0]
+
+    def agree(self, streams, seed=1, programs=None):
+        """Every entry point must accept and reject what zlib does."""
+        rng = random.Random(seed)
+        records, wanted = [], []
+        for form, data in streams:
+            out = reference(form, data)
+            size = len(out) if out is not None else 300000
+            for kind, capacity in ((form, 1 << 29), (form + 3, size), (form + 6, rng.randrange(1 << 20))):
+                records.append((kind, capacity, data))
+                wanted.append(out)
+        accepted = 0
+        for record, out, line in zip(records, wanted, self.decode(records, programs)):
+            found = re.fullmatch(r"(\d+) (\d+)", line)
+            detail = (record[:2], len(record[2]), record[2][:80].hex(), line)
+            if out is None:
+                self.assertIsNone(found, detail)
+            else:
+                self.assertEqual(line, f"{len(out)} {zlib.crc32(out)}", detail)
+                accepted += 1
+        return accepted
+
+    def test_valid_streams(self):
+        rng = random.Random(2)
+        source = (ROOT / "packages/vela/bootstrap/core/compiler.vel").read_bytes()
+        bodies = [b"", b"a", b"ab" * 4, bytes(70000), bytes(range(256)) * 9, rng.randbytes(40000), source[:150000],
+                  b"".join(bytes([i % 7]) * i for i in range(300)), dictionary_text(rng, 100000)]
+        bodies += [dictionary_text(rng, rng.randrange(3000)) for _ in range(40)]
+        streams = []
+        for body in bodies:
+            for level, strategy, memory, window in ((0, 0, 8, 15), (1, 0, 8, 15), (6, 0, 1, 15), (9, 0, 9, 9), (6, 1, 8, 15),
+                                                    (6, 2, 8, 15), (6, 3, 8, 15), (9, 4, 8, 15)):
+                form = rng.randrange(3)
+                streams.append((form, pack(body, level, form, strategy, memory, window)))
+        self.assertEqual(self.agree(streams), 3 * len(streams))
+
+    def test_every_truncation(self):
+        rng = random.Random(3)
+        streams = []
+        for body in (b"", b"abcabcabcabcabcabc", dictionary_text(rng, 900), rng.randbytes(70)):
+            for form in range(3):
+                for level, strategy in ((0, 0), (6, 0), (6, 4)):
+                    stream = pack(body, level, form, strategy)
+                    streams += [(form, stream[:n]) for n in range(len(stream) + 1)]
+                    streams.append((form, stream + b"\0"))
+        self.assertEqual(self.agree(streams), 3 * 4 * 3 * 3)
+
+    def test_mutations(self):
+        rng = random.Random(4)
+        bases = []
+        for _ in range(60):
+            body = dictionary_text(rng, rng.choice((40, 300, 3000, 20000)))
+            bases.append(pack(body, rng.choice((1, 6, 9)), 0, rng.choice((0, 0, 2, 4)), rng.choice((1, 8))))
+        streams = []
+        for _ in range(9000):
+            data = bytearray(rng.choice(bases))
+            for _ in range(rng.choice((1, 1, 2, 5))):
+                at = rng.randrange(min(len(data), rng.choice((12, 120, 1 << 20))))
+                choice = rng.randrange(4)
+                if choice == 0:
+                    data[at] ^= 1 << rng.randrange(8)
+                elif choice == 1:
+                    data[at] = rng.randrange(256)
+                elif choice == 2:
+                    del data[at:at + rng.randrange(1, 4)]
+                    data += b"\0"
+                else:
+                    data[at:at] = rng.randbytes(rng.randrange(1, 4))
+            streams.append((0, bytes(data)))
+        # Raw streams have no checksum, so many damaged ones stay valid.
+        self.assertGreater(self.agree(streams), 300)
+
+    def test_random_headers(self):
+        """Random dynamic block headers reach every rule for code lengths."""
+        rng = random.Random(5)
+        streams = [(0, bytes([rng.randrange(256) & 0xf8 | 5]) + rng.randbytes(rng.choice((20, 90, 400)))) for _ in range(6000)]
+        streams += [(rng.randrange(3), rng.randbytes(rng.randrange(40))) for _ in range(2000)]
+        self.agree(streams)
+
+    def test_gzip_wrapper(self):
+        rng = random.Random(6)
+        body = dictionary_text(rng, 500)
+        raw, tail = pack(body), zlib.crc32(body).to_bytes(4, "little") + len(body).to_bytes(4, "little")
+        streams = []
+        for flags in range(256):
+            head = b"\x1f\x8b\x08" + bytes([flags]) + rng.randbytes(6)
+            if flags & 4:
+                extra = rng.randbytes(rng.choice((0, 1, 300)))
+                head += len(extra).to_bytes(2, "little") + extra
+            if flags & 8:
+                head += b"name\xff.txt\0"
+            if flags & 16:
+                head += b"\0"
+            good = (zlib.crc32(head) & 0xffff).to_bytes(2, "little") if flags & 2 else b""
+            streams.append((2, head + good + raw + tail))
+            if good:
+                streams.append((2, head + bytes([good[0] ^ 1, good[1]]) + raw + tail))
+        member = pack(body, form=2)
+        streams += [(2, member + member), (2, member + pack(b"", form=2) + member), (2, member + b"\0" * 9),
+                    (2, member + member[:-1]), (2, member[:-1] + bytes([member[-1] ^ 1])),
+                    (2, member[:-8] + bytes([member[-8] ^ 1]) + member[-7:])]
+        # A distance must not reach into the member before it.
+        far = bytes([0x4b, 0x04, 0x02, 0x00])
+        streams += [(0, far), (2, member + member[:10] + far + bytes(8))]
+        for head in range(65536):
+            if head % 97 == 0 or head >> 8 in (0x78, 0x08, 0x88):
+                streams.append((1, head.to_bytes(2, "big") + raw + zlib.adler32(body).to_bytes(4, "big")))
+        self.assertGreater(self.agree(streams), 3 * 32)
+
+    def test_limits(self):
+        body = dictionary_text(random.Random(7), 50000) + bytes(300000)
+        records, wanted = [], []
+        for form in range(3):
+            for value in (body, b"", b"x"):
+                stream = pack(value, form=form)
+                good = f"{len(value)} {zlib.crc32(value)}"
+                for spare in (0, 1, 700):
+                    records += [(form, len(value) + spare, stream), (form + 3, len(value) + spare, stream)]
+                    wanted += [good, good]
+                for missing in (1, 2, 300, 340000):
+                    if missing <= len(value):
+                        records += [(form, len(value) - missing, stream), (form + 3, len(value) - missing, stream)]
+                        wanted += ["output is larger than the limit", "output buffer is too small"]
+        self.assertEqual(self.decode(records), wanted)
+        # The gzip size field is only a hint, and a false one is an error.
+        stream = pack(body, form=2)
+        for size in (0, 1, 2**32 - 1, len(body) * 2):
+            self.assertEqual(self.decode([(2, 1 << 29, stream[:-4] + size.to_bytes(4, "little"))]), ["length mismatch"])
+
+    def test_large_buffers(self):
+        # One file read is limited to 16 MiB, so the program joins the parts.
+        (self.work / "large.vel").write_text("""import flate
+fn main() {
+    size = 0
+    for part in 1..4 {
+        piece = readBlob(arg(part))?
+        size = size + piece.len
+    }
+    whole = heap(size)
+    at = 0
+    part = 1
+    while at < size {
+        piece = readBlob(arg(part))?
+        if !copyBytes(mut whole, at, piece, 0, piece.len) { fail("copy") }
+        at = at + piece.len
+        part = part + 1
+    }
+    body = flate.gunzip(whole, 200000000)?
+    print(text(body.len) + " " + text(flate.crc32(body, 0)))
+    small = flate.gunzip(whole, body.len - 1)
+    print(small.error)
+    out = heap(body.len)
+    print(flate.gunzipInto(whole, mut out)?)
+    print(flate.crc32(out, 0))
+}
+""")
+        run(ROOT / "vela", "build", self.work / "large.vel", "-o", self.work / "large")
+        text = (ROOT / "packages/vela/bootstrap/core/compiler.vel").read_bytes()
+        body = text * (40_000_000 // len(text)) + random.Random(9).randbytes(24_000_000)
+        data = pack(body, 1, 2)
+        self.assertGreater(len(data), 24 << 20)
+        parts = []
+        for at in range(0, len(data), 15 << 20):
+            parts.append(self.work / f"part{at}")
+            parts[-1].write_bytes(data[at:at + (15 << 20)])
+        self.assertEqual(len(parts), 3)
+        lines = run(self.work / "large", *parts, timeout=250).decode().splitlines()
+        crc = str(zlib.crc32(body))
+        self.assertEqual(lines[0], f"{len(body)} {crc}")
+        self.assertIn("limit", lines[1])
+        self.assertEqual(lines[2:], [str(len(body)), crc])
+
+
 if __name__ == "__main__":
     unittest.main()
