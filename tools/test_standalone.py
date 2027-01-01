@@ -30,7 +30,9 @@ class Distribution(unittest.TestCase):
                 self.assertEqual(path.parts[0], "vela")
                 self.assertTrue(item.isfile())
                 self.assertFalse({"..", ".git", ".build"}.intersection(path.parts))
-                self.assertNotIn(path.suffix, (".rs", ".c", ".h"))
+                # The Metal bridge is the only foreign source, for --with-gpu alone.
+                if Path("vela/tools/darwin/gpu") not in path.parents:
+                    self.assertNotIn(path.suffix, (".rs", ".c", ".h", ".m"))
                 self.assertFalse(path.name.startswith("Cargo."))
                 out = work / path
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +61,11 @@ class Distribution(unittest.TestCase):
             return result.stdout
 
         self.assertIn("Islands passed", invoke("test"))
+        if sys.platform == "darwin":
+            # The blocked Clang on PATH proves that this needs none.
+            self.assertFalse(list((root / ".build").rglob("bridge-*")))
         usage = invoke("--help")
+        self.assertIn("--with-gpu", usage)
         self.assertIn("vela library", usage)
         self.assertIn("--rename FIELD=KEY", usage)
         self.assertIn("--omit-empty FIELD", usage)

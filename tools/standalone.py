@@ -28,6 +28,11 @@ MAIN = (
     "examples/islands/*.vel examples/properties/*.vel examples/providers/*.vel "
     "examples/wasm/math.vel examples/hello.vel examples/closures.vel"
 ).split()
+# Compiled only for --with-gpu on Apple Silicon. Name each file, because the
+# tests and their drivers live in the same two directories.
+BRIDGE = tuple("tools/darwin/gpu/" + name for name in (
+    "bridge.m device.m trace.m memory.m buffers.m bridge.h buffers.h memory.h vela_gpu.h").split())
+GPU = [*BRIDGE, ":(glob)packages/vela/bootstrap/gpu/*.vel"]
 # Only an explicitly requested C example needs the C ABI header.
 NATIVE = (
     "packages/vela/src/vela.h examples/native/main.vel examples/native/decode.c examples/native/vela.link"
@@ -59,7 +64,7 @@ def collect(repo, commit, paths, prefix=""):
 
 def bundle(with_native=False):
     commit = git(ROOT, "rev-parse", "HEAD").decode().strip()
-    inputs = dict(collect(ROOT, commit, MAIN + (NATIVE if with_native else [])))
+    inputs = dict(collect(ROOT, commit, MAIN + GPU + (NATIVE if with_native else [])))
     # The archive moves tools/standalone/README.md to its root.
     inputs["README.md"] = inputs["README.md"].replace(b"](../../docs/", b"](docs/")
     # Keep examples local. Point to guides outside the distribution at
@@ -75,7 +80,8 @@ def bundle(with_native=False):
             paths = paths + ["desktop", "native"]
         inputs.update(collect(ROOT / folder, pin, paths, folder + "/"))
         revisions.append(f"{pin} {folder}")
-    if not with_native and any(Path(name).suffix in {".c", ".h", ".rs"} for name in inputs):
+    if not with_native and any(
+            Path(name).suffix in {".c", ".h", ".m", ".rs"} for name in inputs.keys() - set(BRIDGE)):
         raise ValueError("unexpected foreign source in the standalone compiler")
     inputs["REVISION"] = ("\n".join(revisions) + "\n").encode()
     return inputs
