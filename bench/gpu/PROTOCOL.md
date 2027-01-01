@@ -21,6 +21,8 @@ Each domain folder (`matrix`, `image`, `particles`) holds one program per langua
 
 The optional key `"metal_modes": ["batch"]` adds a second Metal run that passes the mode as a fourth argument. Use it when a different way to submit the same work could be faster, such as all steps in one command buffer.
 
+The optional key `"rust_reference": "NAME"` also runs the Rust workload `NAME`, which must give the same checksum. Use it when a CPU program can do the same work in a better order than the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too.
+
 ## Arguments
 
 `WORKLOAD SIZE REPS`. Rust takes a fourth argument, the number of threads. Bad arguments exit with a nonzero status.

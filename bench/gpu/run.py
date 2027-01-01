@@ -13,7 +13,6 @@ complete  a whole process with one repetition: start, inputs, copies, work and
 This report is separate from bench/run.py and its strict CPU gate.
 """
 import argparse
-from contextlib import contextmanager
 import datetime
 import fcntl
 import json
@@ -24,6 +23,7 @@ import random
 import statistics
 import sys
 import tempfile
+import threading
 import time
 
 import build
@@ -31,7 +31,8 @@ from protocol import Rejected, launch
 
 LOCK = "/tmp/vela-benchmark.lock"
 DOMAINS = ("matrix", "image", "particles")
-SUBJECTS = ("vela-gpu", "vela-auto")
+# Hand-written Metal shows what any device version of the workload can gain.
+SUBJECTS = ("vela-gpu", "vela-auto", "metal")
 MARGIN = 0.03
 ALPHA = 0.05
 SEED = 27
@@ -41,26 +42,55 @@ class Busy(RuntimeError):
     """Another benchmark kept the lock for too long."""
 
 
-@contextmanager
-def exclusive(path=LOCK, timeout=1800, held=None):
-    """Hold the machine-wide benchmark lock. Never build or test inside it."""
-    with open(path, "a") as lock:
-        start = time.monotonic()
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() - start > timeout:
-                    raise Busy(f"{path} is held by another benchmark") from None
-                time.sleep(0.05)
-        begun = time.monotonic()
-        try:
-            yield
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            if held is not None:
-                held.append(time.monotonic() - begun)
+class Turn:
+    """The machine-wide benchmark lock, entered once per round.
+
+    Waiting for a turn can take minutes on a shared Mac, so consecutive rounds
+    share one. After BUDGET seconds the next benchmark gets its chance. Never
+    build or test while holding it. `close` ends the turn early.
+    """
+
+    BUDGET = 20
+
+    def __init__(self, path=LOCK, timeout=1800, held=None):
+        self.path, self.timeout, self.held = path, timeout, held
+        self.lock = None
+
+    def wait(self, lock, result):
+        # Waiting in the kernel keeps our place in the queue. Polling would
+        # lose every time against programs that do.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with result["guard"]:
+            if result["abandoned"]:
+                lock.close()
+            else:
+                result["mine"] = True
+
+    def __enter__(self):
+        if self.lock:
+            return self
+        lock = open(self.path, "a")
+        result = {"guard": threading.Lock(), "abandoned": False, "mine": False}
+        waiter = threading.Thread(target=self.wait, args=(lock, result), daemon=True)
+        waiter.start()
+        waiter.join(self.timeout)
+        with result["guard"]:
+            if not result["mine"]:
+                result["abandoned"] = True
+                raise Busy(f"{self.path} is held by another benchmark")
+        self.lock, self.begun = lock, time.monotonic()
+        return self
+
+    def __exit__(self, kind, *_):
+        if kind or time.monotonic() - self.begun > self.BUDGET:
+            self.close()
+
+    def close(self):
+        if self.lock:
+            self.lock.close()
+            self.lock = None
+            if self.held is not None:
+                self.held.append(time.monotonic() - self.begun)
 
 
 def compare(ours, theirs):
@@ -104,23 +134,22 @@ def reference(programs, workload, size):
     return next(iter(sums.values()))
 
 
-def rounds(programs, workload, size, reps, count, expected, lock, held, rng):
+def rounds(programs, workload, size, reps, count, expected, turn, rng):
     """Run every program once per round in a random order. Return raw runs."""
     runs = []
     for number in range(count):
         order = rng.sample(programs, len(programs))
-        # One lock period per round lets other benchmarks in between rounds,
-        # and keeps the programs of a pair close together.
-        with exclusive(lock, held=held):
+        with turn:
             for position, program in enumerate(order):
                 load = os.getloadavg()[0]
                 result = checked(program, workload, size, reps, expected)
                 runs.append({"program": program.name, "round": number, "position": position,
                              "load": load, **result})
+    turn.close()
     return runs
 
 
-def cold_starts(programs, workload, size, count, expected, lock, held, rng, work):
+def cold_starts(programs, workload, size, count, expected, turn, rng, work):
     """Start fresh copies of each device program with unseen kernel names."""
     runs = []
     devices = [p for p in programs if p.evidence in build.KERNELS]
@@ -139,13 +168,15 @@ def cold_starts(programs, workload, size, count, expected, lock, held, rng, work
                 copies.append(fresh)
             else:
                 raise Rejected(f"{program.name} accepted an unknown workload")
-        with exclusive(lock, held=held):
+        with turn:
             for position, fresh in enumerate(copies):
                 for cache in ("cleared", "filled"):
                     load = os.getloadavg()[0]
                     result = checked(fresh, workload, size, 1, expected)
                     runs.append({"program": fresh.name, "round": number, "position": position,
                                  "cache": cache, "load": load, **result})
+        # Preparing the next copies is not a measurement.
+        turn.close()
         for fresh in copies:
             Path(fresh.command[0]).unlink()
     return runs
@@ -156,6 +187,12 @@ def by_program(runs, value):
     for run in sorted(runs, key=lambda r: r["round"]):
         found.setdefault(run["program"], []).append(value(run))
     return found
+
+
+def rivals(ours, names):
+    """The other programs, without comparing the two Vela modes twice."""
+    skipped = ("vela-gpu", "vela-auto") if ours in SUBJECTS else ()
+    return [name for name in names if name != ours and name not in skipped]
 
 
 def process_time(run):
@@ -172,13 +209,13 @@ def kernel_time(run):
 
 def summarize(runs, value):
     times = by_program(runs, value)
-    versus = {ours: {name: compare(times[ours], other) for name, other in times.items() if name != ours}
+    versus = {ours: {name: compare(times[ours], times[name]) for name in rivals(ours, times)}
               for ours in SUBJECTS if ours in times}
     return {"median_ns": {name: statistics.median(v) for name, v in times.items()},
             "range_ns": {name: [min(v), max(v)] for name, v in times.items()}, "versus": versus}
 
 
-def measure(programs, workload, sizes, options, work, lock=LOCK, held=None):
+def measure(programs, workload, sizes, options, work, turn):
     """Measure one workload. A rejected size never reaches a comparison."""
     rng = random.Random(f"{SEED} {workload}")
     rows, rejected, cold = [], [], None
@@ -188,15 +225,15 @@ def measure(programs, workload, sizes, options, work, lock=LOCK, held=None):
             expected = row["checksum"] = reference(programs, workload, size)
             if not options.check:
                 if cold is None and options.cold:
-                    starts = cold_starts(programs, workload, size, options.cold, expected, lock, held, rng, work)
+                    starts = cold_starts(programs, workload, size, options.cold, expected, turn, rng, work)
                     cold = {"size": size, "runs": starts, "median_ns": {
                         cache: {name: statistics.median(v) for name, v in by_program(
                             [r for r in starts if r["cache"] == cache], process_time).items()}
                         for cache in ("cleared", "filled")}}
                 row["complete_runs"] = rounds(programs, workload, size, 1, options.rounds,
-                                              expected, lock, held, rng)
+                                              expected, turn, rng)
                 row["warm_runs"] = rounds(programs, workload, size, options.reps, options.rounds,
-                                          expected, lock, held, rng)
+                                          expected, turn, rng)
                 row["complete"] = summarize(row["complete_runs"], process_time)
                 row["warm"] = summarize(row["warm_runs"], warm_time)
                 row["kernel_median_ns"] = {
@@ -230,7 +267,7 @@ def table(result, kind, ours, out):
     rows = [row for row in result["rows"] if ours in row[kind]["versus"]]
     if not rows:
         return
-    names = [n for n in rows[0][kind]["median_ns"] if n != ours and n not in SUBJECTS]
+    names = rivals(ours, rows[0][kind]["median_ns"])
     width = max(12, *(len(n) + 3 for n in names)) if names else 12
     print("      size" + f"{ours:>{width}}" + "".join(f"{n:>{width}}" for n in names), file=out)
     for row in rows:
@@ -319,9 +356,8 @@ def main(arguments=None):
                 if options.workload and name not in options.workload or not programs:
                     continue
                 options.reps = listed or plan["reps"]
-                modes = build.metal_modes(programs, plan.get("metal_modes", []))
-                result = measure([*programs, *modes], name, sorted(options.size or plan["sizes"]),
-                                 options, work, LOCK, held)
+                result = measure([*programs, *build.variants(programs, plan)], name, sorted(options.size or plan["sizes"]),
+                                 options, work, Turn(LOCK, held=held))
                 result.update(about=plan["about"], reps=options.reps)
                 entry["workloads"].append(result)
                 failed = failed or bool(result["rejected"])
@@ -337,4 +373,6 @@ def main(arguments=None):
 
 
 if __name__ == "__main__":
+    # A run takes minutes. Show each result as soon as it exists.
+    sys.stdout.reconfigure(line_buffering=True)
     sys.exit(main())

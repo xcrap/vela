@@ -21,15 +21,16 @@ class Program:
     other   the prefix of the trace lines required in every repetition
     """
 
-    def __init__(self, name, command, evidence=None, env=None, extra=()):
+    def __init__(self, name, command, evidence=None, env=None, extra=(), workload=None):
         self.name = name
         self.command = [str(part) for part in command]
         self.evidence = evidence
         self.env = env or {}
         self.extra = tuple(extra)
+        self.workload = workload  # replaces the name of the measured workload
 
     def arguments(self, workload, size, reps):
-        return [workload, str(size), str(reps), *map(str, self.extra)]
+        return [self.workload or workload, str(size), str(reps), *map(str, self.extra)]
 
 
 def environment(extra):

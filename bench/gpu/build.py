@@ -112,10 +112,13 @@ def programs(domain, folder, cores):
     return found, missing, {name: digest(path) for name, path in paths.items()}
 
 
-def metal_modes(found, modes):
-    """Variants of the Metal program, selected by its fourth argument."""
-    return [Program(f"metal-{mode}", p.command, p.evidence, p.env, [mode])
-            for p in found if p.name == "metal" for mode in modes]
+def variants(found, plan):
+    """Further programs that a workload asks for in workloads.json."""
+    modes = [Program(f"metal-{mode}", p.command, p.evidence, p.env, [mode])
+             for p in found if p.name == "metal" for mode in plan.get("metal_modes", [])]
+    other = plan.get("rust_reference")
+    return modes + [Program(f"{p.name}:{other}", p.command, p.evidence, p.env, p.extra, other)
+                    for p in found if p.name.startswith("rust-") and other]
 
 
 def salted(source, target, pattern):

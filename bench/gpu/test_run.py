@@ -104,7 +104,7 @@ class Workers(unittest.TestCase):
         return types.SimpleNamespace(**{"check": False, "cold": 0, "rounds": 6, "reps": 3, **changes})
 
     def measure(self, programs, sizes=(8,), **changes):
-        return run.measure(programs, "fill", sizes, self.options(**changes), self.tmp, self.lock)
+        return run.measure(programs, "fill", sizes, self.options(**changes), self.tmp, run.Turn(self.lock))
 
 
 class Protocol(unittest.TestCase):
@@ -157,6 +157,18 @@ class Protocol(unittest.TestCase):
             env = protocol.environment({"VELA_GPU_TRACE": "1"})
         self.assertEqual((env.get("VELA_GPU"), env.get("MTL_DEBUG_LAYER"), env["KEPT"], env["VELA_GPU_TRACE"]),
                          (None, None, "1", "1"))
+
+
+class Variants(unittest.TestCase):
+    def test_programs_that_a_workload_adds(self):
+        found = [Program("rust-1", ["r"], extra=[1]), Program("rust-14", ["r"], extra=[14]),
+                 Program("metal", ["m"], "metal"), Program("vela", ["v"])]
+        self.assertEqual(build.variants(found, {}), [])
+        added = build.variants(found, {"metal_modes": ["batch"], "rust_reference": "byRows"})
+        self.assertEqual([(p.name, p.evidence, p.arguments("product", 8, 2)) for p in added],
+                         [("metal-batch", "metal", ["product", "8", "2", "batch"]),
+                          ("rust-1:byRows", None, ["byRows", "8", "2", "1"]),
+                          ("rust-14:byRows", None, ["byRows", "8", "2", "14"])])
 
 
 class Verdicts(unittest.TestCase):
@@ -241,7 +253,8 @@ class Runs(Workers):
         self.assertEqual([r["size"] for r in found["workloads"][0]["rows"]], [8, 64])
         for key in ("machine", "toolchains", "revision", "load_before", "load_after"):
             self.assertIn(key, report)
-        self.assertEqual(report["lock_periods"], 2 * 2 * 6)
+        # Two sizes with two measurements each, and every turn was short.
+        self.assertEqual(report["lock_periods"], 4)
         self.assertIn("No size from which it wins consistently.", out.getvalue())
         self.assertNotIn(str(Path.home()), target.read_text())
 
@@ -250,7 +263,7 @@ class Locks(Workers):
     def test_no_timed_run_while_another_benchmark_holds_the_lock(self):
         done = []
         job = threading.Thread(target=lambda: done.append(run.rounds(
-            [self.fake("vela")], "fill", 8, 2, 2, 11, self.lock, [], random.Random(1))))
+            [self.fake("vela")], "fill", 8, 2, 2, 11, run.Turn(self.lock), random.Random(1))))
         with open(self.lock, "a") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
             job.start()
@@ -264,13 +277,34 @@ class Locks(Workers):
         with open(self.lock, "a") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
             with self.assertRaisesRegex(run.Busy, "held by another benchmark"):
-                with run.exclusive(self.lock, timeout=0.1):
+                with run.Turn(self.lock, timeout=0.1):
                     self.fail("entered")
+            fcntl.flock(other, fcntl.LOCK_UN)
+        # The abandoned wait must not keep the lock for itself.
+        turn = run.Turn(self.lock, timeout=10)
+        with turn:
+            pass
+        turn.close()
+
+    def test_a_turn_ends_after_its_budget(self):
+        held = []
+        turn = run.Turn(self.lock, held=held)
+        for number in range(4):
+            turn.BUDGET = 0 if number == 2 else 20
+            with turn:
+                with open(self.lock, "a") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(len(held), number // 2 if number < 3 else 1)
+        turn.close()
+        self.assertEqual(len(held), 2)
+        with self.assertRaises(ValueError), turn:
+            raise ValueError
+        self.assertEqual(len(held), 3)
 
     def test_two_runners_never_overlap(self):
         script = ("import sys, random; sys.path.insert(0, sys.argv[1]); import run; from protocol import Program; "
                   "run.rounds([Program('vela', [sys.executable, '-I', *sys.argv[3:]])], 'fill', 8, 1, 5, 11, "
-                  "sys.argv[2], [], random.Random(1))")
+                  "run.Turn(sys.argv[2]), random.Random(1))")
         command = [sys.executable, "-c", script, str(build.HERE), self.lock,
                    str(self.tmp / "fake.py"), "cpu", "100", str(self.log)]
         jobs = [subprocess.Popen(command, env={**os.environ, "FAKE_OWNER": owner, "FAKE_SLEEP": "0.02"})
@@ -294,7 +328,7 @@ class Cold(Workers):
     def test_every_cold_start_uses_new_kernel_names(self):
         before = self.worker.read_bytes()
         metal = Program("metal", [self.worker], "metal")
-        runs = run.cold_starts([metal, self.fake("vela")], "fill", 8, 2, 11, self.lock, [], random.Random(1), self.tmp)
+        runs = run.cold_starts([metal, self.fake("vela")], "fill", 8, 2, 11, run.Turn(self.lock), random.Random(1), self.tmp)
         self.assertEqual([(r["program"], r["cache"]) for r in runs], [("metal", "cleared"), ("metal", "filled")] * 2)
         names = [r["trace_summary"] for r in runs]
         self.assertEqual((names[0], names[2]), (names[1], names[3]))
