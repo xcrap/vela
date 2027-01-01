@@ -457,6 +457,10 @@ fn main() {
         done = self.vela("explain", "tile.vel", "--with-gpu")
         self.assertIn("tile.vel:8:5  [refused] mark: calls note, which calls print\n", done.stdout)
 
+    def test_loader_is_ordinary_vela(self):
+        # The loader is also a valid hosted program, apart from its dialect.
+        self.vela("check", ROOT / "packages/vela/bootstrap/core/bundle.vel")
+
     def test_library_loops(self):
         # Loops outside the user's modules never run on the GPU.
         report = json.loads(self.vela("explain", ROOT / "examples/async/race.vel", "--with-gpu", "--json").stdout)

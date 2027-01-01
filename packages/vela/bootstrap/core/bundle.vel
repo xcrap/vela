@@ -978,8 +978,7 @@ fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[], 
 }
 
 // Increasing byte offsets in the program, one on each line.
-fn readOffsets(path: string, mut found: vector) {
-    data = readFile(path)?
+fn readOffsets(data: string, mut found: vector) {
     n = 0
     for c in data {
         if c == 10 {
@@ -1114,7 +1113,8 @@ fn main() {
     }
     wanted = vector()
     if mode == "--places" {
-        readOffsets(arg(2), mut wanted)
+        offsets = readFile(arg(2))?
+        readOffsets(offsets, mut wanted)
         meta[2] = ~0
     }
     if mapping { meta[7] = 1 }
