@@ -199,7 +199,7 @@
     }
     <span class="call">print</span>(regex.countLines(p, data))
 }</code></pre></div>
-<p>One search takes time in proportion to the input for every pattern, because there is no backtracking. Patterns work on bytes, and groups do not capture. The <a href="https://github.com/xcrap/vela/blob/main/docs/regex.md">pattern guide</a> has the syntax and the limits. For plain text use <code>scan.find</code>, <code>scan.findByte</code>, <code>scan.findLast</code> and <code>scan.count</code> from the <a href="bytes.html">byte guide</a>.</p>
+<p>One search takes time in proportion to the input for every pattern, because there is no backtracking. A loop over <code>find</code>, as above, and <code>count</code> can still take quadratic time for a few patterns, such as <code>a[^z]*z|a</code> on a long run of the letter a. Use <code>lines</code> or <code>countLines</code> for patterns or text from strangers. Patterns work on bytes, and groups do not capture. The <a href="https://github.com/xcrap/vela/blob/main/docs/regex.md">pattern guide</a> has the syntax and the limits. For plain text use <code>scan.find</code>, <code>scan.findByte</code>, <code>scan.findLast</code> and <code>scan.count</code> from the <a href="bytes.html">byte guide</a>.</p>
 <h2 id="compress-and-decompress"><a href="#compress-and-decompress">Compress and decompress</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> flate
 

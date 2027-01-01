@@ -21,6 +21,8 @@ on:
       - 'tools/derive.py'
       - 'packages/vela/tests/derive.py'
       - 'packages/vela/tests/io_*'
+      - 'packages/vela/tests/byte_sums.py'
+      - 'packages/vela/tests/loop_locals.py'
       - 'packages/vela-http'
       - 'packages/vela-sqlite'
       - 'packages/vela-ui'
@@ -254,8 +256,8 @@ jobs:
       - name: Test each module, and keep going after a failure
         run: |
           failed=
-          for name in file map stream walk search regex inflate compress batch number print; do
-            echo "== io_$name.py"
-            python3 -B "packages/vela/tests/io_$name.py" || failed="$failed $name"
+          for name in io_file io_map io_stream io_walk io_search io_regex io_inflate io_compress io_batch io_number io_print byte_sums loop_locals; do
+            echo "== $name.py"
+            python3 -B "packages/vela/tests/$name.py" || failed="$failed $name"
           done
           test -z "$failed" || { echo "failed:$failed"; exit 1; }
