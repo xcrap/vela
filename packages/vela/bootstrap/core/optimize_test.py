@@ -853,6 +853,58 @@ fn main() {{ run(1, 2, 3) }}
                 self.assertEqual("str x0, [sp, #-16]!" in run, count > 12)
                 self.assertEqual(output, "".join(f"{i % 3 + 1}\n" for i in range(count)))
 
+    def test_scoped_vector_owner_reuse(self):
+        # The first swap leaves an empty local. The second hands the
+        # outgoing rows to locals. Their record snapshots must survive
+        # reuse of both payloads by a later call with matching sizes.
+        base, _, output = self.verify("""
+struct Saved { items: vector, label: byteVector }
+fn head(data: vector) -> u64 { return data[0] }
+fn first(data: byteVector) -> u64 { return data[0] }
+fn put(mut rows: vectors, mut labels: byteVectors, seed: u64) -> Saved {
+    a = vector(16)
+    b = byteVector(128)
+    push(mut a, seed)
+    push(mut b, seed + 1)
+    swapRow(mut rows[0], mut a)
+    swapRow(mut labels[0], mut b)
+    saved = Saved(a, b)
+    saved.label = b
+    return saved
+}
+fn moved(mut rows: vectors) {
+    row = vector(16)
+    push(mut row, 97)
+    other = move row
+    swapRow(mut rows[0], mut other)
+}
+fn overwrite() {
+    a = vector(16)
+    b = byteVector(128)
+    push(mut a, 300)
+    push(mut b, 211)
+}
+fn main() {
+    rows = vectors(1)
+    labels = byteVectors(1)
+    empty = put(mut rows, mut labels, 11)
+    saved = put(mut rows, mut labels, 27)
+    overwrite()
+    print(empty.items.len)
+    print(head(rows[0]))
+    print(first(labels[0]))
+    moved(mut rows)
+    overwrite()
+    print(head(rows[0]))
+    old = saved.items
+    copy = saved.label
+    print(head(old))
+    print(first(copy))
+}
+""")
+        self.assertEqual(base.count(".Lvector_drop_v1_"), 4)
+        self.assertEqual(output, "0\n27\n28\n97\n11\n12\n")
+
     def test_local_vector_headers(self):
         # Two buffers fit in 128 bytes, but two additional managed
         # headers would need another 96. Keep both vectors live.

@@ -46,11 +46,11 @@ fn main() {
 """
 
 
-# Disable every OSXSAVE check, including the word sum and the three
+# Disable every OSXSAVE check, including both sums and the three
 # sites that populate the shared byte and decimal reader dispatch.
 UTF8_MASKS = (("avx512bw", "f7 c1 02 00 00 00", 1),
               ("avx2", "81 e3 00 00 01 40", 1),
-              ("scalar", "81 e1 00 00 00 18", 5))
+              ("scalar", "81 e1 00 00 00 18", 6))
 
 
 GUARD = r"""
@@ -299,7 +299,7 @@ fn main() {
             "48 0f bc c0 48 c1 e8 03",  # first unequal byte in a word
             "66 0f db c2 66 0f db cb",  # AND four SSE2 masks
             "c4 e2 7d 17 c0",  # vptest ymm0,ymm0
-        ), (("sse2", "81 e1 00 00 00 18", 2),))
+        ), (("sse2", "81 e1 00 00 00 18", 3),))
 
     def test_word_boundaries(self):
         data = bytearray()
@@ -437,7 +437,7 @@ fn main() {
             "66 0f f2 c1 66 0f 62 c2",  # 4..7 digits, shift then combine dwords
             "66 0f f3 c1 66 0f 6c c2",  # 8..16 digits, shift then combine qwords
             "66 0f 6b c0 66 0f f5 05",  # packssdw / pmaddwd [rip+weights]
-        ), (("sse2", "81 e1 00 00 00 18", 2),))
+        ), (("sse2", "81 e1 00 00 00 18", 3),))
 
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
@@ -495,6 +495,86 @@ fn main() {
 }
 """, data, (), ())
 
+    def test_hex_mapped_decode(self):
+        # Recycle dirty output between successful calls, odd lengths,
+        # size mismatches and invalid final digits. Both vector and
+        # managed decoders must initialize the entire visible buffer.
+        self.compare("""
+import hex
+
+fn check(s: string, n: u64, ok: bool) {
+    dst = heap(n)
+    if hex.decode(s, mut dst) != ok { fail("unexpected decode status") }
+    total = 0
+    for b in dst { total = total + b }
+    if ok {
+        if total != 234 || dst[0] != 217 || dst[n-1] != 17 { fail("decoded bytes") }
+    } else if total != 0 { fail("uninitialized output") }
+}
+
+fn main() {
+    n = 1048591
+    raw = heap(n)
+    raw[0] = 217
+    raw[n-1] = 17
+    encoded = hex.encode(raw)
+    odd = slice(encoded, 0, encoded.len-1)?
+    bad = odd + "G"
+    for i in 0..3 {
+        check(encoded, n, true)
+        check(odd, n, false)
+        check(encoded, n, true)
+        check(encoded, n-1, false)
+        check(encoded, n, true)
+        check(bad, n, false)
+    }
+    print(0)
+}
+""", b"", ("48 8d 04 1b 49 3b 42 f8",),
+                     (("scalar", "81 e1 00 00 00 18", 4),))
+
+    def test_strided_fold(self):
+        self.compare("""
+fn main() {
+    s = "0123456789abcdef"
+    for i in 0..10 { s = s + s }
+    for start in 0..52 {
+        reference = ~start
+        for j in start..s.len {
+            if (j-start)%13 == 0 { reference = (reference ^ s[j]) * 4294967327 }
+        }
+        v = ~start
+        i = start
+        while i < s.len {
+            v = (v ^ s[i]) * 4294967327
+            i = i + 13
+        }
+        if v != reference { fail("stride") }
+    }
+    print(0)
+}
+""", b"", ("41 0f b6 14 02 49 31 d3 4c 0f af db",), ())
+
+    def test_byte_sum_dispatch_and_tails(self):
+        self.compare("""
+fn fold(data: u8[], seed: u64) -> u64 {
+    total = seed
+    for b in data { total = total + b }
+    return total
+}
+fn main() {
+    data = heap(4497)
+    for i in 0..data.len { data[i] = 255 }
+    for i in 0..3 {
+        for n in 4094..4226 {
+            if fold(view(data, i, n), ~n) != ~n + 255*n { fail("byte sum") }
+        }
+    }
+    print(0)
+}
+""", b"", ("c5 fd f6 57 20 c5 f5 d4 ca",),
+                     (("sse2", "81 e1 00 00 00 18", 2),))
+
     def test_hex_mapped_results(self):
         # Vary lengths within a single physical extent. Preserve one
         # encoded string while the other allocations become collectible.
@@ -529,7 +609,7 @@ fn main() {
         self.compare(HEX_PROGRAM, data, (
             "c4 e3 fd 00 04 06 d8",  # vpermq encode
             "c4 c2 75 04 d3",        # vpmaddubsw decode
-        ), (("scalar", "81 e1 00 00 00 18", 3),))
+        ), (("scalar", "81 e1 00 00 00 18", 4),))
 
     def test_utf8(self):
         data = bytearray()

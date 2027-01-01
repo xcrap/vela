@@ -88,11 +88,21 @@ class JsonScans(NativeCase):
             self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
             exe.chmod(0o700)
             image = exe.read_bytes()
-            for code in ("42 32 7c 13 0f 49 0f af fb 48 83 c6 10",
+            for code in ("42 0f b6 4c 13 0f 48 31 cf 49 0f af fb",
+                         "48 3b 73 f8 73 1c 80 3c 33 20 76 16 48 89 f3",  # token at cursor
+                         "c4 e2 79 00 44 08 50 c4 e2 79 04 40 20",  # fractional digits
+                         "66 0f 74 c2 66 0f d7 c0 35 ff ff 00 00",  # indentation
                          "c1 e8 08 0f b6 c8 83 e9 30 83 f9 09",  # integer prefix
                          "48 69 ff 10 27 00 00 48 01 c7", "66 0f ef c3 66 0f de c2", "66 0f f8 c2 66 0f 6f c8",
                          "66 0f 74 f4 66 0f eb ce", "48 c1 e0 08 48 09 c6 48 89 fb"):
                 self.assertEqual(bytes.fromhex(code) in image, native, code)
+            if native:
+                # Replay each native probe with only the cached SSE2 width.
+                dispatch = bytes.fromhex("41 0f b6 87 18 02 00 00")
+                self.assertIn(dispatch, image)
+                baseline = self.base / "sse2"
+                baseline.write_bytes(image.replace(dispatch, bytes.fromhex("b8 01 00 00 00 90 90 90")))
+                baseline.chmod(0o700)
             for width in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 65]:
                 # Run from every alignment, including starts on UTF-8
                 # continuation bytes, past EOF and at the wrapping limit.
@@ -108,12 +118,22 @@ class JsonScans(NativeCase):
                 raw = (b"A" * 50 + b'"' + b"z" * 50 + b"\\" + b"X" * 50 + b"\x1f" +
                        bytes(range(256)) + b"b" * width + b"\x1f" +
                        (b" !#$%~\x7f\x80\xfe\xff" * 7) + b"\\")
+                if width == 1:
+                    # Check all SIMD digit counts, including a second point,
+                    # exponents, whitespace, and invalid control characters.
+                    doc += b",".join(b"13." + b"456789123456789123"[:k] + tail
+                                     for k in range(19) for tail in (b".5", b"E5", b"e9", b"x19"))
+                    doc += b"\n" + b" " * 64 + b"\t" + b" " * 31 + b"\x0b"
+                    raw += (b"z" * 63 + b'"') * 18
                 raw += b"z" * max(0, len(doc) - len(raw))
                 if width == 0:
                     doc = raw = b""
                 doc_path.write_bytes(doc)
                 raw_path.write_bytes(raw)
                 values = list(map(int, self.run_cmd(exe, doc_path, raw_path).stdout.split()))
+                if native:
+                    fallback = self.run_cmd(baseline, doc_path, raw_path).stdout.split()
+                    self.assertEqual(values, list(map(int, fallback)))
                 for row, at in enumerate([*range(len(raw) + 2), MASK]):
                     self.assertEqual(tuple(values[8*row:8*row+8]), expected(doc, raw, at),
                                      (name, width, at))

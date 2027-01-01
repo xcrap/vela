@@ -448,6 +448,35 @@ fn wideSum(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// YMM0 stays zero, YMM1 holds four wrapping sums, YMM2 is scratch
+// (x3 receives the final byte in sumByteTail). Consume complete spans
+// only, then let the ordinary SSE2 path handle up to 127 bytes.
+fn wideByteSum(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4881fe00100000) // cmp rsi,4096
+    short = x86.op(mut out, p, 0x0f82)
+    p = x86.scanWidth(mut out, short+4)
+    narrow = x86.op(mut out, p, 0x83f8020f82)
+    loop = x86.op(mut out, narrow+4, 0xc5fdefc0c5f5efc9) // zero both
+    p = loop
+    for i in 0..4 {
+        p = x86.op(mut out, p, 0xc5fdf65700 | (i*32)) // vpsadbw [rdi+offset]
+        p = x86.op(mut out, p, 0xc5f5d4ca) // vpaddq
+    }
+    p = x86.op(mut out, p, 0x4881c780000000) // rdi += 128
+    p = x86.op(mut out, p, 0x4881ee80000000) // rsi -= 128
+    p = x86.op(mut out, p, 0x4881fe8000000073)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0xc4e37d39c801) // vextracti128 xmm0,ymm1,1
+    p = x86.op(mut out, p, 0xc5f9d4c1)
+    p = x86.op(mut out, p, 0xc5f173d808)
+    p = x86.op(mut out, p, 0xc5f9d4c1)
+    p = x86.op(mut out, p, 0xc4e1f97ec0c5f877)
+    p = x86.op(mut out, p, 0x4801c3) // add rbx,rax
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, narrow, p)
+    return p
+}
+
 // Fold any remaining complete eight-byte groups with SSE2. MOVQ clears
 // the upper half, so PSADBW against zero leaves the sum in the low lane.
 // Only after a full group can we read the last eight bytes and shift
@@ -495,7 +524,7 @@ fn sumBlocks(byte: bool, mut out: u8[], at: u64) -> u64 {
     empty = 0
     if byte {
         empty = x86.op(mut out, pos, 0x4885f60f84)
-        pos = empty + 4
+        pos = wideByteSum(mut out, empty+4)
     } else { pos = wideSum(mut out, pos) }
     pos = x86.op(mut out, pos, 0x4883fe00 | count) // cmp rsi,count
     tail = x86.op(mut out, pos, 0x72)             // jb scalar

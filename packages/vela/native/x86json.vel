@@ -80,10 +80,11 @@ fn blockMask(kind: u64, mut out: u8[], at: u64) -> u64 {
 fn hashGroup(mut out: u8[], at: u64, n: u64) -> u64 {
     p = at
     for offset in 0..n {
-        // A byte XOR touches only the low eight bits of the accumulator,
-        // exactly like XOR with a zero-extended byte. Multiply all 64 bits.
-        p = x86.op(mut out, p, 0x42327c13)         // xor dil,[rbx+r10+offset]
+        // Load independently of the multiply chain. A full-width XOR
+        // avoids merging a partial register into the next product.
+        p = x86.op(mut out, p, 0x420fb64c13) // movzx ecx,[rbx+r10+offset]
         p = x86.put(mut out, p, 1, offset)
+        p = x86.op(mut out, p, 0x4831cf)
         p = x86.op(mut out, p, 0x490faffb)        // imul rdi,r11
     }
     return p
@@ -141,6 +142,58 @@ fn fractionGroups(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// Consume up to sixteen fractional digits. The limit covers every
+// loaded byte, including lookahead. A following exponent or extra digit
+// still reaches magnitude's ordinary syntax and width checks.
+fn packedFraction(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x498d4210)
+    small = x86.op(mut out, p, 0x4839d00f87)
+    p = x86.scanWidth(mut out, small+4)
+    p = x86.op(mut out, p, 0x4d89d3) // restore fraction start after CPUID
+    narrow = x86.op(mut out, p, 0x83f8020f82)
+    table = x86.op(mut out, narrow+4, 0x488d05)
+    p = x86.op(mut out, table+4, 0xc4a17a6f0413) // vmovdqu xmm0,[rbx+r10]
+    p = x86.op(mut out, p, 0xc5f9f800) // subtract ASCII zero
+    p = x86.op(mut out, p, 0xc5f9da4810)
+    p = x86.op(mut out, p, 0xc5f974c9c5f9d7c9) // mask of digits
+    p = x86.op(mut out, p, 0xf7d10fbcc94901ca) // NOT, BSF, consume 0..16
+    p = x86.op(mut out, p, 0x480faf7cc870) // scale by 10^count
+    p = x86.op(mut out, p, 0xc4e27900440850) // right-align only the digits
+    p = x86.op(mut out, p, 0xc4e279044020) // decimal pairs
+    p = x86.op(mut out, p, 0xc5f9f54030) // groups of four
+    p = x86.op(mut out, p, 0xc5f96bc0) // pack, each group <= 9999
+    p = x86.op(mut out, p, 0xc5f9f54040) // groups of eight
+    p = x86.op(mut out, p, 0xc4e1f97ec189c8)
+    p = x86.op(mut out, p, 0x48c1e920)
+    p = x86.op(mut out, p, 0x4869c000e1f505)
+    next = x86.op(mut out, p, 0x4801c84801c7e9)
+    p = next+4
+    x86control.rel(mut out, table, p)
+    for k in 0..5 {
+        value = 0x30303030
+        if k == 1 { value = 0x09090909 }
+        if k == 2 { value = 0x010a010a }
+        if k == 3 { value = 0x00010064 }
+        if k == 4 { value = 0x00012710 }
+        for j in 0..4 { p = x86.put(mut out, p, 4, value) }
+    }
+    // A sliding 16-byte shuffle inserts leading zeroes, then picks
+    // input lanes [0,count). Bytes after the delimiter cannot contribute.
+    for j in 0..16 { out[p+j] = 128 }
+    for j in 0..16 { out[p+16+j] = j }
+    p = p+32
+    factor = 1
+    for j in 0..17 {
+        p = x86.put(mut out, p, 8, factor)
+        factor = factor*10
+    }
+    x86control.rel(mut out, small, p)
+    x86control.rel(mut out, narrow, p)
+    p = fractionGroups(mut out, p)
+    x86control.rel(mut out, next, p)
+    return p
+}
+
 // Read one unsigned fixed-point magnitude in a leaf call. Bound the
 // input to 20 bytes plus one lookahead byte, enough for a decimal point
 // and 19 digits. Reject longer/exponent forms without publishing a prefix.
@@ -176,7 +229,7 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
     leading = 0
     integral = 0
     for part in 0..2 {
-        if part == 1 { p = fractionGroups(mut out, p) }
+        if part == 1 { p = packedFraction(mut out, p) }
         loop = p
         exits[part] = x86.op(mut out, p, 0x4939d20f83) // i == limit
         p = x86.op(mut out, exits[part] + 4, 0x420fb60413)
@@ -457,6 +510,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     control = 0
     single = 0
     last = 0
+    tokenAfterSpaces = 0
     if kind == space {
         // Most calls stop immediately or consume one byte. A space or
         // one of HT, LF and CR can be handled without setting up SIMD.
@@ -479,6 +533,21 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = repeatByte(mut out, p, 3, 9)
     } else if kind == space {
         p = repeatByte(mut out, p, 2, 32)
+        // After a line break, indentation is often entirely spaces.
+        // Consume full blocks and stop at the first other byte. Other
+        // controls still need the exact four-byte whitespace test.
+        loop = p
+        rest = x86.op(mut out, p, 0x488d46104839d077)
+        p = x86.op(mut out, rest+1, 0xf30f6f0433)
+        p = x86.op(mut out, p, 0x660f74c2660fd7c0)
+        first = x86.op(mut out, p, 0x35ffff000075)
+        p = x86.op(mut out, first+1, 0x4883c610eb)
+        p = x86.put(mut out, p, 1, loop-p-1)
+        out[first] = p-first-1
+        p = x86.op(mut out, p, 0x0fbcc04801c6)
+        tokenAfterSpaces = x86.op(mut out, p, 0x803c33200f87)
+        p = tokenAfterSpaces+4
+        out[rest] = p-rest-1
         p = repeatByte(mut out, p, 3, 9)
         p = repeatByte(mut out, p, 4, 10)
         p = repeatByte(mut out, p, 5, 13)
@@ -532,6 +601,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         x86control.rel(mut out, direct, p)
         x86control.rel(mut out, control, p)
         x86control.rel(mut out, single, p)
+        x86control.rel(mut out, tokenAfterSpaces, p)
         x86control.rel(mut out, last, p)
     }
     if token {

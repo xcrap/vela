@@ -124,6 +124,160 @@ class SmallArrays(unittest.TestCase):
                              marker and not changed)
             return image
 
+    def test_drop_vector_reuse(self):
+        # Two 160-byte extents share bin 266. Reuse must restore the
+        # exact chain and clear large dirty payloads before any sweep.
+        self.execute("""
+    adrp x21, .Abins
+    add x21, x21, :lo12:.Abins
+    mov x0, #4096
+    str x0, [x21, #2304]
+    mov x0, #16
+    bl vc_array
+    mov x19, x0
+    mov x0, #16
+    bl vc_array
+    mov x20, x0
+    mov x7, #-1
+    str x7, [x19]
+    str x7, [x20, #136]
+    mov x8, #16
+    stp x8, x8, [sp, #-32]!
+    stp x19, xzr, [sp, #16]
+    stp x8, x8, [sp, #-32]!
+    stp x20, xzr, [sp, #16]
+    str x8, [x21, #2200]
+    mov x0, #47
+    mov x1, #93
+    cmp x0, x1
+.Lvector_drop_v1_1:
+    add sp, sp, #32
+.Lvector_drop_v1_2:
+    add sp, sp, #32
+    b.hs vc_trap
+    cmp x0, #47
+    b.ne vc_trap
+    cmp x1, #93
+    b.ne vc_trap
+    ldr x8, [x21, #2200]
+    cbnz x8, vc_trap
+    ldr x8, [x21, #2272]
+    cmp x8, #1024
+    b.ne vc_trap
+    ldr x8, [x21, #2312]
+    add x7, x20, #144
+    cmp x8, x7
+    b.ne vc_trap
+    mov x0, #16
+    bl vc_array
+    cmp x0, x19
+    b.ne vc_trap
+    ldr x8, [x0]
+    cbnz x8, vc_trap
+    ldr x8, [x21, #2272]
+    cmp x8, #1024
+    b.ne vc_trap
+    mov x0, #16
+    bl vc_array
+    cmp x0, x20
+    b.ne vc_trap
+    ldr x8, [x0, #136]
+    cbnz x8, vc_trap
+    ldr x8, [x21, #2272]
+    cbnz x8, vc_trap
+""")
+
+    def test_drop_vector_guards(self):
+        # An unknown marker, different stack operation, invalid header,
+        # missing owner or changed free-list contract must do nothing.
+        body = """
+    mov x0, #16
+    bl vc_array
+    mov x19, x0
+    mov x8, #16
+    stp x8, x8, [sp, #-32]!
+    stp x19, xzr, [sp, #16]
+.Lvector_drop_v1_7:
+    add sp, sp, #32
+    ldur x9, [x19, #-16]
+    cmp x9, #161
+    b.ne vc_trap
+"""
+        self.execute(body, split=False)
+        self.execute(body, marker=False)
+        self.execute(body.replace("v1_7:", "v1_bad:"))
+        self.execute(body.replace("#32\n    ldur", "#16\n    add sp, sp, #16\n    ldur"))
+        self.execute(body.replace("mov x8, #16", "mov x8, #17"))
+        self.execute(body.replace("stp x19, xzr", "stp xzr, xzr"))
+        for size in (1, 16, 160, 162, 163, 177, 4097):
+            changed = body.replace("mov x8, #16", f"mov x9, #{size}\n    stur x9, [x19, #-16]\n    mov x8, #16")
+            self.execute(changed.replace("cmp x9, #161", f"mov x8, #{size}\n    cmp x9, x8"))
+
+    def test_empty_byte_vector_growth(self):
+        # The large cases cannot fit in this regular arena. A proven
+        # series requests the final mapping directly, with ordinary
+        # zeroed spare capacity and the same power-of-two header.
+        probe = bytes.fromhex("ff c8 0f bd c8 ff c1 bb 01 00 00 00 d3 e3")
+        for count in (9, 511, 524289, 1048576, 1048577, 4194304):
+            capacity = 1 << (count - 1).bit_length()
+            body = f"""
+    movz x22, #{count & 65535}
+    movk x22, #{count >> 16}, lsl #16
+    stp xzr, xzr, [sp, #-32]!
+    stp xzr, xzr, [sp, #16]
+    mov x0, sp
+    mov x21, x0
+    movz x0, #0
+    mov x12, x0
+    mov x0, x22
+    mov x20, x0
+    mov x0, x12
+    mov x19, x0
+    mov x1, x20
+    mov x0, x19
+    cmp x0, x1
+    b.hs .done
+.Lrepeat931:
+    mov x0, x19
+    and x0, x0, #255
+    mov x1, x0
+    mov x0, x21
+    bl vc_push_byte
+    add x19, x19, #1
+    mov x1, x20
+    cmp x19, x1
+    b.lo .Lrepeat931
+.done:
+    b.ne vc_trap
+    cmp x19, x22
+    b.ne vc_trap
+    ldp x4, x5, [sp]
+    cmp x4, x22
+    b.ne vc_trap
+    movz x8, #{capacity & 65535}
+    movk x8, #{capacity >> 16}, lsl #16
+    cmp x5, x8
+    b.ne vc_trap
+    ldp x6, x7, [sp, #16]
+    cbnz x7, vc_trap
+    ldur x9, [x6, #-8]
+    cmp x9, x8
+    b.ne vc_trap
+    add x6, x6, x22
+    sub x9, x6, #1
+    ldrb w7, [x9]
+    cmp x7, #{(count - 1) & 255}
+    b.ne vc_trap
+    ldrb w7, [x6]
+    cbnz x7, vc_trap
+    add sp, sp, #32
+"""
+            with self.subTest(count=count):
+                self.assertIn(probe, self.execute(body))
+                if count == 9:
+                    self.assertNotIn(probe, self.execute(body.replace("mov x0, sp", "mov x0, sp\n    mov x0, x0")))
+                    self.assertNotIn(probe, self.execute(body, marker=False))
+
     def test_local_initializers(self):
         # Dirty every payload byte. Check active values, unused capacity,
         # the spare NUL and padding, and the sentinel after the extent.

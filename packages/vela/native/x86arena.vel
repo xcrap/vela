@@ -554,6 +554,77 @@ fn insertFree(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A hosted compiler emits this private ownership marker only for a
+// normal scope exit, immediately before popping the vector header.
+// Neither a Vela identifier nor an external declaration can name it.
+fn dropLabel(name: string) -> bool {
+    prefix = ".Lvector_drop_v1_"
+    if name.len <= prefix.len { return false }
+    for j in 0..prefix.len { if name[j] != prefix[j] { return false } }
+    for j in prefix.len..name.len { if name[j] < '0' || name[j] > '9' { return false } }
+    return true
+}
+
+fn dropSites(src: u8[], symbols: dict, mut scans: u64[]) {
+    for k in 0..symbols.len {
+        if !dropLabel(keyAt(symbols, k)) { continue }
+        pos = valueAt(symbols, k)
+        i = pos / 4
+        if pos == 4*i && i >= 80 && i < scans.len-1 && scans[i] == 0 &&
+           x86row.word(src, i) == 0x910083ff { scans[i] = (11 << 32) | 15 }
+    }
+}
+
+fn decline(mut out: u8[], at: u64, branch: u64, mut exits: vector) -> u64 {
+    p = x86.op(mut out, at, branch)
+    push(mut exits, p)
+    return p+1
+}
+
+// The outgoing row owns its current buffer even after a swap. Only
+// recycle exact small arena blocks. Leave empty vectors, mappings and
+// large or unfamiliar layouts to GC. No guest register changes here.
+fn dropVector(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    exits = vector()
+    p = x86.op(mut out, at, 0x4d8b56104983ea10) // r10 = data - 16
+    p = x86.op(mut out, p, 0x488d05)
+    p = x86control.rel(mut out, p, bss+(symbols[".Karena"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4d89d34929c3) // r11 = header offset
+    p = decline(mut out, p, 0x41f6c30f75, mut exits)
+    p = x86.op(mut out, p, 0x488b05)
+    p = x86control.rel(mut out, p, bss+(symbols[".Kused"] & 0xffffffff))
+    p = decline(mut out, p, 0x4939c373, mut exits)
+    p = x86.op(mut out, p, 0x418b12ffca)   // strip allocated bit
+    // Rotating the low nibble into the top four bits rejects all
+    // other flags and misaligned sizes in the same unsigned test.
+    // For [32,4096) the surviving quotient is exactly extent/16 - 2.
+    p = x86.op(mut out, p, 0x8d4ae0c1c904) // ror ecx,4
+    p = decline(mut out, p, 0x81f9fe00000073, mut exits)
+    p = decline(mut out, p, 0x4901d34939c377, mut exits)
+    p = x86.op(mut out, p, 0x498b4208493b4608) // buffer length == capacity
+    p = decline(mut out, p, 0x75, mut exits)
+    p = x86.op(mut out, p, 0xb81201000029c8) // bin = 274 - quotient
+    p = x86.op(mut out, p, 0x488d0d)
+    p = x86control.rel(mut out, p, bss+(symbols[".Abins"] & 0xffffffff))
+    // Returning storage before a sweep changes the closest fit and
+    // invalidates the assumption that this part of BSS is untouched.
+    p = x86.op(mut out, p, 0x4c8b1cc1) // previous head
+    p = x86.op(mut out, p, 0x4989124d895a08) // free extent and link
+    p = x86.op(mut out, p, 0x4c8914c1) // new head
+    p = x86.op(mut out, p, 0x4c01d2) // end = header + extent
+    dirty = x86.op(mut out, p, 0x483b910809000076)
+    p = x86.op(mut out, dirty+1, 0x48899108090000)
+    out[dirty] = p-dirty-1
+    p = x86.op(mut out, p, 0x31d2)
+    p = x86.op(mut out, p, 0x48899198080000) // disable cached split
+    // Empty chains do not yet have a bit in the five-word bitmap.
+    linked = x86.op(mut out, p, 0x4d85db75)
+    p = x86.op(mut out, linked+1, 0x480fab81c0080000)
+    out[linked] = p-linked-1
+    for target in exits { out[target] = p-target-1 }
+    return p
+}
+
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Aword_tail_v1") ||
        symbols[".Aword_tail_v1"] != symbols[".Afast"] { return }
@@ -585,7 +656,10 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
             slow = symbols[".Awords"] / 4
             if smallRequest(src, symbols, scans, symbols[".Kwords_allocate"] / 4) &&
                smallRequest(src, symbols, scans, symbols["vc_bytes"] / 4) &&
-               searchBody(src, symbols, scans, slow) { scans[slow] = (11 << 32) | 11 }
+               searchBody(src, symbols, scans, slow) {
+                scans[slow] = (11 << 32) | 11
+                dropSites(src, symbols, mut scans)
+            }
         }
         entry = symbols["vc_array"] / 4
         if arrayBody(src, symbols, scans, entry, false) &&
@@ -810,6 +884,7 @@ fn recycle(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
 // A miss falls through to the original word array (0), pair probe (2),
 // word vector (3), byte vector (4), bytes (5) or packed array (6).
 fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == 15 { return dropVector(symbols, bss, mut out, at) }
     if kind == 7 { return blockIndex(symbols, bss, mut out, at) }
     if kind == 8 || kind == 12 { return skipWords(mut out, at, kind == 12) }
     if kind == 13 { return markWords(mut out, at) }

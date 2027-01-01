@@ -2168,7 +2168,7 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
                 if !resultType(p[5]) { reject(p, "cannot propagate an error here") }
                 print("mov sp, x29")
                 if !pairResult(p, p[5]) { failureValue(p, p[5] - 16777216) }
-                release(p, p[6], true)
+                release(mut p, p[6], true)
                 if pairResult(p, p[5]) { print("bl vc_pair_failure") }
                 finish()
             }
@@ -2417,7 +2417,7 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
 // error or control leaves the innermost loop.
 // The error path of ? has already discarded all temporaries and
 // partially evaluated expressions by restoring sp from x29.
-fn release(p: u64[], base: u64, unwound: bool) {
+fn release(mut p: u64[], base: u64, unwound: bool) {
     i = p[3]
     while i > base && i > p[6] {
         i = i - 1
@@ -2439,6 +2439,15 @@ fn release(p: u64[], base: u64, unwound: bool) {
             print("ldr x2, [x29, #" + text(p[at + 2]) + "]")
             print("bl vc_bytes_drop")
         } else if !unwound && p[1100 + i] > 1 {
+            // Only localVector creates a stack owner of either kind.
+            // Parameters are below p[6], moved sources have kind zero,
+            // and the destination of a move has no stack cleanup.
+            // Calls borrow, records clone and swapRow exchanges payloads.
+            // This marks the current owner, never its initial allocation.
+            if p[1100 + i] == 32 && (p[at + 1] == 11 || p[at + 1] == 16) {
+                p[2] = p[2] + 1
+                print(".Lvector_drop_v1_" + text(p[2]) + ":")
+            }
             print("add sp, sp, #" + text(p[1100 + i]))
         }
     }
@@ -3069,12 +3078,12 @@ fn block(s: string, mut p: u64[]) -> bool {
         else if startsMatch(s, mut p) { returned = matchBlock(s, mut p) }
         else if take(s, mut p, "break") {
             if p[12] == 0 { rejectAt(p, start, "outside_loop", "break outside loop") }
-            release(p, p[8184], false)
+            release(mut p, p[8184], false)
             print("b .Lcore" + text(p[12]))
         }
         else if take(s, mut p, "continue") {
             if p[13] == 0 { rejectAt(p, start, "outside_loop", "continue outside loop") }
-            release(p, p[8184], false)
+            release(mut p, p[8184], false)
             print("b .Lcore" + text(p[13]))
         }
         else if take(s, mut p, "return") {
@@ -3101,7 +3110,7 @@ fn block(s: string, mut p: u64[]) -> bool {
                 if p[503] != 0 && p[503] != ~0 { print("ldp x0, x1, [x0]") }
                 p[503] = 0
             }
-            release(p, p[6], false)
+            release(mut p, p[6], false)
             if pairResult(p, p[5]) {
                 // Set x2 after cleanup, which preserves only x0 and x1.
                 if p[505] == ~0 { print("mov x2, #0") }
@@ -3116,7 +3125,7 @@ fn block(s: string, mut p: u64[]) -> bool {
             returned = true
         } else { action(s, mut p) }
     }
-    if !returned { release(p, base, false) }
+    if !returned { release(mut p, base, false) }
     p[3] = base
     p[7] = p[7] - 1
     return returned
