@@ -15,8 +15,8 @@ typedef const uint8_t *bytes;
 typedef uint64_t word;
 #define VIEW (1ull << 63)
 enum { PAGE = 16384, ROOM = 8 * PAGE };
-extern void k_find(void);
-static _Atomic word checks, bodies;
+extern void k_find(void), k_find_byte(void), k_find_last(void), k_count(void), k_equal(void), k_lines(void), k_contains(void);
+static _Atomic word checks;
 
 static word rng(word *s) {
     *s ^= *s << 13;
@@ -70,7 +70,7 @@ static void fail(const char *what, bytes p, size_t n, bytes q, size_t m, word st
     _exit(1);
 }
 
-// Linear time reference, and the fallback of the kernel under test.
+// Linear time reference.
 static word kmp(bytes p, size_t n, word start, bytes q, size_t m) {
     if (start > n || m > n - start) return n;
     if (!m) return start;
@@ -107,12 +107,73 @@ static bytes resolve(word ref, size_t *n) {
     *n = d[-1];
     return ref & VIEW ? (bytes)d[0] : (bytes)d;
 }
-// .Nfind_body arrives here. Nothing that starts before the new start may match.
+
+// The other Vela bodies. Only ranges that do not fit, empty ones and bytes
+// above 255 arrive here, so that a kernel that gives up too often shows.
+static void refused(const char *what, int expected) {
+    if (!expected) { fprintf(stderr, "%s left a valid range to the Vela body\n", what); _exit(1); }
+}
 word find_body(word ref, word start, bytes needle) {
     size_t n;
-    bytes p = resolve(ref, &n);
-    atomic_fetch_add_explicit(&bodies, 1, memory_order_relaxed);
-    return kmp(p, n, start, needle, ((word *)needle)[-1]);
+    resolve(ref, &n);
+    word m = ((word *)needle)[-1];
+    refused("find", start > n || m > n - start || !m);
+    return start > n || m > n - start ? n : start;
+}
+word find_byte_body(word ref, word start, word value) {
+    size_t n;
+    resolve(ref, &n);
+    refused("findByte", start >= n || value > 255);
+    return n;
+}
+word find_last_body(word ref, word stop, word value) {
+    size_t n;
+    resolve(ref, &n);
+    refused("findLast", !stop || stop > n || value > 255);
+    return n;
+}
+word count_body(word ref, word start, word stop, word value) {
+    size_t n;
+    resolve(ref, &n);
+    refused("count", start >= stop || stop > n || value > 255);
+    return 0;
+}
+word contains_body(bytes text, bytes needle) {
+    word n = ((word *)text)[-1], m = ((word *)needle)[-1];
+    refused("contains", !m || m > n);
+    return !m;
+}
+word equal_body(word a, word b) {
+    size_t n, m;
+    resolve(a, &n);
+    resolve(b, &m);
+    refused("equal", n != m);
+    return 0;
+}
+// Arrays end at an unreadable page too, and a stray store would change what
+// lies in front of them.
+static _Thread_local uint8_t *array_end;
+// Another process can add line feeds to a mapped file while the kernel runs.
+static _Thread_local uint8_t *change;
+static _Thread_local size_t change_size;
+word *new_array(word count) {
+    word *p = (word *)array_end - count;
+    p[-1] = count;
+    p[-2] = 0x1234567890abcdef;
+    for (word i = 0; i < count; ++i) p[i] = ~0ull;
+    if (change) memset(change, 10, change_size);
+    // The collector may change every register that a call may change.
+    __asm__ volatile("movi v0.16b, #1\nmovi v5.16b, #1\nmovi v16.16b, #1\nmovi v17.16b, #1\n"
+                     "mov x1, #1\nmov x2, #1\nmov x3, #1\nmov x5, #1\nmov x6, #1\nmov x9, #1\nmov x10, #1\n"
+                     "mov x14, #1\nmov x15, #1\nmov x17, #1\n" ::: "v0", "v5", "v16", "v17", "x1", "x2", "x3",
+                     "x5", "x6", "x9", "x10", "x14", "x15", "x17");
+    return p;
+}
+word *lines_body(word ref) {
+    size_t n;
+    resolve(ref, &n);
+    refused("lineLengths", !n || change);
+    return change ? 0 : new_array(0);
 }
 
 typedef struct { uint8_t *low, *high; } area;   // usable bytes between two unreadable pages
@@ -128,6 +189,15 @@ static void check_find(bytes p, size_t n, word start, bytes q, size_t m, word wa
     word view[3] = {n, (word)p, 0};
     word got = call(k_find, (word)&view[1] | VIEW, start, (word)q, 0, 0);
     if (got != want) fail("find", p, n, q, m, start, got, want);
+    atomic_fetch_add_explicit(&checks, 1, memory_order_relaxed);
+    // A string has its length in front, which may be just after a guard page.
+    if (start || (word)p % 16384 < 8) return;
+    word before, size = n;
+    memcpy(&before, p - 8, 8);
+    memcpy((uint8_t *)p - 8, &size, 8);
+    got = call(k_contains, (word)p, (word)q, 0, 0, 0);
+    memcpy((uint8_t *)p - 8, &before, 8);
+    if (got != (!m || want != n)) fail("contains", p, n, q, m, 0, got, want != n);
     atomic_fetch_add_explicit(&checks, 1, memory_order_relaxed);
 }
 
@@ -149,8 +219,148 @@ static void parallel(const char *name, int count, void (*job)(int)) {
     fflush(stdout);
 }
 
-static _Thread_local area hay, pin;
-static void areas(void) { if (!hay.low) hay = guarded(ROOM), pin = guarded(ROOM); }
+static _Thread_local area hay, pin, words;
+static void areas(void) {
+    if (!hay.low) hay = guarded(ROOM), pin = guarded(ROOM), words = guarded(8 * ROOM), array_end = words.high;
+}
+
+// The single byte functions, for one range of one buffer.
+static void check_bytes(bytes p, size_t n, word start, word stop, int value) {
+    word view[3] = {n, (word)p, 0}, ref = (word)&view[1] | VIEW;
+    uint8_t c = (uint8_t)value;
+    word first = n, last = n, count = 0;
+    for (word i = start; i < n; ++i) if (p[i] == c) { first = i; break; }
+    if (stop <= n) for (word i = stop; i-- > 0;) if (p[i] == c) { last = i; break; }
+    if (start <= stop && stop <= n) for (word i = start; i < stop; ++i) count += p[i] == c;
+    word got = call(k_find_byte, ref, start, (word)value, 0, 0);
+    if (got != first) fail("findByte", p, n, &c, 1, start, got, first);
+    got = call(k_find_last, ref, stop, (word)value, 0, 0);
+    if (got != last) fail("findLast", p, n, &c, 1, stop, got, last);
+    got = call(k_count, ref, start, stop, (word)value, 0);
+    if (got != count) fail("count", p, n, &c, 1, start, got, count);
+    atomic_fetch_add_explicit(&checks, 3, memory_order_relaxed);
+}
+static void check_lines(bytes p, size_t n) {
+    word view[3] = {n, (word)p, 0}, next = 0, from = 0;
+    word *got = (word *)call(k_lines, (word)&view[1] | VIEW, 0, 0, 0, 0);
+    for (word i = 0; i < n; ++i) if (p[i] == 10) {
+        if (got[next] != i - from) fail("lineLengths", p, n, p, 0, next, got[next], i - from);
+        from = i + 1;
+        ++next;
+    }
+    if (from < n && got[next++] != n - from) fail("last lineLengths", p, n, p, 0, next - 1, got[next - 1], n - from);
+    if (got[-1] != next || got[-2] != 0x1234567890abcdef || (n && (uint8_t *)(got + next) != array_end))
+        fail("lineLengths count", p, n, p, 0, 0, got[-1], next);
+    atomic_fetch_add_explicit(&checks, 1, memory_order_relaxed);
+}
+static void check_equal(bytes p, bytes q, size_t n, size_t m, word want) {
+    word a[3] = {n, (word)p, 0}, b[3] = {m, (word)q, 0};
+    word got = call(k_equal, (word)&a[1] | VIEW, (word)&b[1] | VIEW, 0, 0, 0);
+    if (got != want) fail("equal", p, n, q, m, 0, got, want);
+    atomic_fetch_add_explicit(&checks, 1, memory_order_relaxed);
+}
+
+// Every length to 200 at every alignment of the end, and after the guard
+// page, with no match, one match at each place, and many.
+static void bytes_small(int n) {
+    areas();
+    word seed = 31 + (word)n;
+    for (int align = 0; align < 80; ++align) {
+        uint8_t *p = align < 64 ? hay.high - n - align : hay.low + align - 64;
+        memset(p - (align < 64 ? 64 : 0), 10, (size_t)n + 64);   // matches outside the range
+        memset(p, 'x', (size_t)n);
+        check_bytes(p, (size_t)n, 0, (word)n, 10);
+        for (int i = 0; i < n; i += align ? 7 : 1) {
+            p[i] = 10;
+            word a = rng(&seed) % (word)(n + 1), b = rng(&seed) % (word)(n + 1);
+            check_bytes(p, (size_t)n, 0, (word)n, 10);
+            check_bytes(p, (size_t)n, (word)i, (word)i + 1, 10);
+            check_bytes(p, (size_t)n, (word)i + 1, (word)i, 10);
+            check_bytes(p, (size_t)n, a < b ? a : b, a < b ? b : a, 10);
+            check_lines(p, (size_t)n);
+            p[i] = 'x';
+        }
+        for (int density = 1; density < 9; density += 3) {
+            for (int i = 0; i < n; ++i) p[i] = rng(&seed) % (word)density ? 'x' : 10;
+            word a = rng(&seed) % (word)(n + 2), b = rng(&seed) % (word)(n + 2);
+            check_bytes(p, (size_t)n, a, b, 10);
+            check_bytes(p, (size_t)n, b, a, 'x');
+            check_bytes(p, (size_t)n, 0, (word)n, 10);
+            check_lines(p, (size_t)n);
+        }
+    }
+}
+static void equal_small(int n) {
+    areas();
+    word seed = 99 + (word)n;
+    for (int i = 0; i < 64 * 64; i += n % 3 ? 61 : 1) {
+        uint8_t *p = hay.high - n - i % 64, *q = pin.high - n - i / 64;
+        for (int k = 0; k < n; ++k) p[k] = q[k] = (uint8_t)rng(&seed);
+        check_equal(p, q, (size_t)n, (size_t)n, 1);
+        if (!n) continue;
+        check_equal(p, q, (size_t)n, (size_t)n - 1, 0);
+        for (int k = 0; k < (i < 200 ? n : 1); ++k) {
+            int at = i < 200 ? k : (int)(rng(&seed) % (word)n);
+            q[at] ^= (uint8_t)(1 << rng(&seed) % 8);
+            check_equal(p, q, (size_t)n, (size_t)n, 0);
+            q[at] = p[at];
+        }
+    }
+}
+static void bytes_random(int job) {
+    areas();
+    word seed = 4242 + (word)job * 131;
+    for (int round = 0; round < 12; ++round) {
+        size_t n = rng(&seed) % ROOM;
+        uint8_t *p = hay.high - n;
+        word rare = 1 + rng(&seed) % (round & 1 ? 3 : 5000);
+        for (size_t i = 0; i < n; ++i) p[i] = rng(&seed) % rare ? (uint8_t)rng(&seed) : 10;
+        word a = rng(&seed) % (n + 1), b = rng(&seed) % (n + 1);
+        check_bytes(p, n, a < b ? a : b, a < b ? b : a, 10);
+        check_bytes(p, n, 0, n, round & 2 ? 0 : 255);
+        check_lines(p, n);
+    }
+    // Full lanes: every byte matches for longer than a lane can count.
+    size_t n = ROOM - rng(&seed) % 300;
+    uint8_t *p = hay.high - n;
+    memset(p, 10, n);
+    check_bytes(p, n, 0, n, 10);
+    if (job % 50 == 0) check_lines(p, n);
+}
+// Ranges that wrap, reversed ranges and values that are not bytes.
+static void bytes_edges(void) {
+    areas();
+    uint8_t *p = hay.high - 90;
+    memset(p, 10, 90);
+    word bad[] = {0, 1, 89, 90, 91, 1ull << 32, 1ull << 62, 1ull << 63, ~0ull - 90, ~0ull - 89, ~0ull};
+    for (size_t i = 0; i < 11; ++i) for (size_t k = 0; k < 11; ++k) {
+        word view[3] = {90, (word)p, 0}, ref = (word)&view[1] | VIEW, a = bad[i], b = bad[k];
+        check_bytes(p, 90, a, b, 10);
+        for (word value = 266; value; value <<= 7) {
+            if (call(k_find_byte, ref, a, value, 0, 0) != 90 || call(k_find_last, ref, b, value, 0, 0) != 90 ||
+                call(k_count, ref, a, b, value, 0)) fail("wide byte", p, 90, p, 0, a, value, 0);
+        }
+    }
+    check_lines(hay.high, 0);
+    // The array has one word, or a few, and ends at an unreadable page.
+    for (size_t n = 2; n < 300; ++n) for (size_t lines = 0; lines < 3 && lines + 1 < n; ++lines) {
+        uint8_t *q = hay.high - n;
+        memset(q, 'x', n);
+        memset(q, 10, lines);
+        word view[3] = {n, (word)q, 0};
+        change = q, change_size = n;
+        word got = call(k_lines, (word)&view[1] | VIEW, 0, 0, 0, 0);
+        change = 0;
+        if (got) fail("changed data", q, n, q, 0, lines, got, 0);
+    }
+    memset(p, 10, 90);
+    check_equal(hay.high, pin.high, 0, 0, 1);
+    word view[3] = {90, (word)p, 0};
+    memcpy(pin.high - 90, p, 90);
+    if (call(k_equal, (word)&view[1] | VIEW, plain(pin.high - 90, 90), 0, 0, 0) != 1 ||
+        call(k_count, plain(p, 90), 3, 90, 10, 0) != 87 || call(k_find_last, plain(p, 90), 90, 10, 0, 0) != 89 ||
+        call(k_find_byte, plain(p, 90), 5, 10, 0, 0) != 5) fail("plain buffers", p, 90, p, 0, 0, 0, 0);
+}
 
 // Every length to 130 at every alignment of the end, and right after the
 // guard page. A needle of each length sits at each place, and near misses
@@ -247,7 +457,7 @@ static word instructions(void) {
 }
 // Repetitive inputs must take a number of instructions that is linear in
 // both lengths. These would take billions if each candidate were compared
-// from the beginning. The bound leaves room for the C fallback.
+// from the beginning. 
 static void find_linear(void) {
     size_t n = 1 << 21;
     area big = guarded(n), pat = guarded(1 << 20);
@@ -269,6 +479,7 @@ static void find_linear(void) {
         word got = call(k_find, (word)&view[1] | VIEW, 0, (word)q, 0, 0);
         word used = instructions() - before;
         if (got != want) fail("linear find", p, n, q, m, 0, got, want);
+        if (getenv("SHOW")) printf("kind %d needle %zu: %.2f instructions a byte\n", kind, m, (double)used / (double)(n + m));
         if (used > 40 * (n + m) + 1000000) {
             fprintf(stderr, "find took %llu instructions for kind %d and %zu bytes\n", used, kind, m);
             exit(1);
@@ -280,8 +491,11 @@ int main(void) {
     parallel("find small", 131, find_small);
     parallel("find last", 131, find_last);
     parallel("find random", 600, find_random);
+    parallel("bytes small", 201, bytes_small);
+    parallel("equal small", 201, equal_small);
+    parallel("bytes random", 300, bytes_random);
     find_edges();
-    if (!bodies) { fprintf(stderr, "no search reached the Vela body\n"); return 1; }
+    bytes_edges();
     find_linear();
     printf("checks %llu\n", checks);
     return 0;

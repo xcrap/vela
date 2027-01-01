@@ -13,16 +13,17 @@ sys.path.insert(0, str(ROOT / "tools/darwin"))
 import assembly  # noqa: E402
 
 KERNEL = ROOT / "tools/darwin/native/search.s"
-# C calls these entries. Bodies without a C stand-in must not be reached.
+# C calls these entries and stands in for the Vela bodies.
 SHIMS = """
 .text
 .p2align 2
-.globl _k_find
-_k_find:
-    b .Nfind
-.Nfind_body:
-    b _find_body
+vc_array:
+    b _new_array
 """
+ENTRIES = {"find": ".Nfind", "find_byte": ".Nfind_byte", "find_last": ".Nfind_last", "count": ".Ncount",
+           "equal": ".Nequal", "contains": ".Ncontains", "lines": ".Nline_lengths"}
+SHIMS += "".join(f".globl _k_{name}\n_k_{name}:\n    b {entry}\n{entry}_body:\n    b _{name}_body\n"
+                 for name, entry in ENTRIES.items())
 
 # Compile the Vela bodies again under other names, where no kernel is hooked,
 # and compare them with the public functions in one program.
@@ -49,6 +50,28 @@ fn compareFind(data: u8[], start: u64, needle: string) {
     }
 }
 
+fn compareContains(data: u8[], value: string, needle: string) {
+    has = needle.len == 0 || modelFind(data, 0, needle) != data.len
+    if contains(value, needle) != has { fail("contains " + needle) }
+}
+
+fn compareBytes(data: u8[], start: u64, stop: u64, value: u64) {
+    if scan.findByte(data, start, value) != modelFindByte(data, start, value) { fail("findByte") }
+    if scan.findLast(data, stop, value) != modelFindLast(data, stop, value) { fail("findLast") }
+    if scan.count(data, start, stop, value) != modelCount(data, start, stop, value) { fail("count") }
+}
+
+fn compareLines(data: u8[]) {
+    got = scan.lineLengths(data)
+    want = modelLineLengths(data)
+    if got.len != want.len { fail("line count") }
+    for i in 0..got.len { if got[i] != want[i] { fail("line length") } }
+}
+
+fn compareEqual(a: u8[], b: u8[]) {
+    if scan.equal(a, b) != modelEqual(a, b) { fail("equal") }
+}
+
 fn hostile(data: u8[], needle: string) {
     n = data.len
     starts = [0, 1, 15, 16, 17, 31, 32, 63, 64, 65, 200]
@@ -60,6 +83,17 @@ fn hostile(data: u8[], needle: string) {
         compareFind(data, (1 << 63) + i, needle)
         compareFind(data, (1 << 63) - i, needle)
         compareFind(data, n - needle.len + i, needle)
+        for value in 95..100 {
+            compareBytes(data, i, n + i, value)
+            compareBytes(data, n + i, i, value)
+            compareBytes(data, n - i, n, value)
+            compareBytes(data, 0 - i, n, value)
+            compareBytes(data, (1 << 63) + i, (1 << 63) + i, value)
+            compareBytes(data, 0, 0 - i, value)
+            compareBytes(data, 0, n, value + 256)
+            compareBytes(data, 0, n, 0 - value)
+            compareBytes(data, 0, n, value + (1 << 32))
+        }
     }
 }
 
@@ -77,10 +111,33 @@ fn main() {
             needle = scan.asText(view(data, next(mut seed) % (data.len - small.len), small.len))?
         }
         start = next(mut seed) % (data.len + 2)
+        value = scan.asText(data)?
+        compareContains(data, value, needle)
+        compareContains(data, value, "")
+        compareContains(data, value, "a")
+        compareContains(data, value, value)
+        compareContains(data, value, value + "a")
         compareFind(data, 0, needle)
         compareFind(data, start, needle)
         compareFind(freeze(data), start, needle)
+        stop = next(mut seed) % (data.len + 2)
+        compareBytes(data, start, stop, 'a' + next(mut seed) % 5)
+        for i in 0..data.len { if data[i] == 'a' { data[i] = 10 } }
+        compareLines(data)
+        copy = heap(data.len)
+        copyBytes(mut copy, 0, data, 0, data.len)
+        compareEqual(data, copy)
+        compareEqual(freeze(data), copy)
+        if data.len != 0 {
+            at = next(mut seed) % data.len
+            copy[at] = copy[at] ^ 64
+            compareEqual(data, copy)
+            compareEqual(data, view(data, 0, data.len - 1))
+            compareEqual(view(data, 0, at), view(copy, 0, at))
+            compareLines(view(data, at, data.len - at))
+        }
         if start <= data.len {
+            compareBytes(view(data, start, data.len - start), 0, data.len - start, 'b')
             compareFind(view(data, start, data.len - start), 0, needle)
             compareFind(view(data, 0, start), start / 2, needle)
         }
@@ -92,7 +149,7 @@ fn main() {
             hostile(view(data, data.len, 0), needle)
         }
     }
-    // A long needle that almost matches everywhere reaches the Vela body.
+    // A long needle that almost matches everywhere.
     data = heap(50000)
     for i in 0..data.len { data[i] = 'a' }
     small = heap(900)
@@ -112,7 +169,8 @@ fn unsigned(s: string) -> u64 {
     return n
 }
 """
-BODIES = {"findBytes": "modelFind"}
+BODIES = {"findBytes": "modelFind", "findByte": "modelFindByte", "findLast": "modelFindLast",
+          "countByte": "modelCount", "lineLengths": "modelLineLengths", "equalBytes": "modelEqual"}
 
 
 @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64",
