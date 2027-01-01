@@ -1905,7 +1905,7 @@ fn countTable(p: Pattern, data: u8[]) -> u64 {
     at = 0
     while at < data.len && byLines(p) {
         filter = bestFilter(p)
-        if data.len - at > 16384 { filter = sampleFilters(p, data, at, true) }
+        if data.len - at > 16384 { filter = sampleFilters(p, data, at, 8192, true) }
         if filter.shape == 0 { break }
         until = at + stretchBytes
         while at < until && at < data.len {
@@ -2053,7 +2053,10 @@ fn tableEnd(p: Pattern, data: u8[], from: u64, early: bool) -> u64 {
         hit = filteredEnd(p, data, at, at + size, tries, filter, early)
         if hit.end != none || hit.at >= data.len { return hit.end }
         at = hit.at
-        if data.len - at > 16384 { filter = sampleFilters(p, data, at, tries == none) }
+        if data.len - at > 16384 {
+            if tries == none { filter = sampleFilters(p, data, at, 8192, true) }
+            else { filter = sampleFilters(p, data, at, 2048, false) }
+        }
         if tries == none { size = stretchBytes }
         tries = none
     }
@@ -2322,12 +2325,13 @@ fn tuned(data: u8[], from: u64, filters: u8[], slot: u64, shape: u64) -> u64 {
 // Count the lines that each filter would stop at in a sample and take the
 // two that stop least. Checking a line costs about as much as reading 500
 // bytes through the table.
-fn sampleFilters(p: Pattern, data: u8[], from: u64, tune: bool) -> Filter {
-    stop = from + 8192
+fn sampleFilters(p: Pattern, data: u8[], from: u64, size: u64, tune: bool) -> Filter {
+    stop = from + size
+    limit = size / 256
     best = 0
     other = 0
-    fewest = 30
-    fewer = 30
+    fewest = limit
+    fewer = limit
     for i in 1 - p.prefixes..p.windows + 1 {
         if wordAt(p.reaches, 4 + i) == 0 { continue }
         hits = 0
@@ -2346,9 +2350,9 @@ fn sampleFilters(p: Pattern, data: u8[], from: u64, tune: bool) -> Filter {
             fewer = hits
         }
     }
-    if fewest == 30 { return Filter(0, 0, 0, 0) }
+    if fewest == limit { return Filter(0, 0, 0, 0) }
     // The start of a match has a check of its own.
-    if fewer == 30 { other = 0 }
+    if fewer == limit { other = 0 }
     shape = wordAt(p.reaches, best)
     otherShape = wordAt(p.reaches, other)
     if tune {
@@ -2384,7 +2388,7 @@ fn visitTable(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut sp
         stretch = data.len
         if stretch - at > stretchBytes { stretch = at + stretchBytes }
         filter = bestFilter(p)
-        if stretch - at > 16384 && at - start >= blockBytes - block { filter = sampleFilters(p, data, at, true) }
+        if stretch - at > 16384 && at - start >= blockBytes - block { filter = sampleFilters(p, data, at, 8192, true) }
         while at < stretch && total < limit {
             stop = data.len
             if filter.shape != 0 {
