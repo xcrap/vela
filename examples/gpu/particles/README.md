@@ -18,7 +18,7 @@ Run these commands from the repository root. Without arguments, the program runs
 sips -s format png .build/bodies.ppm --out .build/bodies.png
 ```
 
-The arguments are a name, a particle count, a number of steps and an optional path for a picture of `drift` or `bodies`. The picture shows six moments of the run side by side. In the last example a square cloud of 16,384 bodies turns, breaks into threads and ends with four arms. It computes 80 billion pairs, which takes seconds on an M4 Pro GPU and many minutes on one CPU core.
+The arguments are a name, a particle count, a number of steps and an optional path for a picture of `drift` or `bodies`. The picture shows six moments of the run side by side. In the last example a square cloud of 16,384 bodies turns, breaks into threads and ends with four arms. It computes 80 billion pairs. That took 10 seconds on the GPU of a busy M4 Pro, and the ordinary build needs about a quarter of an hour, so start with fewer bodies if you leave out `--with-gpu`.
 
 Each run prints a checksum over the exact bits of every position and speed. It is the same with and without `--with-gpu`.
 
