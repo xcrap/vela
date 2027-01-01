@@ -102,7 +102,8 @@ fn main() {
 UNKNOWN = "// hook user_9600_scan_missing .Nmissing\n" + HEAD + ".Nmissing:\n    b .Nmissing_body\n"
 
 
-class Planted(unittest.TestCase):
+class Workshop:
+    """A copy of this checkout in which a test plants a kernel."""
     @classmethod
     def setUpClass(cls):
         base = fuzz.ROOT / ".build/io-fuzz"
@@ -131,6 +132,8 @@ class Planted(unittest.TestCase):
             self.answered = sum(a for _, _, a in found)
             return [(c, w) for c, w, _ in found if w not in (None, "trap", "slow")]
 
+
+class Planted(Workshop, unittest.TestCase):
     def test_correct_kernels_pass(self):
         self.assertEqual(self.attack(FIND.format(view=VIEW, start=START)), [])
         self.assertTrue(20 < self.answered < 480, self.answered)  # It also declines some calls.
@@ -149,6 +152,12 @@ class Planted(unittest.TestCase):
     def test_a_stray_write_behind_a_right_answer(self):
         self.assertTrue(self.attack(STRAY, first=True))
 
+    def test_a_hook_nobody_can_call_is_reported(self):
+        self.assertIn("no such function", self.attack(UNKNOWN)[0][2])
+
+
+class Deep(Workshop, unittest.TestCase):
+    """Mistakes that take longer to find, or kernels that hide."""
     def test_a_loop_that_needs_long_regular_input(self):
         with mock.patch.object(fuzz, "PATIENCE", (2, 1)):
             found = self.attack(LOOPS, first=True)
@@ -179,15 +188,12 @@ class Planted(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertIn("declined all", hooks.uncovered[0][2])
 
-    def test_a_hook_nobody_can_call_is_reported(self):
-        self.assertIn("no such function", self.attack(UNKNOWN)[0][2])
-
 
 class Plans(unittest.TestCase):
     def test_every_class_here_is_in_a_part(self):
-        """check.py runs this file in two parts, which list their classes."""
+        """check.py runs this file in several parts, which list their classes."""
         listed = (fuzz.ROOT / "tools/darwin/io_parts.txt").read_text().split()
-        here = re.findall(r"^class (\w+)\(unittest", Path(__file__).read_text(), re.M)
+        here = re.findall(r"^class (\w+)\(.*unittest", Path(__file__).read_text(), re.M)
         self.assertEqual([c for c in here if listed.count(c) != 1], [])
 
     def test_every_hook_here_is_covered(self):
