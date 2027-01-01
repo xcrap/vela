@@ -48,6 +48,7 @@ inline uint simd_and(uint x) { return x; }
 inline uint simd_min(uint x) { return x; }
 inline uint simd_max(uint x) { return x; }
 inline bool simd_is_first() { return true; }
+inline uint simd_broadcast_first(uint x) { return x; }
 inline uint min(uint x, uint y) { return x < y ? x : y; }
 inline uint max(uint x, uint y) { return x > y ? x : y; }
 inline ulong min(ulong x, ulong y) { return x < y ? x : y; }

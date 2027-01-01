@@ -2,6 +2,7 @@
 // the state p. tight asks for parentheses around an operator.
 import facts
 import prelude
+import scatter
 import spelling
 import tree
 
@@ -332,6 +333,8 @@ fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[],
         spelling.variable(words, mut out, a)
     } else if kind == tree.kindLen() {
         facts.lengthOf(words, mut p, mut out, a)
+    } else if kind == tree.kindIndex() && kinds[n] >> 27 & 7 != 0 {
+        spelling.add(mut out, scatter.identity(kinds[n] >> 27 & 7, t))
     } else if kind == tree.kindIndex() {
         widens = facts.slotOf(p, a) & 255 == 9
         if widens { spelling.add(mut out, "ulong(") }

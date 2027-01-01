@@ -31,6 +31,7 @@ import program
 import reduce
 import tree
 import typing
+import updates
 
 fn readAccess() -> u64 { return 1 }
 fn writeAccess() -> u64 { return 2 }
@@ -469,9 +470,10 @@ fn choice(
 
 // Judge the stores once the whole body is known.
 fn stores(
-    h: indices.Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    h: indices.Helpers, words: stringVector, nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[],
     mut guards: stringVector
 ) -> string {
+    updates.forget(nodes, mut kinds, c)
     written = 0
     owner = 0
     if indices.kindAt(nodes, c[3]) == tree.kindEach() {
@@ -493,30 +495,45 @@ fn stores(
             if c[entry+2] == writeAccess() && index == 0 { index = c[entry+1] }
         }
         if g == owner { continue }
-        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, 0, name, mut guards)
-        if problem != "" { return problem }
-        // Every access has to stay within a block that no other iteration
-        // touches. Measure it from the first store.
-        below = 0
-        above = 0
-        for i in 0..c[8] {
-            entry = indices.accessStart() + 3 * i
-            if c[entry] != g { continue }
-            if c[entry+1] == 0 { return "reads all of " + name + " while storing to it" }
-            apart = forms.distance(words, nodes, kinds, links, b, mut c, index, c[entry+1])
-            far = 1 << 32
-            if !apart.ok || (apart.value > far && 0 - apart.value > far) {
-                if c[entry+2] == writeAccess() {
-                    return "cannot prove that each iteration stores to its own elements of " + name
-                }
-                return "reads elements of " + name + " that other iterations may store"
-            }
-            if apart.value <= far && apart.value > above { above = apart.value }
-            if apart.value > far && 0 - apart.value > below { below = 0 - apart.value }
+        needed = stringVector()
+        problem = own(h, words, nodes, kinds, links, b, mut c, g, index, name, mut needed)
+        if problem == "" {
+            for i in 0..needed.len { indices.guard(mut guards, needed[i]) }
+            continue
         }
-        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, below + above, name, mut guards)
+        if !updates.ready() { return problem }
+        problem = updates.shared(nodes, mut kinds, links, b, c, g, name, problem)
         if problem != "" { return problem }
+        if c[51] == 0 { c[51] = g }
     }
     if written == 0 && c[14] == 0 { return "stores nothing outside the loop" }
     return ""
+}
+
+// Every access has to stay within a block that no other iteration touches.
+// Measure it from the first store.
+fn own(
+    h: indices.Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    g: u64, index: u64, name: string, mut guards: stringVector
+) -> string {
+    problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, 0, name, mut guards)
+    if problem != "" { return problem }
+    below = 0
+    above = 0
+    for i in 0..c[8] {
+        entry = indices.accessStart() + 3 * i
+        if c[entry] != g { continue }
+        if c[entry+1] == 0 { return "reads all of " + name + " while storing to it" }
+        apart = forms.distance(words, nodes, kinds, links, b, mut c, index, c[entry+1])
+        far = 1 << 32
+        if !apart.ok || (apart.value > far && 0 - apart.value > far) {
+            if c[entry+2] == writeAccess() {
+                return "cannot prove that each iteration stores to its own elements of " + name
+            }
+            return "reads elements of " + name + " that other iterations may store"
+        }
+        if apart.value <= far && apart.value > above { above = apart.value }
+        if apart.value > far && 0 - apart.value > below { below = 0 - apart.value }
+    }
+    return indices.distinct(h, words, nodes, kinds, links, b, mut c, index, below + above, name, mut guards)
 }

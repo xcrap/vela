@@ -10,6 +10,7 @@ import budget
 import combine
 import facts
 import prelude
+import scatter
 import spelling
 import statements
 import tree
@@ -258,5 +259,6 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
         if p[7] >> id & 1 == 1 { spelling.add(mut out, prelude.code(id)) }
     }
     combine.helpers(plans, mut out)
+    scatter.helpers(p[13], mut out)
     spelling.append(mut out, body)
 }

@@ -4,6 +4,7 @@ import budget
 import expressions
 import facts
 import prelude
+import scatter
 import spelling
 import tree
 
@@ -43,12 +44,15 @@ fn byteCheck(mut p: u64[], mut out: byteVector, item: string) {
     spelling.add(mut out, "if (" + item + " > 255) trap |= 4u;")
 }
 
-// Write both operands aside. Without a check they fit into one statement.
+// Write both operands aside. Without a check they fit into one statement. An
+// update of an element that other threads may change is always aside, and its
+// function takes the place of the store.
 fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
     target = nodes[5*n+2]
     index = nodes[5*n+3]
     item = nodes[5*index+4]
     bytes = facts.slotOf(p, target) & 255 == 9
+    update = kinds[n] >> 27 & 7
     proven = kinds[n] >> 32 & 1 == 1
     fits = facts.fitsByte(words, nodes, kinds, p, n, target, item)
     place = byteVector()
@@ -61,7 +65,7 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     expressions.formed(words, d, nodes, kinds, info, mut p, mut content, item, false)
     if facts.hides(kinds, p, n) { spelling.add(mut content, ")") }
     facts.line(mut out, p)
-    if proven && fits && p[2] == 0 {
+    if proven && fits && p[2] == 0 && update == 0 {
         spelling.variable(words, mut out, target)
         spelling.add(mut out, "[")
         spelling.append(mut out, place)
@@ -91,6 +95,16 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     }
     if !fits { byteCheck(mut p, mut out, held) }
     testTrap(mut p, mut out)
+    if update != 0 {
+        wide = 0
+        if kinds[item] & 255 != 24 { wide = 8 }
+        p[13] = p[13] | (1 << (update + wide))
+        facts.line(mut out, p)
+        spelling.add(mut out, scatter.called(update))
+        spelling.variable(words, mut out, target)
+        spelling.add(mut out, ", " + at + ", " + held + ");")
+        return
+    }
     if bytes { held = "uchar(" + held + ")" }
     store(words, p, mut out, target, at, held)
 }

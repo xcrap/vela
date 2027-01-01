@@ -27,6 +27,7 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `forms.vel` | The constant distance between two index expressions |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
 | `reduce.vel`, `combine.vel` | Loops that combine values into outer integers: which ones qualify, and how the threads combine them |
+| `updates.vel`, `scatter.vel` | Loops that change elements which iterations may share: the proof, and the atomic operations for it |
 | `cost.vel` | The work estimate as a Vela expression |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
@@ -80,6 +81,18 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 - Minimum and maximum exist for `u32`, and for `u64` only if the planner proves that every offered value is below 2^32. A thread whose `u64` minimum still holds `~0` has nothing to offer. The others clear the upper half of the slot, so a slot that still holds `~0` received no value.
 - After a fault the slots mean nothing. The program reads them only after a call that returned true, and the original loop starts from the untouched variables.
 - `f32` and `f64` are refused, because their sums depend on the order and their minimum on NaN and the sign of zero. So is a reduction within a batch, since the next step may need the value.
+
+## Updates of shared elements
+
+Several iterations may change the same element of an array, as in `bins[v] = bins[v] + 1`, if the loop does nothing else with that array. The planner does not select such loops yet. Both sides follow this form.
+
+- The statement is `a[j] = a[j] op x`, with the same index on both sides and any chain of operations that belong together: `+` with `-`, or one of `&`, `|` and `^`. `a[j]` may not stand on the right of a `-`. `a` is a `u32[]`, or a `u64[]` for the bitwise operations.
+- Inside the loop `a` may appear only in such statements and as `a.len`, and all of them use the same kind of operation. So no iteration can see what another one did, and the order of the updates cannot change the result.
+- This applies only where the planner cannot prove that each iteration has its own elements. With that proof a plain store is faster.
+- The store and the element inside its value carry the operation in bits 27 to 29 of `kinds`. In the shader the element stands for the identity, so the value that is left is the one to combine.
+- The index and every trap are checked before the update. A fault in one thread can still come after the updates of others. The bridge saves every array that a kernel reads and changes, and restores it then.
+- Flag 64 in `plans` marks such a kernel for `batch.vel`, which refuses it. It never reaches the bridge, and such a kernel never has the flag `VELA_GPU_BOUNDED`, because its time depends on how many threads meet.
+- Atomic operations alone give the right result. To keep threads from waiting for each other, those of a SIMD group that want the same element combine their values first. That must not depend on which threads the device runs together, see `scatter.vel`.
 
 ## Rules that keep results exact
 

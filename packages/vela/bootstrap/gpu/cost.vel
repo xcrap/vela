@@ -20,6 +20,7 @@ import indices
 import program
 import tree
 import typing
+import updates
 
 // Operations known now, and an expression for the rest or an empty string.
 struct Cost {
@@ -139,6 +140,12 @@ fn spelling(h: indices.Helpers, x: Cost) -> string {
     return h.plus + "(" + text(x.fixed) + ", " + x.more + ")"
 }
 
+// A load, an operation and a store that other threads may wait for. On the
+// CPU, one of 48 million updates of 768 elements took 1 ns, as much as four
+// units. The time on the device depends on how many threads meet, so a loop
+// with such updates never promises an upper bound.
+fn updateCost() -> u64 { return 4 }
+
 fn expression(
     words: stringVector, mut d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
 ) -> u64 {
@@ -146,6 +153,8 @@ fn expression(
     at = n * 5
     if kind == tree.kindUnary() { return 1 + expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+3]) }
     if kind == tree.kindIndex() {
+        // The update around it counts this element.
+        if updates.marked(kinds[n]) != 0 { return 0 }
         return access(words, nodes, links, b, mut c, nodes[at+3]) +
             expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+3])
     }
@@ -251,6 +260,11 @@ fn statement(
     kind = indices.kindAt(nodes, at)
     first = nodes[at*5+3]
     if kind == tree.kindAssign() { return Cost(expression(words, mut d, nodes, kinds, links, b, mut c, first), "") }
+    if kind == tree.kindSetIndex() && updates.marked(kinds[at]) != 0 {
+        // The operation with the element is one of those in the value.
+        return Cost(updateCost() - 1 + expression(words, mut d, nodes, kinds, links, b, mut c, first) +
+            expression(words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4]), "")
+    }
     if kind == tree.kindSetIndex() {
         return Cost(access(words, nodes, links, b, mut c, first) + expression(words, mut d, nodes, kinds, links, b, mut c, first) +
             expression(words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4]), "")

@@ -9,6 +9,8 @@
 // A SIMD group first combines the values of its threads, and then one of them
 // changes the slot. Each thread belongs to one group of active threads there,
 // whatever the other threads do, so each value counts once.
+// All threads mean the same slot, so it does not matter which of them meet.
+// Where they may mean different elements it does, see scatter.vel.
 import facts
 import reduce
 import spelling

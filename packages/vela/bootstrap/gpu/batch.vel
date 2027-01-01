@@ -183,6 +183,7 @@ fn statement(
         v[1] = v[1] + 1
         count = plans[r+7]
         spellings = r + 9 + 3 * count + plans[r+8]
+        if plans[r+6] & 64 != 0 { return "combines values with shared elements of an array" }
         if plans[spellings+count] != 0 { return "needs the value of " + words[plans[spellings+count+1]] + " in every step" }
         for i in 0..count {
             if !isArray(plans[r+10+3*i]) { continue }

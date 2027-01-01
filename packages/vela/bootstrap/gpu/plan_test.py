@@ -1144,6 +1144,112 @@ class Rounding(Case):
                 self.assertIn("calculates with f64", reason)
 
 
+UPDATED = "fn ready() -> bool { return true }" in (Path(__file__).resolve().parent / "updates.vel").read_text()
+
+
+@unittest.skipUnless(UPDATED, "the planner does not select such loops yet")
+class Updates(Case):
+    """Stores that combine a value with an element that iterations may share."""
+
+    PARAMETERS = "a: u32[], w: u64[], n: u64, k: u64, mut bins: u32[], mut wide: u64[], mut small: u8[], mut g: f32[], mut out: u32[]"
+
+    def planned(self, loop, **options):
+        return self.body(loop, parameters=self.PARAMETERS, **options)
+
+    def flags(self, plan):
+        return [int(flags) for flags in re.findall(r"\.quad \d+, [12], (\d+)\n", plan.assembly.decode())]
+
+    def test_accepted(self):
+        for loop, calls in {
+            "for i in 0..n { bins[w[i] % k] = bins[w[i] % k] + u32(1) }": 1,
+            "for i in 0..n { j = w[i] % bins.len\n bins[j] = a[i] + bins[j] - u32(2) }": 1,
+            "for i in 0..n { bins[k] = bins[k] + a[i] }": 1,
+            "for i in 0..n { bins[i & 7] = bins[i & 7] ^ a[i] }": 1,
+            "for i in 0..n { wide[w[i] >> 6] = wide[w[i] >> 6] | (1 << (w[i] & 63)) }": 1,
+            "for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1)\n bins[i] = bins[i] - a[i] }": 2,
+            "for x in a { bins[u64(x)] = bins[u64(x)] + u32(1) }": 1,
+        }.items():
+            with self.subTest(loop):
+                plan = self.planned(loop)
+                name = "wide" if "wide" in loop else "bins"
+                self.assertEqual(plan.loops, [("work", "accepted", f"one dimension, first saves a copy of {name} because iterations may share its elements")])
+                text = plan.assembly.decode()
+                self.assertEqual(len(re.findall(r'^\s*\.ascii " *vela_change_', text, re.M)), calls)
+                # The bridge saves an array that is read and changed. Such a
+                # loop promises no time.
+                self.assertRegex(plan.rewritten.decode(), rf"!vx_gpu_0\(.*, mut {name}[,)]")
+                self.assertEqual([flag & ~1 for flag in self.flags(plan)], [0])
+
+    def test_estimate(self):
+        plan = self.planned("for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1) }")
+        # The update counts 4, and its index counts once.
+        self.assertRegex(plan.rewritten.decode(), r"gpuTimes\d+\(n, 5\)")
+
+    def test_grid(self):
+        plan = self.planned("for y in 0..n { for x in 0..k { j = u64(a[y * k + x] & u32(255))\n bins[j] = bins[j] + u32(1) } }")
+        self.assertRegex(plan.loops[0][2], "^two dimensions, first saves")
+        # Every thread of a grid would repeat an update before the inner loop.
+        plan = self.planned("for y in 0..n { bins[y & 7] = bins[y & 7] + u32(1)\n for x in 0..k { bins[x] = bins[x] + a[x] } }")
+        self.assertRegex(plan.loops[0][2], "^one dimension, first saves")
+        plan = self.planned("for y in 0..n { bins[y & 7] = bins[y & 7] + u32(1)\n for x in 0..k { out[y * k + x] = a[x] * u32(3) } }")
+        self.assertIn("cannot prove that each iteration stores to its own element of", plan.loops[0][2])
+        # The steps commute as well, so they are only more rows.
+        plan = self.planned("for step in 0..9 { for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1) } }")
+        self.assertRegex(plan.loops[0][2], "^two dimensions, first saves")
+
+    def test_own_elements_need_no_update(self):
+        # With a proof, a plain store is faster and needs no atomic operation.
+        for loop in ("for i in 0..n { bins[i] = bins[i] + a[i] }", "for i in 0..n { bins[i * k] = bins[i * k] + a[i] }"):
+            with self.subTest(loop):
+                plan = self.planned(loop)
+                self.assertEqual(plan.loops, [("work", "accepted", "one dimension")])
+                self.assertNotIn(b"vela_change", plan.assembly)
+        # The attempt with the outer loop leaves no mark on the inner one.
+        plan = self.planned("for y in 0..n { for x in 0..k { bins[x] = bins[x] + a[x] }\n print(y) }")
+        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
+        self.assertNotIn(b"vela_change", plan.assembly)
+        plan = self.planned("for y in 0..n { for x in 0..k { bins[x] = bins[x] + a[x] }\n small[y] = small[0] }")
+        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
+        self.assertNotIn(b"vela_change", plan.assembly)
+
+    def test_refused(self):
+        unproved = "cannot prove that each iteration stores to its own element of bins"
+        for loop, reason in {
+            "j = w[i]\n bins[j] = bins[j] + u32(1)\n out[i] = bins[i]": "uses bins while combining values with its elements",
+            "j = w[i]\n out[i] = bins[j]\n bins[j] = bins[j] + u32(1)": "uses bins while combining values with its elements",
+            "j = w[i]\n bins[j] = bins[j] + bins[0]": "uses bins while combining values with its elements",
+            "j = u64(bins[i])\n bins[j] = bins[j] + u32(1)": "uses bins while combining values with its elements",
+            "j = w[i]\n if bins[j] < u32(9) { bins[j] = bins[j] + u32(1) }": "uses bins while combining values with its elements",
+            "j = w[i]\n bins[j] = bins[j] + u32(1)\n bins[j] = bins[j] | a[i]": "combines values with elements of bins in two different ways",
+            "j = w[i]\n bins[j] = bins[j] + u32(1)\n bins[i] = u32(0)": unproved,
+            "j = w[i]\n bins[j] = bins[j + 1] + u32(1)": unproved,
+            "j = w[i]\n bins[j] = bins[i] + u32(1)": unproved,
+            "j = w[i]\n bins[j] = a[i] - bins[j]": unproved,
+            "j = w[i]\n bins[j] = a[i] - (bins[j] + u32(1))": unproved,
+            "j = w[i]\n bins[j] = bins[j] * u32(3)": unproved,
+            "j = w[i]\n bins[j] = (bins[j] + u32(1)) * u32(3)": unproved,
+            "j = w[i]\n bins[j] = (bins[j] ^ a[i]) + u32(1)": unproved,
+            "j = w[i]\n bins[j] = bins[j] + bins[j]": "uses bins while combining values with its elements",
+            "j = w[i]\n if a[i] > bins[j] { bins[j] = a[i] }": unproved,
+            # The index changes between the two places.
+            "j = w[i]\n x = bins[j]\n j = j + 1\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n small[j] = u64(u32(small[j]) + u32(1)) & 255": "cannot prove that each iteration stores to its own element of small",
+            "j = w[i]\n small[j] = small[j] | 1": "which the device cannot do for u8[]. Use u32[]",
+            "j = w[i]\n g[j] = g[j] + f32(1.0)": "adds up f32 values in elements of g, and their sum depends on the order",
+            "j = w[i]\n wide[j] = wide[j] + 1": "adds up u64 values in elements of wide that iterations may share, which the device can do only for u32[]",
+        }.items():
+            with self.subTest(loop):
+                plan = self.planned(f"for i in 0..n {{ {loop} }}")
+                self.assertEqual(plan.loops[0][1], "refused", plan.loops)
+                self.assertIn(reason, plan.loops[0][2])
+                self.assertEqual(plan.kernels, 0, plan.loops)
+
+    def test_waits_in_a_batch(self):
+        plan = self.planned("for step in 0..9 { for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1) }\n for i in 0..n { out[i] = out[i] * u32(3) } }")
+        self.assertEqual(plan.loops[0][1:], ("refused", "waits for the device in every step, because it combines values with shared elements of an array"))
+        self.assertEqual([loop[1] for loop in plan.loops[1:]], ["accepted", "accepted"])
+
+
 class Lengths(Case):
     """The length of a string is a number that the loop cannot change."""
 

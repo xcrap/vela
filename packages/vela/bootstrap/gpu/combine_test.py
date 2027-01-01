@@ -117,8 +117,8 @@ def forms():
     return "\n".join(text)
 
 
-@needs_device()
-class Combined(unittest.TestCase):
+class Programs(unittest.TestCase):
+    """Build a program twice and compare its runs. updates_test.py uses it too."""
     @classmethod
     def setUpClass(cls):
         directory = tempfile.TemporaryDirectory()
@@ -148,6 +148,9 @@ class Combined(unittest.TestCase):
                          f"{arguments} {variables}\n{got.stderr}")
         return got.stderr
 
+
+@needs_device()
+class Combined(Programs):
     def test_every_form(self):
         loops = {**plan_test.Reduction.LOOPS, **MORE}
         trace = self.same(self.build("forms", forms()))
