@@ -47,81 +47,109 @@ _vela_darwin_service:
     mov x0, #-38                    // ENOSYS
     b Lservice_done
 
-// Fill the caller's buffer with whole entries from the descriptor's own
-// position, so nothing is kept between calls. libSystem's readdir makes the
-// same call. A Darwin dirent has d_reclen at 16, d_namlen at 18, d_type at 20
-// and d_name at 21. The consumer wants Linux dirent64, with d_type at 18 and
-// the terminated name at 19. Record lengths agree, so convert in place.
+// List a whole directory in one call, so that no DIR outlives it and the
+// next directory cannot see what is left of this one. fdopendir takes over
+// a copy, which shares its position with the caller's descriptor. Bit 62 of
+// the result says that nothing follows. If the entries do not fit, rewind
+// and return ERANGE for the caller to repeat with a larger buffer.
+//
+// A Darwin dirent has d_namlen at 18, d_type at 20 and d_name at 21. The
+// consumer wants Linux dirent64, with d_reclen at 16, d_type at 18 and the
+// terminated name at 19.
 Lservice_names:
     mov w19, w0
-    mov x20, x1
-    mov x21, x2
-    sub sp, sp, #16
-Lservice_entries:
-    str xzr, [sp]
+    mov x23, x1                     // first entry
+    add x21, x1, x2                 // end of the buffer
+Lservice_list:
     mov w0, w19
-    mov x1, x20
-    mov x2, x21
-    mov x3, sp                      // directory position, unused
-    bl ___getdirentries64
-    tbz x0, #63, Lservice_records
-    bl _vela_darwin_errno
-    cmn x0, #4                      // EINTR
-    b.eq Lservice_entries
-    b Lservice_done
-Lservice_records:
-    cmp x0, x21
-    b.hi Lservice_bad_entry
-    add x10, x20, x0                // end of the entries
+    bl _dup
+    tbnz w0, #31, Lservice_error
+    mov w24, w0
+    bl _fdopendir
+    cbz x0, Lservice_dir_failed
+    mov x22, x0
+    mov x20, x23                    // output cursor
+    bl ___error
+    mov x24, x0
 Lservice_next:
-    subs x11, x10, x20
-    b.eq Lservice_done
-    cmp x11, #24
-    b.lo Lservice_bad_entry
-    ldrh w12, [x20, #16]
-    cmp x12, #24
-    b.lo Lservice_bad_entry
-    cmp x12, x11
-    b.hi Lservice_bad_entry
-    ldrh w13, [x20, #18]
-    add x14, x13, #22
-    cmp x14, x12
-    b.hi Lservice_bad_entry
-    add x14, x20, #21
-    ldrb w15, [x14, x13]
-    cbnz w15, Lservice_bad_entry
-    ldrb w15, [x20, #20]
-    ldr x16, [x20]
-    cbz x16, Lservice_hidden        // a deleted entry
-    cmp w15, #14                    // DT_WHT, hidden by a union mount
-    b.eq Lservice_hidden
-    strb w15, [x20, #18]            // DT values match Linux, zero is unknown
-    add x15, x20, #19
-    add x13, x13, #1                // include the NUL
+    str wzr, [x24]
+    mov x0, x22
+    bl _readdir
+    cbz x0, Lservice_dir_end
+    ldrh w9, [x0, #18]
+    cmp w9, #1024
+    b.hs Lservice_bad_name
+    add x10, x0, #21
+    ldrb w11, [x10, x9]
+    cbnz w11, Lservice_bad_name
+    add x11, x9, #27                // align(19 + name length + 1, 8)
+    and x11, x11, #-8
+    sub x12, x21, x20
+    cmp x11, x12
+    b.hi Lservice_small
+    stp xzr, xzr, [x20]
+    strh w11, [x20, #16]
+    ldrb w12, [x0, #20]             // DT values match Linux, zero is unknown
+    strb w12, [x20, #18]
+    add x12, x20, #19
+    add x20, x20, x11
+    add x9, x9, #1                  // include the NUL
 Lservice_words:
-    subs x13, x13, #8
+    subs x9, x9, #8
     b.lo Lservice_tail
-    ldr x16, [x14], #8
-    str x16, [x15], #8
+    ldr x13, [x10], #8
+    str x13, [x12], #8
     b Lservice_words
 Lservice_tail:
-    adds x13, x13, #8
-    b.eq Lservice_advance
+    adds x9, x9, #8
+    b.eq Lservice_next
 Lservice_copy:
-    ldrb w16, [x14], #1
-    strb w16, [x15], #1
-    subs x13, x13, #1
+    ldrb w13, [x10], #1
+    strb w13, [x12], #1
+    subs x9, x9, #1
     b.ne Lservice_copy
-Lservice_advance:
-    add x20, x20, x12
     b Lservice_next
-Lservice_hidden:
-    mov w16, #0x2e04                // the consumer skips a directory named .
-    strh w16, [x20, #18]
-    strb wzr, [x20, #20]
-    b Lservice_advance
-Lservice_bad_entry:
-    mov x0, #-5
+
+Lservice_dir_failed:
+    bl _vela_darwin_errno
+    mov x19, x0
+    mov w0, w24
+    bl _close
+    mov x0, x19
+    b Lservice_done
+Lservice_dir_end:
+    ldr w9, [x24]
+    cbnz w9, Lservice_dir_error
+    sub x20, x20, x23
+    orr x20, x20, #0x4000000000000000
+    b Lservice_close_dir
+Lservice_dir_error:
+    bl _vela_darwin_errno
+    mov x20, x0
+    b Lservice_close_dir
+Lservice_bad_name:
+    mov x20, #-5                    // malformed dirent
+    b Lservice_close_dir
+Lservice_small:
+    mov x20, #-34                   // ERANGE
+Lservice_close_dir:
+    mov x0, x22
+    bl _closedir
+    cmn x20, #34
+    b.eq Lservice_rewind
+    cmn x20, #4                     // EINTR
+    b.eq Lservice_rewind
+    mov x0, x20
+    b Lservice_done
+Lservice_rewind:
+    mov w0, w19
+    mov x1, #0
+    mov w2, #0                      // SEEK_SET
+    bl _lseek
+    tbnz x0, #63, Lservice_error
+    cmn x20, #4
+    b.eq Lservice_list
+    mov x0, x20
     b Lservice_done
 
 // The reactor observes an exit without consuming the wait status. A

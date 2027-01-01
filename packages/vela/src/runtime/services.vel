@@ -71,6 +71,14 @@ fn directoryNames(fd: u64, mut buffer: u8[], all: bool, mut plain: stringVector,
     searched = false
     while true {
         size = directoryRead(fd, mut buffer)
+        // macOS lists a directory in one piece and marks it with bit 62, or
+        // starts over with ERANGE until the buffer can hold all of it.
+        whole = size >> 62 == 1
+        if whole { size = size - (1 << 62) }
+        if size == 0 - 34 && buffer.len <= 1 << 28 {
+            larger = heap(buffer.len * 4)
+            return directoryNames(fd, mut larger, all, mut plain, mut folders, mut others)
+        }
         if size == 0 || size > buffer.len { return size }
         pos = 0
         while pos < size {
@@ -98,6 +106,7 @@ fn directoryNames(fd: u64, mut buffer: u8[], all: bool, mut plain: stringVector,
             else if kind == 4 { push(mut folders, name.value) }
             else if all { push(mut others, name.value) }
         }
+        if whole { return 0 }
     }
     return 0
 }

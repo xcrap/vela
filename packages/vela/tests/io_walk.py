@@ -110,12 +110,23 @@ fn put(mut data: u8[], at: u64, kind: u64, name: string) -> u64 {
     for i in 0..name.len { data[at + 19 + i] = name[i] }
     return at + width
 }
+// Linux returns batches until nothing is left. macOS returns everything in
+// one marked piece, or ERANGE while the buffer is too small.
 fn directoryRead(fd: u64, mut data: u8[]) -> u64 {
+    if arg(2) != "parts" {
+        if arg(2) == "small" && data.len < 200_000 { return 0 - 34 }
+        size = entries(fd, mut data)
+        if size > data.len { return size }
+        return size + (1 << 62)
+    }
     if data[data.len - 1] == fd {
         data[data.len - 1] = 0
         return 0
     }
     data[data.len - 1] = fd
+    return entries(fd, mut data)
+}
+fn entries(fd: u64, mut data: u8[]) -> u64 {
     at = put(mut data, 0, 4, ".")
     at = put(mut data, at, 4, "..")
     if fd != 9 { return put(mut data, at, 8, "leaf") }
@@ -280,6 +291,13 @@ class Files(Base):
         for i in range(3000):
             (wide / f"{i * 7919 % 3000:04d}").touch()
         self.agree()
+
+    @unittest.skipUnless(sys.platform == "darwin", "about libSystem")
+    def test_public_symbols(self):
+        """App Store checks reject programs that import the private directory call."""
+        used = subprocess.run(["/usr/bin/nm", "-u", self.exe], capture_output=True, text=True, check=True).stdout
+        self.assertIn("_readdir", used)
+        self.assertNotIn("getdirentries", used)
 
     def test_long_paths(self):
         # Descend by descriptor, since the whole path exceeds PATH_MAX.
@@ -477,6 +495,19 @@ class Walk(Base):
             (self.tree / f"{i}").write_bytes(os.urandom(1000) * (size // 1000) + b"x" * (size % 1000))
         os.chdir(self.base)
         self.assertEqual(self.call("contents", "tree"), model("tree", contents=True))
+
+    def test_large_directories(self):
+        """More names than any buffer holds at first, between two small directories."""
+        for name in ("a/one", "z/two"):
+            (self.tree / name).parent.mkdir()
+            (self.tree / name).write_text(name)
+        for i in range(6000):
+            path = self.tree / "m" / f"{i:04d}{'n' * 200}"
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        os.chdir(self.base)
+        for what in ("walk", "contents"):
+            self.assertEqual(self.call(what, "tree"), model("tree", contents=what == "contents"))
 
     def test_huge_file_is_an_error(self):
         with open(self.tree / "a", "wb") as sparse:
@@ -677,7 +708,14 @@ class Simulated(Base):
         cls.exe = build(cls.base / "sim.vel", source + KERNEL)
 
     def scene(self, letters):
-        run = subprocess.run([self.exe, letters], text=True, capture_output=True, timeout=30)
+        """The same tree must look the same however the system lists it."""
+        found = [self.listed(letters, style) for style in ("parts", "whole", "small")]
+        self.assertEqual(found[0], found[1], letters)
+        self.assertEqual(found[0], found[2], letters)
+        return found[0]
+
+    def listed(self, letters, style):
+        run = subprocess.run([self.exe, letters, style], text=True, capture_output=True, timeout=30)
         self.assertEqual(run.returncode, 0, run.stderr)
         lines = run.stdout.splitlines()
         opened = [x[5:] for x in lines if x.startswith("open ")]
