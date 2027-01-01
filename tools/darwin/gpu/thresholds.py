@@ -21,6 +21,10 @@ For each candidate value a table shows how much slower the resulting choice is
 than the better of CPU and device, over all sizes. The value with the smallest
 loss is the best one, but a busy machine moves it. Repeat the run before you
 change a number.
+
+All loops here have a known length. The estimate of a `while` can be wrong in
+both directions: a Mandelbrot counts 242 operations for each pixel, whether it
+may take 40 steps or 40,000. No threshold makes up for that.
 """
 import argparse
 import collections
