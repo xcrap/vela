@@ -7,7 +7,8 @@ import linuxsys
 //
 // Public: lines, blocks, chunks, editLines, editBlocks, copy, put, drain, append
 
-// The best of 16 KiB to 4 MiB on Apple silicon. See docs/streams.md.
+// Within 5% of the fastest size from 16 KiB to 4 MiB on an M4 Pro, in 2 MB
+// of memory. See docs/streams.md.
 const streamWindow = 131_072
 const streamLargest = 67_108_864
 
@@ -418,22 +419,27 @@ fn editBlocks(from: string, to: string, size: u64, mut state: u64[],
     return streamTransform(from, to, size, false, mut state, each)
 }
 
-// Share storage instead of copying if the file system can. Nonzero means
-// that nothing was created.
-fn streamClone(input: u64, to: string) -> u64 { return 1 }
+// Share storage instead of copying if the file system can. Returns the open
+// new file, or ~0 if nothing was created.
+fn streamClone(input: u64, to: string) -> u64 { return ~0 }
 
 // Copy the contents and return their length. A new file is private to the
-// user, like one from writeFile.
+// user, like one from writeFile. An existing file keeps its permissions.
 fn copy(from: string, to: string) -> Result<u64> {
     fd = streamOpen(from)
     if fd > 0x7fffffff { return failure(streamError(from, fd)) }
-    if from != "/dev/stdin" && streamClone(fd, to) == 0 {
-        info = bytes(64)
-        linuxsys.osFileInfo(fd, mut info)
-        streamClose(from, fd)
-        size = 0
-        for i in 0..8 { size = size | (info[i] << (i * 8)) }
-        return success(size)
+    if from != "/dev/stdin" {
+        made = streamClone(fd, to)
+        if made <= 0x7fffffff {
+            info = bytes(64)
+            status = linuxsys.osFileInfo(made, mut info)
+            linuxsys.osClose(made)
+            streamClose(from, fd)
+            if status != 0 { return failure(streamError(to, status)) }
+            size = 0
+            for i in 0..8 { size = size | (info[i] << (i * 8)) }
+            return success(size)
+        }
     }
     sink = streamTarget(fd, to)
     if sink > 0x7fffffff {

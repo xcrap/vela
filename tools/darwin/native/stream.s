@@ -7,6 +7,7 @@
 // hook user_9600_fs_streamEdit .Nst_edit
 // hook user_9600_fs_streamEmit .Nst_emit
 // hook user_9600_fs_put .Nst_put
+// hook user_9600_fs_streamClone .Nst_clone
 // hook user_9600_fs_drain .Nst_drain
 // hook user_9600_builder_appendU64 .Nst_decimal
 .text
@@ -344,6 +345,104 @@
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
     b .Nst_put
+
+// streamClone(input, to): share storage on APFS through fclonefileat and
+// return the open copy. A clone inherits mode, times, flags and extended
+// attributes, and copy promises contents alone. So refuse a file with flags
+// or attributes, then narrow the mode and touch the times. Provenance is the
+// tag macOS puts on every file itself. The Vela body's refusal sends copy to
+// the ordinary loop, and nothing exists at that point.
+// Stack: 0 input, 8 new descriptor, 16 path, 1040 stat, 1184 names.
+.Nst_clone:
+    lsr x9, x0, #31
+    cbnz x9, .Nst_clone_body
+    ldur x9, [x1, #-8]
+    sub x10, x9, #1
+    cmp x10, #1022
+    b.hi .Nst_clone_body
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    sub sp, sp, #1264
+    str x0, [sp]
+    add x10, sp, #16
+    strb wzr, [x10, x9]
+1:  sub x9, x9, #1
+    ldrb w11, [x1, x9]
+    cbz w11, .Nst_clone_refuse
+    strb w11, [x10, x9]
+    cbnz x9, 1b
+    add x1, sp, #1040
+    bl _fstat
+    cbnz w0, .Nst_clone_refuse
+    ldrh w9, [sp, #1044]
+    and w10, w9, #0xf000
+    cmp w10, #0x8000               // a regular file
+    b.ne .Nst_clone_refuse
+    tbz w9, #8, .Nst_clone_refuse  // that its owner can open again
+    ldr w9, [sp, #1156]
+    cbnz w9, .Nst_clone_refuse
+    ldr x0, [sp]
+    add x1, sp, #1184
+    mov x2, #64
+    mov x3, #0
+    bl _flistxattr
+    cbz x0, .Nst_clone_plain
+    cmp x0, #21
+    b.ne .Nst_clone_refuse
+    adrp x9, .Nst_provenance
+    add x9, x9, :lo12:.Nst_provenance
+    add x16, sp, #1184
+    ldp x10, x11, [x9]
+    ldur x12, [x9, #13]
+    ldp x13, x14, [x16]
+    ldur x15, [x16, #13]
+    cmp x10, x13
+    ccmp x11, x14, #0, eq
+    ccmp x12, x15, #0, eq
+    b.ne .Nst_clone_refuse
+.Nst_clone_plain:
+    ldr x0, [sp]
+    mov x1, #-2                    // AT_FDCWD
+    add x2, sp, #16
+    mov x3, #2                     // CLONE_NOOWNERCOPY
+    bl _fclonefileat
+    cbnz w0, .Nst_clone_refuse
+    add x0, sp, #16
+    mov w1, #0x104                 // NOFOLLOW | NONBLOCK
+    movk w1, #0x100, lsl #16       // CLOEXEC
+    bl _open
+    str x0, [sp, #8]
+    tbnz w0, #31, .Nst_clone_unlink
+    mov w1, #384                   // 0600
+    bl _fchmod
+    cbnz w0, .Nst_clone_close
+    ldr x0, [sp, #8]
+    mov x1, #0
+    bl _futimes
+    cbnz w0, .Nst_clone_close
+    ldr w0, [sp, #8]
+    mov sp, x29
+    ldp x29, x30, [sp], #32
+    ret
+.Nst_clone_close:
+    ldr x0, [sp, #8]
+    bl _close
+.Nst_clone_unlink:
+    add x0, sp, #16
+    bl _unlink
+.Nst_clone_refuse:
+    mov sp, x29
+    ldp x0, x1, [sp, #16]
+    ldp x29, x30, [sp], #32
+    b .Nst_clone_body
+
+.section .rodata
+.p2align 3
+.Nst_provenance:
+    .ascii "com.apple.provenance"
+    .byte 0
+.text
 
 // drain(out, least) usually finds too little to write.
 .Nst_drain:

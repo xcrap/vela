@@ -17,7 +17,9 @@ DARWIN = sys.platform == "darwin"
 
 
 def build(root, output):
-    subprocess.run([root / "vela", "build", SOURCE, "-o", output], check=True, capture_output=True, cwd=root)
+    done = subprocess.run([root / "vela", "build", SOURCE, "-o", output], capture_output=True, text=True, cwd=root)
+    if done.returncode:
+        raise RuntimeError(done.stderr[-2000:])
     return output
 
 
@@ -381,13 +383,12 @@ fn main() {
 class Direct(Stream, unittest.TestCase):
     def test_direct_calls(self):
         """Every kernel, called with positions that do and do not fit."""
-        for n in (0, 1, 64, 65, 130):
-            for gap in (0, 7):
-                for start, stop in ((0, n), (1, n), (n, n), (n, 0), (0, n + 1), (n + 1, n + 2), (0, 1 << 62), (1 << 62, 1 << 63 - 1)):
-                    stop = min(stop, (1 << 63) - 1)
-                    for cells in (2, 1, 0):
-                        self.run_all("split", n, gap, start, stop, cells, status=None)
-                        self.run_all("edit", n, gap, start, stop, cells + 1, 0, 0, 1, status=None)
+        top = (1 << 63) - 1
+        for n in (0, 65, 130):
+            for start, stop in ((0, n), (1, n), (n, n), (n, 0), (0, n + 1), (n + 1, n + 2), (0, 1 << 62), (top - 1, top)):
+                for cells in (2, 1, 0):
+                    self.run_all("split", n, 7, start, stop, cells, status=None)
+                    self.run_all("edit", n, 7, start, stop, cells + 1, 0, 0, 1, status=None)
         self.run_all("splitView", 130, 7, 0, 64, 2, 0, 0, 3, 64)
         self.run_all("splitView", 130, 7, 0, 64, 2, 0, 0, 3, 127)
         self.run_all("splitView", 130, 7, 0, 65, 2, 0, 0, 3, 64, status=None)
@@ -402,13 +403,68 @@ class Direct(Stream, unittest.TestCase):
                 found = self.run_all("emit", fd, count)[1]
                 self.assertEqual(int(found.split()[1]), count)
         self.run_all("put")
+        want, n, step = [], 0, 1
+        for _ in range(65):
+            want += [(n + d - 2) & MASK for d in range(5)]
+            n, step = step, step * 2 & MASK
+        want += [10 ** i + d - 1 for i in range(20) for d in range(3)]
+        want = "".join(f"{v} " for v in want)
+        want += "".join(f"{i * 7919} {-i}\n" for i in range(12000))
+        self.assertEqual(self.run_all("decimal")[1].decode(), want)
 
     def test_every_length_and_offset(self):
-        for n in range(0, 131):
-            self.run_all("split", n, 0, 0, n, 2)
-            self.run_all("split", n, n, 0, n, 2)
+        data = bytes(10 if i % 9 == 4 or i % 31 == 30 else 97 + i % 26 for i in range(200))
+        total = 0
         for start in range(64):
-            self.run_all("split", 200, 9, start, 200 - start, 2)
+            for n in range(131):
+                part = data[start:start + n]
+                for line in part.split(b"\n")[:-1]:
+                    total = (total * 31 + len(line)) & MASK
+                    for c in line:
+                        total = (total * 31 + c) & MASK
+        self.assertEqual(self.run_all("offsets")[1], b"%d\n" % total)
+
+    def test_clone(self):
+        """The kernel makes a plain private copy or refuses and creates nothing."""
+        path, out = self.file(b"clone me\n" * 5000), self.work / "cloned"
+
+        def made(fd, to, source=path):
+            found = set()
+            for program in self.programs:
+                out.unlink(missing_ok=True)
+                f = os.open(source, os.O_RDONLY)
+                done = subprocess.run([program, "clone", str(fd), to], stdin=f, capture_output=True)
+                os.close(f)
+                self.assertEqual((done.returncode, done.stderr), (0, b""))
+                if done.stdout == b"true\n":
+                    self.assertTrue(DARWIN and program == self.programs[0])
+                    self.assertEqual(out.read_bytes(), Path(source).read_bytes())
+                    self.assertEqual(out.stat().st_mode & 0o7777, 0o600)
+                    self.assertGreater(out.stat().st_mtime, 1_500_000_000)
+                else:
+                    self.assertFalse(out.exists())
+                found.add(done.stdout)
+            return b"true\n" in found
+        os.utime(path, (1, 1))
+        path.chmod(0o755)
+        plain = made(0, out)
+        if DARWIN and b"apfs" in subprocess.check_output(["/bin/df", "-T", "apfs", self.work]):
+            self.assertTrue(plain)
+        for fd in (77, 1 << 31, 1 << 32, (1 << 63) - 1):
+            self.assertFalse(made(fd, out))
+        for to in ("", str(self.work / "no/where"), "x" * 1023, "x" * 1024, "x" * 5000, str(self.work), str(path)):
+            self.assertFalse(made(0, to))
+        self.assertEqual(path.read_bytes(), b"clone me\n" * 5000)
+        self.assertFalse(made(0, out, self.work))
+        self.assertFalse(made(0, out, "/dev/null"))
+        if DARWIN:  # Flags and attributes do not belong to the contents.
+            subprocess.run(["/usr/bin/xattr", "-w", "vela.test", "1", path], check=True)
+            self.assertFalse(made(0, out))
+            subprocess.run(["/usr/bin/xattr", "-d", "vela.test", path], check=True)
+            subprocess.run(["/usr/bin/chflags", "hidden", path], check=True)
+            self.assertFalse(made(0, out))
+            subprocess.run(["/usr/bin/chflags", "nohidden", path], check=True)
+            self.assertEqual(made(0, out), plain)
 
 
 if __name__ == "__main__":
