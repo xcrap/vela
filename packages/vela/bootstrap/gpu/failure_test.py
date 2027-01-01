@@ -114,6 +114,59 @@ class Failures(unittest.TestCase):
                         if count != ":2" or point not in ("device", "queue", "library"):
                             self.assertEqual(self.reasons(counts), {reason}, self.trace)
 
+    def batched(self):
+        """The steps and dispatches of each completed batch."""
+        return [(int(a), int(b)) for a, b in re.findall(r"^vela-gpu: batch .*\bsteps=(\d+) dispatches=(\d+) ", self.trace, re.M)]
+
+    def test_batches_without_a_failure(self):
+        for size in SIZES:
+            with self.subTest(size=size):
+                counts, _ = self.same("batches", size)
+                self.assertEqual((self.batched(), self.reasons(counts)), ([(40, 120)] * 3, set()))
+                self.same("stopped", size)
+                self.assertEqual(self.reference("stopped", size)[0], 1)
+                self.assertEqual(self.batched(), [(40, 120)] * 2)
+                self.assertIn("kernel=batch place=turns reason=abandoned", self.trace)
+
+    def test_injected_failures_in_batches(self):
+        # A batch of 120 loops fills several command buffers, and the fifth
+        # failure point lies beyond the first batch for most of them.
+        expected = {"device": "device", "queue": "device", "library": "library", "pipeline": "pipeline", "buffer": "memory",
+                    "encoder": "command", "command": "command", "fault": "fault", "copy": "memory", "snapshot": "memory"}
+        for point, reason in expected.items():
+            for size in (COPIED, SHARED):
+                for count in ("", ":2", ":5", ":0"):
+                    with self.subTest(point=point + count, size=size):
+                        counts, _ = self.same("batches", size, VELA_GPU_FAIL=point + count)
+                        found = self.reasons(counts)
+                        self.assertLessEqual(found, {reason}, self.trace)
+                        if count == ":0" and (point, size) not in (("copy", SHARED), ("snapshot", COPIED)):
+                            self.assertEqual((found, self.batched()), ({reason}, []), self.trace)
+                        if not found:
+                            self.assertEqual(self.batched(), [(40, 120)] * 3)
+                        self.same("stopped", size, VELA_GPU_FAIL=point + count)
+
+    def test_lost_copies_in_batches(self):
+        for point in ("save:0", "save:2", "snapshot:0", "wrap:0", "wrap:2", "command:3", "fault:2"):
+            with self.subTest(point=point):
+                self.same("batches", LARGE, VELA_GPU_FAIL=point)
+
+    def test_require_after_a_failed_batch(self):
+        # A failed batch is no failure yet, since each loop may still run on
+        # the device by itself. Only a loop that fails as well ends the run.
+        # After an error of the command buffer no batch is tried again.
+        for point, completed in (("buffer", 2), ("fault", 2), ("fault:2", 2), ("encoder", 0), ("command:3", 0)):
+            with self.subTest(point=point):
+                self.same("batches", SHARED, mode="require", VELA_GPU_FAIL=point)
+                self.assertEqual(self.batched(), [(40, 120)] * completed)
+                self.assertEqual(self.dispatched("turns"), 120 * (3 - completed))
+                self.assertRegex(self.trace, r"fallback kernel=batch place=turns reason=\w+")
+        for point in ("buffer:0", "encoder:0", "command:0", "fault:0", "pipeline:0"):
+            with self.subTest(point=point):
+                done = self.start(self.gpu, "batches", SHARED, VELA_GPU="require", VELA_GPU_FAIL=point)
+                self.assertEqual((done.returncode, done.stdout), (70, "batches\n"), done.stderr)
+                self.assertIn("VELA_GPU=require, but the loop in turns ", done.stderr)
+
     def test_failed_wrapper_falls_back_to_a_copy(self):
         counts, _ = self.same("rounds", SHARED, VELA_GPU_FAIL="wrap:0")
         self.assertEqual(self.reasons(counts), set())

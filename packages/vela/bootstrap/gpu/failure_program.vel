@@ -137,6 +137,34 @@ fn rounds(n: u64) {
     }
 }
 
+// Three loops in every turn. The device runs all turns as one batch, and a
+// failure in any of them must undo everything, since each array is updated in
+// place.
+fn turns(mut a: u32[], mut b: u32[], mut c: u8[], count: u64, stop: u64) {
+    for turn in 0..count {
+        if turn == stop { fail("stopped in turn " + text(turn)) }
+        for i in 0..a.len { a[i] = a[i] * u32(3) + (b[i] ^ u32(turn & 255)) }
+        for i in 0..a.len { b[i] = b[i] + (a[i] >> 7) }
+        for i in 0..a.len { c[i] = (c[i] * 5 + u64(a[i])) & 255 }
+    }
+}
+
+fn batches(n: u64, last: u64) {
+    a = u32s(n)
+    b = u32s(n)
+    c = heap(n)
+    fill(mut a, 9)
+    fill(mut b, 10)
+    for round in 0..3 {
+        stop = 99
+        if round == 2 { stop = last }
+        turns(mut a, mut b, mut c, 40, stop)
+        print(sum32(a))
+        print(sum32(b))
+        print(sumBytes(c))
+    }
+}
+
 // Allocate and drop arrays of changing sizes, so addresses come back.
 fn recycled(n: u64, round: u64) -> u64 {
     a = u32s(n + round * 40009 % 300000)
@@ -203,6 +231,8 @@ fn main() {
     if what == "rounds" { rounds(n) }
     if what == "subnormal" { odd(u32(0x00800000), n) }
     if what == "nan" { odd(u32(0x7fa12345), n) }
+    if what == "batches" { batches(n, 99) }
+    if what == "stopped" { batches(n, 17) }
     if what == "neighbours" { neighbours(n) }
     if what == "recycled" {
         for round in 0..40 { print(recycled(n, round)) }
