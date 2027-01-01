@@ -57,6 +57,8 @@ class Generator:
         # Half of the programs calculate mostly with f32, which needs the most checks.
         self.types = self.random.choice((TYPES, ("f32", "f32", "f32", "u64")))
         self.elements = ("u8", "u32", "f32", "f32", "u64") if self.types is TYPES else ("f32", "f32", "f32", "f32", "u8", "u32", "u64")
+        # A third of them have short bodies, where a wrong value reaches an array.
+        self.simple = self.chance(0.34)
         self.helpers = []
         self.scope = []
         self.arrays = []
@@ -74,14 +76,14 @@ class Generator:
         r = self.random
         for _ in range(r.choice((0, 1, 1, 2))):
             self.helpers.append(self.helper())
-        kernels = [self.kernel(k) for k in range(r.choice((1, 2, 2, 3)))]
+        kernels = [self.kernel(k) for k in range(5 if self.simple else r.choice((1, 2, 2, 3)))]
         nested = any(k["cost"] > 1 for k in kernels)
         sizes = r.sample(SIZES, 20) + [r.choice(LARGE)] + ([] if nested else [r.choice(HUGE)])
         cases = []
         for n in sizes:
             sides = r.choice(((1, 1), (3, 5), (16, 16), (17, 31), (64, 65), (1, 300), (300, 1), (130, 127)))
             cases.append([n, r.choice((0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
-                          r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.03), self.float_bits(0.03),
+                          r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.08), self.float_bits(0.08),
                           r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5,
                           self.float_bits(0.03), r.getrandbits(32), r.choice((0, 1, 3, 4, 2**32 + 1)), r.getrandbits(32), r.choice((0, 1, 1, 2, 2, 3, 3, 4))])
         return {"helpers": self.helpers, "kernels": kernels, "cases": cases}
@@ -109,11 +111,11 @@ class Generator:
 
     def leaf(self, t):
         found = [var(t, name) for name, kind, _ in self.scope if kind == t]
-        if found and self.chance(0.75):
+        if found and self.chance(0.35 if self.simple else 0.75):
             # Recent names are more often part of the loop.
             return self.random.choice(found[-4:] if self.chance(0.6) else found)
         loads = [a for a in self.arrays if ELEMENT[a["element"]] == t]
-        if loads and self.loops and self.chance(0.7):
+        if loads and self.loops and self.chance(0.9 if self.simple else 0.7):
             return self.load(self.random.choice(loads))
         return self.constant(t)
 
@@ -206,7 +208,7 @@ class Generator:
                 options += [binary("+", i, const("u64", r.randint(1, 3)))] * 3
             if size == "2n+1":
                 options += [binary("+", binary("*", i, const("u64", 2)), const("u64", r.randint(0, 2)))] * 3
-        if options and self.chance(0.7):
+        if options and (self.simple or self.chance(0.7)):
             return r.choice(options)
         if self.chance(self.danger):
             return self.expr("u64", 2)
@@ -236,7 +238,7 @@ class Generator:
 
     def value(self, t, depth=3):
         # A short expression hides nothing that goes wrong in it.
-        self.budget = self.random.choice((1, 2, 14, 14))
+        self.budget = self.random.choice((1, 1, 2, 3) if self.simple else (1, 2, 14, 14))
         return self.expr(t, depth)
 
     def stored(self, array, depth=3):
@@ -250,9 +252,9 @@ class Generator:
         r = self.random
         mark = len(self.scope)
         body = []
-        for _ in range(r.randint(0, 2)):
+        for _ in range(r.randint(0, 0 if self.simple else 2)):
             body.append(self.local())
-        if inner and depth < 2 and self.chance(0.3):
+        if inner and depth < 2 and self.chance(0.05 if self.simple else 0.3):
             body += self.inner_loop(depth)
         own = [(name, t) for name, t, level in self.scope[mark:] if level == "local"]
         if own and self.chance(0.4):
