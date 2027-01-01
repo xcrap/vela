@@ -426,7 +426,10 @@ fi
 if [ "$foreign" = --gpu ]; then
     run_tool "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report"
     if grep -q '^extern fn vx_gpu_' "$stage/gpu.vel"; then
-        run_tool "$stage/vela-core" --gpu "$stage/gpu.vel" >"$stage/program.s"
+        run_tool "$stage/vela-core" --gpu "$stage/gpu.vel" >"$stage/program.s" || {
+            echo "internal error: the GPU planner wrote an invalid program. Build without --with-gpu." >&2
+            exit 1
+        }
     else
         echo "warning: no loop in $input can run on the GPU, building an ordinary CPU executable" >&2
         foreign=

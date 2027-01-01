@@ -385,10 +385,10 @@ fn languageBuiltin(key: string) -> bool {
 fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: dict,
           mut names: stringVector) -> u64 {
     out = flatName(module, key)
-    if userModule(module) && (reserved(key) || languageBuiltin(key) || jsonTarget(key) != "" ||
-                              kernelName(out, index)) {
+    if userModule(module) && (reserved(key) || languageBuiltin(key) || jsonTarget(key) != "") {
         fail("reserved identifier " + key)
     }
+    if userModule(module) && kernelName(out, index) { fail("reserved identifier " + out) }
     alias = ""
     if kind == 'x' {
         out = "linuxsys_" + key
