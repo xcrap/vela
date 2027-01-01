@@ -66,7 +66,8 @@ const ring = 67_108_864
 const budget = 8_388_608
 
 // A start of ~0 means that the reply has to be streamed. The worker
-// equals the number of workers when the caller has to run the item.
+// equals the number of workers when the caller has to run the item and
+// exceeds it when nobody did.
 struct Reply {
     status: u64
     worker: u64
@@ -193,10 +194,24 @@ fn signal(route: Route, i: u64) -> bool {
     return sendAll(route.fd, byte, 1)
 }
 
+// Sleep until the parent sends a byte. Look again after a second in case
+// another process cleared this worker's flag. False means the parent ended.
+fn doze(fd: u64) -> bool {
+    polled = bytes(8)
+    delay = bytes(16)
+    sockets.socketStore(mut polled, 0, fd)
+    polled[4] = 1
+    sockets.socketStore(mut delay, 0, 1)
+    status = linuxsys.osPoll(mut polled, mut delay)
+    if status == 0 || status == 0 - 4 { return true }
+    byte = bytes(1)
+    return status == 1 && readAll(fd, mut byte, 1)
+}
+
 // Undelivered bytes in a queue, without the part that a skip left unused.
 fn pending(window: u64, control: u64, first: u64, tail: u64) -> u64 {
     count = tail - first
-    if first < windowLoad(window, control + landed) { count = count - windowLoad(window, control + skipped) }
+    if count != 0 && first < windowLoad(window, control + landed) { count = count - windowLoad(window, control + skipped) }
     return count
 }
 
@@ -205,7 +220,6 @@ fn pending(window: u64, control: u64, first: u64, tail: u64) -> u64 {
 fn vacate(route: Route, i: u64, tail: u64, size: u64) -> bool {
     window = route.window
     control = controls + route.worker * 256
-    byte = bytes(1)
     waiting = false
     while true {
         first = windowLoad(window, control + front)
@@ -220,7 +234,8 @@ fn vacate(route: Route, i: u64, tail: u64, size: u64) -> bool {
             waiting = true
             continue
         }
-        if !signal(route, i) || !readAll(route.fd, mut byte, 1) { return false }
+        if !signal(route, i) || !doze(route.fd) { return false }
+        windowStore(window, control, tail)
         waiting = false
     }
     return false
@@ -591,6 +606,9 @@ fn stream(mut q: Reactor, mut state: u64[], mut buffer: u8[], mut owner: u8[], w
 
 // Everything below reads what workers wrote to the shared window. Treat a
 // worker that left impossible positions or sizes like one that crashed.
+// Each word has one rightful writer, which states it again before it
+// sleeps. A process that overwrites others can spoil results this way but
+// cannot make the rest wait forever.
 fn claimedBy(window: u64, i: u64) -> u64 {
     at = claims + i
     return (windowLoad(window, at & ~7) >> ((at & 7) * 8)) & 255
@@ -640,6 +658,7 @@ fn revive(mut q: Reactor, mut state: u64[], window: u64, base: u64, w: u64, i: u
 }
 
 // Sleep until a worker signals or ends. Ended channels are closed here.
+// Look again after a second, like a waiting worker.
 fn nap(mut q: Reactor, mut state: u64[], width: u64) -> Result<u64> {
     polled = heap(width * 8)
     delay = bytes(16)
@@ -649,11 +668,9 @@ fn nap(mut q: Reactor, mut state: u64[], width: u64) -> Result<u64> {
         sockets.socketStore(mut polled, w * 8, fd)
         polled[w * 8 + 4] = 1
     }
-    status = 0
-    while status == 0 || status == 0 - 4 {
-        sockets.socketStore(mut delay, 0, 1_000_000)
-        status = linuxsys.osPollMany(mut polled, width, mut delay)
-    }
+    sockets.socketStore(mut delay, 0, 1)
+    status = linuxsys.osPollMany(mut polled, width, mut delay)
+    if status == 0 || status == 0 - 4 { return success(0) }
     if status > width { return failure(sockets.socketError(status)) }
     signals = bytes(64)
     for w in 0..width {
@@ -681,11 +698,15 @@ fn collect(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64,
         if tag == 0 && alive == 0 {
             // No process can be started. Claim the item for the caller.
             if windowClaim(window, 0, claims, items.len, 255) == i { return success(Reply(replied, width, 0, 0)) }
-            return success(Reply(lost, 0, 0, 0))
+            return success(Reply(lost, width + 1, 0, 0))
+        }
+        // The owner is always recorded before the cursor moves on.
+        if tag == 0 && windowLoad(window, 0) > i && claimedBy(window, i) == 0 {
+            return success(Reply(lost, width + 1, 0, 0))
         }
         windowStore(window, sleeping, i + 1)
         if tag != 0 {
-            if tag > width { return success(Reply(lost, 0, 0, 0)) }
+            if tag > width { return success(Reply(lost, width + 1, 0, 0)) }
             w = tag - 1
             at = 16 + w * 16
             first = state[at + head]
@@ -697,12 +718,13 @@ fn collect(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64,
                 mark = windowLoad(window, start)
                 word = windowLoad(window, start + 8)
                 count = tail - first
+                if count > ring { return success(Reply(broken, w, 0, 0)) }
                 if mark == 0 && count >= ring - offset {
                     release(window, mut state, w, first + ring - offset)
                     continue
                 }
                 size = word / 4
-                if count > ring || mark != i + 1 || (word & 3) > refused || size > largest {
+                if mark != i + 1 || (word & 3) > refused || size > largest {
                     return success(Reply(broken, w, 0, 0))
                 }
                 if size + 16 > ring / 2 { return success(Reply(word & 3, w, ~0, size)) }
@@ -711,6 +733,7 @@ fn collect(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64,
             }
             // The end of the channel came first, so this is really all.
             if ended { return success(Reply(lost, w, 0, 0)) }
+            windowStore(window, controls + w * 256 + front, first)
         }
         if tag == claimedBy(window, i) { nap(mut q, mut state, width)? }
     }
@@ -737,6 +760,7 @@ fn gather(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64, 
         count = windowLoad(window, control) - first
         if count == 0 {
             if ended { return success(false) }
+            windowStore(window, control + front, first)
             nap(mut q, mut state, width)?
             continue
         }
@@ -782,7 +806,7 @@ fn runShared(window: u64, base: u64, width: u64, items: stringVector, asText: bo
             if asText { failed = failed + handText(i, textReply(status, big, 0, size), fold, mut totals, eachText, addText) }
             else { failed = failed + handBlob(i, blobReply(status, big, 0, size), fold, mut totals, eachBlob, addBlob) }
         } else if status > refused {
-            expel(mut q, mut state, w)
+            if w < width { expel(mut q, mut state, w) }
             if asText { failed = failed + handText(i, failure(reason(status)), fold, mut totals, eachText, addText) }
             else { failed = failed + handBlob(i, noReply(status), fold, mut totals, eachBlob, addBlob) }
         } else {
@@ -801,8 +825,8 @@ fn runShared(window: u64, base: u64, width: u64, items: stringVector, asText: bo
                 release(window, mut state, w, next)
                 failed = failed + handBlob(i, body, fold, mut totals, eachBlob, addBlob)
             }
-            state[2] = 0
         }
+        state[2] = 0
     }
     return success(failed)
 }

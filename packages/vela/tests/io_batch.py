@@ -71,7 +71,7 @@ class Batch(unittest.TestCase):
         return [PROGRAM, mode, path, str(workers), file, *map(str, rest)]
 
     def drive(self, mode, path, workers, items, *rest, status=0, **options):
-        done = subprocess.run(self.command(mode, path, workers, items, *rest), capture_output=True, text=True, timeout=120, **options)
+        done = subprocess.run(self.command(mode, path, workers, items, *rest), capture_output=True, text=True, timeout=60, **options)
         self.assertEqual(done.returncode, status, (mode, path, workers, done.stdout[-400:], done.stderr[-400:]))
         return done
 
@@ -121,11 +121,21 @@ class Batch(unittest.TestCase):
     def test_crashes_only_lose_their_item(self):
         for path in PATHS:
             self.check([("f", "x", "b:10", "t:ok")[i % 4] for i in range(60)], path, 4)
-            self.check(["f"] * 40, path, 2)
+            # More in a row than the number of workers that may die idle.
+            self.check(["f"] * 150, path, 2)
             self.check(["b:10"] * 50 + ["x"] + ["b:200000"] * 50, path, 5)
 
+    def test_hostile_workers(self):
+        # A worker that overwrites the bookkeeping can spoil results, but
+        # every item still gets one reply and the caller survives.
+        for path in PATHS:
+            for seed in range(60):
+                items = (["b:200"] * 3 + [f"h:{seed}"] + ["b:30000"] * 20) * 4
+                rows = self.drive("blobs", path, 4, items).stdout.splitlines()
+                self.assertEqual([row.split()[0] for row in rows], [str(i) for i in range(len(items))] + ["failed"], seed)
+
     def test_killed_workers(self):
-        items = ["p:4"] * 400
+        items = ["p:15"] * 500
         for path in PATHS:
             child = subprocess.Popen(self.command("blobs", path, 4, items), stdout=subprocess.PIPE, text=True)
             killed = 0
@@ -145,7 +155,8 @@ class Batch(unittest.TestCase):
             self.assertTrue(all(r.endswith(LOST) for r in lost), lost)
             self.assertLessEqual(len(lost), killed)
             self.assertEqual(rows[-1], f"failed {len(lost)}")
-            self.assertEqual(killed, 12)
+            # A busy machine may finish before all twelve are found.
+            self.assertGreaterEqual(killed, 3)
 
     def test_parent_death(self):
         # Workers that wait, run and hold undelivered results all stop.

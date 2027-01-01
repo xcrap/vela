@@ -1,15 +1,15 @@
 // Shared windows for batch.vel. native/search.s explains the kernel ABI.
 //
-// hook user_9600_batch_hostCores .Wcores
-// hook user_9600_batch_windowOpen .Wopen
-// hook user_9600_batch_windowClose .Wclose
-// hook user_9600_batch_windowLoad .Wload
-// hook user_9600_batch_windowStore .Wstore
-// hook user_9600_batch_windowSwap .Wswap
-// hook user_9600_batch_windowClaim .Wclaim
-// hook user_9600_batch_windowWrite .Wwrite
-// hook user_9600_batch_windowBlob .Wblob
-// hook user_9600_batch_windowText .Wtext
+// hook user_9600_batch_hostCores .Nbatch_cores
+// hook user_9600_batch_windowOpen .Nbatch_open
+// hook user_9600_batch_windowClose .Nbatch_close
+// hook user_9600_batch_windowLoad .Nbatch_load
+// hook user_9600_batch_windowStore .Nbatch_store
+// hook user_9600_batch_windowSwap .Nbatch_swap
+// hook user_9600_batch_windowClaim .Nbatch_claim
+// hook user_9600_batch_windowWrite .Nbatch_write
+// hook user_9600_batch_windowBlob .Nbatch_blob
+// hook user_9600_batch_windowText .Nbatch_text
 //
 // A window is anonymous shared memory that workers inherit at fork. Vela
 // code only ever holds its number from 1 to 16. The address and size stay
@@ -20,11 +20,11 @@
 // length or an index from one, and results are copied out before use.
 .bss
 .p2align 4
-.Wtable:                            // sixteen [address, size] pairs
+.Nbatch_table:                            // sixteen [address, size] pairs
     .skip 256
 
 .section .rodata
-.Wperformance:
+.Nbatch_performance:
     .asciz "hw.perflevel0.logicalcpu"
 
 .text
@@ -34,8 +34,8 @@
     sub x11, x0, #1
     cmp x11, #16
     b.hs \body
-    adrp x9, .Wtable
-    add x9, x9, :lo12:.Wtable
+    adrp x9, .Nbatch_table
+    add x9, x9, :lo12:.Nbatch_table
     add x9, x9, x11, lsl #4
     ldp x9, x10, [x9]
     cbz x9, \body
@@ -60,13 +60,13 @@
     add x9, x9, \offset
 .endm
 
-.Wcores:
+.Nbatch_cores:
     stp x29, x30, [sp, #-32]!
     mov x29, sp
     mov x9, #4
     stp xzr, x9, [sp, #16]          // value, its length
-    adrp x0, .Wperformance
-    add x0, x0, :lo12:.Wperformance
+    adrp x0, .Nbatch_performance
+    add x0, x0, :lo12:.Nbatch_performance
     add x1, sp, #16
     add x2, sp, #24
     mov x3, #0
@@ -74,19 +74,19 @@
     bl _sysctlbyname
     ldr w9, [sp, #16]
     ldp x29, x30, [sp], #32
-    cbnz w0, .Wcores_body
-    cbz w9, .Wcores_body
+    cbnz w0, .Nbatch_cores_body
+    cbz w9, .Nbatch_cores_body
     mov x0, x9
     ret
 
 // Reserve address space only. Pages get memory when first written. Zero
 // means that no window is available and the caller uses channels instead.
-.Wopen:
+.Nbatch_open:
     sub x9, x0, #1
     lsr x9, x9, #36                 // 1 byte to 64 GiB
-    cbnz x9, .Wopen_body
-    adrp x10, .Wtable
-    add x10, x10, :lo12:.Wtable
+    cbnz x9, .Nbatch_open_body
+    adrp x10, .Nbatch_table
+    add x10, x10, :lo12:.Nbatch_table
     mov x11, #0
 1:  add x13, x10, x11, lsl #4
     ldr x12, [x13]
@@ -94,7 +94,7 @@
     add x11, x11, #1
     cmp x11, #16
     b.lo 1b
-    b .Wopen_body
+    b .Nbatch_open_body
 2:  stp x29, x30, [sp, #-32]!
     mov x29, sp
     add x9, x0, #4, lsl #12
@@ -113,8 +113,8 @@
     cmn x0, #1
     b.eq 3f
     stp x0, x10, [x9]
-    adrp x10, .Wtable
-    add x10, x10, :lo12:.Wtable
+    adrp x10, .Nbatch_table
+    add x10, x10, :lo12:.Nbatch_table
     sub x0, x9, x10
     lsr x0, x0, #4
     add x0, x0, #1
@@ -122,10 +122,10 @@
 3:  mov x0, #0
     ret
 
-.Wclose:
-    window .Wclose_body
-    adrp x12, .Wtable
-    add x12, x12, :lo12:.Wtable
+.Nbatch_close:
+    window .Nbatch_close_body
+    adrp x12, .Nbatch_table
+    add x12, x12, :lo12:.Nbatch_table
     add x12, x12, x11, lsl #4
     stp xzr, xzr, [x12]
     stp x29, x30, [sp, #-16]!
@@ -138,29 +138,29 @@
 
 // Word operations are sequentially consistent. A store followed by a load
 // of another word on both sides of a handshake cannot miss each other.
-.Wload:
-    window_word x1, .Wload_body
+.Nbatch_load:
+    window_word x1, .Nbatch_load_body
     ldar x0, [x9]
     ret
-.Wstore:
-    window_word x1, .Wstore_body
+.Nbatch_store:
+    window_word x1, .Nbatch_store_body
     stlr x2, [x9]
     ret
-.Wswap:
-    window_word x1, .Wswap_body
+.Nbatch_swap:
+    window_word x1, .Nbatch_swap_body
     swpal x2, x0, [x9]
     ret
 
 // windowClaim(window, cursor, table, count, tag). Mark the first zero byte
 // of the table at or after the cursor and return its index, or count. One
 // atomic exchange records both that an item is taken and by whom.
-.Wclaim:
+.Nbatch_claim:
     sub x12, x4, #1
     cmp x12, #255
-    b.hs .Wclaim_body
-    window_span x2, x3, .Wclaim_body
+    b.hs .Nbatch_claim_body
+    window_span x2, x3, .Nbatch_claim_body
     mov x12, x9
-    window_word x1, .Wclaim_body
+    window_word x1, .Nbatch_claim_body
     ldar x13, [x9]
 1:  cmp x13, x3
     b.hs 3f
@@ -177,8 +177,8 @@
 
 // windowWrite(window, at, data, start, count). Resolve the source once,
 // check both ranges, then copy.
-.Wwrite:
-    window_span x1, x4, .Wwrite_body
+.Nbatch_write:
+    window_span x1, x4, .Nbatch_write_body
     mov x12, x2
     tbz x2, #63, 1f
     and x12, x2, #0x7fffffffffffffff
@@ -186,9 +186,9 @@
     tbz x2, #63, 2f
     ldr x12, [x12]
 2:  subs x13, x13, x3
-    b.lo .Wwrite_body
+    b.lo .Nbatch_write_body
     cmp x4, x13
-    b.hi .Wwrite_body
+    b.hi .Nbatch_write_body
     add x12, x12, x3
     subs x4, x4, #64
     b.lo 4f
@@ -217,15 +217,15 @@
 
 // Copy a range into a new immutable value. Text is validated in its own
 // copy, where a worker can no longer change it.
-.Wblob:
-    window_span x1, x2, .Wblob_body
+.Nbatch_blob:
+    window_span x1, x2, .Nbatch_blob_body
     mov x1, x9
     stp x29, x30, [sp, #-16]!
     bl .Kstring
     ldp x29, x30, [sp], #16
     b vc_success
-.Wtext:
-    window_span x1, x2, .Wtext_body
+.Nbatch_text:
+    window_span x1, x2, .Nbatch_text_body
     mov x1, x9
     stp x29, x30, [sp, #-16]!
     bl .Kstring

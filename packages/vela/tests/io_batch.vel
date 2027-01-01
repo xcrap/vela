@@ -29,7 +29,33 @@ fn pause(ms: u64) {
     }
 }
 
-// b:N bytes, t:TEXT echo, e:TEXT error, f fail, x trap, p:MS pause.
+// Overwrite the shared bookkeeping from inside a worker. Window 1 is the
+// one of the batch that runs it. Any process can do this by accident.
+fn scribble(seed: u64) {
+    x = seed * 0x9e3779b97f4a7c15 + 1
+    for turn in 0..1 + seed % 7 {
+        x = (x ^ (x >> 29)) * 0xbf58476d1ce4e5b9
+        x = x ^ (x >> 32)
+        place = (x >> 8) % 8
+        at = 0
+        if place == 1 { at = 128 }
+        if place > 1 { at = 256 + (x >> 16) % 4 * 256 + (x >> 20) % 5 * 8 }
+        if place == 5 { at = 256 + (x >> 16) % 4 * 256 + 128 }
+        if place == 6 { at = 4352 + (x >> 20) % 12 * 8 }
+        if place == 7 { at = 16384 + (x >> 16) % 4 * 67_108_864 + (x >> 20) % 64 * 8 }
+        value = x
+        if (x & 7) == 1 { value = 0 }
+        if (x & 7) == 2 { value = ~0 }
+        if (x & 7) == 3 { value = 1 << 63 }
+        if (x & 7) == 4 { value = (x >> 32) % 4096 * 16 }
+        if (x & 7) == 5 { value = (x >> 32) % 200 }
+        if (x & 7) == 6 { value = 67_108_864 * ((x >> 32) % 1024) }
+        batch.windowStore(1, at, value)
+    }
+}
+
+// b:N bytes, t:TEXT echo, e:TEXT error, f fail, x trap, p:MS pause and
+// h:SEED hostile writes.
 fn make(item: string) -> Result<Blob> {
     kind = item[0]
     if kind == 'e' { return failure(rest(item)) }
@@ -39,6 +65,7 @@ fn make(item: string) -> Result<Blob> {
         none[none.len] = 1
     }
     if kind == 'p' { pause(number(item, 2)) }
+    if kind == 'h' { scribble(number(item, 2)) }
     if kind == 't' { return scan.asBytes(rest(item)) }
     size = 0
     if kind == 'b' { size = number(item, 2) }
