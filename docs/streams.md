@@ -112,12 +112,12 @@ is the median of five rounds on a busy machine.
 
 | Buffer | `fs.lines` | Peak memory | copy by moving bytes |
 | --- | ---: | ---: | ---: |
-| 16 KiB | 58.9 ms | 1.9 MB | 141.3 ms |
-| 64 KiB | 50.8 ms | 1.9 MB | 79.1 ms |
-| **128 KiB** | 49.4 ms | 2.0 MB | 59.6 ms |
-| 256 KiB | 49.0 ms | 2.1 MB | 53.6 ms |
-| **1 MiB** | 48.5 ms | 3.0 MB | 49.5 ms |
-| 4 MiB | 47.2 ms | 6.1 MB | 48.4 ms |
+| 16 KiB | 55.0 ms | 1.9 MB | 143.4 ms |
+| 64 KiB | 51.2 ms | 1.9 MB | 80.9 ms |
+| **128 KiB** | 45.6 ms | 2.0 MB | 63.0 ms |
+| 256 KiB | 46.5 ms | 2.1 MB | 55.7 ms |
+| **1 MiB** | 45.9 ms | 3.0 MB | 49.5 ms |
+| 4 MiB | 45.9 ms | 6.1 MB | 48.8 ms |
 
 Lines use 128 KiB and copies 1 MiB. `bench/io/cases/stream.py` has the
 comparisons with Rust and Blood. On Apple Silicon the line, output and copy
