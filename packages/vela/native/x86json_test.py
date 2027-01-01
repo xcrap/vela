@@ -89,7 +89,9 @@ class JsonScans(NativeCase):
             exe.chmod(0o700)
             image = exe.read_bytes()
             for code in ("42 0f b6 4c 13 0f 48 31 cf 49 0f af fb",
-                         "48 3b 73 f8 73 1c 80 3c 33 20 76 16 48 89 f3",  # token at cursor
+                         "80 3c 33 20 76 16 48 89 f3",  # token at cursor
+                         "f3 0f 6f 44 0b 10 66 0f 74 c1 66 0f d7 d0",  # second space block
+                         "f6 c2 04 74 38 42 0f b6 4c 13 00",  # four checked hash bytes
                          "c4 e2 79 00 44 08 50 c4 e2 79 04 40 20",  # fractional digits
                          "66 0f 74 c2 66 0f d7 c0 35 ff ff 00 00",  # indentation
                          "c1 e8 08 0f b6 c8 83 e9 30 83 f9 09",  # integer prefix
@@ -124,6 +126,9 @@ class JsonScans(NativeCase):
                     doc += b",".join(b"13." + b"456789123456789123"[:k] + tail
                                      for k in range(19) for tail in (b".5", b"E5", b"e9", b"x19"))
                     doc += b"\n" + b" " * 64 + b"\t" + b" " * 31 + b"\x0b"
+                    doc += b"".join(b"\n" + b" " * n + end for n in (0, 1, 15, 16, 31, 32, 33)
+                                    for end in (b"x", b"\x0b", b"\r \ty"))
+                    raw += b"".join(b"q" * n + b'"' for n in range(32))
                     raw += (b"z" * 63 + b'"') * 18
                 raw += b"z" * max(0, len(doc) - len(raw))
                 if width == 0:

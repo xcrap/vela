@@ -334,13 +334,37 @@ fn joinCopy(mut out: u8[], at: u64) -> u64 {
     // A nonempty last item guarantees .Kcopy sets x9 on the final pass.
     p = x86.op(mut out, last+4, 0x4b8b04d9)
     empty = x86.op(mut out, p, 0x488378f8000f84)
-    loop = empty+4
+    // Cache short separators once across the copy loop. The head and
+    // tail words may overlap. Both accesses stay within the separator.
+    p = x86.op(mut out, empty+4, 0x498b7df8) // rdi = separator size
+    p = x86.op(mut out, p, 0x488d47fe)
+    other = x86.op(mut out, p, 0x4883f80277) // require 2..4
+    p = x86.op(mut out, other+1, 0x410fb75500)
+    p = x86.op(mut out, p, 0x410fb7443dfe)
+    pairs = p
+    p = x86.op(mut out, p, 0x4b8b34d1488b4ef8)
+    p = x86.op(mut out, p, 0x4883e904)
+    field = x86.op(mut out, p, 0x4883f90477) // require 4..8
+    p = x86.op(mut out, field+1, 0x660f6e06)   // movd xmm0,[rsi]
+    p = x86.op(mut out, p, 0x660f6e0c0e)       // movd xmm1,[rsi+rcx]
+    p = x86.op(mut out, p, 0x660f7e03)         // movd [rbx],xmm0
+    p = x86.op(mut out, p, 0x660f7e0c0b)       // movd [rbx+rcx],xmm1
+    p = x86.op(mut out, p, 0x488d5c0b04)     // advance by rcx+4
+    p = x86.op(mut out, p, 0x6689136689443bfe) // separator head and tail
+    p = x86.op(mut out, p, 0x4801fb)
+    p = x86.op(mut out, p, 0x49ffc24d39da72)
+    p = x86.put(mut out, p, 1, pairs-p-1)
+    finish = x86.op(mut out, p, 0xe9)
+    loop = finish+4
+    out[other] = loop-other-1
+    out[field] = loop-field-1
     p = x86.op(mut out, loop, 0x4b8b34d1) // source = items[index]
     p = piece(mut out, p)
     p = x86.op(mut out, p, 0x4c89ee)     // source = separator
     p = piece(mut out, p)
     p = x86.op(mut out, p, 0x49ffc24d39da0f82)
     p = x86control.rel(mut out, p, loop)
+    x86control.rel(mut out, finish, p)
     p = x86.store(mut out, p, 10, 22)
     x86control.rel(mut out, last, p)
     x86control.rel(mut out, empty, p)

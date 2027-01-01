@@ -634,6 +634,10 @@ fn sumLoop(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mut 
     push(mut dst, "ldr x0, " + home)
     if byte { push(mut dst, "bl .Ksum_bytes") }
     else { push(mut dst, "bl .Ksum_words") }
+    // Both helpers leave their cursor just past the last element. It
+    // can still point into mapping padding. Drop this dead temporary
+    // before a later allocation scans saved registers for live roots.
+    push(mut dst, "mov x2, #0")
     push(mut dst, src[last - 1])
     push(mut dst, "b " + done)
     push(mut dst, done + "_checked:")

@@ -17,7 +17,7 @@ class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
                 sweep_probe=False, split=True, mapped_bounds=True, mark=True, live=True,
-                trap=True, initializers=0, index_probe=False):
+                trap=True, initializers=0, index_probe=False, low_stack=False):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -25,6 +25,8 @@ class SmallArrays(unittest.TestCase):
                               ("linker", "kernel", "collections", "io", "values", "checks"))
             runtime = runtime.replace(".skip 234881024", f".skip {capacity}")
             runtime += "\n.bss\n.p2align 3\n.Kblobs:\n.Kblobs_end:\n" + (CORE / "arena.s").read_text()
+            if low_stack:
+                runtime = runtime.replace(".Karena:", ".skip 4096\n.Karena:")
             if not marker:
                 runtime = runtime.replace(".Aword_tail_v1:", "")
             if changed:
@@ -74,6 +76,13 @@ class SmallArrays(unittest.TestCase):
                               "\n    ldp x29, x30, [sp], #16\n    ret\n")
             exe = folder / "probe"
             subprocess.run([LINKER, source, "-o", exe, "--kernel", kernel], check=True, timeout=30)
+            if low_stack:
+                # Mark the fused path in header padding. Ordinary constructors
+                # leave it zero, so both sides of the guard are observable.
+                padding = bytes.fromhex("4d 89 46 10 49 c7 46 18 00 00 00 00")
+                image = exe.read_bytes()
+                self.assertEqual(image.count(padding), 1)
+                exe.write_bytes(image.replace(padding, padding[:-4] + b"\x01\0\0\0"))
             exe.chmod(0o700)
             result = subprocess.run([exe], capture_output=True, timeout=5)
             self.assertEqual(result.returncode, status, result.stderr)
@@ -362,6 +371,18 @@ class SmallArrays(unittest.TestCase):
                     alias = body.replace("mov x29, sp", "sub x29, sp, #16")
                     self.execute(alias.replace("cbnz x7, vc_trap", "cmp x7, x21\nb.ne vc_trap"),
                                  initializers=1)
+                    # Model the bridge stack. The eight-byte frame slot ends
+                    # exactly at the start of the arena. Moving it a byte
+                    # farther would let the slot overwrite the block header.
+                    low = body.replace("sub sp, sp, #16", "mov x27, sp\nsub x26, x24, #16\nmov sp, x26")
+                    low = low.replace("add sp, sp, #48", "mov sp, x27")
+                    hit = low.replace("cbnz x7, vc_trap", "cmp x7, #1\nb.ne vc_trap")
+                    self.execute(hit, initializers=1, low_stack=True)
+                    # Preserve the original frame store on the overlapping
+                    # edge. Check the first byte it wrote into the arena.
+                    overlap = low.replace("mov x29, sp", "sub x29, x24, #15")
+                    overlap = overlap.replace(f"cmp x4, #{extent+1}", "lsr x7, x21, #56\ncmp x4, x7")
+                    self.execute(overlap, initializers=1, low_stack=True)
                 if mode == "pair" and capacity == 2:
                     # An empty vector must grow on its first push. One
                     # free slot still requires growth on the second push.

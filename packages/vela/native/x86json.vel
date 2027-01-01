@@ -96,24 +96,27 @@ fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = at
     if kind == hashed {
         p = x86.op(mut out, p, 0x4889f24c29d2)     // rdx = rsi - r10
-        short = x86.op(mut out, p, 0x4883fa0872)
-        p = hashGroup(mut out, short + 1, 8)
-        p = x86.op(mut out, p, 0x4983c208)
-        out[short] = p - short - 1
-    }
-    empty = x86.op(mut out, p, 0x4939f273)         // cmp r10,rsi / jae
-    loop = empty + 1
-    if kind == digits {
-        p = x86.op(mut out, loop, 0x420fb60c13)     // ecx = byte [rbx+r10]
-        p = x86.op(mut out, p, 0x488d3cbf)          // rdi *= 5
-        p = x86.op(mut out, p, 0x488d7c79d0)        // rdi = 2*rdi + rcx - '0'
+        // At most fifteen ordinary bytes remain. Test each bit of the
+        // length once and advance only across bytes actually folded.
+        width = 8
+        while width > 0 {
+            skip = x86.op(mut out, p, 0xf6c20074 | (width << 8)) // test dl,width / jz
+            p = hashGroup(mut out, skip+1, width)
+            if width > 1 { p = x86.op(mut out, p, 0x4983c200 | width) }
+            out[skip] = p-skip-1
+            width = width >> 1
+        }
     } else {
-        p = hashGroup(mut out, loop, 1)
+        empty = x86.op(mut out, p, 0x4939f273)     // cmp r10,rsi / jae
+        loop = empty + 1
+        p = x86.op(mut out, loop, 0x420fb60c13)   // ecx = byte [rbx+r10]
+        p = x86.op(mut out, p, 0x488d3cbf)        // rdi *= 5
+        p = x86.op(mut out, p, 0x488d7c79d0)      // rdi = 2*rdi + rcx - '0'
+        p = x86.op(mut out, p, 0x49ffc24939f272)  // ++r10 / cmp r10,rsi / jb
+        p = x86.put(mut out, p, 1, loop - p - 1)
+        out[empty] = p - empty - 1
     }
-    p = x86.op(mut out, p, 0x49ffc24939f272)        // ++r10 / cmp r10,rsi / jb
-    p = x86.put(mut out, p, 1, loop - p - 1)
-    out[empty] = p - empty - 1
-    return x86.op(mut out, p, 0x4889fb)              // value in x0, end already in x1
+    return x86.op(mut out, p, 0x4889fb)            // value in x0, end already in x1
 }
 
 // Consume only complete groups after the decimal point. RDX is bounded

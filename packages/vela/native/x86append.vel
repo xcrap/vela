@@ -759,28 +759,33 @@ fn presize(src: u8[], i: u64, offsets: u64[], symbols: dict, mut out: u8[], at: 
 fn initialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     // The native bridge places the Vela stack below the loaded image.
     // Accept a complete header below the arena, or above every allocator
-    // cell. Reloads through a separate frame slot still need the latter.
+    // cell. Include any reloaded frame slot in the disjointness proof.
     first = (tag >> 16) & 255
     n = tag & 255
-    lower = first != 0
-    if !lower {
+    spilled = false
+    displacement = 0
+    if first == 0 {
         loop = series(src, i+n, offsets.len)
-        lower = !frame(x86row.word(src, loop.call-1))
+        read = x86row.word(src, loop.call-1)
+        spilled = frame(read)
+        displacement = ((read >> 10) & 4095) * 8
     }
-    p = at
-    before = 0
-    if lower {
-        p = x86.op(mut out, p, 0x488d05)
-        p = x86control.rel(mut out, p, bss+(symbols[".Karena"] & 0xffffffff))
-        above = x86.op(mut out, p, 0x4939c677) // above arena base, check high bound
-        before = x86.op(mut out, above+1, 0x4981fe0000010073) // sp >= 64 KiB
-        p = before+1
-        out[above] = p-above-1
-    }
+    p = x86.op(mut out, at, 0x488d05)
+    p = x86control.rel(mut out, p, bss+(symbols[".Karena"] & 0xffffffff))
+    if spilled {
+        // The check below also requires the slot to start at or above SP.
+        p = x86.op(mut out, p, 0x488d8d)
+        p = x86.put(mut out, p, 4, displacement)
+        p = x86.op(mut out, p, 0x4883e8084839c1) // slot <= arena - 8
+    } else { p = x86.op(mut out, p, 0x4939c6) } // SP <= arena
+    above = x86.op(mut out, p, 0x77)
+    before = x86.op(mut out, above+1, 0x4981fe0000010073) // sp >= 64 KiB
+    p = before+1
+    out[above] = p-above-1
     p = x86.op(mut out, p, 0x488d05)
     p = x86control.rel(mut out, p, bss+(symbols[".Adirty_end"] & 0xffffffff)+40)
     stack = x86.op(mut out, p, 0x4939c60f82)
-    if lower { out[before] = stack+4-before-1 }
+    out[before] = stack+4-before-1
     if first == 0 && n == 14 {
         p = presize(src, i, offsets, symbols, mut out, stack+4)
         x86control.rel(mut out, stack, p)
@@ -809,7 +814,6 @@ fn initialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
     body = i+n
     values = series(src, body, offsets.len)
     read = x86row.word(src, values.call-1)
-    delta = ((read >> 10) & 4095) * 8
     bytes = values.mask != 0
     kind = 0
     minimum = 2
@@ -826,16 +830,14 @@ fn initialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
     p = short+4
     if frame(read) {
         // A reloaded frame slot must lie above the new stack header.
-        p = x86.op(mut out, p, 0x488d85)
-        p = x86.put(mut out, p, 4, delta)
-        overlap = x86.op(mut out, p, 0x4c39f00f82)
+        overlap = x86.op(mut out, p, 0x4c39f10f82)
         p = overlap+4
     }
     space = x86arena.reserve(symbols, bss, kind, mut out, p)
     p = install(bytes, mut out, space.next)
     if frame(read) {
         p = x86.op(mut out, p, 0x4c89b5)
-        p = x86.put(mut out, p, 4, delta)
+        p = x86.put(mut out, p, 4, displacement)
     } else { p = x86.store(mut out, p, 14, source(src, values.call-1)) }
     p = x86.op(mut out, p, 0x4889da31f64d89c2) // count, zero start, payload
     if bytes {

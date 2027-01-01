@@ -904,6 +904,306 @@ fn body(nodes: u64[], end: u64, vex: bool, plan: u64[], early: u64[], mut guards
     return p
 }
 
+// Plan a full iteration of three-lane updates with no visible writes
+// until every division has passed. Resolve each word through its latest
+// store before forming vectors, including repeated or overlapping stores.
+// This separate graph uses the ordinary node width, left/right, last,
+// host and offset. alias names the reaching definition of each load,
+// result the final value at its address. lanes marks a broadcast (1),
+// part of an ordered reduction (2), a group leader (3) or its leader ID.
+const alias = 8
+const result = 5
+const lanes = 7
+
+fn triple(g: u64[], n: u64) -> bool {
+    return n >= first && g[n+lanes] == 3
+}
+
+// Mark matching independent triples by working backwards from a store.
+// One common scalar may feed all three lanes. An existing triple must
+// have exactly the requested lane order at every consumer.
+fn pack(mut g: u64[], x: u64, y: u64, z: u64) -> bool {
+    if x == 0 { return false }
+    if x == y && y == z {
+        if g[x+lanes] != 0 && g[x+lanes] != 1 { return false }
+        if x >= first && g[x] != load && g[x] != checked { return false }
+        g[x+lanes] = 1
+        return true
+    }
+    if x < first || x >= y || y >= z || g[x] != g[y] || g[x] != g[z] { return false }
+    if g[x+lanes] != 0 { return triple(g, x) && g[y+lanes] == x && g[z+lanes] == x }
+    if g[y+lanes] != 0 || g[z+lanes] != 0 { return false }
+    g[x+lanes] = 3
+    g[y+lanes] = x
+    g[z+lanes] = x
+    if g[x] == load {
+        return g[y+offset] == g[x+offset]+8 && g[z+offset] == g[x+offset]+16
+    }
+    if g[x] != 0x58 && g[x] != 0x59 && g[x] != 0x5c { return false }
+    for k in left..right+1 {
+        if !pack(mut g, g[x+k], g[y+k], g[z+k]) { return false }
+    }
+    return true
+}
+
+fn square(g: u64[], i: u64) -> bool {
+    return g[i] == 0x59 && g[i+left] == g[i+right]
+}
+
+// Recognize the left-associated sum of three squares. Keep the two
+// additions in their original order, including their operand order.
+fn norm(mut g: u64[], i: u64) -> bool {
+    n = g[i+left]
+    m = g[i+right]
+    r = g[m+right]
+    s = g[m+left]
+    a = g[s+left]
+    z = g[s+right]
+    x = g[a+left]
+    y = g[a+right]
+    if n >= first || g[m] != 0x59 || g[r] != 0x51 || g[r+left] != s ||
+       g[s] != 0x58 || g[a] != 0x58 || !square(g, x) || !square(g, y) || !square(g, z) ||
+       !pack(mut g, g[x+left], g[y+left], g[z+left]) { return false }
+    if g[x+lanes] != 0 || g[y+lanes] != 0 || g[z+lanes] != 0 || g[a+lanes] != 0 ||
+       g[s+lanes] != 0 || g[r+lanes] != 0 || g[m+lanes] != 0 { return false }
+    g[x+lanes] = 2
+    g[y+lanes] = 2
+    g[z+lanes] = 2
+    g[a+lanes] = 2
+    g[s+lanes] = 2
+    g[r+lanes] = 2
+    g[m+lanes] = 2
+    g[i+right] = g[x+left]
+    g[i+lanes] = 1
+    return triple(g, g[i+right])
+}
+
+fn triples(nodes: u64[], end: u64, images: u64[], mut g: u64[]) -> bool {
+    current = array(4096)
+    initial = array(4096)
+    writes = array(4096)
+    i = width
+    while i < end {
+        g[i] = nodes[i]
+        g[i+alias] = i
+        g[i+offset] = nodes[i+offset]
+        for k in left..right+1 { g[i+k] = g[nodes[i+k]+alias] }
+        key = g[i+offset]/8
+        if g[i] == load {
+            if current[key] == 0 {
+                initial[key] = i
+                current[key] = i
+            }
+            g[i+alias] = current[key]
+        } else if g[i] == store {
+            if initial[key] == 0 { return false }
+            writes[key] = 1
+            current[key] = g[i+left]
+        } else if g[i] == checked && !norm(mut g, i) { return false }
+        i = i+width
+    }
+    j = 0
+    while j < 4096 {
+        if writes[j] == 0 {
+            j = j+1
+            continue
+        }
+        if j+2 >= 4096 || writes[j+1] == 0 || writes[j+2] == 0 ||
+           !pack(mut g, initial[j], initial[j+1], initial[j+2]) ||
+           !pack(mut g, current[j], current[j+1], current[j+2]) ||
+           !triple(g, current[j]) || g[current[j]] == load { return false }
+        g[initial[j]+result] = current[j]
+        g[current[j]+last] = end
+        j = j+3
+    }
+    // A previous iteration's scalar can still be visible on a returning
+    // check before its first definition. Keep the same bank image.
+    for d in 0..34 {
+        v = g[images[nodes[0]*36+d]+alias]
+        if v != 0 && images[d] == 0 {
+            if x86.assigned(d) < 16 || !pack(mut g, v, v, v) || v < first { return false }
+            g[v+last] = end
+        }
+    }
+    return assignTriples(nodes, end, mut g)
+}
+
+// Reserve YMM0..3 for reductions. All initial words remain intact
+// through the last check, so a failed iteration can be retried in full.
+fn assignTriples(nodes: u64[], end: u64, mut g: u64[]) -> bool {
+    busy = array(32)
+    for r in 0..4 { busy[r] = end }
+    for d in 0..32 {
+        if (nodes[1] & (1 << d)) != 0 {
+            r = x86.assigned(d)-16
+            if r < 4 { return false }
+            busy[r] = end
+            g[(d+1)*width+host] = r
+        }
+    }
+    i = first
+    while i < end {
+        // Every arithmetic instruction must belong to a proven group.
+        if g[i] >= 0x51 && g[i+lanes] == 0 { return false }
+        if g[i+lanes] == 1 || g[i+lanes] == 3 {
+            if g[i] == load {
+                for r in 4..32 {
+                    if busy[r] == 0 {
+                        busy[r] = end
+                        g[i+host] = r
+                        break
+                    }
+                }
+                if g[i+host] == 0 { return false }
+            } else {
+                use(mut g, g[i+left], i)
+                use(mut g, g[i+right], i)
+            }
+        }
+        i = i+width
+    }
+    i = first
+    while i < end {
+        if g[i] == checked || (triple(g, i) && g[i] != load) {
+            for r in 4..32 {
+                if busy[r] <= i {
+                    busy[r] = g[i+last]
+                    g[i+host] = r
+                    break
+                }
+            }
+            if g[i+host] == 0 { return false }
+        }
+        i = i+width
+    }
+    return true
+}
+
+fn ymm(mut out: u8[], at: u64, op: u64, d: u64, a: u64, b: u64) -> u64 {
+    head = evex(d, a, b, true) | 32
+    return x86.op(mut out, at, (head << 16) | (op << 8) | 0xc0 | ((d & 7) << 3) | (b & 7))
+}
+
+fn splat(mut out: u8[], at: u64, d: u64, src: u64) -> u64 {
+    head = evex(d, 0, src, true) ^ 0x30020
+    return x86.op(mut out, at, (head << 16) | 0x19c0 | ((d & 7) << 3) | (src & 7))
+}
+
+// Masked YMM transfers touch exactly three words. The fourth lane is
+// never used by a reduction or stored. Scalar broadcasts read one word.
+fn fields(g: u64[], end: u64, read: bool, mut out: u8[], at: u64) -> u64 {
+    p = at
+    i = width
+    while i < end {
+        if i < first && read && g[i+host] != 0 { p = splat(mut out, p, g[i+host], g[i+host]) }
+        if g[i] == load && g[i+host] != 0 && (read || g[i+result] != 0) {
+            r = g[i+host]
+            head = evex(r, 0, 7, true)
+            op = 0x11
+            if !read { head = head | 0x22 }
+            else if triple(g, i) {
+                head = head | 0xa2
+                op = 0x10
+            } else {
+                head = head ^ 0x30020
+                op = 0x19
+            }
+            p = x86.op(mut out, p, (head << 16) | (op << 8) | 0x87 | ((r & 7) << 3))
+            p = x86.put(mut out, p, 4, g[i+offset])
+        }
+        i = i+width
+    }
+    return p
+}
+
+// Preview a second, independent reduction in the upper lane. Both
+// source operands must be original words. No register needed by the
+// ordinary execution order can be overwritten by this preview.
+fn nextNorm(g: u64[], end: u64, i: u64) -> u64 {
+    j = i+width
+    while j < end && g[j] != checked { j = j+width }
+    if j >= end || g[i+left] != g[j+left] { return 0 }
+    v = g[j+right]
+    if g[v] == load || g[g[v+left]] != load || g[g[v+right]] != load { return 0 }
+    return j
+}
+
+// Transpose two triples after squaring. The low halves contain
+// (x,x') and (y,y'), the high half of the first unpack holds (z,z').
+fn reduce(mut out: u8[], at: u64, b: u64, peer: u64) -> u64 {
+    p = ymm(mut out, at, 0x59, 0, b, b)
+    if peer != 0 { p = ymm(mut out, p, 0x59, peer, peer, peer) }
+    p = ymm(mut out, p, 0x14, 1, 0, peer)
+    p = ymm(mut out, p, 0x15, 2, 0, peer)
+    p = x86.op(mut out, p, 0xc4e37d19c801) // vextractf128 xmm0,ymm1,1
+    p = vectorOp(mut out, p, 0x58, 1, 1, 2, true)
+    return vectorOp(mut out, p, 0x58, 0, 1, 0, true)
+}
+
+fn tripleBody(g: u64[], end: u64, images: u64[], count: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0xb807000000) // mov eax,7
+    p = x86.op(mut out, p, 0xc5f892d0) // kmovw k2,eax
+    p = fields(g, end, true, mut out, p)
+    entry = p
+    failAt = vector()
+    next = 0
+    i = first
+    while i < end {
+        a = g[g[i+left]+host]
+        b = g[g[i+right]+host]
+        r = g[i+host]
+        if g[i] == checked {
+            if next == i {
+                p = ymm(mut out, p, 0x28, r, 0, 3)
+                next = 0
+            } else {
+                next = nextNorm(g, end, i)
+                if next != 0 {
+                    v = g[next+right]
+                    p = ymm(mut out, p, g[v], 3, g[g[v+left]+host], g[g[v+right]+host])
+                    p = reduce(mut out, p, b, 3)
+                } else { p = reduce(mut out, p, b, 0) }
+                p = vectorOp(mut out, p, 0x51, 1, 0, 0, true)
+                p = vectorOp(mut out, p, 0x59, 1, 0, 1, true)
+                // Shift out both signs before the exact zero test.
+                p = x86.op(mut out, p, 0xc5f973f101)
+                p = x86.op(mut out, p, 0x62f2fe0827c8)
+                p = x86.op(mut out, p, 0xc5f898c90f85)
+                push(mut failAt, p)
+                p = vectorOp(mut out, p+4, 0x5e, 0, a, 1, true)
+                if next != 0 { p = x86.op(mut out, p, 0xc4e3fd01d855) } // vpermpd ymm3,ymm0,0x55
+                p = splat(mut out, p, r, 0)
+            }
+        } else if triple(g, i) && g[i] != load {
+            p = ymm(mut out, p, g[i], r, a, b)
+        }
+        i = i+width
+    }
+    for d in 0..34 {
+        v = g[images[count*36+d]+alias]
+        if v != 0 && images[d] == 0 {
+            r = g[v+host]
+            head = evex(r, 0, 15, false)
+            p = x86.op(mut out, p, (head << 16) | 0x1187 | ((r & 7) << 3))
+            p = x86.put(mut out, p, 4, d*8)
+        }
+    }
+    i = first
+    while i < end {
+        if g[i+result] != 0 { p = ymm(mut out, p, 0x28, g[i+host], 0, g[g[i+result]+host]) }
+        i = i+width
+    }
+    // Leave the last iteration to the existing VEX path to publish
+    // all guest registers. Failure branches bypass both the commit and
+    // the decrement and rejoin that path for the current iteration.
+    p = x86.op(mut out, p, 0x49ff4f18)
+    p = x86.op(mut out, p, 0x49837f18010f85)
+    p = x86control.rel(mut out, p, entry)
+    for branch in failAt { x86control.rel(mut out, branch, p) }
+    p = fields(g, end, false, mut out, p)
+    return x86.op(mut out, p, 0xc5f8774531db) // vzeroupper / clear cache flag
+}
+
 // Every path commits updates in source order. Before exposing a failed
 // check, publish the retained words and register state, then rejoin the
 // original MOV X4,X2 including any returning error handler.
@@ -945,6 +1245,8 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
         p = x86.avx2(mut out, p+4, mut bail)
         cachePlan(nodes, end, mut plan)
         useCache = plan[updates] >= 2
+        g = array(end)
+        useTriples = useCache && triples(nodes, end, images, mut g)
         if useCache {
             // The preview repeats only plain arithmetic with at most
             // one high-lane shuffle. Even twice, 2*(6+5) <= 23 bytes.
@@ -954,13 +1256,19 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
             // reserve 13 restores, three back edges, 14 transfers of 16
             // registers, up to 32 broadcasts and 512 bytes as above.
             // 21000 + 13*500 + 3*384 + 14*160 + 32*6 + 512 < 32768.
-            schedule(nodes, end, mut plan, mut early)
-            forward(nodes, end, mut plan)
             scratch = heap(16384)
             sizes = body(nodes, end, true, plain, early, mut wide, mut scratch, 0)
             sizes = sizes+body(nodes, end, false, plain, early, mut wide, mut scratch, 0)
-            sizes = sizes+body(nodes, end, true, plan, early, mut wide, mut scratch, 0)
-            for j in 0..count { sizes = sizes+copies(nodes, images, j, plan, mut scratch, 0) }
+            if useTriples {
+                // At most six bytes per node, 128 per ratio, 32 loads
+                // and commits and 34 bank stores fit in scratch.
+                sizes = sizes+tripleBody(g, end, images, count, mut scratch, 0)
+            } else {
+                schedule(nodes, end, mut plan, mut early)
+                forward(nodes, end, mut plan)
+                sizes = sizes+body(nodes, end, true, plan, early, mut wide, mut scratch, 0)
+                for j in 0..count { sizes = sizes+copies(nodes, images, j, plan, mut scratch, 0) }
+            }
             useCache = sizes <= 21000
         }
         startCache = 0
@@ -990,12 +1298,18 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
         p = leave+4
         if useCache {
             x86control.rel(mut out, startCache, p)
-            entry = transfer(nodes, plan, 0x10, mut out, p)
-            p = body(nodes, end, true, plan, early, mut extra, mut out, entry)
-            p = repeatRows(nodes, images, count, entry, mut out, p)
-            p = transfer(nodes, plan, 0x11, mut out, p)
-            cachedExit = x86.op(mut out, p, 0xe9)
-            p = cachedExit+4
+            if useTriples {
+                p = tripleBody(g, end, images, count, mut out, p)
+                p = x86.op(mut out, p, 0xe9)
+                p = x86control.rel(mut out, p, begin)
+            } else {
+                entry = transfer(nodes, plan, 0x10, mut out, p)
+                p = body(nodes, end, true, plan, early, mut extra, mut out, entry)
+                p = repeatRows(nodes, images, count, entry, mut out, p)
+                p = transfer(nodes, plan, 0x11, mut out, p)
+                cachedExit = x86.op(mut out, p, 0xe9)
+                p = cachedExit+4
+            }
         }
         for jump in bail { x86control.rel(mut out, jump, p) }
         p = x86.op(mut out, p, 0x4c89d3)

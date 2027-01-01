@@ -527,7 +527,10 @@ class Comparisons(unittest.TestCase):
         # The push can replace the array header or the element being read.
         # Keep distinct exits, including the SP and header on the second.
         prefix = bytes.fromhex("48 8d 14 f3 4d 8d 76 f0 49 89 16 48 8b 7b f8")
-        for form in ("short", "offset", "header", "element", "first", "second", "suffix", "other"):
+        for form in ("short", "offset", "header", "element", "first", "second", "suffix", "other",
+                     "constant", "constant_header", "constant_element", "constant_first"):
+            constant = form.startswith("constant")
+            form = form.removeprefix("constant_")
             index = "mov x1, x21"
             value = 1
             base = "add x19, x29, #16"
@@ -551,6 +554,12 @@ class Comparisons(unittest.TestCase):
                 jump = "str x23, [sp, #-16]!\n    b .second"
             elif form == "other":
                 expected = "cmp x0, #99"
+            if constant:
+                index = f"movz x1, #{value}"
+            length_init = f"mov x3, #{-1 if form == 'second' else 3}"
+            if constant and form == "first":
+                index = "movz x1, #32768, lsl #48"
+                length_init = "movz x3, #32768, lsl #48"
             body = f"""
     stp x29, x30, [sp, #-16]!
     sub sp, sp, #64
@@ -558,7 +567,7 @@ class Comparisons(unittest.TestCase):
     {base}
     mov x21, #{value}
     mov x22, #0
-    mov x3, #{-1 if form == "second" else 3}
+    {length_init}
     stur x3, [x19, #-8]
     mov x4, #37
     str x4, [x19, #8]
@@ -617,7 +626,7 @@ class Comparisons(unittest.TestCase):
     mov x0, #42
     b .Kexit
 """
-            with self.subTest(form=form):
+            with self.subTest(form=form, constant=constant):
                 image = self.execute(body, status={"first": 41, "second": 42}.get(form, 0))
                 self.assertEqual(prefix in image, form != "other")
 
@@ -925,11 +934,20 @@ class Comparisons(unittest.TestCase):
                  "add x3, x3, #1", "cmp x3, x4", "b.lo .verify"]
         for sep in pieces:
             code += join(pieces, sep)
+        # Short-field prefix, followed by a width change and a final
+        # nonempty item. Verify resumption at the first unhandled item.
+        code += ["mov x0, #0", "bl vc_vector", "mov x20, x0"]
+        fields = [b"wide", b"seven77", b"eight888", b"five5", b"!", b"tail"]
+        for i, part in enumerate(fields):
+            code += [*literal(part), "mov x0, x20", "bl vc_push"]
+            for sep in (b"|", b"->", b" =>", b" and", b" plus "):
+                code += join(fields[:i+1], sep)
         code += ["ldp x29, x30, [sp], #16", "ret", ".section .rodata", *data, ".text"]
         body = "\n".join(code)
         plain = self.execute(body)
         fast = self.execute(".Lmanaged_pair_scans:\n" + body)
-        for signature in ("4c 89 13 48 8b 5b 10", "4b 8b 14 d1 48 03 42 f8", "66 89 13 66 89 44 0b fe"):
+        for signature in ("4c 89 13 48 8b 5b 10", "4b 8b 14 d1 48 03 42 f8", "66 89 13 66 89 44 0b fe",
+                          "66 0f 6e 06 66 0f 6e 0c 0e"):
             pattern = bytes.fromhex(signature)
             self.assertGreater(fast.count(pattern), plain.count(pattern))
 
@@ -1345,6 +1363,49 @@ class Comparisons(unittest.TestCase):
 .second:
     b.ls vc_trap
     ret
+""")
+
+    def test_boolean_branch(self):
+        # Both outcomes discard X0 and immediately replace NZCV.
+        image = self.execute("""
+    mov x0, #21
+    cmp x0, #37
+    cset x0, lo
+    cbz x0, .false
+    movz x0, #41
+    cmp x0, #41
+    b.ne vc_trap
+    ret
+.false:
+    movz x0, #42
+    cmp x0, #42
+    b vc_trap
+""")
+        self.assertIn(bytes.fromhex("48 83 fb 25 0f 83"), image)
+        # Keep X0 and the carry on either edge. A branch into the last
+        # instruction must see its supplied X0, independent of NZCV.
+        for value in (1, 3):
+            for op in ("cbz", "cbnz"):
+                for entry in ("", "b .set", "b .test"):
+                    truth = int(value < 2)
+                    selected = (op == "cbnz") == bool(truth)
+                    self.execute(f"""
+    mov x1, #{value}
+    mov x0, #{truth if entry == "b .test" else 17}
+    cmp x1, #2
+    {entry}
+    cmp x1, #2
+.set:
+    cset x0, lo
+.test:
+    {op} x0, .taken
+    {"b vc_trap" if selected else "b .check"}
+.taken:
+    {"nop" if selected else "b vc_trap"}
+.check:
+    {"b.hs" if truth else "b.lo"} vc_trap
+    cmp x0, #{truth}
+    b.ne vc_trap
 """)
 
     def test_hot_branch_and_set(self):

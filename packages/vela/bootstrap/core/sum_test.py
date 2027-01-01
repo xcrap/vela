@@ -46,6 +46,36 @@ fn main() {
         self.assertEqual(asm.count("bl .Ksum_bytes"), 3)
         self.assertEqual(len(output.splitlines()), 277 * 3 + 1)
 
+    def test_dead_cursor_keeps_no_mapping_alive(self):
+        # The owner stays valid across a second allocation. Only the
+        # temporary end pointer from the helper should be cleared.
+        _, asm, output = self.verify("""
+fn total(data: u8[]) -> u64 {
+    sum = 0
+    for b in data { sum = sum + b }
+    return sum
+}
+fn main() {
+    a = heap(1048591)
+    a[0] = 77
+    a[a.len - 1] = 129
+    print(total(a))
+    b = heap(a.len)
+    print(total(b))
+    print(total(a))
+    v = array(19)
+    v[0] = 4
+    s = 0
+    for n in v { s = s + n }
+    print(s)
+}
+""")
+        self.assertEqual(output, "206\n0\n206\n4\n")
+        for kind in ("bytes", "words"):
+            call = f"bl .Ksum_{kind}\n"
+            self.assertIn(call, asm)
+            self.assertEqual(asm.count(call), asm.count(call + "mov x2, #0\n"))
+
     def test_shared_numeric_and_byte_views(self):
         _, asm, output = self.verify("""
 fn fold(a: u64[], b: u8[]) {

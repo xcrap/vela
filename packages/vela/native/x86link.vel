@@ -100,6 +100,43 @@ fn boundsPrefix(src: u8[], branch: u64, limit: u64) -> u64 {
     return 9
 }
 
+fn compareFlags(word: u64, saveFlags: bool, mut out: u8[], at: u64) -> u64 {
+    pos = x86integer.direct(word, saveFlags, mut out, at)
+    if pos == 0 { pos = x86integer.arithmetic(word, saveFlags, mut out, at, true) }
+    // Only the saved form inverts CF to ARM's no-borrow convention.
+    if saveFlags { pos = x86.op(mut out, pos, 0xf5) }
+    return pos
+}
+
+// A following local load, MOVZ or address materialization replaces X0.
+// Require both successors to do so before dropping a boolean result.
+fn replacesZero(src: u8[], pc: u64, limit: u64) -> bool {
+    if pc < 80 || pc >= limit { return false }
+    w = instruction(src, pc)
+    return (w & 0xff80001f) == 0xd2800000 || (w & 0x1f00001f) == 0x10000000 ||
+           x86append.localSource(src, pc)
+}
+
+// CMP / CSET X0 / CBZ or CBNZ X0. Keep conditional branches on the
+// host comparison flags. SETcc and MOVZX leave those flags untouched.
+// Each successor may independently observe the saved guest flags.
+fn booleanBranch(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    test = instruction(src, i+2)
+    dest = i+2+x86control.signedBits(test >> 5, 19)
+    limit = offsets.len-1
+    save = !overwritten(src, i+3, limit) || !overwritten(src, dest, limit)
+    p = compareFlags(instruction(src, i), save, mut out, at)
+    cond = ((instruction(src, i+1) >> 12) & 15) ^ 1
+    cc = (0xefcd6710982354 >> (4 * cond)) & 15
+    if !replacesZero(src, i+3, limit) || !replacesZero(src, dest, limit) {
+        p = x86.op(mut out, p, 0x0f90c3 | (cc << 8))
+        p = x86.op(mut out, p, 0x0fb6db)
+    }
+    if (test & 0x1000000) == 0 { cc = cc ^ 1 }
+    p = x86.op(mut out, p, 0x0f80 | cc)
+    return x86control.rel(mut out, p, x86control.target(dest, offsets))
+}
+
 fn comparison(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     word = instruction(src, i)
     next = instruction(src, i + 1)
@@ -115,10 +152,7 @@ fn comparison(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 
     }
     saveFlags = !overwritten(src, i + 2, offsets.len - 1) ||
                 (branch && !overwritten(src, dest, offsets.len - 1))
-    pos = x86integer.direct(word, saveFlags, mut out, at)
-    if pos == 0 { pos = x86integer.arithmetic(word, saveFlags, mut out, at, true) }
-    // Only the saved form inverts CF to ARM's no-borrow convention.
-    if saveFlags { pos = x86.op(mut out, pos, 0xf5) }
+    pos = compareFlags(word, saveFlags, mut out, at)
     cond = next & 15
     if !branch { cond = ((next >> 12) & 15) ^ 1 }
     cc = (0xefcd6710982354 >> (4 * cond)) & 15
@@ -401,17 +435,44 @@ fn resume(next: u64, mut out: u8[], at: u64) -> u64 {
     return resumeAt(next, next, mut out, at)
 }
 
-// A token or delimiter needs no scan. Leave the checked helper at
-// the original BL for tagged views, controls, whitespace and EOF.
+// A token or delimiter needs no scan. After a space or line feed,
+// check one byte and then up to two blocks of spaces together. Keep
+// both arguments intact until an actual token is found. The original
+// call handles tagged views, controls, mixed whitespace and short tails.
 fn skipToken(next: u64, mut out: u8[], at: u64) -> u64 {
-    tagged = x86.op(mut out, at, 0x4885db78)
-    end = x86.op(mut out, tagged+1, 0x483b73f873)
-    space = x86.op(mut out, end+1, 0x803c332076)
+    tagged = x86.op(mut out, at, 0x4885db0f88)
+    end = x86.op(mut out, tagged+4, 0x483b73f80f83)
+    space = x86.op(mut out, end+4, 0x803c332076)
     p = x86.op(mut out, space+1, 0x4889f3)
     p = resume(next, mut out, p)
-    out[tagged] = p-tagged-1
-    out[end] = p-end-1
     out[space] = p-space-1
+    blank = x86.op(mut out, p, 0x74)
+    other = x86.op(mut out, blank+1, 0x803c330a75)
+    out[blank] = other-blank
+    p = x86.op(mut out, other+1, 0x488d4621) // lea rax,[rsi+33]
+    tail = x86.op(mut out, p, 0x483b43f877)
+    p = x86.op(mut out, tail+1, 0x488d4e01) // lea rcx,[rsi+1]
+    single = x86.op(mut out, p, 0x803c0b2077)
+    p = x86.op(mut out, single+1, 0xb820202020)
+    p = x86.op(mut out, p, 0x660f6ec8660f70c9)
+    p = x86.put(mut out, p, 1, 0) // broadcast 32 into XMM1
+    p = x86.op(mut out, p, 0xf30f6f040b)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    p = x86.op(mut out, p, 0xf30f6f440b10)
+    p = x86.op(mut out, p, 0x660f74c1660fd7d0)
+    p = x86.op(mut out, p, 0xc1e21009d0) // combine masks
+    all = x86.op(mut out, p, 0x83f0ff74) // xor eax,-1
+    p = x86.op(mut out, all+1, 0x0fbcc04801c1) // rcx += first non-space
+    mixed = x86.op(mut out, p, 0x803c0b2076)
+    out[single] = mixed-single
+    p = x86.op(mut out, mixed+1, 0x4889ceeb)
+    p = x86.put(mut out, p, 1, space-p)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, end, p)
+    out[other] = p-other-1
+    out[tail] = p-tail-1
+    out[all] = p-all-1
+    out[mixed] = p-mixed-1
     return p
 }
 
@@ -788,13 +849,16 @@ fn indexedStore(src: u8[], i: u64, scans: u64[]) -> bool {
 
 // An indexed access stages the index in X1, the base in X0 and the
 // length in X2. The subsequent comparison and both exits stay intact.
-// Only fold local sources, so replacing X0 cannot affect the base.
+// A MOVZ into X1 has the same independence as a promoted local.
+// Keep the full 16-bit value and halfword shift of constant indices.
 fn indexSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
     if i+3 >= scans.len || scans[i] != 0 { return 0 }
     first = instruction(src, i)
-    if (first & 0xffe0fffe) != 0xaa0003e0 { return 0 }
-    index = (first >> 16) & 31
-    if index < 19 || index > 28 { return 0 }
+    if (first & 0xff80001f) != 0xd2800001 {
+        if (first & 0xffe0fffe) != 0xaa0003e0 { return 0 }
+        index = (first >> 16) & 31
+        if index < 19 || index > 28 { return 0 }
+    }
     n = 3
     if (first & 1) == 0 {
         // ADD/SUB X0,X0,#imm, without setting flags.
@@ -818,6 +882,8 @@ fn indexArgs(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
         // Compute X1 directly with the original wrapping displacement.
         add = instruction(src, i+1) | (index << 5) | 1
         pos = x86integer.address(add, mut out, pos)
+    } else if (instruction(src, i) & 0xff80001f) == 0xd2800001 {
+        pos = constant(src, i, 1, mut out, pos)
     } else { pos = x86.load(mut out, pos, 6, index) }
     pos = x86.load(mut out, pos, 3, base)
     return x86.op(mut out, pos, 0x488b7bf8) // mov rdi,[rbx-8]
@@ -1026,6 +1092,7 @@ fn fixedRows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scr
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 57 { return booleanBranch(src, i, offsets, mut out, at) }
     if tag >> 32 == 56 { return x86loop.stridePrefix(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 55 {
         return x86hex.decodeBuffer(tag & 31, offsets[i+1], offsets[symbols[".Aoverwrite_bytes_v1"]/4], mut out, at)
@@ -1202,6 +1269,12 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
                 if span != 0 { scans[i] = (30 << 32) | span }
             }
         }
+        if scans[i] == 0 && i+3 < scans.len && scans[i+2] == 0 &&
+           (instruction(src, i+1) & 0xffff0fff) == 0x9a9f07e0 &&
+           (instruction(src, i+2) & 0xfe00001f) == 0xb4000000 && paired(src, i, scans) {
+            span = 3
+            scans[i] = (57 << 32) | span
+        }
         prefix = 0
         if scans[i] != 0 { prefix = specialize(src, i, scans[i], offsets, symbols, 0, mut scratch, 0) }
         if span != 0 {
@@ -1256,7 +1329,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         kind = scans[i] >> 32
         if kind == 29 {
             if at != offsets[i+2] { fail("unstable row transfer size") }
-        } else if kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
+        } else if kind == 57 || kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
             length = scans[i] & 0xffffffff
             if kind == 26 || kind == 27 || kind == 28 { length = length & 255 }
             if at != offsets[i+length] { fail("unstable native group size") }
