@@ -9,7 +9,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
-from metal import needs_device  # noqa: E402
+from metal import environment, needs_device  # noqa: E402
 
 FLAGS = ["-arch", "arm64", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
          "-mmacosx-version-min=11.0", "-DVELA_GPU_TEST"]
@@ -119,8 +119,8 @@ class Programs(unittest.TestCase):
             for name, options in ("cpu", []), ("gpu", ["--with-gpu"]):
                 exe = Path(work) / name
                 subprocess.run([ROOT / "vela", "build", path, *options, "-o", exe],
-                               check=True, capture_output=True)
-                env = dict(os.environ, VELA_GPU=mode, VELA_GPU_TRACE="1")
+                               check=True, capture_output=True, env=environment())
+                env = environment(VELA_GPU=mode, VELA_GPU_TRACE="1")
                 runs.append(subprocess.run([exe], env=env, capture_output=True, text=True, timeout=60))
         cpu, gpu = runs
         self.assertEqual((gpu.returncode, gpu.stdout), (cpu.returncode, cpu.stdout), gpu.stderr)

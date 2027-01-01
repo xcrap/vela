@@ -12,14 +12,13 @@ device as on the CPU, because the threads of a SIMD group store in order. So a
 loop that must be refused here updates the element from its old value.
 """
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNTIME = re.compile(r"^vela-gpu: .*\n?", re.M)
@@ -1104,10 +1103,6 @@ fn main() {
 """
 
 
-def clean():
-    return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
-
-
 @needs_device(but=("test_without_the_device",))
 class Hard(unittest.TestCase):
     @classmethod
@@ -1123,14 +1118,14 @@ class Hard(unittest.TestCase):
     @staticmethod
     def build(source, cpu, gpu):
         for output, options in ((cpu, ()), (gpu, ("--with-gpu",))):
-            made = subprocess.run([ROOT / "vela", "build", source, *options, "-o", output], cwd=ROOT, env=clean(),
+            made = subprocess.run([ROOT / "vela", "build", source, *options, "-o", output], cwd=ROOT, env=environment(),
                                   capture_output=True, text=True, timeout=240)
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
 
     @staticmethod
     def start(program, call, **variables):
-        return subprocess.run([program, str(call)], capture_output=True, text=True, timeout=120, env=dict(clean(), **variables))
+        return subprocess.run([program, str(call)], capture_output=True, text=True, timeout=120, env=dict(environment(), **variables))
 
     def compare(self, call, mode="force"):
         want = self.start(self.cpu, call)

@@ -12,14 +12,13 @@ has it too. The trace therefore has to show each batch with the expected number
 of steps and dispatches, or the reason why an open batch was given up.
 """
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -87,10 +86,6 @@ CHECKED_LATER = ("fadeStopInline", "fadeStopCall", "trapStopInline", "trapStopCa
 SEPARATING = ("stopInline", "stopCall", "splitCheck")
 
 
-def clean():
-    return {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
-
-
 @needs_device(but=("test_an_element_is_reason_enough_to_wait", "test_device_turned_off",
                    "test_finished_steps_are_not_applied_twice"))
 class Batches(unittest.TestCase):
@@ -100,7 +95,7 @@ class Batches(unittest.TestCase):
         cls.addClassCleanup(directory.cleanup)
         cls.cpu, cls.gpu = (Path(directory.name) / name for name in ("cpu", "gpu"))
         for output, options in ((cls.cpu, ()), (cls.gpu, ("--with-gpu",))):
-            made = subprocess.run([ROOT / "vela", "build", SOURCE, *options, "-o", output], cwd=ROOT, env=clean(),
+            made = subprocess.run([ROOT / "vela", "build", SOURCE, *options, "-o", output], cwd=ROOT, env=environment(),
                                   capture_output=True, text=True, timeout=240)
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
@@ -110,7 +105,7 @@ class Batches(unittest.TestCase):
         name, n, steps, at = case
         variables = {"VELA_GPU_TRACE": "1", "VELA_GPU": mode} if mode else {"VELA_GPU_TRACE": "1"}
         return subprocess.run([program, name, str(n), str(steps), str(at), str(warm)], capture_output=True, text=True,
-                              timeout=300, env=dict(clean(), **variables))
+                              timeout=300, env=dict(environment(), **variables))
 
     def compare(self, case, modes, warm=0):
         """Run one case in every build. Return its end, the problems and the trace of each mode."""
@@ -165,7 +160,7 @@ class Batches(unittest.TestCase):
             self.assertEqual(BATCH.findall(trace), [])
 
     def test_an_element_is_reason_enough_to_wait(self):
-        said = subprocess.run([ROOT / "vela", "explain", SOURCE, "--with-gpu"], cwd=ROOT, env=clean(),
+        said = subprocess.run([ROOT / "vela", "explain", SOURCE, "--with-gpu"], cwd=ROOT, env=environment(),
                               capture_output=True, text=True, timeout=240).stdout
         for name in READING:
             with self.subTest(scenario=name):

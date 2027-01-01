@@ -79,7 +79,7 @@ The planner looks at counted `for i in a..b` loops, alone or as two nested ones,
 
 Only loops in your own modules and in the packages of your project are offered. Loops of the standard modules and the bundled HTTP package always run on the CPU.
 
-Staying on the CPU is never an error. If no loop fits, the build prints a warning with up to three reasons and produces an ordinary program without Metal.
+Staying on the CPU is never an error. If no loop fits, the build prints a warning with up to three reasons and produces an ordinary program without Metal. It does the same if the tool that selects the loops fails, with the cause in the warning. That is a bug in Vela, so please report it.
 
 This command lists the decision for every counted loop without building anything. Add `--json` for tools.
 

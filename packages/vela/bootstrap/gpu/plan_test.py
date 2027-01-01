@@ -6,7 +6,6 @@ Nothing here needs a GPU except the last class, which compares the output of
 a flagged build with that of an ordinary one.
 """
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import platform
 import random
@@ -16,16 +15,12 @@ import sys
 import tempfile
 import unittest
 
-from metal import mac
+from metal import environment, mac
 
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
 WRAPPER = re.compile(r"if (?:(?!if )[^\n])*?!vx_gpu_\d+\([^\n]*?\) \{ (?=for )")
 LINE = re.compile(r"(\d+) (accepted|refused|inner) (vela_k\d+|-) (\w+):(\d+) (.+)")
-
-
-def environment():
-    return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
 
 
 def without_wrappers(text):

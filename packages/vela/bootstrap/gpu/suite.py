@@ -11,7 +11,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import importlib.util
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[4]
 LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
 # These take longest and start first, so that none of them is left to run alone.
 SLOW = ["failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
-LIMIT = 900  # seconds for one file
+LIMIT = 600  # seconds for one file, so that the Mac job still prints the summary within its 20 minutes
 
 
 def rest():
@@ -61,16 +60,12 @@ def run_one(file, report):
 
 
 def launch(file, work):
-    # Apple's python3 adds an SDK to the environment, which would select
-    # another build of the compiler than a shell does.
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("SDKROOT", "CPATH", "LIBRARY_PATH") and not k.startswith("VELA_GPU")}
     report = Path(work) / file.replace("/", "_")
     log = report.with_suffix(".log")
     began = time.monotonic()
     with log.open("wb") as out:
         try:
-            status = subprocess.run([sys.executable, "-B", __file__, "--one", file, report], cwd=ROOT, env=env,
+            status = subprocess.run([sys.executable, "-B", __file__, "--one", file, report], cwd=ROOT, env=metal.environment(),
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=out, timeout=LIMIT).returncode
         except subprocess.TimeoutExpired:
             status = f"no end after {LIMIT} s"

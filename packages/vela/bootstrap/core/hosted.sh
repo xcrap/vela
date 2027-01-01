@@ -376,19 +376,43 @@ report_failure() {
     fi
     if [ "$json" = yes ]; then cat "$stage/primary"; else cat "$stage/error" >&2; fi
 }
+# A planner that fails costs the user the GPU, not the program. Its tests set
+# VELA_GPU_PLANNER=require to see the failure. explain has no other result.
+planner_failed() {
+    if [ "$cmd" = explain ] || [ "${VELA_GPU_PLANNER-}" = require ]; then
+        echo "internal error: the GPU planner failed: $1" >&2
+        exit 1
+    fi
+    echo "warning: the GPU planner failed, building an ordinary CPU executable: $1" >&2
+}
+# Run one planning step or say why it failed. It takes a fraction of a second,
+# so the limit only ends a step that hangs. It counts CPU time, which does not
+# depend on how busy the machine is.
+plan_step() {
+    status=0
+    { (ulimit -t 20 2>/dev/null; "$@"); } 2>"$stage/planner.error" || status=$?
+    case $status in
+        0) return 0 ;;
+        152) planner_failed "no result after 20 seconds of CPU time" ;;
+        129|1[3-5][0-9]) planner_failed "ended by signal $((status - 128))" ;;
+        *) planner_failed "exit status $status, $(sed -n 1p "$stage/planner.error")" ;;
+    esac
+    return 1
+}
 # Only loops in the user's own modules may run on the GPU. The planner stops
 # if it cannot read the names and selects nothing if there are none.
 plan_loops() {
-    run_tool "$stage/vela-bundle" --names "$root" "$entry" >"$stage/names" || exit 1
-    run_tool "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report" \
-        "$stage/names" || exit 1
+    plan_step "$stage/vela-bundle" --names "$root" "$entry" >"$stage/names" &&
+        plan_step "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report" "$stage/names"
 }
 # Name each loop of the plan by its place in the user's modules.
 describe_loops() {
     LC_ALL=C sort -n "$stage/gpu.report" >"$stage/loops" &&
         cut -d ' ' -f 1 "$stage/loops" >"$stage/offsets" &&
-        run_tool "$stage/vela-bundle" --places "$stage/offsets" "$root" "$entry" >"$stage/places" &&
-        run_tool "$stage/vela-gpu" --explain "$1" "$stage/loops" "$stage/places" "$stage/names" "$input" "$entry"
+        plan_step "$stage/vela-bundle" --places "$stage/offsets" "$root" "$entry" >"$stage/places" &&
+        plan_step "$stage/vela-gpu" --explain "$1" "$stage/loops" "$stage/places" "$stage/names" "$input" "$entry" \
+            >"$stage/description" &&
+        cat "$stage/description"
 }
 if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd" = check ]; }; then
     # Keep compiler output private until a complete check succeeds. On
@@ -441,15 +465,17 @@ else
     compile_program "$mode" >"$stage/program.s"
 fi
 if [ "$foreign" = --gpu ]; then
-    plan_loops
-    if grep -q '^extern fn vx_gpu_' "$stage/gpu.vel"; then
-        run_tool "$stage/vela-core" --gpu "$stage/gpu.vel" >"$stage/program.s" || {
-            echo "internal error: the GPU planner wrote an invalid program. Build without --with-gpu." >&2
-            exit 1
-        }
-    else
-        describe_loops --warning >&2
-        foreign=
+    # Until the planned program has compiled, program.s is the ordinary one.
+    foreign=
+    if plan_loops; then
+        if ! grep -q '^extern fn vx_gpu_' "$stage/gpu.vel"; then
+            describe_loops --warning >&2 || :
+        elif run_tool "$stage/vela-core" --gpu "$stage/gpu.vel" >"$stage/planned.s" 2>"$stage/planner.error"; then
+            mv "$stage/planned.s" "$stage/program.s"
+            foreign=--gpu
+        else
+            planner_failed "invalid program, $(sed -n '1{s|.*/gpu\.vel:|gpu.vel:|;p;}' "$stage/planner.error")"
+        fi
     fi
 fi
 case "$cmd" in

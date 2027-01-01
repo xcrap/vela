@@ -40,6 +40,8 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `suite.py` | Runs the GPU test files and those of `examples/gpu` side by side and sums up what was tested |
 | `metal.py` | Asks Metal, not the bridge, whether this Mac has a device that the tests must use |
 
+If the planner ends with an error or a signal, writes an invalid program or needs more than 20 seconds of CPU time, `vela build` and `vela run` print one warning with the cause and produce the ordinary program. `vela explain --with-gpu` fails. With `VELA_GPU_PLANNER=require`, the build fails too. A test must set it, or it would compare two CPU programs and pass. `environment()` in `metal.py` does that, so use it for every build and run.
+
 A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure. `fallback_test.py` checks the programs of `examples/gpu` without a device on every Mac.
 
 ## Shader calling convention

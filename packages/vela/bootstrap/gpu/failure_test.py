@@ -7,14 +7,13 @@ messages and exit with the same status.
 """
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -27,12 +26,8 @@ RUNTIME = re.compile(r"^vela-gpu: .*\n?", re.M)
 
 
 def build(output, *options, **variables):
-    return subprocess.run([ROOT / "vela", "build", SOURCE, *options, "-o", output], cwd=ROOT, env=dict(clean(), **variables),
+    return subprocess.run([ROOT / "vela", "build", SOURCE, *options, "-o", output], cwd=ROOT, env=dict(environment(), **variables),
                           capture_output=True, text=True, timeout=240)
-
-
-def clean():
-    return {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
 
 
 @needs_device(but=("test_every_scenario_without_a_device", "test_switched_off", "test_variables_never_enable_the_gpu"))
@@ -51,7 +46,7 @@ class Failures(unittest.TestCase):
 
     @staticmethod
     def start(program, scenario, size, **variables):
-        return subprocess.run([program, scenario, size], capture_output=True, text=True, timeout=120, env=dict(clean(), **variables))
+        return subprocess.run([program, scenario, size], capture_output=True, text=True, timeout=120, env=dict(environment(), **variables))
 
     def reference(self, scenario, size):
         key = scenario, size

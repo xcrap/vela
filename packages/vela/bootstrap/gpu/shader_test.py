@@ -6,7 +6,6 @@ function, testing/device.m runs the kernels, and the same source compiled by
 one bad element hides no other.
 """
 import itertools
-import os
 from pathlib import Path
 import random
 import re
@@ -16,7 +15,7 @@ import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 
 GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
@@ -929,10 +928,9 @@ fn main() {
     print(big[299])
 }
 """)
-            run([ROOT / "vela", "build", source, "--with-gpu", "-o", Path(folder) / "sum"])
-            clean = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+            run([ROOT / "vela", "build", source, "--with-gpu", "-o", Path(folder) / "sum"], env=environment())
             done = subprocess.run([Path(folder) / "sum"], capture_output=True, timeout=60,
-                                  env={**clean, "VELA_GPU": "force", "VELA_GPU_TRACE": "1"})
+                                  env=environment(VELA_GPU="force", VELA_GPU_TRACE="1"))
             self.assertEqual(done.stdout, b"44551\n")
             self.assertRegex(done.stderr, rb"dispatches=1 fallbacks=0")
 

@@ -79,6 +79,7 @@ class Case(unittest.TestCase):
         # stamp. Without this each run would rebuild the tools twice.
         base = {k: v for k, v in os.environ.items()
                 if not k.startswith("VELA_") and k not in ("SDKROOT", "CPATH", "LIBRARY_PATH")}
+        base["VELA_GPU_PLANNER"] = "require"
         done = subprocess.run([root / "vela", *map(str, args)], cwd=self.work, env={**base, **env},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
         done.stderr = clean(done.stderr)
@@ -587,10 +588,8 @@ fn main() {
         self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
         self.assertEqual([p for p in self.work.iterdir() if p.name.startswith(".vela")], [])
 
-    def test_separate_products(self):
-        # Edit the planner and the bridge in a copy. Ordinary tools, stamps and
-        # executables stay the same. A broken bridge leaves the output alone.
-        self.built("--with-gpu", "-o", "out")
+    def checkout(self):
+        """Copy the compiler with its tools, so that a test may damage it."""
         root = self.work / "a checkout"
         files = subprocess.check_output(["git", "-C", ROOT, "ls-files", "-co", "--exclude-standard", "--", "vela",
                                          "tools/linux", "tools/darwin", "packages/vela/bootstrap", "packages/vela/src"],
@@ -599,8 +598,58 @@ fn main() {
             if (ROOT / name).is_file():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / name, root / name)
+        shutil.copytree(TOOLS, root / ".build/darwin-arm64", ignore=shutil.ignore_patterns("hosted.*", "prepare.*"))
+        return root
+
+    def test_a_planner_that_fails(self):
+        self.built("--with-gpu", "-o", "flagged")
+        self.vela("build", self.source, "-o", "ordinary")
+        ordinary = (self.work / "ordinary").read_bytes()
+        root = self.checkout()
+        planner = root / ".build/darwin-arm64/vela-gpu"
+        planner.rename(planner.with_name("real"))
+        # A short limit for the script that never ends.
+        hosted = root / "packages/vela/bootstrap/core/hosted.sh"
+        text = hosted.read_text()
+        self.assertEqual(text.count("ulimit -t 20 "), 1)
+        hosted.write_text(text.replace("ulimit -t 20 ", "ulimit -t 1 "))
+        none = self.write("none.vel", "fn main() { print(1) }\n")
+        real = f"'{planner.with_name('real')}' \"$@\" || exit 9\n"
+        cases = (
+            (self.source, "echo first >&2\necho second >&2\nexit 3\n", "exit status 3, first"),
+            (self.source, "echo partial >$2\nkill -SEGV $$\n", "ended by signal 11"),
+            (self.source, "while :; do :; done\n", "no result after 20 seconds of CPU time"),
+            (self.source, real + "echo '}' >>$2\n", "invalid program, gpu.vel:"),
+            # Without a loop for the GPU it runs again to say why.
+            (none, f"[ $1 != --explain ] || exit 4\n{real}", "exit status 4, "),
+        )
+        for source, script, cause in cases:
+            with self.subTest(cause=cause):
+                planner.unlink(missing_ok=True)
+                planner.write_text("#!/bin/sh\n" + script)
+                planner.chmod(0o755)
+                out = self.write("out", "an earlier result")
+                done = self.vela("build", source, "--with-gpu", "-o", out, status=1, root=root)
+                self.assertRegex(done.stderr, rf"\Ainternal error: the GPU planner failed: {cause}.*\n\Z")
+                self.assertEqual(out.read_text(), "an earlier result")
+                done = self.vela("build", source, "--with-gpu", "-o", out, root=root, VELA_GPU_PLANNER="")
+                warning = f"warning: the GPU planner failed, building an ordinary CPU executable: {cause}"
+                self.assertRegex(done.stderr, rf"\A{warning}.*\n\Z")
+                if source == self.source:
+                    self.assertEqual(out.read_bytes(), ordinary)
+                done = self.vela("run", source, "--with-gpu", root=root, VELA_GPU_PLANNER="")
+                self.assertEqual(done.stdout, self.vela("run", source).stdout)
+                if "invalid" not in cause:
+                    done = self.vela("explain", source, "--with-gpu", status=1, root=root, VELA_GPU_PLANNER="")
+                    self.assertRegex(done.stderr, rf"\Ainternal error: the GPU planner failed: {cause}.*\n\Z")
+                    self.assertEqual(done.stdout, "")
+
+    def test_separate_products(self):
+        # Edit the planner and the bridge in a copy. Ordinary tools, stamps and
+        # executables stay the same. A broken bridge leaves the output alone.
+        self.built("--with-gpu", "-o", "out")
+        root = self.checkout()
         tools = root / ".build/darwin-arm64"
-        shutil.copytree(TOOLS, tools, ignore=shutil.ignore_patterns("hosted.*", "prepare.*"))
         self.vela("build", self.source, "-o", "before", root=root)
 
         def state():

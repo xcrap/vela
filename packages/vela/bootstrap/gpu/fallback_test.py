@@ -7,7 +7,6 @@ device (cases a and c of metal.py) the bridge itself refuses. On any
 other Mac, a test build gives it the same two reasons.
 """
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import platform
 import re
@@ -58,7 +57,7 @@ class Fallback(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.work = Path(directory.name)
-        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+        cls.env = metal.environment()
         # Only a test build has failure points. Elsewhere use the real thing.
         flagged = {"VELA_GPU_TEST": "1"} if metal.mac().case == "b" else {}
         cls.ordinary = {}

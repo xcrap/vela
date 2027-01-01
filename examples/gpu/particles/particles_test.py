@@ -13,7 +13,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
-from metal import needs_device  # noqa: E402
+from metal import environment, needs_device  # noqa: E402
 
 BENCH = ROOT / "bench/gpu/particles/vela"
 COUNTS = (0, 1, 2, 63, 64, 65)
@@ -145,7 +145,7 @@ class Particles(unittest.TestCase):
     def build(cls, name, *flags, suffix=""):
         target = cls.work / (name + suffix)
         result = subprocess.run([ROOT / "vela", "build", cls.work / (name + ".vel"), *flags, "-o", target],
-                                cwd=ROOT, capture_output=True, text=True, timeout=300)
+                                cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
         if result.returncode or not target.exists():
             raise AssertionError(f"build {name} {flags}: {result.stdout}{result.stderr}")
         return target

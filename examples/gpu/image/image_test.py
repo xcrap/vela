@@ -3,7 +3,6 @@
 The same cases run in an ordinary build and in a --with-gpu build, where trace
 lines must show that the device did the work.
 """
-import os
 from pathlib import Path
 import re
 import shutil
@@ -15,7 +14,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
-from metal import mac  # noqa: E402
+from metal import environment, mac  # noqa: E402
 
 NAMES = ["premultiply", "grayscale", "lumaPlane", "adjust", "over", "blurRows",
          "blurColumns", "sobel", "convolve", "mandelbrot", "testCard"]
@@ -74,7 +73,7 @@ class ImageTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="vela-image-"))
         cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
-        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+        cls.env = environment()
         subprocess.run(["clang", "-O2", "-ffp-contract=off", HERE / "oracle.c", "-o",
                         cls.tmp / "oracle"], check=True)
         cls.probe = cls.build("image_probe.vel", "probe")

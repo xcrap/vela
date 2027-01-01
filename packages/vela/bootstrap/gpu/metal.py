@@ -8,6 +8,7 @@ tests that should notice it. There are three cases:
     c  Metal lists only devices that do not meet them.
 """
 import functools
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -44,6 +45,18 @@ def mac():
     if virtual != "1":
         raise AssertionError("Metal lists no device on this physical Mac. A sandbox may hide it.")
     return Mac("a", "none", "Metal lists no device on this virtual Mac")
+
+
+def environment(**variables):
+    """The environment for a build or a run in a test, without the caller's GPU settings.
+
+    A planner that fails must fail the build here. A user would get a warning
+    and an ordinary program, which passes every comparison with the CPU."""
+    # Apple's python3 adds an SDK, which would select another build of the
+    # compiler than a shell does.
+    kept = {k: v for k, v in os.environ.items()
+            if k not in ("SDKROOT", "CPATH", "LIBRARY_PATH") and not k.startswith("VELA_GPU")}
+    return {**kept, "VELA_GPU_PLANNER": "require", **variables}
 
 
 def needs_device(but=()):
