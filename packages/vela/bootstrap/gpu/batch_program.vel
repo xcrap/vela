@@ -1,0 +1,448 @@
+// Loops over time steps for batch_test.py, which compares an ordinary build of
+// this file with one made with --with-gpu.
+//
+//     batch_program SCENARIO N STEPS AT
+//
+// N is the number of elements. AT is the step in which a scenario goes wrong.
+// A scenario that survives prints a checksum over the exact bits of each array.
+import scan
+
+fn number(n: u64) -> u64 {
+    found = scan.integer(arg(n), 0)
+    return u64(found.value)
+}
+
+fn showFloats(name: string, a: f32[]) {
+    h = 14695981039346656037
+    for x in a { h = (h ^ u64(f32Bits(x))) * 1099511628211 }
+    print(name + " " + text(h))
+}
+
+fn showWords(name: string, a: u32[]) {
+    h = 14695981039346656037
+    for x in a { h = (h ^ u64(x)) * 1099511628211 }
+    print(name + " " + text(h))
+}
+
+fn showLongs(name: string, a: u64[]) {
+    h = 14695981039346656037
+    for x in a { h = (h ^ x) * 1099511628211 }
+    print(name + " " + text(h))
+}
+
+fn fillFloats(mut x: f32[], mut v: f32[]) {
+    for i in 0..x.len {
+        x[i] = f32(f64((i * 7919) & 4095)) * f32(0.0009765625) + f32(0.25)
+        v[i] = f32(f64((i * 104729) & 1023)) * f32(0.00048828125) + f32(0.125)
+    }
+}
+
+fn fillWords(mut a: u32[], factor: u64, low: u64) {
+    for i in 0..a.len { a[i] = u32(((i * factor) & 65535) + low) }
+}
+
+// The plain forms: loops inside the step loop, and the same work through calls.
+
+fn inlineSteps(mut x: f32[], mut v: f32[], steps: u64, gain: f32) {
+    n = x.len
+    if v.len != n { fail("lengths differ") }
+    for step in 0..steps {
+        for i in 0..n { v[i] = v[i] * gain - x[i] * f32(0.03125) }
+        for i in 0..n { x[i] = x[i] + v[i] }
+    }
+}
+
+fn kick(x: f32[], mut v: f32[], gain: f32) {
+    if v.len != x.len { fail("kick lengths differ") }
+    for i in 0..x.len { v[i] = v[i] * gain - x[i] * f32(0.03125) }
+}
+
+fn glide(v: f32[], mut x: f32[]) {
+    if v.len != x.len { fail("glide lengths differ") }
+    for i in 0..x.len { x[i] = x[i] + v[i] }
+}
+
+fn callSteps(mut x: f32[], mut v: f32[], steps: u64, gain: f32) {
+    for step in 0..steps {
+        kick(x, mut v, gain)
+        glide(v, mut x)
+    }
+}
+
+// One element is halved until it is subnormal in step AT. The CPU keeps every
+// bit, so a batch has to go back to the start and replay.
+
+fn halve(mut v: f32[]) {
+    for i in 0..v.len { v[i] = v[i] * f32(0.5) }
+}
+
+fn inlineFade(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..v.len { v[i] = v[i] * f32(0.5) }
+        for i in 0..x.len { x[i] = x[i] + v[i] }
+    }
+}
+
+fn callFade(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        halve(mut v)
+        glide(v, mut x)
+    }
+}
+
+// The same with a check that fails in step STOP, after the pending fault.
+
+fn inlineFadeThenStop(mut x: f32[], mut v: f32[], steps: u64, stop: u64) {
+    for step in 0..steps {
+        if step == stop { fail("stopped") }
+        for i in 0..v.len { v[i] = v[i] * f32(0.5) }
+        for i in 0..x.len { x[i] = x[i] + v[i] }
+    }
+}
+
+fn halveUntil(mut v: f32[], step: u64, stop: u64) {
+    if step == stop { fail("stopped in call") }
+    for i in 0..v.len { v[i] = v[i] * f32(0.5) }
+}
+
+fn callFadeThenStop(mut x: f32[], mut v: f32[], steps: u64, stop: u64) {
+    for step in 0..steps {
+        halveUntil(mut v, step, stop)
+        glide(v, mut x)
+    }
+}
+
+// Each step takes one from every divisor and then divides. The last divisor
+// reaches zero in step AT. If finished steps were applied a second time before
+// the replay, it would reach zero too early. The program would then trap
+// where the ordinary one reports the failed check or prints its result.
+
+fn inlineDivide(mut w: u32[], mut q: u32[], steps: u64, stop: u64) {
+    n = w.len
+    for step in 0..steps {
+        if step == stop { fail("stopped") }
+        for i in 0..n { w[i] = w[i] - u32(1) }
+        for i in 0..n { q[i] = q[i] / w[i] + u32(77777) }
+    }
+}
+
+fn divide(mut w: u32[], mut q: u32[], step: u64, stop: u64) {
+    if step == stop { fail("stopped in call") }
+    for i in 0..w.len { w[i] = w[i] - u32(1) }
+    for i in 0..w.len { q[i] = q[i] / w[i] + u32(77777) }
+}
+
+fn callDivide(mut w: u32[], mut q: u32[], steps: u64, stop: u64) {
+    for step in 0..steps { divide(mut w, mut q, step, stop) }
+}
+
+// A check that fails between two loops of one step, when the first has run.
+fn splitCheck(mut w: u32[], mut q: u32[], steps: u64, stop: u64) {
+    for step in 0..steps {
+        for i in 0..w.len { w[i] = w[i] - u32(1) }
+        if step == stop { fail("stopped between loops") }
+        for i in 0..w.len { q[i] = q[i] / w[i] + u32(77777) }
+    }
+}
+
+// The index leaves the array in step AT, and the message names it.
+fn reach(a: u32[], mut b: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..b.len { b[i] = b[i] * u32(3) + a[i + step] }
+    }
+}
+
+// A number stops fitting in 32 bits in step AT.
+fn outgrow(mut c: u64[], mut s: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..c.len { c[i] = c[i] * 2 }
+        for i in 0..c.len { s[i] = s[i] ^ u32(c[i]) }
+    }
+}
+
+// Both loops would trap in step AT. The first one decides the message.
+fn twoTraps(mut w: u32[], mut q: u32[], a: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..w.len { q[i] = q[i] + a[i + step] }
+        for i in 0..w.len { w[i] = w[i] - u32(1) }
+        for i in 0..w.len { q[i] = q[i] / w[i] }
+    }
+}
+
+// The CPU looks at the arrays between steps, so these must wait each time.
+
+fn readBetween(mut x: f32[], mut v: f32[], steps: u64) {
+    seen = 0
+    for step in 0..steps {
+        kick(x, mut v, f32(0.75))
+        glide(v, mut x)
+        seen = (seen ^ u64(f32Bits(x[step % x.len]))) * 31 + step
+    }
+    print(seen)
+}
+
+fn stopEarly(mut x: f32[], mut v: f32[], steps: u64) {
+    done = 0
+    for step in 0..steps {
+        kick(x, mut v, f32(0.75))
+        glide(v, mut x)
+        done = step + 1
+        if x[0] < f32(0.1) { break }
+    }
+    print(done)
+}
+
+fn printBetween(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        kick(x, mut v, f32(0.75))
+        glide(v, mut x)
+        print(step)
+        print(u64(f32Bits(x[x.len - 1])))
+    }
+}
+
+// A fixed border is a common part of a simulation on a grid.
+fn border(mut a: u32[], mut b: u32[], steps: u64) {
+    n = a.len
+    for step in 0..steps {
+        a[0] = u32(step)
+        a[n - 1] = u32(step * 3)
+        for i in 1..n - 1 { b[i] = a[i - 1] + a[i] * u32(3) + a[i + 1] }
+        for i in 1..n - 1 { a[i] = b[i] }
+    }
+}
+
+// Two arrays that change places by name.
+
+fn smooth(from: u32[], mut to: u32[]) {
+    n = from.len
+    if to.len != n { fail("smooth lengths differ") }
+    for i in 1..n - 1 { to[i] = from[i - 1] + from[i] * u32(5) + from[i + 1] }
+}
+
+fn alternate(mut a: u32[], mut b: u32[], steps: u64) {
+    for step in 0..steps {
+        if step % 2 == 0 { smooth(a, mut b) } else { smooth(b, mut a) }
+    }
+}
+
+fn thereAndBack(mut a: u32[], mut b: u32[], steps: u64) {
+    for step in 0..steps {
+        smooth(a, mut b)
+        smooth(b, mut a)
+    }
+}
+
+// Inner ranges that depend on the step, including empty ones. In `shrink` the
+// length minus the step wraps once the step is larger, and the loop then traps.
+
+fn grow(mut a: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..step { a[i] = a[i] * u32(3) + u32(step) }
+        for i in step..a.len { a[i] = a[i] + u32(1) }
+    }
+}
+
+fn shrink(mut a: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..a.len - step { a[i] = a[i] * u32(3) + u32(1) }
+    }
+}
+
+// Scalars. `t` is still needed after the loop.
+
+fn clock(mut v: f32[], steps: u64) {
+    t = f32(0.5)
+    for step in 0..steps {
+        t = t + f32(0.25)
+        for i in 0..v.len { v[i] = v[i] + t }
+    }
+    print(t)
+}
+
+fn phases(mut v: f32[], mut a: u32[], steps: u64) {
+    for step in 0..steps {
+        phase = step * 5 + 1
+        weight = f32(f64(phase)) * f32(0.125)
+        for i in 0..v.len { v[i] = v[i] * f32(0.5) + weight }
+        for i in 0..a.len { a[i] = a[i] ^ u32(phase + i) }
+    }
+}
+
+// Runs the steps in groups and reads the result after each group.
+fn groups(mut x: f32[], mut v: f32[], steps: u64) {
+    for group in 0..3 {
+        callSteps(mut x, mut v, steps, f32(0.75))
+        showFloats("group x", x)
+        x[group] = f32(1.5)
+    }
+}
+
+fn nested(mut x: f32[], mut v: f32[], steps: u64) {
+    for group in 0..3 {
+        for step in 0..steps {
+            for i in 0..x.len { v[i] = v[i] * f32(0.75) - x[i] * f32(0.03125) }
+            for i in 0..x.len { x[i] = x[i] + v[i] }
+        }
+    }
+}
+
+// The same array for two parameters, and a source that is a view of its owner.
+
+fn combine(a: f32[], b: f32[], mut v: f32[]) {
+    if a.len != v.len || b.len != v.len { fail("combine lengths differ") }
+    for i in 0..v.len { v[i] = v[i] * f32(0.5) + a[i] * b[i] }
+}
+
+fn sameTwice(mut x: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        combine(x, x, mut v)
+        glide(v, mut x)
+        for i in 0..x.len { x[i] = x[i] * f32(0.25) }
+    }
+}
+
+fn fromView(source: f32[], mut v: f32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..v.len { v[i] = v[i] * f32(0.5) + source[i] }
+    }
+}
+
+// A fresh array in every step, and a loop whose iterations depend on each other.
+
+fn fresh(mut x: f32[], steps: u64) {
+    for step in 0..steps {
+        part = f32s(x.len)
+        for i in 0..x.len { part[i] = x[i] * f32(0.5) }
+        for i in 0..x.len { x[i] = part[i] + f32(1.0) }
+    }
+}
+
+fn prefix(mut a: u32[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..a.len { a[i] = a[i] * u32(5) + u32(1) }
+        for i in 1..a.len { a[i] = a[i] + a[i - 1] }
+    }
+}
+
+// Bytes and 64-bit words in one batch.
+fn mixed(mut b: u8[], mut c: u64[], steps: u64) {
+    for step in 0..steps {
+        for i in 0..b.len { b[i] = (b[i] + c[i] + step) & 255 }
+        for i in 0..b.len { c[i] = c[i] * 6364136223846793005 + b[i] }
+    }
+}
+
+fn floatScenario(name: string, n: u64, steps: u64, at: u64) {
+    x = f32s(n)
+    v = f32s(n)
+    fillFloats(mut x, mut v)
+    fading = contains(name, "fade") && n > 0
+    if fading {
+        // 2^(AT - 126), which is subnormal after AT + 1 halvings.
+        v[n / 2] = f32FromBits(u32((at + 1) << 23))
+    }
+    print("ready")
+    if name == "inline" { inlineSteps(mut x, mut v, steps, f32(0.75)) }
+    if name == "call" { callSteps(mut x, mut v, steps, f32(0.75)) }
+    if name == "fadeInline" { inlineFade(mut x, mut v, steps) }
+    if name == "fadeCall" { callFade(mut x, mut v, steps) }
+    if name == "fadeStopInline" { inlineFadeThenStop(mut x, mut v, steps, at + 1) }
+    if name == "fadeStopCall" { callFadeThenStop(mut x, mut v, steps, at + 1) }
+    if name == "readBetween" { readBetween(mut x, mut v, steps) }
+    if name == "stopEarly" { stopEarly(mut x, mut v, steps) }
+    if name == "printBetween" { printBetween(mut x, mut v, steps) }
+    if name == "clock" { clock(mut v, steps) }
+    if name == "groups" { groups(mut x, mut v, steps) }
+    if name == "nested" { nested(mut x, mut v, steps) }
+    if name == "sameTwice" { sameTwice(mut x, mut v, steps) }
+    if name == "fromView" {
+        short = f32s(n - 5)
+        fromView(view(x, 3, n - 5), mut short, steps)
+        showFloats("short", short)
+    }
+    if name == "fresh" { fresh(mut x, steps) }
+    if name == "twice" {
+        inlineSteps(mut x, mut v, steps, f32(0.75))
+        x[0] = f32(3.0)
+        callSteps(mut x, mut v, steps, f32(0.5))
+    }
+    if name == "phases" {
+        a = u32s(n)
+        phases(mut v, mut a, steps)
+        showWords("a", a)
+    }
+    showFloats("x", x)
+    showFloats("v", v)
+}
+
+fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
+    w = u32s(n)
+    q = u32s(n)
+    fillWords(mut w, 31, 100000)
+    fillWords(mut q, 7919, 1000)
+    never = ~0
+    print("ready")
+    if name == "trapInline" || name == "trapCall" || name == "trapStopInline" || name == "trapStopCall" {
+        w[n - 1] = u32(at + 1)
+    }
+    if name == "stopInline" || name == "stopCall" || name == "splitCheck" {
+        // Enough for the steps before the check, too little for twice as many.
+        w[n - 1] = u32(at + 2)
+    }
+    if name == "trapInline" { inlineDivide(mut w, mut q, steps, never) }
+    if name == "trapCall" { callDivide(mut w, mut q, steps, never) }
+    if name == "trapStopInline" { inlineDivide(mut w, mut q, steps, at + 1) }
+    if name == "trapStopCall" { callDivide(mut w, mut q, steps, at + 1) }
+    if name == "stopInline" { inlineDivide(mut w, mut q, steps, at) }
+    if name == "stopCall" { callDivide(mut w, mut q, steps, at) }
+    if name == "splitCheck" { splitCheck(mut w, mut q, steps, at) }
+    if name == "reach" {
+        a = u32s(n + at - 1)
+        fillWords(mut a, 13, 5)
+        reach(a, mut q, steps)
+    }
+    if name == "twoTraps" {
+        a = u32s(n + at - 1)
+        w[n - 1] = u32(at + 1)
+        twoTraps(mut w, mut q, a, steps)
+    }
+    if name == "outgrow" {
+        c = array(n)
+        for i in 0..n { c[i] = i & 7 }
+        c[n / 3] = 1 << (31 - at)
+        outgrow(mut c, mut q, steps)
+        showLongs("c", c)
+    }
+    if name == "border" { border(mut w, mut q, steps) }
+    if name == "alternate" { alternate(mut w, mut q, steps) }
+    if name == "thereAndBack" { thereAndBack(mut w, mut q, steps) }
+    if name == "grow" { grow(mut w, steps) }
+    if name == "shrink" { shrink(mut w, steps) }
+    if name == "prefix" { prefix(mut w, steps) }
+    if name == "mixed" {
+        b = heap(n)
+        c = array(n)
+        for i in 0..n {
+            b[i] = (i * 37) & 255
+            c[i] = i * 11400714819323198485
+        }
+        mixed(mut b, mut c, steps)
+        h = 7
+        for x in b { h = (h ^ x) * 1099511628211 }
+        print(h)
+        showLongs("c", c)
+    }
+    showWords("w", w)
+    showWords("q", q)
+}
+
+fn main() {
+    name = arg(1)
+    floats = " inline call fadeInline fadeCall fadeStopInline fadeStopCall readBetween stopEarly printBetween clock groups nested sameTwice fromView fresh twice phases "
+    if contains(floats, " " + name + " ") {
+        floatScenario(name, number(2), number(3), number(4))
+    } else {
+        wordScenario(name, number(2), number(3), number(4))
+    }
+}
