@@ -9,15 +9,25 @@ static bool dispatched; // memory.m may hold buffers from here on
 // One operation took the CPU between 0.1 and 3 ns in the examples.
 double vela_gpu_cpu_ns(uint64_t work) { return work / 4.0; }
 
+// The screen can stand still while an iteration runs, since a loop is split only
+// between them: the shorter time hardly shows, and the longer one is a visible
+// hitch, which only a loop that gains a lot is worth.
+static const double SHORT_HOLD_NS = 100e6, LONG_HOLD_NS = 500e6, GAIN = 10;
+
+// The device needs at least the time of one iteration. More of them than run
+// at once take longer, but the CPU loses even more on those.
+bool vela_gpu_holds_too_long(uint64_t work, MTLSize grid) {
+    double thread = vela_gpu_thread_ns(work, grid);
+    return thread > LONG_HOLD_NS || (thread > SHORT_HOLD_NS && vela_gpu_cpu_ns(work) < GAIN * thread);
+}
+
 // Is a loop with this many scalar operations worth a dispatch of about
 // 0.3 ms? Provisional, to be tuned with measurements. Without some 20 threads
-// to share the work the CPU is faster. And an iteration that takes too long by
-// itself would hold up the screen, since a loop can be split only between them.
+// to share the work the CPU is faster.
 static const char *not_worth(uint64_t work, MTLSize grid) {
     if (work < 4000000 || work >> 63) return "";
-    double thread = vela_gpu_thread_ns(work, grid);
-    if (thread >= vela_gpu_cpu_ns(work)) return "few iterations";
-    return thread > vela_gpu_piece_ns ? "long iterations" : NULL;
+    if (vela_gpu_thread_ns(work, grid) >= vela_gpu_cpu_ns(work)) return "few iterations";
+    return vela_gpu_holds_too_long(work, grid) ? "long iterations" : NULL;
 }
 
 // A batch waits once, about a millisecond in all, and then needs some 7

@@ -336,6 +336,25 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 300; k++) if (b[k] != 7) return puts("kept a result"), 1;
         }
         release(a, 4); release(b, 4); release(c, 8);
+    } else if (!strcmp(what, "long")) {
+        // Nothing is known about the kernel yet, except for its estimate.
+        run_scale(value, 0, value * 30000000);
+    } else if (!strcmp(what, "holds")) {
+        // Both sides of each limit, first as single loops and then in batches
+        // of one step: iterations, million operations for each, taken or not.
+        static const uint64_t sides[][3] = {
+            { 100, 19, 1 }, { 101, 21, 0 }, { 199, 21, 0 }, { 201, 21, 1 }, { 300, 99, 1 }, { 299, 101, 0 } };
+        run_scale(1 << 20, 0, HUGE_WORK);
+        for (int i = 0; i < 6; i++) run_scale(sides[i][0], 0, sides[i][0] * sides[i][1] * 1000000);
+        uint32_t *a = array(300, 4), *b = array(300, 4);
+        uint64_t *c = array(300, 8);
+        for (int i = 0; i < 6; i++) {
+            // A batch that broke makes the bridge skip some.
+            while (!OFFER(BEGIN, HUGE_WORK * 10, 0, 1, ADDRESS(a), ADDRESS(b), ADDRESS(c))) { }
+            uint64_t n = sides[i][0], took = OFFER(SCALE, n * sides[i][1] * 1000000, 0, n, 3, ADDRESS(a), ADDRESS(b));
+            if (took != sides[i][2] || OFFER(END, 0, 0, 1) != took) return printf("batch of %llu\n", n), 1;
+        }
+        release(a, 4); release(b, 4); release(c, 8);
     } else if (!strcmp(what, "wide")) {
         run_plane(1, 50000, 0); run_plane(3, 30000, 5); run_plane(50, 1000, 2); run_plane(1000, 50, 1);
     } else if (!strcmp(what, "grows")) {

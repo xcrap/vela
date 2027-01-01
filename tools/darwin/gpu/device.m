@@ -39,6 +39,11 @@ static NSString *source(void) {
 // Exact results were only established for Apple silicon, whose Macs have one
 // GPU. Asking for the system default device also asks the window server which
 // one drives the display, which takes longer than all other steps together.
+//
+// Kernels that combine values also need Apple7 itself, for simd_sum and the
+// like. Source: a search excerpt of Apple's Metal Feature Set Tables, row
+// "SIMD-scoped reduction operations", and Apple's tech talk on the A14, which
+// introduces them with that family. Nobody has checked the table itself.
 static id<MTLDevice> find_device(struct vela_gpu_refusal *refusal) {
     NSArray<id<MTLDevice>> *devices = vela_gpu_fails("device") ? @[] : MTLCopyAllDevices();
     bool unsupported = vela_gpu_fails("family");

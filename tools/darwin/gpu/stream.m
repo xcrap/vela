@@ -11,7 +11,6 @@ enum { FIRST = 4, LONGEST = 128, IN_FLIGHT = 4 };
 static const double TARGET_NS = 40e6;
 // Loops that need no more than this many times the target stay whole.
 static const double PATIENCE = 2.5;
-const double vela_gpu_piece_ns = PATIENCE * TARGET_NS;
 // A piece with fewer threads than this wastes time at its end.
 static const double THREADS = 16384;
 // And with fewer than this it would not even end sooner. An M4 Pro takes as
@@ -202,8 +201,13 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     double rate = (rates[index] > 0 ? rates[index] : USUAL_RATE) * stream.scale;
     double expected = MAX(work, 1) * rate, target = target_ns();
     bool guess = !(rates[index] > 0);
+    double threads = grid.width * (double)grid.height;
     double fewest = expected > PATIENCE * target ? FULL : THREADS;
-    bool small = grid.width * (double)grid.height < 2 * fewest;
+    // Iterations that take long by themselves do not share a command buffer
+    // with other loops, nor with more of their own than run at once, unless a
+    // measurement showed that they are faster than that.
+    bool slow = vela_gpu_thread_ns(work, grid) > PATIENCE * TARGET_NS;
+    bool small = slow ? threads <= FULL : threads < 2 * fewest;
     bool sure = vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED && work <= harmless();
     bool whole = small || (guess ? sure : expected <= PATIENCE * target);
     // Several loops without a measured rate could add up to too much. Alone,
@@ -211,11 +215,11 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     bool alone = whole && guess && !small;
     @autoreleasepool {
         stream.done.loops++;
-        if (alone && current) submit(false);
+        if ((alone || slow) && current) submit(false);
         if (!whole) split(index, grid, pipeline, call, MAX(work, 1), rate, fewest, guess);
         else if (record(index, grid, pipeline, call, MAX(work, 1))) {
             stream.done.pieces++;
-            if (alone || stream.recorded >= stream.limit || stream.expected_ns * stream.scale >= target) submit(false);
+            if (alone || slow || stream.recorded >= stream.limit || stream.expected_ns * stream.scale >= target) submit(false);
         }
     }
     return !stream.broken.reason;

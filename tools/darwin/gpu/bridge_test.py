@@ -215,7 +215,7 @@ class Bridge(unittest.TestCase):
     def test_few_or_long_iterations_stay_on_the_cpu(self):
         # With the same work, first 1, 3 and 1,000 iterations are too long by
         # themselves, and then only 1 and 3 are too few to share it.
-        for work, taken, first in ((40_000_000_000, [32767, 32768], "long_iterations"),
+        for work, taken, first in ((110_000_000_000, [32767, 32768], "long_iterations"),
                                    (400_000_000, [1000, 32767, 32768], "few_iterations")):
             with self.subTest(work=work):
                 self.run_case("threads", work)
@@ -224,6 +224,20 @@ class Bridge(unittest.TestCase):
                 self.assertEqual(int(self.of("summary")[0]["fallbacks"]), 5 - len(taken))
                 self.run_case("threads", work, mode="require")
                 self.assertEqual(len(self.of("dispatch")), 6)
+
+    def test_how_long_an_iteration_may_take(self):
+        # Up to 100 ms any loop may, and up to 500 ms one that gains ten times.
+        self.run_case("holds")
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 100, 201, 300])
+        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")][:2],
+                         [("cost", "long_iterations"), ("cost", "long_iterations_in_a_batch")])
+        self.assertEqual(len(self.of("batch")), 3)
+
+    def test_long_iterations_run_in_waves(self):
+        # More than the device runs at once would hold it for twice as long.
+        for n, pieces in ((4096, None), (4097, "2"), (8191, "2")):
+            self.run_case("long", n, mode="require")
+            self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
 
     def test_a_long_iteration_breaks_a_batch(self):
         self.run_case("heavy", 1000)
