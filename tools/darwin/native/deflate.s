@@ -10,6 +10,7 @@
 // hook user_9600_flate_packSearch .Ndeflate_search
 // hook user_9600_flate_packEntropy .Ndeflate_entropy
 // hook user_9600_flate_packGreedy .Ndeflate_greedy
+// hook user_9600_flate_packChoose .Ndeflate_choose
 // hook user_9600_flate_packLengths .Ndeflate_sizes
 // hook user_9600_flate_packWrite .Ndeflate_write
 
@@ -567,6 +568,32 @@
     str \temp, [\base, \i, lsl #3]
 .endm
 
+// Count the literals from \from up to \to, in groups of four while they last.
+// x10 points at the counts. Uses x9, x15, x16, x17 and x19.
+.macro DLITERALS from, to
+    sub \to, \to, \from
+    subs \to, \to, #4
+    b.lo 62f
+61: ldr w9, [\from], #4
+    and x15, x9, #255
+    ubfx x16, x9, #8, #8
+    ubfx x17, x9, #16, #8
+    lsr x9, x9, #24
+    DCOUNT x10, x15, x19
+    DCOUNT x10, x16, x19
+    DCOUNT x10, x17, x19
+    DCOUNT x10, x9, x19
+    subs \to, \to, #4
+    b.hs 61b
+62: adds \to, \to, #4
+    b.eq 64f
+63: ldrb w9, [\from], #1
+    DCOUNT x10, x9, x19
+    subs \to, \to, #1
+    b.ne 63b
+64:
+.endm
+
 // packGreedy(data, work, from, count, stride)
 // Three searches run side by side without a branch, and only the best one
 // is measured past 16 bytes. All matches are found here by comparing input
@@ -905,27 +932,7 @@
     // Count the collected literals, in groups of four while they last.
     DAREA x5, x1, PACK_SCRATCH
     ldr x6, [sp, #128]
-    sub x6, x6, x5
-    subs x6, x6, #4
-    b.lo 4f
-3:  ldr w9, [x5], #4
-    and x15, x9, #255
-    ubfx x16, x9, #8, #8
-    ubfx x17, x9, #16, #8
-    lsr x9, x9, #24
-    DCOUNT x10, x15, x19
-    DCOUNT x10, x16, x19
-    DCOUNT x10, x17, x19
-    DCOUNT x10, x9, x19
-    subs x6, x6, #4
-    b.hs 3b
-4:  adds x6, x6, #4
-    b.eq 6f
-5:  ldrb w9, [x5], #1
-    DCOUNT x10, x9, x19
-    subs x6, x6, #1
-    b.ne 5b
-6:
+    DLITERALS x5, x6
     ldp x19, x20, [sp, #48]
     ldp x21, x22, [sp, #64]
     ldp x23, x24, [sp, #80]
@@ -936,6 +943,355 @@
     ldr x4, [sp, #32]
     ldp x0, x1, [sp], #144
     cbnz x5, .Ndeflate_greedy_leave
+    ret
+
+// packChoose(data, work, from, count, stride)
+// The costs grow backwards from the end of the segment. At each position the
+// best match is found away from the chain that links one position to the next,
+// which is then only an addition, a comparison and a selection. The matches
+// and prices are checked first, so sums cannot wrap. Then one step for each
+// sequence walks forward over the choices.
+//
+// x0 input of the segment, x1 literal prices, x2 position, x3 costs, x4 the
+// match after the next one, x5 length prices from minus one up with their
+// length << 16 added, x6 distance prices plus one, x7 slots of distances, x8
+// the count, x9 cost after this position, x10 to x13 start and end of the held
+// match and its cost in full and trimmed, without the price of its length,
+// x14 literals up to the next match.
+.equ CHOOSE_DISTANCES, 264 * 8      // after the length prices in the scratch area
+
+.macro DSTEP search, hold, clip
+    ldrb w16, [x0, x2]
+    sub x17, x11, x2
+    ldr x16, [x1, x16, lsl #3]
+    cmp x2, x10
+    csel x17, x17, xzr, ge
+    add x16, x16, x9                // a literal
+    add x19, x5, x17, lsl #3
+    ldp x20, x19, [x19]
+    add x19, x19, x12               // the held match
+    add x20, x20, x13               // and one byte less of it
+.if \search
+    ldr x21, [x4, #-8]!
+    sub x22, x21, #1
+    ubfx x23, x21, #16, #9          // length
+    and x22, x22, #0x7fff           // distance - 1
+.if \clip
+    sub x24, x8, x2
+    cmp x23, x24
+    csel x23, x23, x24, lo
+.endif
+    DSLOT w24, x22, x7, x25
+    add x25, x3, x2, lsl #3
+    ldr x24, [x6, x24, lsl #3]
+    add x25, x25, x23, lsl #3
+    add x22, x22, x24               // price and number of the distance
+    add x26, x5, x23, lsl #3
+.if \hold
+    ldp x25, x24, [x25, #-8]
+    ldp x27, x26, [x26]
+    and x24, x24, #0xfffffffffe000000
+    and x25, x25, #0xfffffffffe000000
+    add x24, x24, x22
+    add x25, x25, x22
+    add x26, x26, x24               // this match
+    add x27, x27, x25               // and one byte less of it
+    cmp x23, x17
+    ccmp x23, #3, #0, hs
+    add x22, x2, x23
+    sub x28, x2, x21, lsr #32
+    csel x20, x27, x20, hs
+    csel x12, x24, x12, hs
+    csel x13, x25, x13, hs
+    csel x11, x22, x11, hs
+    csel x10, x28, x10, hs
+.else
+    ldr x24, [x25]
+    ldr x26, [x26, #8]
+    and x24, x24, #0xfffffffffe000000
+    add x24, x24, x22
+    add x26, x26, x24
+.endif
+    cmp x26, x19
+    csel x19, x26, x19, lo
+.endif
+    cmp x20, x19
+    csel x19, x20, x19, lo
+    and x21, x19, #0xfffffffffe000000
+    cmp x19, x16
+    csinc x14, xzr, x14, lo
+    csel x19, x19, x16, lo
+    csel x9, x21, x16, lo
+    orr x19, x19, x14
+    str x19, [x3, x2, lsl #3]
+.endm
+
+// Both positions of a pair, the second one first. Stop at position \stop.
+.macro DPAIRS stride, clip, stop
+1:  cmp x2, \stop
+    b.ls 3f
+    sub x2, x2, #1
+    tbz x2, #0, 2f
+.if \stride == 1
+    DSTEP 1, 0, \clip
+.else
+    DSTEP 0, 0, \clip
+.endif
+    sub x2, x2, #1
+2:  DSTEP 1, 1, \clip
+    b 1b
+3:
+.endm
+
+.Ndeflate_choose_leave:
+    b .Ndeflate_choose_body
+.p2align 4
+.Ndeflate_choose:
+    DWORK x1, x9, x10, .Ndeflate_choose_leave
+    DBYTES x0, x6, x11
+    sub x9, x4, #1
+    cmp x9, #1
+    b.hi .Ndeflate_choose_leave
+    cbz x3, .Ndeflate_choose_leave
+    cmp x3, #4, lsl #12
+    b.hi .Ndeflate_choose_leave
+    cmp x2, x11
+    b.hi .Ndeflate_choose_leave
+    sub x9, x11, x2
+    cmp x3, x9
+    b.hi .Ndeflate_choose_leave
+    ldp x9, x7, [x1, #PACK_CURSOR]
+    cmp x9, x2
+    b.ne .Ndeflate_choose_leave
+    mov w9, #(PACK_LIST_SIZE - 5470)    // room for matches of three bytes
+    cmp x7, x9
+    b.hi .Ndeflate_choose_leave
+    // Prices lie in bits 25 to 40. Impossible lengths cost 2^61.
+    DAREA x12, x1, PACK_PRICES
+    add x13, x12, #260 * 8
+    movi v4.2d, #0
+    mov w9, #64
+1:  ldp q0, q1, [x12], #32
+    orr v4.16b, v4.16b, v0.16b
+    orr v4.16b, v4.16b, v1.16b
+    subs w9, w9, #1
+    b.ne 1b
+    mov w9, #143                    // 256 lengths and 30 distances
+1:  ldr q0, [x13], #16
+    orr v4.16b, v4.16b, v0.16b
+    subs w9, w9, #1
+    b.ne 1b
+    ldp x13, x14, [x12]
+    ldp x15, x16, [x12, #16]
+    mov x9, #0x2000000000000000
+    cmp x13, x9
+    ccmp x14, x9, #0, eq
+    ccmp x15, x9, #0, eq
+    ccmp x16, x9, #0, eq
+    b.ne .Ndeflate_choose_leave
+    fmov x13, d4
+    umov x14, v4.d[1]
+    orr x13, x13, x14
+    tst x13, #0xfffffe0001ffffff
+    b.ne .Ndeflate_choose_leave
+    // A match has a distance up to 32768 and, with the bytes before it, a
+    // length up to 258. Its upper bits are zero.
+    DAREA x12, x1, PACK_FOUND
+    sub x14, x4, #1
+    add x13, x3, x14
+    lsr x13, x13, x14               // entries, for a stride of 1 or 2
+    movi v4.2d, #0
+    movi v5.2d, #0
+    movi v6.4s, #1
+    add x16, x12, x13, lsl #3       // their end
+    subs x13, x13, #4
+    b.lo 2f
+1:  ldp q0, q1, [x12], #32
+    uzp1 v2.4s, v0.4s, v1.4s
+    uzp2 v3.4s, v0.4s, v1.4s
+    ushr v0.4s, v2.4s, #16
+    uqsub v2.4s, v2.4s, v6.4s
+    uqadd v3.4s, v3.4s, v0.4s
+    orr v4.16b, v4.16b, v2.16b
+    umax v5.4s, v5.4s, v3.4s
+    subs x13, x13, #4
+    b.hs 1b
+2:  adds x13, x13, #4
+    b.eq 4f
+3:  ldr d0, [x12], #8
+    uzp1 v2.2s, v0.2s, v0.2s
+    uzp2 v3.2s, v0.2s, v0.2s
+    ushr v0.2s, v2.2s, #16
+    uqsub v2.2s, v2.2s, v6.2s
+    uqadd v3.2s, v3.2s, v0.2s
+    orr v4.16b, v4.16b, v2.16b
+    umax v5.4s, v5.4s, v3.4s
+    subs x13, x13, #1
+    b.ne 3b
+4:  umaxv s5, v5.4s
+    fmov w13, s5
+    cmp w13, #258
+    b.hi .Ndeflate_choose_leave
+    ushr v4.4s, v4.4s, #15
+    movi v6.4s, #1
+    and v4.16b, v4.16b, v6.16b
+    umaxv s4, v4.4s
+    fmov w13, s4
+    cbnz w13, .Ndeflate_choose_leave
+    // From here on nothing can fail.
+    stp x0, x1, [sp, #-144]!
+    stp x2, x3, [sp, #16]
+    stp x4, x30, [sp, #32]
+    stp x19, x20, [sp, #48]
+    stp x21, x22, [sp, #64]
+    stp x23, x24, [sp, #80]
+    stp x25, x26, [sp, #96]
+    stp x27, x28, [sp, #112]
+    str x11, [sp, #128]
+    add x0, x6, x2
+    mov x8, x3
+    mov x2, x3
+    mov x27, x4
+    mov x4, x16
+    DAREA x3, x1, PACK_COSTS
+    DAREA x5, x1, PACK_SCRATCH
+    DAREA x1, x1, PACK_PRICES
+    add x12, x1, #256 * 8
+    mov x13, x5
+    mov w9, #130
+    movi v2.2d, #0xffffffffffffffff
+    movi v3.2d, #0
+    mov x14, #0x10000
+    fmov d3, x14
+    sshll v2.2d, v2.2s, #16
+    ext v3.16b, v3.16b, v3.16b, #8
+    add v2.2d, v2.2d, v3.2d         // -1 << 16 and 0 << 16
+    mov x14, #0x20000
+    dup v3.2d, x14
+1:  ldr q0, [x12], #16
+    add v0.2d, v0.2d, v2.2d
+    add v2.2d, v2.2d, v3.2d
+    str q0, [x13], #16
+    subs w9, w9, #1
+    b.ne 1b
+    DAREA x6, x5, CHOOSE_DISTANCES
+    mov x13, x6
+    mov w9, #15
+    mov x14, #1
+    dup v3.2d, x14
+1:  ldr q0, [x12], #16
+    add v0.2d, v0.2d, v3.2d
+    str q0, [x13], #16
+    subs w9, w9, #1
+    b.ne 1b
+    // A search without a match looks at the cost of its own position.
+    mov x12, x3
+    movi v0.2d, #0
+    lsr x13, x8, #3
+    cbz x13, 2f
+1:  stp q0, q0, [x12], #32
+    stp q0, q0, [x12], #32
+    subs x13, x13, #1
+    b.ne 1b
+2:  and x13, x8, #7
+1:  str xzr, [x12], #8              // the last one follows the segment
+    subs x13, x13, #1
+    b.hs 1b
+    adrp x7, .Ndeflate_distances
+    add x7, x7, :lo12:.Ndeflate_distances
+    mov x9, #0
+    add x10, x8, #1
+    mov x11, #0
+    mov x12, #0
+    mov x13, #0
+    mov x14, #0
+    subs x30, x8, #258              // only the last matches can be too long
+    csel x30, x30, xzr, hs
+    and x30, x30, #-2
+    cmp x27, #1
+    b.eq 5f
+    DPAIRS 2, 1, x30
+    DPAIRS 2, 0, xzr
+    b 6f
+5:  DPAIRS 1, 1, x30
+    DPAIRS 1, 0, xzr
+6:  // Forward. x0 input of the segment, x2 position, x5 end of the collected
+    // literals, x6 the last position with 16 bytes of input after it.
+    ldp x19, x1, [sp]
+    ldr x9, [sp, #16]
+    ldr x11, [sp, #128]
+    sub x6, x11, x9
+    sub x6, x6, #16
+    ldr x17, [x1, #PACK_SEQUENCES]
+    DAREA x12, x1, PACK_LIST
+    add x17, x12, x17, lsl #3
+    add x10, x1, #PACK_TALLY
+    adrp x12, .Ndeflate_lengths
+    add x12, x12, :lo12:.Ndeflate_lengths
+    mov x2, #0
+7:  ldr x14, [x3, x2, lsl #3]
+    and x15, x14, #0xffff
+    tst x14, #0x1ff0000
+    csel x15, x15, xzr, eq          // literals
+    add x16, x2, x15
+    cmp x16, x6
+    b.gt 11f                        // signed
+    add x19, x0, x2
+    ldr q0, [x19]
+    add x21, x5, x15
+    str q0, [x5]
+    cmp x15, #16
+    b.hi 10f
+8:  mov x5, x21
+    cmp x16, x8
+    b.hs 13f
+    ldr x14, [x3, x16, lsl #3]
+    and x14, x14, #0x1ffffff
+    add x15, x14, x15, lsl #32
+    str x15, [x17], #8
+    ubfx x15, x14, #16, #9
+    and x14, x14, #0xffff
+    add x2, x16, x15
+    ldrb w15, [x12, x15]
+    sub x14, x14, #1
+    add x15, x15, #257
+    DSLOT w16, x14, x7, x19
+    DCOUNT x10, x15, x19
+    add x16, x16, #288
+    DCOUNT x10, x16, x19
+    b 7b
+10: ldr q0, [x19, #16]!
+    str q0, [x5, #16]!
+    add x20, x5, #16
+    cmp x20, x21
+    b.lo 10b
+    b 8b
+11: add x19, x0, x2                 // near the end of the input
+    add x21, x5, x15
+    cbz x15, 8b
+12: ldrb w20, [x19], #1
+    strb w20, [x5], #1
+    cmp x5, x21
+    b.lo 12b
+    b 8b
+13: cbz x15, 14f
+    lsl x15, x15, #32
+    str x15, [x17], #8
+14: DAREA x12, x1, PACK_LIST
+    sub x17, x17, x12
+    lsr x17, x17, #3
+    ldp x2, x3, [sp, #16]
+    add x2, x2, x3
+    stp x2, x17, [x1, #PACK_CURSOR]
+    DAREA x2, x1, PACK_SCRATCH
+    DLITERALS x2, x5
+    ldr x30, [sp, #40]
+    ldp x19, x20, [sp, #48]
+    ldp x21, x22, [sp, #64]
+    ldp x23, x24, [sp, #80]
+    ldp x25, x26, [sp, #96]
+    ldp x27, x28, [sp, #112]
+    add sp, sp, #144
     ret
 
 // packLengths(work, from, n, limit, to)

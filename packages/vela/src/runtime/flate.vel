@@ -354,7 +354,7 @@ fn packCharge(total: u64, count: u64, extra: u64) -> u64 {
 
 // Find the cheapest way through a segment, backwards from its end. A word of
 // packCosts is the price from there to the end, then the match length and
-// distance to take, or zero for a literal. Each position considers a literal,
+// distance to take, or zero and the number of literals up to the next match. Each position considers a literal,
 // its own match, and the match held from a later search that extends back over
 // it, in full or one byte shorter. A match at least as long takes its place.
 // With a stride of one, the short matches at odd positions are never held.
@@ -368,9 +368,11 @@ fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
     farPrice = 0
     endCost = 0
     trimCost = 0
+    run = 0
     p = count
     while p != 0 {
         p = p - 1
+        run = run + 1
         best = after + work[packPrices + data[from + p]]
         held = 0
         if p >= start { held = end - p }
@@ -400,15 +402,18 @@ fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
         }
         trim = trimCost + work[packPrices + 256 + held] + farPrice + (far | ((held - 1) << 16))
         if held != 0 && trim < best { best = trim }
-        work[packCosts + p] = best
         after = best & ~choice
+        if best != after { run = 0 }
+        work[packCosts + p] = best | run
     }
-    while p < count {
-        n = (work[packCosts + p] >> 16) & 511
-        if n != 0 {
-            packEmit(data, mut work, from + p, n, work[packCosts + p] & 65535)
-            p = p + n
-        } else { p = p + 1 }
+    while true {
+        word = work[packCosts + p]
+        if (word >> 16) & 511 == 0 { p = p + (word & 65535) }
+        if p >= count { break }
+        word = work[packCosts + p]
+        n = (word >> 16) & 511
+        packEmit(data, mut work, from + p, n, word & 65535)
+        p = p + n
     }
     if work[packCursor] < from + count { packEmit(data, mut work, from + count, 0, 0) }
 }
