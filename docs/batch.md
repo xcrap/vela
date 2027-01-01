@@ -50,6 +50,8 @@ Pass the number of worker processes, up to 16.
 
 Worker processes start one after another and stop being added once every item is taken. Each worker takes the next item when it is free, so a large file occupies one worker while the others continue with small ones.
 
+Starting processes has a cost. On a busy M4 Pro, hashing 200 files of about 2 KB was faster with one worker, 600 files took about the same time either way, and 10,000 files took less than half the time with the default. As a rule of thumb, pass `1` when all the items together need less than about 20 ms. Also pass `1` when the results are about as large as the inputs and cost little to make. Copying them back takes longer than reading the files directly.
+
 `work` runs in a copy of the program made when the worker started. It sees everything that existed then. Changes that it makes to memory are lost, and only its result returns. Changes to files and other external state persist. A `batch` call inside a worker runs its items in that worker, because workers cannot start processes. They share the limit of 16 live processes with [background jobs](jobs.md) and [task groups](taskgroup.md). If no process can be started, the caller runs the remaining items itself.
 
 ## Failures
@@ -61,7 +63,7 @@ A failed item does not affect the others.
 - With `1` worker, or for a single item with `0`, a crash in `work` ends the program.
 - A result over 1 GiB becomes an error. Invalid UTF-8 in a text result also does.
 
-The call ends its workers and waits for them before it returns, including after an error. If `deliver` fails or the program stops, its workers end too.
+The call ends its workers and waits for them before it returns, including after an error. They also end when `deliver` calls `fail` or hits a runtime check. If another process kills the program with `SIGKILL`, each worker stops after the item it is running.
 
 ## Memory
 
