@@ -1,0 +1,105 @@
+// Runs one particle simulation and prints a checksum of every result bit.
+//
+//     main.vel drift 200000 60 [PICTURE.pgm]
+//     main.vel bodies 2048 20 [PICTURE.pgm]
+//     main.vel tumble 200000 60
+//
+// The checksum is the same on the CPU and, with --with-gpu, on the device.
+import particles
+import scan
+import scene
+
+fn number(s: string, other: u64) -> u64 {
+    if s == "" { return other }
+    n = scan.integer(s, 0)
+    if n.end != s.len || n.end == 0 || n.value < 0 { fail("expected a whole number, got " + s) }
+    return u64(n.value)
+}
+
+fn report(name: string, count: u64, steps: u64, sum: u64) {
+    print(name + " " + text(count) + " particles " + text(steps) + " steps checksum " + text(sum))
+}
+
+// Hail in a steady wind. Still air would let the sideways speeds fade away
+// until they became subnormal, which a device cannot represent.
+fn drift(count: u64, steps: u64, picture: string) -> Result {
+    x = f32s(count)
+    y = f32s(count)
+    z = f32s(count)
+    vx = f32s(count)
+    vy = f32s(count)
+    vz = f32s(count)
+    scene.scatter(mut x, mut y, mut z, mut vx, mut vy, mut vz)
+    for step in 0..steps {
+        particles.drift(mut x, mut y, mut z, mut vx, mut vy, mut vz,
+            f32(3.0), f32(1.25), f32(0.1), f32(9.8125), f32(16.0), f32(0.015625))
+    }
+    sum = scene.sumFloats(scene.newSum(), x)
+    sum = scene.sumFloats(sum, y)
+    sum = scene.sumFloats(sum, z)
+    sum = scene.sumFloats(sum, vx)
+    sum = scene.sumFloats(sum, vy)
+    sum = scene.sumFloats(sum, vz)
+    report("drift", count, steps, sum)
+    if picture != "" { writeBlob(picture, scene.paint(x, y, f32(0.0), f32(16.0), 512))? }
+    return success("")
+}
+
+// A turning cloud of bodies that attract each other.
+fn bodies(count: u64, steps: u64, picture: string) -> Result {
+    x = f32s(count)
+    y = f32s(count)
+    z = f32s(count)
+    vx = f32s(count)
+    vy = f32s(count)
+    vz = f32s(count)
+    mass = f32s(count)
+    ax = f32s(count)
+    ay = f32s(count)
+    az = f32s(count)
+    scene.cloud(mut x, mut y, mut z, mut vx, mut vy, mut vz, mut mass)
+    for step in 0..steps {
+        particles.attract(x, y, z, mass, f32(0.0009765625), mut ax, mut ay, mut az)
+        particles.advance(mut x, mut y, mut z, mut vx, mut vy, mut vz, ax, ay, az, f32(0.0078125))
+    }
+    sum = scene.sumFloats(scene.newSum(), x)
+    sum = scene.sumFloats(sum, y)
+    sum = scene.sumFloats(sum, z)
+    sum = scene.sumFloats(sum, vx)
+    sum = scene.sumFloats(sum, vy)
+    sum = scene.sumFloats(sum, vz)
+    report("bodies", count, steps, sum)
+    if picture != "" { writeBlob(picture, scene.paint(x, y, f32(-1.5), f32(3.0), 512))? }
+    return success("")
+}
+
+fn tumble(count: u64, steps: u64) {
+    x = u32s(count)
+    y = u32s(count)
+    vx = u32s(count)
+    vy = u32s(count)
+    scene.spread(mut x, mut y, mut vx, mut vy)
+    particles.tumble(mut x, mut y, mut vx, mut vy, u32(1114112), u32(512), steps)
+    sum = scene.sumWords(scene.newSum(), x)
+    sum = scene.sumWords(sum, y)
+    sum = scene.sumWords(sum, vx)
+    sum = scene.sumWords(sum, vy)
+    report("tumble", count, steps, sum)
+}
+
+fn main() {
+    name = arg(1)
+    if name == "drift" {
+        drift(number(arg(2), 200000), number(arg(3), 60), arg(4))?
+    } else if name == "bodies" {
+        bodies(number(arg(2), 2048), number(arg(3), 20), arg(4))?
+    } else if name == "tumble" {
+        tumble(number(arg(2), 200000), number(arg(3), 60))
+    } else if name == "" {
+        drift(200000, 60, "")?
+        bodies(2048, 20, "")?
+        tumble(200000, 60)
+    } else {
+        fail("expected drift, bodies or tumble, then a count and a number of steps")
+    }
+}

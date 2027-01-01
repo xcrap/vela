@@ -1,0 +1,138 @@
+// Particle simulations over one array per coordinate. Every loop is ordinary
+// Vela. Nothing here mentions a device.
+
+// Public: drift, attract, advance, tumble
+
+// Moves independent particles through steady wind for one time step. Drag grows
+// with the square of the speed relative to the air, as it does for rain, hail
+// and sand. Walls return half of the speed. The box has one corner at zero.
+fn drift(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[],
+         wind: f32, cross: f32, drag: f32, gravity: f32, side: f32, dt: f32) {
+    n = x.len
+    if y.len != n || z.len != n || vx.len != n || vy.len != n || vz.len != n {
+        fail("particle arrays differ in length")
+    }
+    for i in 0..n {
+        rx = wind - vx[i]
+        ry = -vy[i]
+        rz = cross - vz[i]
+        speed = sqrt(rx * rx + ry * ry + rz * rz)
+        pull = drag * speed
+        u = vx[i] + rx * pull * dt
+        v = vy[i] + (ry * pull - gravity) * dt
+        w = vz[i] + rz * pull * dt
+        px = x[i] + u * dt
+        py = y[i] + v * dt
+        pz = z[i] + w * dt
+        if px < f32(0.0) {
+            px = -px
+            u = u * f32(-0.5)
+        } else if px > side {
+            px = side - (px - side)
+            u = u * f32(-0.5)
+        }
+        if py < f32(0.0) {
+            py = -py
+            v = v * f32(-0.5)
+        } else if py > side {
+            py = side - (py - side)
+            v = v * f32(-0.5)
+        }
+        if pz < f32(0.0) {
+            pz = -pz
+            w = w * f32(-0.5)
+        } else if pz > side {
+            pz = side - (pz - side)
+            w = w * f32(-0.5)
+        }
+        x[i] = px
+        y[i] = py
+        z[i] = pz
+        vx[i] = u
+        vy[i] = v
+        vz[i] = w
+    }
+}
+
+// Adds up the gravity of every body on every body. A positive softening keeps
+// close pairs finite and makes the term of a body on itself exactly zero.
+fn attract(x: f32[], y: f32[], z: f32[], mass: f32[], softening: f32,
+           mut ax: f32[], mut ay: f32[], mut az: f32[]) {
+    n = x.len
+    if y.len != n || z.len != n || mass.len != n || ax.len != n || ay.len != n || az.len != n {
+        fail("body arrays differ in length")
+    }
+    for i in 0..n {
+        xi = x[i]
+        yi = y[i]
+        zi = z[i]
+        sx = f32(0.0)
+        sy = f32(0.0)
+        sz = f32(0.0)
+        for j in 0..n {
+            dx = x[j] - xi
+            dy = y[j] - yi
+            dz = z[j] - zi
+            square = dx * dx + dy * dy + dz * dz + softening
+            pull = mass[j] / (square * sqrt(square))
+            sx = sx + dx * pull
+            sy = sy + dy * pull
+            sz = sz + dz * pull
+        }
+        ax[i] = sx
+        ay[i] = sy
+        az[i] = sz
+    }
+}
+
+// Applies the accelerations to the velocities and the velocities to the
+// positions, in this order, which keeps orbits stable over many steps.
+fn advance(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[],
+           ax: f32[], ay: f32[], az: f32[], dt: f32) {
+    n = x.len
+    if y.len != n || z.len != n || vx.len != n || vy.len != n || vz.len != n || ax.len != n || ay.len != n || az.len != n {
+        fail("body arrays differ in length")
+    }
+    for i in 0..n {
+        vx[i] = vx[i] + ax[i] * dt
+        vy[i] = vy[i] + ay[i] * dt
+        vz[i] = vz[i] + az[i] * dt
+        x[i] = x[i] + vx[i] * dt
+        y[i] = y[i] + vy[i] * dt
+        z[i] = z[i] + vz[i] * dt
+    }
+}
+
+// Runs the field step in integers for several time steps. A position counts
+// 1 / 2^24 of the box. A speed is stored with `rest` added, so it never needs a
+// sign. Each step moves it 1/64 of the way to the wind and down by gravity.
+const rest = 1048576
+const width = 16777216
+fn tumble(mut x: u32[], mut y: u32[], mut vx: u32[], mut vy: u32[],
+          wind: u32, gravity: u32, steps: u64) {
+    n = x.len
+    if y.len != n || vx.len != n || vy.len != n { fail("particle arrays differ in length") }
+    still = u32(rest)
+    side = u32(width)
+    for step in 0..steps {
+        for i in 0..n {
+            u = (vx[i] * u32(63) + wind) >> 6
+            v = ((vy[i] * u32(63) + still) >> 6) - gravity
+            px = x[i] + u - still
+            py = y[i] + v - still
+            // A position below zero has wrapped to the top half of the range.
+            if px >= side {
+                if px >= u32(2147483648) { px = ~px } else { px = side + side - u32(1) - px }
+                u = still + still - u
+            }
+            if py >= side {
+                if py >= u32(2147483648) { py = ~py } else { py = side + side - u32(1) - py }
+                v = still + still - v
+            }
+            x[i] = px
+            y[i] = py
+            vx[i] = u
+            vy[i] = v
+        }
+    }
+}
