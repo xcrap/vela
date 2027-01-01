@@ -46,3 +46,6 @@ static inline long vela_f32_i64(float x) {
     if (x < -9223372036854775808.0f) return long(0x8000000000000000ul);
     return x == x ? long(x) : 0l;
 }
+static inline ulong vela_f32_u64(float x) { return ulong(x); }
+// Widening a signaling NaN and rounding it back makes it quiet.
+static inline uint vela_f32_quiet(uint bits) { return (bits & 0x7fffffffu) > 0x7f800000u ? bits | 0x00400000u : bits; }

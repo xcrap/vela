@@ -23,6 +23,17 @@ def f32(x):
     return struct.unpack("<I", struct.pack("<f", x))[0]
 
 
+# Call the helpers of prelude.vel by the names that numeric_probe.m uses.
+ADAPTER = """
+static uint vela_odd(float x) { uint trap = 0; vela_take(as_type<uint>(x), trap); return trap != 0; }
+static float vela_u64_f32(ulong n) { return vela_float(n); }
+static float vela_i64_f32(long n) { return vela_float(n); }
+static long vela_sdiv(long a, long b) { return vela_divide(a, b); }
+static long vela_smod(long a, long b) { return vela_remainder(a, b); }
+static long vela_f32_i64(float x) { return vela_long(as_type<uint>(x)); }
+static ulong vela_f32_u64(float x) { return vela_ulong(as_type<uint>(x)); }
+static uint vela_f32_quiet(uint bits) { return vela_quiet(bits); }
+"""
 NAN = 0x7FC00000
 TOP = 2**64
 LOW = -2**63
@@ -63,6 +74,7 @@ VALUES = [
     ("float_to_i64", "i64", "i64(f64(a))", "f32", [((f32(-5.9), 0), -5), ((f32(1e30), 0), 2**63 - 1), ((f32(-1e30), 0), LOW), ((NAN, 0), 0)]),
     ("u64_to_float", "f32", "f32(f64(a + b))", "u64", [((2**24 + 1, 0), 0x4B800000), ((2**60 + 2**36, 1), 0x5D800000), ((TOP - 1, 0), 0x5F800000)]),
     ("i64_to_float", "f32", "f32(f64(a + b))", "i64", [((-2**60 - 2**36, -1), 0xDD800000), ((LOW, 0), 0xDF000000)]),
+    ("float_widened", "f32", "f32(f64(a))", "f32", [((0x7FA12345, 0), 0x7FE12345), ((1, 0), 1)]),
     ("float_through_f64", "f32", "f32(f64(a) / f64(b))", "f32", [((f32(1.0), f32(3.0)), 0x3EAAAAAB)]),
 ]
 
@@ -188,6 +200,19 @@ class Metal(unittest.TestCase):
         for group in ("unary", "binary", "shape", "convert", "integer"):
             with self.subTest(group):
                 result = self.compare(group, CASES)
+                self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_helpers_of_generated_shaders(self):
+        # Ask the module that vela-gpu uses for the text of every helper.
+        (self.directory / "prelude.vel").write_text((HERE / "prelude.vel").read_text())
+        printer = self.directory / "helpers.vel"
+        printer.write_text("import prelude\nfn main() {\n    print(prelude.header())\n"
+                           "    for id in 0..prelude.count() { print(prelude.code(id)) }\n}\n")
+        made = subprocess.run([ROOT / "vela", "run", printer], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        for group in ("unary", "binary", "shape", "convert", "integer"):
+            with self.subTest(group):
+                result = self.compare(group, CASES, made.stdout + ADAPTER)
                 self.assertEqual(result.returncode, 0, result.stdout)
 
     # The comparison must notice each mistake that a shader could make.

@@ -34,6 +34,9 @@ static uint64_t to_u64(float x) { uint64_t r; __asm__("fcvtzu %x0, %s1" : "=r"(r
 static uint64_t to_i64(float x) { uint64_t r; __asm__("fcvtzs %x0, %s1" : "=r"(r) : "w"(x)); return r; }
 static uint64_t sdiv(uint64_t a, uint64_t b) { uint64_t r; __asm__("sdiv %x0, %x1, %x2" : "=r"(r) : "r"(a), "r"(b)); return r; }
 
+// Clang removes the pair of conversions, which changes signaling NaNs.
+static uint32_t widened(float x) { double d; float r; __asm__("fcvt %d0, %s2\nfcvt %s1, %d0" : "=&w"(d), "=w"(r) : "w"(x)); return bits(r); }
+
 // An operation reads the 64-bit words a and b. Its f32 operands are x and y
 // from the low halves and z and w from the high halves. Metal sets r and may
 // set bad. C gives the same value with one ARM64 instruction per operation.
@@ -62,6 +65,8 @@ static uint64_t sdiv(uint64_t a, uint64_t b) { uint64_t r; __asm__("sdiv %x0, %x
     OP(f32_to_u32, unary, Exact, ONE "r = uint(x);", to_u32(x)) \
     OP(f32_to_i32, unary, Exact, ONE "r = uint(int(x));", to_i32(x)) \
     OP(f32_to_u64, unary, Exact, ONE "r = ulong(x);", to_u64(x)) \
+    OP(f32_to_u64_helper, unary, Exact, ONE "r = vela_f32_u64(x);", to_u64(x)) \
+    OP(f32_to_f64_to_f32, unary, Exact, ONE "r = vela_f32_quiet(uint(a));", widened(x)) \
     OP(f32_to_i64, unary, Exact, ONE "r = ulong(vela_f32_i64(x));", to_i64(x)) \
     OP(f32_to_i64_plain, unary, Plain, ONE "r = ulong(long(x));", to_i64(x)) \
     \

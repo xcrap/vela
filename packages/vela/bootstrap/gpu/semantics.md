@@ -39,6 +39,7 @@ This is what compiled Vela code does on an Apple Silicon CPU at each edge, and w
 | `float_to_i64` | Truncates and saturates at both ends. NaN gives 0. | The device differs out of range. Test the range first. |
 | `u64_to_float` | `f32(f64(n))` rounds twice, so 2^60 + 2^36 + 1 gives 2^60. | `float(n)` up to 2^53. Above that, round to 53 bits with integers first. |
 | `i64_to_float` | The same with a sign. | Convert the magnitude. |
+| `float_widened` | `f32(f64(x))` keeps the value but makes a signaling NaN quiet. | Set bit 22 of a NaN. |
 | `float_through_f64` | `f32(f64(a) / f64(b))` equals `a / b` in `f32`. It also holds for `+`, `-`, `*` and `sqrt`, one operation at a time. | The `f32` operation |
 
 ## Traps
@@ -76,6 +77,7 @@ The comparison used an Apple M4 Pro with macOS 27.2, `MTLMathModeSafe` and contr
 
 - Loads, stores and bit casts keep every pattern, including subnormals and NaN payloads.
 - `+ - * /` and `precise::sqrt` are correctly rounded whenever no operand or result is subnormal or NaN. `sqrt` without `precise` is not.
+- An operation with a NaN operand gives a NaN, and comparisons treat it as the CPU does. Only its sign and payload are lost, so a test is needed just where those bits become visible, in a store or `f32Bits`.
 - Subnormal operands count as zero in arithmetic and comparisons. Subnormal results become zero. Nothing in the result reveals this, so the helper functions in [numeric_prelude.metal](numeric_prelude.metal) compare each tiny result with its operands.
 - The Metal compiler folds constants without flushing them. A test of `r == 0` misses that case. `fabs(r) < 0x1p-126f` catches both.
 - Without the contraction pragma, `x * y + z` becomes one fused operation even in safe mode. In three separate samples, 18% to 24% of the results then differed, and no check in the shader can see it.
