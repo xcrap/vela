@@ -1,0 +1,72 @@
+# Worker protocol
+
+Every implementation of a workload is a program that the [runner](run.py) starts and reads in the same way. The runner never trusts a time without a matching checksum, and never counts a GPU time without evidence of the dispatch.
+
+## Files
+
+Each domain folder (`matrix`, `image`, `particles`) holds one program per language. A program handles all workloads of its domain by name.
+
+| File | Build |
+| --- | --- |
+| `DOMAIN/vela/main.vel` | `./vela build`, once plain and once with `--with-gpu` |
+| `DOMAIN/rust/main.rs` | `rustc -C opt-level=3 -C target-cpu=native`, standard library only |
+| `DOMAIN/blood/main.blood` | Blood's optimized native build |
+| `DOMAIN/metal/main.m` | `clang -O3 -fobjc-arc` with Metal and Foundation, shader source embedded |
+
+## Arguments
+
+`WORKLOAD SIZE REPS`. Rust takes a fourth argument, the number of threads. Bad arguments exit with a nonzero status.
+
+Inputs depend only on the workload and `SIZE` and are identical in every language. Generate them outside the timed part. Each repetition performs the complete operation from the same inputs. Restore anything updated in place before `begin`.
+
+## Output
+
+Standard output holds these lines and nothing else.
+
+```text
+begin
+sample 1834625
+begin
+sample 1790041
+checksum 8026467504136239071
+```
+
+`begin` comes immediately before the clock starts and `sample` gives the elapsed monotonic wall time in nanoseconds. The runner sends both output streams to one pipe, so the trace lines between `begin` and `sample` belong to that repetition. Programs that print traces must write or flush each line at once. Use `setvbuf(stdout, NULL, _IOLBF, 0)` in C.
+
+## Checksum
+
+Start with `h = 14695981039346656037`. For every output element in index order compute `h = (h ^ w) * 1099511628211`, wrapping modulo 2^64. `w` is the value of a `u8` or `u32`, or the 32 raw bits of an `f32`, zero extended. With several output arrays continue the same `h` in a fixed order that is the same in every language. Compute it once, after the last repetition and outside the timed part.
+
+Rust and Blood must keep the output of every repetition alive, for example with `std::hint::black_box`, so that no repetition can be removed.
+
+## Evidence of device execution
+
+The Metal program prints one line per command buffer, after it has completed, on standard error. Vela prints the equivalent line with the prefix `vela-gpu:` when `VELA_GPU_TRACE=1` is set.
+
+```text
+metal: dispatch kernel=blur place=blur n=1048576 gpu_ns=210000 wall_ns=480000 zero_copy=2 copied_bytes=0
+```
+
+`gpu_ns` is `GPUEndTime - GPUStartTime` of the command buffer.
+
+## Clock in Vela
+
+`linuxsys.osTime` also works in a standalone Mac build. It fills 16 bytes with seconds and nanoseconds, both little endian.
+
+```vela
+import linuxsys
+
+fn nanos() -> u64 {
+    clock = heap(16)
+    if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
+    seconds = 0
+    rest = 0
+    for i in 0..8 {
+        seconds = seconds | (u64(clock[i]) << (i * 8))
+        rest = rest | (u64(clock[i + 8]) << (i * 8))
+    }
+    return seconds * 1000000000 + rest
+}
+```
+
+Use `CLOCK_UPTIME_RAW` or `mach_absolute_time` in Objective-C and `std::time::Instant` in Rust.
