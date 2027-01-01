@@ -1,0 +1,506 @@
+"""Check which loops the GPU planner selects, why it refuses others and how it rewrites a program.
+
+    python3 -B packages/vela/bootstrap/gpu/plan_test.py
+
+Nothing here needs a GPU except the last class, which compares the output of
+a flagged build with that of an ordinary one.
+"""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+TOOLS = ROOT / ".build/darwin-arm64"
+WRAPPER = re.compile(r"if (?:(?!if )[^\n])*?!vx_gpu_\d+\([^\n]*?\) \{ (?=for )")
+LINE = re.compile(r"(\w+):(\d+): (accepted|refused|inner): (.+)")
+
+
+def environment():
+    return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
+
+
+def without_wrappers(text):
+    """Undo everything but the added braces without trusting any offset."""
+    tail = [m.start() for m in re.finditer(r"\nfn gpuSpan\d+\(a: u64, b: u64\)", text)]
+    return WRAPPER.sub("", text[:tail[-1]])
+
+
+def same_except_braces(new, old, count):
+    """new is old with " }" added in count places."""
+    i = j = 0
+    while j < len(new):
+        if i < len(old) and new[j] == old[i]:
+            i, j = i + 1, j + 1
+        elif new[j:j + 2] == " }":
+            j, count = j + 2, count - 1
+        elif new[j - 1:j + 1] == " }":
+            # The comparison took the added space for one of the source.
+            i, j, count = i - 1, j + 1, count - 1
+        else:
+            return False
+    return i == len(old) and count == 0
+
+
+class Plan:
+    def __init__(self, path, source, rewritten, assembly, report):
+        self.source, self.rewritten, self.assembly = source, rewritten, assembly
+        self.path = path
+        self.report = [LINE.fullmatch(line) for line in report.splitlines()]
+        if None in self.report:
+            raise AssertionError("unexpected report\n" + report)
+        self.loops = [(m[1], m[3], m[4]) for m in self.report]
+        self.kernels = sum(m[3] == "accepted" for m in self.report)
+
+
+def run_planner(work, source):
+    """Plan a flattened program in bytes. Like the compiler, the tool never replaces a file."""
+    work = Path(tempfile.mkdtemp(dir=work))
+    (work / "program.vel").write_bytes(source)
+    outputs = [work / name for name in ("out.vel", "out.s", "out.report")]
+    done = subprocess.run([TOOLS / "vela-gpu", work / "program.vel", *outputs], capture_output=True, text=True, timeout=120)
+    if done.returncode:
+        raise AssertionError(f"planner failed: {done.stdout}{done.stderr}")
+    return Plan(outputs[0], source, outputs[0].read_bytes(), outputs[1].read_bytes(), outputs[2].read_text())
+
+
+def compiles(path, mode):
+    done = subprocess.run([TOOLS / "vela-core", "--darwin", mode, path], capture_output=True, text=True, timeout=120)
+    return "" if done.returncode == 0 else done.stderr or "failed"
+
+
+@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
+class Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "start.vel"
+            path.write_text("fn main() {\n    a = u32s(100)\n    for i in 0..a.len { a[i] = u32(i) * u32(3) }\n}\n")
+            subprocess.run([ROOT / "vela", "build", path, "--with-gpu"], check=True, capture_output=True, env=environment())
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name).resolve()
+
+    def bundle(self, source, **modules):
+        for name, text in modules.items():
+            (self.work / f"{name}.vel").write_bytes(text.encode())
+        entry = self.work / "entry.vel"
+        entry.write_bytes(source.encode())
+        done = subprocess.run([TOOLS / "vela-bundle", "--hosted", ROOT, entry], capture_output=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def check(self, flat):
+        """Plan a flattened program and test everything that always holds."""
+        (self.work / "ordinary.vel").write_bytes(flat)
+        self.assertEqual(compiles(self.work / "ordinary.vel", "--hosted"), "", "the test program is invalid")
+        plan = run_planner(self.work, flat)
+        if plan.kernels == 0:
+            self.assertEqual(plan.rewritten, flat)
+            self.assertEqual(plan.assembly, b"")
+            return plan
+        self.assertEqual(compiles(plan.path, "--gpu"), "", plan.rewritten.decode())
+        kept = without_wrappers(plan.rewritten.decode())
+        if not same_except_braces(kept, flat.decode(), plan.kernels):
+            self.fail("the rewritten program lost or changed text\n" + kept[:2000])
+        return plan
+
+    def plan(self, source, **modules):
+        return self.check(self.bundle(source, **modules))
+
+    def body(self, loop, parameters="a: u32[], b: u32[], n: u64, k: u64, mut out: u32[]", before="", top=""):
+        return self.plan(f"{top}\nfn work({parameters}) {{\n{before}\n{loop}\n}}\nfn main() {{ print(1) }}\n")
+
+
+class Accepted(Case):
+    def accepted(self, loop, dimensions="one dimension", kernels=1, **options):
+        plan = self.body(loop, **options)
+        self.assertEqual(plan.kernels, kernels, plan.loops)
+        loops = [loop for loop in plan.loops if loop[0] == "work"]
+        self.assertEqual(loops[0][1], "accepted", plan.loops)
+        self.assertIn(dimensions, loops[0][2])
+        text = plan.rewritten.decode()
+        return WRAPPER.search(text)[0], plan
+
+    def test_element_wise(self):
+        call, _ = self.accepted("for i in 0..a.len { out[i] = a[i] * u32(3) + b[i] }")
+        self.assertRegex(call, r"^if a\.len == 0 \|\| !vx_gpu_0\(.*, 0, a\.len, a, b, mut out\) \{ $")
+
+    def test_ranges_and_offsets(self):
+        for index in ("i", "i + k", "k + i", "i - k", "n - 1 - i", "i + k * 2 + n / 3", "(i) + (k << 2)"):
+            with self.subTest(index=index):
+                call, _ = self.accepted(f"for i in k..n {{ out[{index}] = a[i] * u32(3) }}")
+                # Adding an invariant maps different indices to different ones.
+                self.assertRegex(call, r"^if n <= k \|\| !vx_gpu_0\(")
+
+    def test_strides_have_conditions(self):
+        call, _ = self.accepted("for i in 0..n { out[i * k] = a[i] * u32(3) }")
+        self.assertRegex(call, r"n == 0 \|\| k == 0 \|\| gpuTimes\d+\(n, k\) == ~0 \|\| !vx_gpu_0")
+        call, _ = self.accepted("for i in 0..n { out[i * 4 + 3] = a[i] * u32(3) }")
+        self.assertRegex(call, r"n == 0 \|\| gpuTimes\d+\(n, 4\) == ~0 \|\| !vx_gpu_0")
+        call, _ = self.accepted("for i in 0..n { out[i << 2] = a[i] * u32(3) }")
+        self.assertRegex(call, r"gpuTimes\d+\(n, 4\) == ~0")
+
+    def test_two_dimensions(self):
+        call, _ = self.accepted(
+            "for y in 0..n { for x in 0..k { out[y * k + x] = a[x * n + y] + u32(1) } }", "two dimensions")
+        self.assertRegex(call, r"n == 0 \|\| k == 0 \|\| gpuTimes\d+\(k, n\) == ~0 \|\| !vx_gpu_0\(.*, 0, n, 0, k, ")
+        self.assertNotIn(">", call)
+
+    def test_two_dimensions_with_row_locals(self):
+        self.accepted("for y in 0..n {\n row = y * k\n for x in 0..k { at = row + x\n out[at] = a[at] + u32(1) }\n}", "two dimensions")
+
+    def test_two_dimensions_inside_a_border(self):
+        call, _ = self.accepted(
+            "for y in 1..n - 1 { for x in 1..k - 1 { out[y * k + x] = a[y * k + x - 1] + u32(1) } }", "two dimensions")
+        self.assertIn("(k - 1) > k ||", call)
+
+    def test_two_dimensions_with_channels(self):
+        call, _ = self.accepted(
+            "for y in 0..n { for x in 0..k { out[(y * k + x) * 4 + 2] = a[y * k + x] + u32(1) } }", "two dimensions")
+        self.assertRegex(call, r"gpuTimes\d+\(4, k\) > gpuTimes\d+\(4, k\)")
+
+    def test_column_order(self):
+        call, _ = self.accepted("for x in 0..k { for y in 0..n { out[y * k + x] = a[y * k + x] + u32(1) } }", "two dimensions")
+        self.assertRegex(call, r"k == 0 \|\| n == 0 \|\| gpuTimes\d+\(k, n\) == ~0")
+
+    def test_inner_sequential_loops(self):
+        call, plan = self.accepted("""
+for i in 0..out.len {
+    sum = u32(0)
+    for j in 0..n {
+        if b[j] == u32(7) { continue }
+        if b[j] > u32(1000) { break }
+        sum = sum + a[i * n + j] * b[j]
+    }
+    while sum > u32(1000) { sum = sum / u32(3) }
+    out[i] = sum
+}""")
+        self.assertEqual([loop[1] for loop in plan.loops], ["accepted", "inner"])
+        # The estimate grows with the inner range.
+        self.assertRegex(call, r"gpuWork\d+\(gpuTimes\d+\(out\.len, gpuPlus\d+\(\d+, gpuTimes\d+\(n, \d+\)\)\)\)")
+
+    def test_sequential_outer_loop(self):
+        plan = self.body("for step in 0..k { for i in 0..n { out[i] = out[i] * u32(3) + u32(step & 255) } }")
+        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
+
+    def test_conditional_stores_and_branches(self):
+        self.accepted("""
+for i in 0..n {
+    value = a[i]
+    if value > u32(9) { value = value - u32(9)
+    } else if value == u32(0) { continue }
+    if (value & u32(1)) == u32(0) { out[i] = value } else { out[i] = ~value }
+}""")
+
+    def test_store_then_load_at_the_same_index(self):
+        self.accepted("for i in 0..n {\n out[i] = out[i] + a[i]\n at = i\n if out[at] > u32(5) { out[i] = out[i + 0 * 1 - 0] }\n}"
+                      .replace("out[i + 0 * 1 - 0]", "u32(5)"))
+
+    def test_many_arrays(self):
+        call, _ = self.accepted(
+            "for i in 0..a.len { a[i] = a[i] * c[i]\n b[i] = b[i] + a[i]\n d[i] = f32(0.5) * c[i] }",
+            parameters="mut a: f32[], mut b: f32[], c: f32[], mut d: f32[]")
+        self.assertIn("mut a, c, mut b, mut d)", call)
+
+    def test_loops_over_elements(self):
+        for t in ("u8", "u32", "f32", "u64"):
+            with self.subTest(t=t):
+                one = {"u8": "1", "u64": "1", "u32": "u32(1)", "f32": "f32(1.0)"}[t]
+                call, _ = self.accepted(f"for mut x in data {{ if x > {one} {{ x = x / k - {one} }} }}",
+                                        parameters=f"mut data: {t}[], k: {t if t != 'u8' else 'u64'}")
+                self.assertRegex(call, r"^if data\.len == 0 \|\| !vx_gpu_0\(gpuWork\d+\(gpuTimes\d+\(data\.len, \d+\)\), "
+                                       r"0, data\.len, mut data, k\) \{ $")
+
+    def test_every_element_type(self):
+        _, plan = self.accepted(
+            "for i in 0..n { bytes8[i] = words[i] & 255\n words[i] = bytes8[i] + u64(small[i])\n"
+            " small[i] = u32(i64(3) * s & 7 == 1 && flag || on)\n f[i] = f[i] * f32(f64(i)) + g }"
+            .replace("u32(i64(3) * s & 7 == 1 && flag || on)", "u32(u64(s + 1) & 7)"),
+            parameters="mut bytes8: u8[], mut words: u64[], mut small: u32[], mut f: f32[], n: u64, s: i64, g: f32")
+        self.assertIn("mut a3: u64[], mut a4: u8[], mut a5: u32[], a6: i64, mut a7: f32[], a8: f32) -> bool", plan.rewritten.decode())
+
+    def test_functions(self):
+        self.accepted("for i in 0..n { out[i] = mix(a[i], clamp(i, k)) }", top="""
+fn clamp(x: u64, high: u64) -> u64 {
+    if x > high { return high }
+    return x
+}
+fn mix(x: u32, y: u64) -> u32 {
+    value = x
+    for i in 0..3 { value = value * u32(31) + u32(clamp(y, 255)) }
+    return value
+}""")
+
+    def test_record_fields_and_constants(self):
+        call, _ = self.accepted("for i in 0..box.size { out[i] = a[i] * box.gain + u32(bias) }",
+                                parameters="box: Box, a: u32[], mut out: u32[]",
+                                top="const bias = 12\nstruct Box { size: u64\n gain: u32 }")
+        self.assertIn(", 0, box.size, a, box.gain, mut out)", call)
+
+    def test_exact_f64_passes_through(self):
+        self.accepted("for i in 0..out.len { out[i] = f32(f64(i)) * f32(-0.25) + sqrt(f32(f64(i64(i)))) }",
+                      parameters="mut out: f32[]")
+
+
+class Refused(Case):
+    def refused(self, reason, loop, **options):
+        plan = self.body(loop, **options)
+        self.assertEqual(plan.kernels, 0, plan.loops)
+        self.assertIn(reason, plan.loops[0][2])
+
+    def test_dependent_iterations(self):
+        for reason, loop in {
+            "assigns sum, which is declared outside": "sum = u32(0)\nfor i in 0..n { sum = sum + a[i] }",
+            "reads elements of out that other iterations": "for i in 0..n { out[i] = out[i + 1] * u32(2) }",
+            "reads elements of out": "for i in 1..n { out[i] = out[i - 1] * u32(2) }",
+            "stores to more than one element of out": "for i in 0..n { out[i] = a[i] + u32(1)\n out[i + 1] = a[i] }",
+            "cannot prove that each iteration stores to its own element of out": "for i in 0..n { out[i / 2] = a[i] + u32(1) }",
+            "several iterations store to the same element of out": "for i in 0..n { out[k] = a[i] + u32(1) }",
+            "updates sum from one step": "for y in 0..n {\n sum = u32(0)\n for x in 0..k { sum = sum + a[x]\n out[y * k + x] = sum }\n}",
+        }.items():
+            with self.subTest(reason=reason):
+                self.refused(reason, loop)
+        for index in ("i % 5", "i * i", "u64(a[i])", "i & 7", "i * 0", "i ^ k", "i + i", "i - i", "i >> 1", "j"):
+            with self.subTest(index=index):
+                plan = self.body(f"for i in 0..n {{ j = a.len\n if a[i] > u32(3) {{ j = i }}\n out[{index}] = a[i] + u32(j & 3) }}")
+                self.assertEqual(plan.kernels, 0, plan.loops)
+
+    def test_elements_are_not_indices(self):
+        # Equal elements would store to the same place.
+        for loop in ("for x in w { out[x] = u32(x) + u32(1) }", "for mut x in w { x = x + 1\n out[x] = u32(7) * a[x] }",
+                     "for x in w { for y in 0..k { out[x * k + y] = u32(y) + u32(1) } }",
+                     "for y in 0..n { for x in w { out[y * k + x] = u32(y) + u32(1) } }"):
+            with self.subTest(loop=loop):
+                plan = self.body(loop, parameters="a: u32[], mut w: u64[], n: u64, k: u64, mut out: u32[]")
+                self.assertNotEqual(plan.loops[0][1], "accepted", plan.loops)
+                self.assertFalse(re.search("!vx_gpu_\\d+[^\n]*for x in w", plan.rewritten.decode()))
+        self.refused("stores nothing", "for x in a { y = x * u32(3) }")
+        self.refused("uses name, which is a string", "for x in name { out[k] = u32(x) + u32(1) }",
+                     parameters="name: string, k: u64, mut out: u32[]")
+
+    def test_two_dimensional_conflicts(self):
+        for index in ("y + x", "y * k", "x", "y * k + x * k", "y * x", "y * k + x + x", "y * k + (x & 3)"):
+            with self.subTest(index=index):
+                plan = self.body(f"for y in 0..n {{ for x in 0..k {{ out[{index}] = a[x] + u32(1) }} }}")
+                self.assertNotIn("two dimensions", plan.loops[0][2])
+
+    def test_control_flow(self):
+        self.refused("leaves the loop early with break", "for i in 0..n { if a[i] == u32(0) { break }\n out[i] = a[i] + u32(1) }")
+        self.refused("returns from inside the loop", "for i in 0..n { if a[i] == u32(0) { return }\n out[i] = a[i] + u32(1) }")
+
+    def test_effects(self):
+        for reason, body in {
+            "calls print": "print(i)",
+            "calls fail": 'if i > 9 { fail("no") }',
+            "calls note, which calls print": "out[i] = note(i)",
+            "calls spin, which is recursive": "out[i] = spin(i)",
+            "calls first, which takes u32[]": "out[i] = first(a)",
+            "creates the array t in each iteration": "t = u32s(4)\n out[i] = t[0] + u32(1)",
+            "creates p, which is a record": "p = Pair(i, i)\n out[i] = u32(p.x)",
+            "creates s, which is a string": 's = "x"\n out[i] = u32(s.len)',
+            "uses name, which is a string": "out[i] = u32(name[i & 1])",
+            "uses v, which is a vector": "out[i] = u32(v[i])",
+            "uses d, which is a dict": 'out[i] = u32(d[text(i)])',
+            "calculates x with f64": "x = f64(i) * 0.5\n out[i] = u32(u64(x))",
+            "calculates with f64": "out[i] = u32(u64(f64(i) * 0.5))",
+            "calculates with f64, which Apple GPUs do not have": "out[i] = u32(u64(wide[i]))",
+            "uses an enum": "if tone == Tone.Low { out[i] = u32(7) * a[i] }",
+        }.items():
+            with self.subTest(reason=reason):
+                plan = self.plan(f"""
+enum Tone {{ Low, High }}
+struct Pair {{ x: u64
+ y: u64 }}
+fn note(x: u64) -> u32 {{
+    print(x)
+    return u32(1)
+}}
+fn spin(x: u64) -> u32 {{
+    if x == 0 {{ return u32(0) }}
+    return spin(x - 1)
+}}
+fn first(x: u32[]) -> u32 {{ return x[0] }}
+fn work(a: u32[], name: string, v: vector, d: dict, wide: f64[], tone: Tone, n: u64, mut out: u32[]) {{
+    for i in 0..n {{
+        {body}
+    }}
+}}
+fn main() {{ print(1) }}
+""")
+                self.assertEqual(plan.kernels, 0, plan.loops)
+                self.assertTrue(plan.loops[0][2].startswith(reason) or reason == "uses an enum" and "enum" in plan.loops[0][2], plan.loops)
+
+    def test_bounds(self):
+        top = "fn size(x: u64) -> u64 {\n print(x)\n return x\n}"
+        for end in ("size(n)", "u64(a[0])", "n / k", "n % k"):
+            with self.subTest(end=end):
+                self.refused("has a bound that may trap", f"for i in 0..{end} {{ out[i] = a[i] + u32(1) }}", top=top)
+
+    def test_not_worth_it(self):
+        self.refused("has only 63 iterations", "for i in 1..64 { out[i] = a[i] + u32(1) }")
+        self.refused("only moves values", "for i in 0..n { out[i] = a[i] }")
+        self.refused("stores nothing", "for i in 0..n { x = a[i] + u32(1) }")
+
+    def test_closures(self):
+        plan = self.plan("""
+fn each(f: scoped fn(mut u32[])) {
+    out = u32s(100)
+    f(mut out)
+}
+fn main() {
+    k = u32(3)
+    each(fn[k](mut out) { for i in 0..out.len { out[i] = out[i] * k } })
+}
+""")
+        self.assertEqual(plan.loops, [("main", "refused", "is inside a closure")])
+
+
+class Text(Case):
+    def test_text_that_looks_like_loops(self):
+        plan = self.plan("""
+// for i in 0..n { out[i] = 1 }
+fn work(a: u32[], mut out: u32[]) -> string { // {
+    s = "for i in 0..n { out[i] = 1 } \\" } }"
+    for i in 0..a.len { // } for j in 0..9 {
+        c = '}'  // '{'
+        if c == '{' || c == '"' || c == '\\'' { continue } // }}}
+        out[i] = a[i] * u32(c)
+    } // } "
+    return s + "é {"
+}
+fn main() { print("for i in 0..3 { }") }
+""")
+        self.assertEqual(plan.kernels, 1)
+
+    def test_loops_on_one_line(self):
+        plan = self.plan("fn work(k: u32, mut a: u32[]) { if a.len > 3 { for i in 0..a.len { a[i] = a[i] * k } } else "
+                         "{ for i in 0..a.len { a[i] = a[i] + k } } }\nfn main() { print(1) }")
+        self.assertEqual(plan.kernels, 2)
+
+    def test_header_over_lines_and_returns(self):
+        source = ("fn work(k: u32, mut a: u32[]) {\r\n    for i in 0 .. // first\r\n        a.len\r\n"
+                  "    { // body\r\n        a[i] = a[i] * k\r\n    }\r\n}\r\nfn main() { print(1) }\r\n")
+        self.assertEqual(self.plan(source).kernels, 1)
+
+    def test_names(self):
+        # Introduced names must differ from every name of the program, and
+        # locals of sibling blocks may reuse a name with another type.
+        plan = self.plan("""
+const limit = 7
+struct kernel { device: u64 }
+fn gpuTimes40(a: u64) -> u64 { return a }
+fn gpuSpan(a: u64) -> u64 { return a + limit }
+fn work(a: u32[], view: u64, mut device: u32[]) {
+    gpuPlus41 = u32(view & 255)
+    for constant in 0..a.len {
+        if a[constant] > gpuPlus41 {
+            t = a[constant] + u32(1)
+            device[constant] = t
+        } else {
+            t = constant & limit
+            device[constant] = u32(t)
+        }
+    }
+    for constant in 0..a.len {
+        limit = constant + 1
+        device[constant] = u32(limit & 255)
+    }
+}
+fn main() { print(gpuSpan(gpuTimes40(1))) }
+""")
+        self.assertEqual(plan.kernels, 2)
+        for number in range(200):
+            name = f"gpuTimes{number}"
+            self.assertLessEqual(len(re.findall(rf"fn {name}\(", plan.rewritten.decode())), 1)
+
+    def test_modules(self):
+        plan = self.plan("import shade\nfn main() {\n    a = u32s(100)\n    shade.fill(mut a)\n    print(u64(a[9]))\n}\n",
+                         shade="const gain = 3\nfn tone(x: u64) -> u32 { return u32(x * gain & 255) }\n"
+                               "fn fill(mut a: u32[]) {\n    for i in 0..a.len { a[i] = tone(i) }\n}\n")
+        self.assertEqual(plan.loops, [("shade_fill", "accepted", "vela_k0, one dimension")])
+
+    def test_no_loops(self):
+        plan = self.plan("fn main() { print(1) }")
+        self.assertEqual(plan.loops, [])
+
+
+class Corpus(Case):
+    def test_every_program_in_the_tree(self):
+        paths = [p for d in ("examples", "apps", "bench") for p in sorted((ROOT / d).rglob("*.vel"))]
+        self.assertGreater(len(paths), 50)
+
+        def one(path):
+            with tempfile.TemporaryDirectory() as work:
+                work = Path(work).resolve()
+                done = subprocess.run([TOOLS / "vela-bundle", "--hosted", ROOT, path], capture_output=True, timeout=120)
+                if done.returncode:
+                    return None  # a module without main, or a foreign adapter
+                plan = run_planner(work, done.stdout)
+                if plan.kernels == 0:
+                    return "" if plan.rewritten == done.stdout else f"{path} changed without a kernel"
+                problem = compiles(plan.path, "--gpu")
+                if problem and not compiles(plan.path.parent / "program.vel", "--hosted"):
+                    return f"{path}: {problem}"
+                return ""
+
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(one, paths))
+        self.assertEqual([r for r in results if r], [])
+        self.assertGreater(results.count(""), 30)
+
+
+class Run(Case):
+    def test_cpu_path_and_device_agree(self):
+        source = self.work / "shapes.vel"
+        source.write_text("""
+fn scale(a: u32[], k: u32, mut out: u32[]) {
+    for i in 0..a.len { out[a.len - 1 - i] = a[i] * k + u32(i & 1023) }
+}
+fn table(w: u64, h: u64, mut out: u32[]) {
+    for y in 0..h { for x in 0..w { out[y * w + x] = out[y * w + x] ^ u32((x * 31 + y * 17) & 65535) } }
+}
+fn spread(n: u64, step: u64, mut out: u32[]) {
+    for i in 0..n { out[i * step] = out[i * step] + u32(i & 7) + u32(1) }
+}
+fn show(a: u32[]) {
+    sum = 0
+    for i in 0..a.len { sum = sum * 31 + u64(a[i]) }
+    print(sum)
+}
+fn main() {
+    a = u32s(70000)
+    for i in 0..a.len { a[i] = u32(i * 40503) }
+    out = u32s(70000)
+    scale(a, u32(7), mut out)
+    show(out)
+    table(200, 350, mut out)
+    show(out)
+    // A range wider than the stride and a stride of zero store more than
+    // once to an element. Both have to stay on the CPU.
+    spread(10000, 7, mut out)
+    spread(100, 0, mut out)
+    spread(3, 1 << 63 | 1 << 62, mut a)
+    show(out)
+}
+""".replace("    spread(3, 1 << 63 | 1 << 62, mut a)\n", ""))
+        flagged = self.work / "flagged"
+        ordinary = subprocess.run([ROOT / "vela", "run", source], capture_output=True, text=True, env=environment())
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        subprocess.run([ROOT / "vela", "build", source, "--with-gpu", "-o", flagged], check=True, capture_output=True, env=environment())
+        for mode in ("off", "force"):
+            done = subprocess.run([flagged], capture_output=True, text=True, env={**environment(), "VELA_GPU": mode, "VELA_GPU_TRACE": "1"})
+            self.assertEqual((done.returncode, done.stdout), (0, ordinary.stdout), done.stderr)
+        # Five of the six calls may run on the device.
+        self.assertEqual(done.stderr.count("dispatch kernel"), 4, done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

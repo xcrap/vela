@@ -40,8 +40,7 @@ fn expression(
 ) -> u64 {
     kind = indices.kindAt(nodes, n)
     at = n * 5
-    if kind == tree.kindUnary() { return 1 + expression(words, mut d, nodes, links, nodes[at+3]) }
-    if kind == tree.kindIndex() { return 1 + expression(words, mut d, nodes, links, nodes[at+3]) }
+    if kind == tree.kindUnary() || kind == tree.kindIndex() { return 1 + expression(words, mut d, nodes, links, nodes[at+3]) }
     if kind == tree.kindBinary() {
         return 1 + expression(words, mut d, nodes, links, nodes[at+2]) + expression(words, mut d, nodes, links, nodes[at+3])
     }
@@ -152,20 +151,12 @@ fn statement(
 }
 
 fn repeated(h: indices.Helpers, count: string, body: Cost) -> Cost {
-    if digits(count) && body.more == "" {
+    if indices.digits(count) && body.more == "" {
         n = 0
         for x in count { n = scaled(n, 10) + x - '0' }
         return Cost(scaled(body.fixed, n), "")
     }
     return Cost(0, indices.product(h, count, spelling(h, body)))
-}
-
-fn digits(s: string) -> bool {
-    if s.len == 0 || s.len > 18 { return false }
-    for x in s {
-        if x - '0' > 9 { return false }
-    }
-    return true
 }
 
 fn steps(
@@ -175,13 +166,10 @@ fn steps(
     start = indices.startOf(words, nodes, kinds, links, b, mut c, loop)
     if start == "" || end == "" { return text(unknownSteps()) }
     if start == "0" { return end }
-    if digits(start) && digits(end) {
+    if indices.digits(start) && indices.digits(end) {
         first = nodes[loop*5+3]
-        return text(literalSteps(nodes, resolvedNumber(nodes, links, b, c, first), resolvedNumber(nodes, links, b, c, nodes[first*5+4])))
+        return text(literalSteps(nodes, indices.resolved(nodes, links, b, c, first),
+            indices.resolved(nodes, links, b, c, nodes[first*5+4])))
     }
     return h.span + "(" + start + ", " + end + ")"
-}
-
-fn resolvedNumber(nodes: u64[], links: u64[], b: u64[], c: u64[], n: u64) -> u64 {
-    return indices.resolved(nodes, links, b, c, n)
 }

@@ -54,9 +54,6 @@ import syntax
 import tree
 import typing
 
-// Loops over arrays wait for shader.vel. Change both together.
-fn elementLoops() -> bool { return false }
-
 fn kernelLimit() -> u64 { return 512 }
 fn planRoom() -> u64 { return 8 + 512 * 400 }
 
@@ -128,12 +125,19 @@ fn attempt(
     if c[1] == 0 { return "has no end that this tool can find" }
     c[2] = 1
     c[3] = loop
-    c[5] = links[loop]
+    each = indices.kindAt(nodes, loop) == tree.kindEach()
+    // The variable of a loop over an array is an element, which says nothing
+    // about its position. Such a loop has no index.
+    if !each { c[5] = links[loop] }
     if inner != 0 {
         c[2] = 2
         c[4] = inner
         c[6] = links[inner]
         c[11] = nodes[inner*5+1]
+    }
+    if each {
+        reason = legal.source(words, d, nodes, links, b, mut c, nodes[nodes[loop*5+3]*5+4])
+        if reason != "" { return reason }
     }
     start = indices.startOf(words, nodes, kinds, links, b, mut c, loop)
     end = indices.endOf(words, nodes, kinds, links, b, mut c, loop)
@@ -165,18 +169,17 @@ fn attempt(
     problem = legal.stores(h, words, nodes, kinds, links, b, mut c, mut guards)
     if problem != "" { return problem }
     if c[10] == 0 { return "only moves values, which the CPU does faster than a dispatch" }
-    if inner == 0 && cost.digits(start) && cost.digits(end) {
-        first = nodes[loop*5+3]
-        count = cost.literalSteps(nodes, first, nodes[first*5+4])
-        if count < 64 { return "has only " + text(count) + " iterations" }
-    }
     if plans[0] >= kernelLimit() { return "comes after the " + text(kernelLimit()) + " loops that fit into one program" }
 
     // Everything holds. Describe the kernel.
     body = cost.block(h, words, mut d, nodes, kinds, links, b, mut c, bodyOf(nodes, loop))
     steps = cost.steps(h, words, nodes, kinds, links, b, mut c, loop)
     if inner != 0 {
-        steps = indices.product(h, steps, cost.steps(h, words, nodes, kinds, links, b, mut c, inner))
+        columns = cost.steps(h, words, nodes, kinds, links, b, mut c, inner)
+        steps = multiplied(h, steps, columns)
+    }
+    if indices.digits(steps) && steps.len < 3 && (steps.len < 2 || steps < "64") {
+        return "has only " + steps + " iterations"
     }
     work = indices.product(h, steps, cost.spelling(h, body))
     checks = empty(start, end)
@@ -224,9 +227,19 @@ fn attempt(
     return ""
 }
 
+fn multiplied(h: indices.Helpers, x: string, y: string) -> string {
+    if x.len > 9 || y.len > 9 || !indices.digits(x) || !indices.digits(y) { return indices.product(h, x, y) }
+    a = 0
+    for c in x { a = a * 10 + c - '0' }
+    b = 0
+    for c in y { b = b * 10 + c - '0' }
+    return text(a * b)
+}
+
 // The bridge sees no empty range. Statements between two headers would
 // otherwise never run on the device, and one of them might have to trap.
 fn empty(start: string, end: string) -> string {
+    if start == "0" && indices.digits(end) && end != "0" { return "" }
     if start == "0" { return end + " == 0 || " }
     return end + " <= " + start + " || "
 }
@@ -278,9 +291,7 @@ fn consider(
     }
     problem = ""
     count = plans[0]
-    if indices.kindAt(nodes, loop) == tree.kindEach() && !elementLoops() {
-        problem = "walks over elements. Use a range with an index for now"
-    } else if r[4] > 40 {
+    if r[4] > 40 {
         problem = "is nested too deeply to add a condition around it"
     } else {
         inner = nested(nodes, loop)
@@ -333,6 +344,13 @@ fn block(
     r[4] = r[4] - 1
 }
 
+// The package loader adds these to every program. None of their loops is
+// worth a kernel, and their author is not reading the report.
+fn supplied(name: string) -> bool {
+    return name == "scan_coreSigned" || name == "scan_coreFloat" || name == "scan_coreHtml" ||
+        name == "scan_sortBytes" || name == "scan_sortWords"
+}
+
 // Visit every function. Loops in a closure stay out of reach, because the
 // closure's parameters have no written types.
 fn find(
@@ -345,7 +363,7 @@ fn find(
     r[1] = 1
     f = 128
     while f < d[0] {
-        if d[f+5] == 3 {
+        if d[f+5] == 3 && !supplied(words[d[f+1]]) {
             r[2] = f
             r[4] = 0
             block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,

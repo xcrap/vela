@@ -319,8 +319,8 @@ fn linear(
     if invariant(words, nodes, kinds, links, b, mut c, n) { return Linear(true, "", "") }
     kind = kindAt(nodes, n)
     if kind == tree.kindVar() {
-        if links[n] == c[5] { return Linear(true, scale, "") }
-        if links[n] == c[6] { return Linear(true, "", scale) }
+        if links[n] == c[5] && c[5] != 0 { return Linear(true, scale, "") }
+        if links[n] == c[6] && c[6] != 0 { return Linear(true, "", scale) }
         return none
     }
     if kind != tree.kindBinary() { return none }
@@ -379,7 +379,8 @@ fn distinct(
     rows = endOf(words, nodes, kinds, links, b, mut c, c[3])
     if c[2] == 1 {
         if form.outer == "1" { return "" }
-        guard(mut guards, form.outer + " == 0")
+        if form.outer == "0" { return "several iterations store to the same element of " + name }
+        if !digits(form.outer) { guard(mut guards, form.outer + " == 0") }
         guard(mut guards, product(h, rows, form.outer) + " == ~0")
         return ""
     }
@@ -393,12 +394,22 @@ fn distinct(
         rows = columns
         columns = other
     }
-    if minor != "1" { guard(mut guards, minor + " == 0") }
+    if minor == "0" || minor == major { return "several iterations store to the same element of " + name }
+    if !digits(minor) { guard(mut guards, minor + " == 0") }
     if minor != "1" || columns != major {
         guard(mut guards, product(h, minor, columns) + " > " + major)
     }
     guard(mut guards, h.times + "(" + major + ", " + rows + ") == ~0")
     return ""
+}
+
+// A literal short enough to read back without overflow.
+fn digits(s: string) -> bool {
+    if s.len == 0 || s.len > 18 { return false }
+    for x in s {
+        if x - '0' > 9 { return false }
+    }
+    return true
 }
 
 fn guard(mut guards: stringVector, condition: string) {

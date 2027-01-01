@@ -78,6 +78,14 @@ fn usable(words: stringVector, d: u64[], b: u64[], c: u64[], g: u64, name: u64) 
     return ""
 }
 
+// The array that the planned loop walks over. Its length is the range.
+fn source(words: stringVector, d: u64[], nodes: u64[], links: u64[], b: u64[], mut c: u64[], n: u64) -> string {
+    g = links[n]
+    problem = usable(words, d, b, c, g, nodes[n*5+2])
+    if problem != "" { return problem }
+    return argument(words, b, mut c, g, readAccess())
+}
+
 fn expression(
     words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
 ) -> string {
@@ -207,7 +215,7 @@ fn called(
 fn function(
     words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], f: u64
 ) -> string {
-    if d[f+2] == 1 { return "calls itself" }
+    if d[f+2] == 1 { return "is recursive" }
     if d[f+2] == 2 { return "" }
     if d[f+6] > 32 { return "has too many parameters" }
     for j in 0..d[f+6] {
@@ -226,6 +234,7 @@ fn function(
     d[f+2] = 2
     // Explain a refused function again at the next call.
     if problem != "" { d[f+2] = 0 }
+    if problem == "calls " + words[d[f+1]] + ", which is recursive" { return "is recursive" }
     return problem
 }
 
