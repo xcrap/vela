@@ -59,6 +59,7 @@ def binary(op, a, b):
 
 
 class Generator:
+    lengths = 0.25  # how many kernels measure a string
     def __init__(self, seed, scale=None):
         self.random = random.Random(seed)
         self.big = scale and SCALES[scale]
@@ -884,7 +885,7 @@ class Generator:
         if same and self.chance(0.5):
             a, b = r.choice(same)
             b["alias"] = a["name"]
-        if self.chance(0.25):
+        if self.chance(self.lengths):
             body = self.measured(body)
         return {"name": f"kernel{number}", "arrays": self.arrays, "body": body, "cost": self.cost * (2 if self.grid else 1)}
 
