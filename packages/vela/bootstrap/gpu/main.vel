@@ -12,16 +12,17 @@ import shader
 import table
 import typing
 
+// The dialect of the bootstrap tools only writes bytes, and stops on failure.
 fn save(path: string, data: byteVector) {
     copy = heap(data.len)
     for i in 0..data.len { copy[i] = data[i] }
-    done = writeBlob(path, freeze(copy))
-    if !done.ok { fail("vela-gpu: " + done.error) }
+    writeBlob(path, freeze(copy))?
 }
 
 fn saveText(path: string, body: string) {
-    done = writeFile(path, body)
-    if !done.ok { fail("vela-gpu: " + done.error) }
+    copy = heap(body.len)
+    for i in 0..body.len { copy[i] = body[i] }
+    writeBlob(path, freeze(copy))?
 }
 
 fn main() {
