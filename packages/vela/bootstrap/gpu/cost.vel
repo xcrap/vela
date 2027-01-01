@@ -6,9 +6,9 @@
 // The bridge may start a loop in one piece if the estimate says that it is
 // short. So c[48] is set when the estimate could be lower than the number of
 // operations, either because of such an end or because a known number reached
-// its limit. A division of 64 bits by a variable sets it too. Such operations
-// are far slower than others on the device, and the bridge turns operations
-// into time. Moves between variables and the checks that belong to an
+// its limit. A division of 64 bits sets it too, unless it is a shift. Such
+// operations are far slower than others on the device, and the bridge turns
+// operations into time. Moves between variables and the checks that belong to an
 // operation, such as the bounds of an access, do not count as operations.
 //
 // The unit is the time that a simple operation takes in a loop over
@@ -148,8 +148,10 @@ fn expression(
     if kind == tree.kindBinary() {
         op = indices.operatorAt(nodes, n)
         if (op == '/' || op == '%') && (kinds[n] & 255 == 1 || kinds[n] & 255 == 2) {
-            by = indices.resolved(nodes, links, b, c, nodes[at+3])
-            if indices.literalOf(words, nodes, links, by) == ~0 { c[48] = 1 }
+            // On an M4 Pro, a remainder by 1000003 took 0.48 ns, one by a
+            // variable 0.50 ns and other operations about 0.005 ns.
+            by = indices.literalOf(words, nodes, links, indices.resolved(nodes, links, b, c, nodes[at+3]))
+            if by == 0 || by & (by - 1) != 0 { c[48] = 1 }
         }
         return 1 + expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+2]) +
             expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+3])

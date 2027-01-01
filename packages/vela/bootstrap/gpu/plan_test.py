@@ -387,8 +387,9 @@ class Bounded(Case):
         wide = "a: u32[], w: u64[], z: i64, n: u64, k: u64, mut out: u32[], mut sums: u64[]"
         for want, loops in (
             (0, ("sums[i] = w[i] / k", "sums[i] = w[i] % k", "sums[i] = 7 / (w[i] | 1)", "sums[i] = u64(i64(w[i]) / z)", "sums[i] = w[i % a.len] * 3",
-                 "sums[i] = part(w[i], 3)", "sums[i] = outer(w[i])", "if i == 9 { sums[i] = w[i] / k } else { sums[i] = 1 }", "sums[i] = w[i] / (k & 7 | 8)")),
-            (16, ("sums[i] = w[i] / 3", "sums[i] = w[i] % 1000003", "sums[i] = u64(i64(w[i]) / 3)", "m = 7\n sums[i] = w[i] / m", "sums[i] = half(w[i])",
+                 "sums[i] = w[i] / 3", "sums[i] = w[i] % 1000003", "sums[i] = u64(i64(w[i]) / 3)", "m = 7\n sums[i] = w[i] / m",
+                 "sums[i] = w[i] / 18446744073709551615", "sums[i] = part(w[i], 3)", "sums[i] = outer(w[i])", "if i == 9 { sums[i] = w[i] / k } else { sums[i] = 1 }", "sums[i] = w[i] / (k & 7 | 8)")),
+            (16, ("sums[i] = w[i] / 8", "sums[i] = w[i] % 65536", "sums[i] = w[i] / 1", "m = 4096\n sums[i] = w[i] / m", "sums[i] = half(w[i])",
                   "out[i] = a[i] / u32(k & 255 | 256)", "out[i] = a[i] % u32(7)"))):
             for body in loops:
                 with self.subTest(body):
