@@ -28,6 +28,16 @@ def program(body):
     return [PY, "-c", "import os, sys, time\n" + body]
 
 
+def timed(ctx, cases, rounds, **options):
+    """Rows of cases that must all succeed."""
+    rows = []
+    for _, row in measure(ctx, cases, rounds, **options):
+        if isinstance(row, Exception):
+            raise row
+        rows.append(row)
+    return rows
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -158,16 +168,12 @@ class Locking(Base):
             return value
         setattr(harness, name, noted)
 
-    def rounds(self, expect, rounds=6, **options):
-        """Time two programs and return the lock states seen by each run and check."""
-        runs, checks = [], []
+    def rounds(self, expect, rounds=6, count=1, budget=8, **options):
+        """Time two programs and return the rows, the lock states seen by each run
+        and check, and whether the lock was free before each hold."""
+        runs, checks, free = [], [], []
         self.watch("sample", runs)
         self.watch("answer", checks)
-        case = Case("t", {"vela": program("pass"), "rust": program("pass")}, expect, **options)
-        return measure(self.ctx, case, rounds), runs, checks
-
-    def test_held_for_every_timed_run_and_free_between_rounds(self):
-        free = []
         enter = Lock.__enter__
         self.addCleanup(setattr, Lock, "__enter__", enter)
 
@@ -175,32 +181,106 @@ class Locking(Base):
             free.append(not self.held())
             return enter(lock)
         Lock.__enter__ = noted
-        row, runs, checks = self.rounds(b"")
-        self.assertEqual(free, [True] * 6)
+        cases = [Case(f"t{i}", {"vela": program("pass"), "rust": program("pass")}, expect, **options) for i in range(count)]
+        return timed(self.ctx, cases, rounds, budget=budget), runs, checks, free
+
+    def test_held_for_every_timed_run_and_free_between_holds(self):
+        (row,), runs, checks, free = self.rounds(b"")
+        self.assertEqual(free, [True] * 2)
         self.assertEqual(runs[:4], [False] * 4)  # The first check reads no clock.
-        self.assertEqual(runs[4:], [True] * 2 * 6 * 3)  # One warm-up and two timed runs a round.
+        self.assertEqual(runs[4:], [True] * 2 * (2 + 6 + 2 + 6))  # Each half warms two programs and times three rounds.
         self.assertEqual(checks, [False] * 2 * (2 + 6 * 2))  # Exact bytes are compared after release.
         self.assertEqual({n: len(v) for n, v in row["samples"].items()}, {"vela": 6, "rust": 6})
-        self.assertEqual(len(row["holds"]), 6)
+        self.assertEqual([h["rounds"] for h in row["holds"]], [[0, 1], [2, 3, 4, 5]])
         for hold in row["holds"]:
-            self.assertEqual(set(hold), {"waited_s", "held_s", "load"})
+            self.assertEqual(set(hold), {"id", "rounds", "waited_s", "held_s", "load", "load_after"})
             self.assertGreater(hold["held_s"], 0)
 
+    def test_short_cases_share_holds_but_their_halves_do_not(self):
+        rows, _, _, free = self.rounds(b"", 4, 3)
+        self.assertEqual(len(free), 2)
+        self.assertEqual([r["case"] for r in rows], ["t0", "t1", "t2"])
+        ids = {tuple(h["id"] for h in r["holds"]) for r in rows}
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(len(set(ids.pop())), 2)
+
+    def test_a_long_round_gets_a_hold_of_its_own(self):
+        (row,), runs, _, free = self.rounds(b"", 4, budget=.001)
+        self.assertEqual(free, [True] * 4)
+        self.assertEqual([h["rounds"] for h in row["holds"]], [[0], [1], [2], [3]])
+        self.assertEqual(len(runs[4:]), 2 * 4 * 3)  # One warm-up and two timed runs each.
+
+    def test_stops_near_the_budget(self):
+        case = Case("t", {"vela": program("time.sleep(.2)"), "rust": program("time.sleep(.2)")}, b"")
+        row, = timed(self.ctx, [case], 8, budget=1.5)
+        for hold in row["holds"]:
+            if len(hold["rounds"]) > 1:
+                last = max(a["wall_ns"] + b["wall_ns"] for a, b in zip(*row["samples"].values())) / 1e9
+                self.assertLess(hold["held_s"], 1.5 * 1.25 + 2 * last)
+        self.assertGreaterEqual(len(row["holds"]), 3)
+        self.assertEqual([i for h in row["holds"] for i in h["rounds"]], list(range(8)))
+
+    def test_much_waiting_output_ends_a_hold(self):
+        self.addCleanup(setattr, harness, "BACKLOG", harness.BACKLOG)
+        harness.BACKLOG = 1000
+        big = program("sys.stdout.write('x' * 600)")
+        row, = timed(self.ctx, [Case("t", {"vela": big, "rust": big}, b"x" * 600)], 6)
+        self.assertEqual(len(row["holds"]), 6)
+        self.assertEqual(list(self.ctx.work.glob("timed-*")), [])
+
     def test_a_check_that_may_read_files_stays_inside_the_hold(self):
-        _, _, checks = self.rounds(lambda data: data.decode(), 2)
+        _, _, checks, _ = self.rounds(lambda data: data.decode(), 2)
         self.assertEqual(checks, [False] * 4 + [True] * 8)
-        _, _, checks = self.rounds(lambda data: data.decode(), 2, stdout_only=True)
+        _, _, checks, _ = self.rounds(lambda data: data.decode(), 2, stdout_only=True)
         self.assertEqual(set(checks), {False})
 
-    def test_another_team_gets_in_between_rounds_and_never_during_one(self):
-        stop, turns, timed = threading.Event(), [], []
+    def test_every_timed_output_is_checked(self):
+        # One check and one warm-up come first, so run 6 is the fourth of the
+        # six rounds in the first hold. Later ones are correct again.
+        note = self.ctx.work / "count"
+        body = f"open({str(note)!r}, 'a').write('x')\nprint(os.path.getsize({str(note)!r}) != 6)"
+        for expect, message in ((b"True\n", "wrong"), (lambda d: d.decode(), "changed its answer")):
+            note.unlink(missing_ok=True)
+            case = Case("t", {"vela": program(body)}, expect, stdout_only=True)
+            (_, found), = measure(self.ctx, [case], 12)
+            self.assertRegex(str(found), message)
+
+    def test_a_failure_spares_the_other_cases(self):
+        flag = self.ctx.work / "flag"
+        body = f"p = {str(flag)!r}\nn = os.path.exists(p)\nopen(p, 'w').close()\nsys.exit(n)"
+        good = {"vela": program("pass"), "rust": program("pass")}
+        cases = [Case("a", good, b""), Case("bad", {"vela": program(body)}, b""), Case("b", good, b"")]
+        found = {c.name: r for c, r in measure(self.ctx, cases, 2)}
+        self.assertRegex(str(found.pop("bad")), "exited with 1")
+        self.assertEqual({n: len(r["samples"]["vela"]) for n, r in found.items()}, {"a": 2, "b": 2})
+        self.assertFalse(self.held())
+
+    def test_an_output_named_in_the_command_is_not_an_input(self):
+        made, given = self.ctx.data / "made", self.ctx.data / "given"
+        given.write_bytes(b"given")
+        made.write_bytes(b"from an earlier run")
+        copy = ["/bin/cp", str(given), str(made)]
+        row, = timed(self.ctx, [Case("t", {"vela": copy}, b"")], 2)
+        self.assertEqual(list(row["inputs"]), [str(given)])
+
+    def test_a_changed_input_is_refused(self):
+        given = self.ctx.data / "given"
+        given.write_bytes(b"given")
+        note = self.ctx.work / "count"
+        body = (f"n = open({str(note)!r}, 'a').write('x')\n"
+                f"if os.path.getsize({str(note)!r}) == 3: open(sys.argv[1], 'a').write('more')")
+        (_, found), = measure(self.ctx, [Case("t", {"vela": program(body) + [str(given)]}, b"")], 4)
+        self.assertRegex(str(found), "changed while timing")
+
+    def test_another_team_gets_in_between_holds_and_never_during_one(self):
+        stop, turns, runs = threading.Event(), [], []
         original = harness.sample
         self.addCleanup(setattr, harness, "sample", original)
 
         def noted(*args):
             start = time.monotonic()
             value = original(*args)
-            timed.append((start, time.monotonic()))
+            runs.append((start, time.monotonic()))
             return value
         harness.sample = noted
 
@@ -215,18 +295,27 @@ class Locking(Base):
         other = threading.Thread(target=rival)
         other.start()
         try:
-            row = measure(self.ctx, Case("t", {"vela": program("pass"), "rust": program("pass")}, b""), 8)
+            row, = timed(self.ctx, [Case("t", {"vela": program("pass"), "rust": program("pass")}, b"")], 8, budget=.001)
         finally:
             stop.set()
             other.join()
-        timed = timed[2:]  # Skip the first check.
-        for a, b in timed:
+        runs = runs[2:]  # Skip the first check.
+        holds = [(runs[3 * i][0], runs[3 * i + 2][1]) for i in range(8)]
+        for a, b in holds:
             self.assertFalse([t for t in turns if t[0] < b and a < t[1]])
-        ends = [timed[3 * i + 2][1] for i in range(7)]
-        starts = [timed[3 * i + 3][0] for i in range(7)]
-        between = sum(any(e <= t[0] <= s for t in turns) for e, s in zip(ends, starts))
+        between = sum(any(a[1] <= t[0] <= b[0] for t in turns) for a, b in zip(holds, holds[1:]))
         self.assertGreaterEqual(between, 5)
         self.assertGreater(sum(h["waited_s"] for h in row["holds"]), 0)
+
+    def test_patience_is_shared_by_every_case(self):
+        left = [.3]
+        with open(harness.LOCK, "a") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            harness.quiet(left)
+            self.assertEqual(left, [0])
+            start = time.monotonic()
+            harness.quiet(left)
+            self.assertLess(time.monotonic() - start, .2)
 
     def test_waits_for_the_holder(self):
         other = open(harness.LOCK, "a")
@@ -240,13 +329,6 @@ class Locking(Base):
     def test_children_do_not_inherit_the_lock(self):
         with Lock() as lock:
             self.assertFalse(os.get_inheritable(lock.file.fileno()))
-
-    def test_a_failure_releases_the_lock(self):
-        flag = self.ctx.work / "flag"
-        body = f"p = {str(flag)!r}\nn = os.path.exists(p)\nopen(p, 'w').close()\nsys.exit(n)"
-        with self.assertRaises(ValueError):
-            measure(self.ctx, Case("t", {"vela": program(body)}, b""), 1)
-        self.assertFalse(self.held())
 
 
 class Orders(unittest.TestCase):
@@ -273,10 +355,11 @@ def fake(times, family=1, passes=1, native=("vela", "rust"), **extra):
         row = {"area": "a", "case": "c", "turn": turn, "bytes": 0, "native": list(native),
                "answers": {n: "x" for n in names}, "commands": {}, "programs": {n: {} for n in names}, "inputs": {},
                "order": turns * (count // len(turns)),
-               "holds": [{"waited_s": 0, "held_s": 1, "load": 1}] * count,
+               "holds": [{"id": i, "rounds": list(r), "waited_s": 0, "held_s": 1, "load": 1, "load_after": 1}
+                         for i, r in enumerate((range(count // 2), range(count // 2, count)))],
                "samples": {n: [{"cpu_ns": t, "wall_ns": t, "max_rss": 1} for t in v] for n, v in times.items()}, **extra}
         rows.append(verdict.judge(row, family, 14))
-    return json.loads(json.dumps({"schema": 3, "rule": verdict.RULE, "rounds": len(times[names[0]]), "passes": passes,
+    return json.loads(json.dumps({"schema": 4, "rule": verdict.RULE, "rounds": len(times[names[0]]), "passes": passes,
                                   "paired": False, "family": family, "failures": [], "host": {"cores": 14},
                                   "checkouts": [], "rows": rows}))
 
@@ -316,7 +399,7 @@ class Verdicts(unittest.TestCase):
         self.assertFalse(verdict.strict(fake(times, native=("vela", "rust", "ripgrep"))))
 
     def test_noise_is_reported_and_changes_nothing(self):
-        report = fake({"vela": [900] * 12, "rust": [1000] * 12}, holds=[{"waited_s": 0, "held_s": 1, "load": x} for x in [3] * 11 + [40]])
+        report = fake({"vela": [900] * 12, "rust": [1000] * 12}, holds=[{"waited_s": 0, "held_s": 1, "load": 3, "load_after": x} for x in (3, 40)])
         self.assertIn("load average", report["rows"][0]["noise"][0])
         self.assertEqual(result(report), "win")
         slow = [{"cpu_ns": 100, "wall_ns": 100, "max_rss": 1, "efficiency_core_ns": 30}] * 4
@@ -335,12 +418,21 @@ class Audits(unittest.TestCase):
     def test_accepts_an_untouched_report(self):
         self.assertEqual(verdict.replay(self.report), [])
 
+    def test_still_reads_version_3(self):
+        report = copy.deepcopy(self.report)
+        report["schema"] = 3
+        for row in report["rows"]:
+            row["holds"] = [{"waited_s": 0, "held_s": 1, "load": 1}] * 12
+        self.assertEqual(verdict.replay(report), [])
+
     def test_finds_each_edit(self):
         row = lambda r: r["rows"][0]  # noqa: E731
         self.breaks("medians do not follow", lambda r: row(r)["samples"]["vela"][6].update(cpu_ns=5000))
         self.breaks("versus do not follow", lambda r: row(r)["versus"][0]["cpu"].update(verdict="loss"))
         self.breaks("missing samples", lambda r: row(r)["samples"]["vela"].pop())
         self.breaks("missing samples", lambda r: row(r)["holds"].pop())
+        self.breaks("missing samples", lambda r: row(r)["holds"][0]["rounds"].append(6))
+        self.breaks("single hold", lambda r: row(r).update(holds=[dict(row(r)["holds"][0], rounds=list(range(12)))]))
         self.breaks("unbalanced", lambda r: row(r)["order"].reverse())
         self.breaks("not positive", lambda r: row(r)["samples"]["rust"][0].update(wall_ns=0))
         self.breaks("other programs", lambda r: row(r)["programs"]["rust"].update(sha256="0"))

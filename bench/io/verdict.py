@@ -66,7 +66,7 @@ def noise(row, cores):
         slow = sum(s.get("efficiency_core_ns", 0) for s in samples)
         if slow > EFFICIENCY * sum(values):
             found.append(f"{name} spent {100 * slow / sum(values):.0f}% of its time on efficiency cores")
-    load = max(h["load"] for h in row["holds"])
+    load = max(max(h["load"], h.get("load_after", 0)) for h in row["holds"])
     if load > cores:
         found.append(f"load average reached {load:.0f} on {cores} cores")
     return found
@@ -87,8 +87,8 @@ def judge(row, family, cores):
 
 def show(row, out=print):
     holds = row["holds"]
-    out(f"{row['case']}   {len(holds)} rounds, load {median(holds, 'load'):.0f}, "
-        f"lock held {median(holds, 'held_s'):.2f} s and awaited {median(holds, 'waited_s'):.1f} s per round")
+    out(f"{row['case']}   {len(row['order'])} rounds in {len(holds)} holds, load {median(holds, 'load'):.0f}, "
+        f"lock held {median(holds, 'held_s'):.2f} s and awaited {median(holds, 'waited_s'):.1f} s per hold")
     for name in sorted(row["medians"], key=lambda n: row["medians"][n]["cpu"]):
         cpu, wall = row["medians"][name]["cpu"], row["medians"][name]["wall"]
         rate = f"{row['bytes'] / wall:7.2f} GB/s" if row["bytes"] else ""
@@ -153,7 +153,7 @@ def replay(report):
     """Recompute everything a report claims. Returns the inconsistencies."""
     wrong = []
     seen = {}
-    if report.get("schema") != 3:
+    if report.get("schema") not in (3, 4):
         return ["unknown report version"]
     if report["rule"] != RULE:
         wrong.append("the report used a different rule")
@@ -163,9 +163,14 @@ def replay(report):
         name = f"{row['area']}: {row['case']}"
         names = list(row["samples"])
         sizes = {len(v) for v in row["samples"].values()}
-        if sizes != {len(row["order"])} or len(row["holds"]) != len(row["order"]) or len(row["order"]) < report["rounds"]:
+        rounds = list(range(len(row["order"])))
+        # Version 3 took the lock once per round and did not number the rounds.
+        held = [i for h in row["holds"] for i in h["rounds"]] if report["schema"] == 4 else list(range(len(row["holds"])))
+        if sizes != {len(rounds)} or held != rounds or len(rounds) < report["rounds"]:
             wrong.append(f"{name} is missing samples")
             continue
+        if len(rounds) > 1 and len(row["holds"]) < 2:
+            wrong.append(f"{name} ran in a single hold of the lock")
         turns = orders(names)
         if row["order"] != turns * (len(row["order"]) // len(turns)):
             wrong.append(f"{name} ran in an unbalanced order")

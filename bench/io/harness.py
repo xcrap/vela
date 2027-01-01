@@ -2,10 +2,11 @@
 
 Each bench/io/cases/AREA.py defines build(ctx) and cases(ctx). A case runs the
 same work in every implementation. The harness checks each answer before and
-after timing and balances the order of implementations. It takes
-/tmp/vela-benchmark.lock once per round, so that teams alternate and the runs
-being compared still share one hold. Reports keep every raw sample. Times
-cover the whole process, including startup.
+after timing and balances the order of implementations. It holds
+/tmp/vela-benchmark.lock for about 8 seconds at a time. A round, which runs
+every implementation once, always stays inside one hold, and every case is
+spread over at least two. Reports keep every raw sample. Times cover the whole
+process, including startup.
 
   harness.py search walk          time two areas
   harness.py --check              verify answers only, without clocks or the lock
@@ -16,6 +17,7 @@ import ctypes
 import fcntl
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -33,6 +35,9 @@ import traceback
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 LOCK = "/tmp/vela-benchmark.lock"
+BUDGET = 8  # seconds of timing in one hold of the lock
+BACKLOG = 256 << 20  # bytes of output that may wait for the end of a hold to be checked
+HOLDS = itertools.count(1)
 sys.path.insert(0, str(HERE))
 import verdict  # noqa: E402
 
@@ -123,8 +128,8 @@ class Context:
 
 
 class Lock:
-    """The machine-wide clock lock, held for one round. Waiting blocks in flock,
-    so every team takes its turn."""
+    """The machine-wide clock lock. Waiting blocks in flock, so every team takes
+    its turn."""
     def __init__(self, path=None):
         self.path = path or LOCK
 
@@ -151,16 +156,17 @@ class Lock:
         self.file.close()
 
 
-def quiet(limit=90):
-    """Wait, within reason, until nobody is timing."""
-    end = time.monotonic() + limit
+def quiet(patience=[90]):
+    """Wait until nobody is timing, for at most 90 seconds in one process."""
+    end = time.monotonic() + patience[0]
     while time.monotonic() < end:
         with open(LOCK, "a") as file:
             try:
                 fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                return
+                break
             except BlockingIOError:
                 time.sleep(.2)
+    patience[0] = max(0, end - time.monotonic())
 
 
 DARWIN = sys.platform == "darwin"
@@ -263,6 +269,8 @@ def answer(case, out):
 
 class Runner:
     """Runs one case and refuses any answer that is wrong or changes."""
+    serial = itertools.count()
+
     def __init__(self, ctx, case, timeout=60):
         self.ctx, self.case, self.timeout = ctx, case, timeout
         self.names = list(case.commands)
@@ -279,21 +287,22 @@ class Runner:
         for path in self.fresh:
             if ctx.work not in path.resolve().parents:
                 raise ValueError(f"{case.name} would delete {path}, outside {ctx.work}")
-        self.found = {}
+        self.found, self.error = {}, None
 
-    def start(self, name):
+    def start(self, name, out=None):
         for path in self.fresh:
             path.unlink(missing_ok=True)
-        result = sample(self.argv[name], self.env, self.out[name], self.case.stdin, self.timeout)
+        out = out or self.out[name]
+        result = sample(self.argv[name], self.env, out, self.case.stdin, self.timeout)
         status = result.pop("status")
         if status != self.case.status:
-            note = Path(str(self.out[name]) + ".err").read_bytes()[-400:].decode(errors="replace")
+            note = Path(str(out) + ".err").read_bytes()[-400:].decode(errors="replace")
             raise ValueError(f"{self.case.name}: {name} exited with {status}\n{note}")
         return result
 
-    def check(self, name):
+    def check(self, name, out=None):
         try:
-            value = answer(self.case, self.out[name])
+            value = answer(self.case, out or self.out[name])
         except Exception as error:
             raise ValueError(f"{self.case.name}: {name} gave a wrong answer. {error or type(error).__name__}") from error
         if self.found.setdefault(name, value) != value:
@@ -304,63 +313,149 @@ class Runner:
         self.check(name)
         return result
 
-    def round(self, turn):
-        """Every implementation once under one hold, after an untimed run that
-        brings back files and clock speeds lost to whoever held the lock before.
-        That run uses the first program of the round, and each goes first equally often."""
-        found = {}
-        with Lock() as lock:
-            load = os.getloadavg()[0]
-            self.start(turn[0])
-            for name in turn:
-                found[name] = self.start(name)
-                if not self.later:
-                    self.check(name)
-        if self.later:
-            for name in turn:
+    def verify(self):
+        """Check every implementation once, outside the lock. A file that this
+        changes is an output, so it is not expected to stay the same later."""
+        before = identity(named_paths(self.ctx, self.case, self.argv))
+        self.length = sum(self.once(name)["wall_ns"] for name in self.names) / 1e9
+        self.inputs = [p for p, was in before.items() if p.exists() and identity([p])[p] == was]
+
+    def plan(self, rounds):
+        """Complete sets of balanced orders, with a stop at the middle set."""
+        turns = verdict.orders(self.names)
+        self.order = turns * -(-rounds // len(turns))
+        half = len(self.order) // len(turns) // 2 * len(turns) or len(self.order) // 2
+        self.stops = half, len(self.order)
+        self.samples, self.holds, self.done = {n: [] for n in self.names}, [], 0
+        self.before = self.state()
+
+    def state(self):
+        """Identity of each program and input, to notice a rebuild during a run."""
+        try:
+            return identity([Path(a[0]) for a in self.argv.values()] + self.inputs)
+        except OSError as error:
+            return str(error)
+
+    def warm(self, budget):
+        """Untimed runs at the start of a hold, which bring back files and clock
+        speeds lost to the previous holder. Warming one program would favor it, so
+        all of them run. A long case warms only the first of the next round. It
+        fits one round in a hold, and each program leads equally many of those."""
+        for name in self.order[self.done] if self.length <= budget / 2 else self.order[self.done][:1]:
+            self.start(name)
+
+    def round(self):
+        """Every implementation once. Returns the outputs still to be checked."""
+        turn, found, owed = self.order[self.done], {}, []
+        for name in turn:
+            out = self.ctx.work / f"timed-{next(self.serial)}" if self.later else None
+            found[name] = self.start(name, out)
+            if out:
+                owed.append((self, name, out))
+            else:
                 self.check(name)
-        return found, {"waited_s": round(lock.waited, 3), "held_s": round(lock.held, 3), "load": load}
+        for name in turn:
+            self.samples[name].append(found[name])
+        self.length = sum(r["wall_ns"] for r in found.values()) / 1e9
+        self.done += 1
+        return owed
 
     def answers(self):
         return {k: v if isinstance(v, (str, int, list, dict)) else repr(v) for k, v in self.found.items()}
 
-
-def measure(ctx, case, rounds, timeout=60):
-    """Verify every implementation, then time complete sets of balanced orders."""
-    run = Runner(ctx, case, timeout)
-    quiet()
-    for name in run.names:
-        run.once(name)
-    if not rounds:
-        return {"case": case.name, "answers": run.answers()}
-    turns = verdict.orders(run.names)
-    order = turns * -(-rounds // len(turns))
-    samples, holds = {n: [] for n in run.names}, []
-    before = fingerprint(ctx, case, run.argv)
-    for turn in order:
-        found, hold = run.round(turn)
-        for name in turn:
-            samples[name].append(found[name])
-        holds.append(hold)
-        time.sleep(.02)  # A team already waiting in flock goes first.
-    if fingerprint(ctx, case, run.argv) != before:
-        raise ValueError(f"{case.name}: a program or an input changed while timing")
-    return {"case": case.name, "bytes": case.bytes, "native": [n for n in run.names if n in case.native],
-            "answers": run.answers(), "commands": run.argv, "order": order, "samples": samples, "holds": holds}
+    def row(self):
+        case = self.case
+        return {"case": case.name, "bytes": case.bytes, "native": [n for n in self.names if n in case.native],
+                "answers": self.answers(), "commands": self.argv, "order": self.order, "samples": self.samples,
+                "holds": self.holds, "programs": {n: digest(a[0]) for n, a in self.argv.items()},
+                "inputs": {str(p): digest(p) for p in self.inputs}}
 
 
-def paths_of(ctx, case, argv):
+def share(runs, budget=BUDGET):
+    """Time planned cases and yield each when it is complete or has failed.
+
+    A hold lasts about budget seconds and takes as many complete rounds as fit,
+    of several cases if they are short, because getting the lock back can take
+    minutes. The two halves of a case never share a hold, so one noisy moment
+    cannot decide a verdict."""
+    for half in (0, 1):
+        queue = [r for r in runs if not r.error and r.done < r.stops[half]]
+        while queue:
+            used, owed = {}, []
+            with Lock() as lock:
+                load = os.getloadavg()[0]
+                while queue:
+                    run = queue[0]
+                    spent = time.monotonic() - lock.since
+                    needed = run.length * (1 if run in used else 2)
+                    if used and (spent >= budget or spent + needed > 1.25 * budget
+                                 or sum(out.stat().st_size for _, _, out in owed) > BACKLOG):
+                        break
+                    try:
+                        if run not in used:
+                            used[run] = []
+                            run.warm(budget)
+                        owed += run.round()
+                        used[run].append(run.done - 1)
+                    except (OSError, ValueError) as error:
+                        run.error = error
+                    if run.error or run.done == run.stops[half]:
+                        queue.pop(0)
+                after = os.getloadavg()[0]
+            number = next(HOLDS)
+            for run, rounds in used.items():
+                run.holds.append({"id": number, "rounds": rounds, "waited_s": round(lock.waited, 3),
+                                  "held_s": round(lock.held, 3), "load": load, "load_after": after})
+            for run, name, out in owed:
+                if not run.error:
+                    try:
+                        run.check(name, out)
+                    except ValueError as error:
+                        run.error = error
+                out.unlink()
+                Path(str(out) + ".err").unlink()
+            queue = [r for r in queue if not r.error]
+            for run in used:
+                if not run.error and run.done == len(run.order) and run.state() != run.before:
+                    run.error = ValueError(f"{run.case.name}: a program or an input changed while timing")
+                if run.error or run.done == len(run.order):
+                    yield run
+            time.sleep(.02)  # A team already waiting in flock goes first.
+
+
+def measure(ctx, cases, rounds, timeout=60, budget=BUDGET):
+    """Verify every case, then time them together. Yields (case, row or error)."""
+    ready = []
+    for case in cases:
+        quiet()
+        try:
+            run = Runner(ctx, case, timeout)
+            run.verify()
+            if rounds:
+                run.plan(rounds)
+                ready.append(run)
+                continue
+            found = {"case": case.name, "answers": run.answers()}
+        except (OSError, ValueError) as error:
+            found = error
+        yield case, found
+    for run in share(ready, budget):
+        yield run.case, run.error or run.row()
+
+
+def named_paths(ctx, case, argv):
+    """Files and folders that a case reads, as far as its commands show."""
     named = {Path(a) for args in argv.values() for a in args[1:] if a.startswith(str(ctx.data))}
     return sorted(p for p in named | {Path(p) for p in case.inputs} | ({Path(case.stdin)} if case.stdin else set())
                   if p.exists() and p not in {Path(f) for f in case.fresh})
 
 
-def fingerprint(ctx, case, argv):
-    """Cheap identity of each program and input, to notice a rebuild during a run."""
+def identity(paths):
+    """A cheap way to notice that a file was replaced or written."""
     found = {}
-    for path in [Path(a[0]) for a in argv.values()] + paths_of(ctx, case, argv):
+    for path in paths:
         info = path.stat()
-        found[str(path)] = (info.st_ino, info.st_size if path.is_file() else 0, info.st_mtime_ns if path.is_file() else 0)
+        found[path] = (info.st_ino, info.st_size if path.is_file() else 0, info.st_mtime_ns if path.is_file() else 0)
     return found
 
 
@@ -425,7 +520,7 @@ def pair_up(old, new):
         if name.startswith("vela") and name in old.commands:
             commands[name + " old"], commands[name + " new"] = old.commands[name], new.commands[name]
     return Case(new.name, commands, new.expect, new.bytes, tuple(commands), new.env, new.status,
-                stdin=new.stdin, fresh=new.fresh, inputs=new.inputs) if commands else None
+                stdin=new.stdin, fresh=new.fresh, inputs=new.inputs, stdout_only=new.stdout_only) if commands else None
 
 
 def gather(area, contexts):
@@ -471,7 +566,7 @@ def main():
     contexts = [ctx]
     if args.paired:
         contexts.insert(0, Context(args.work, args.scale, args.paired, "bin-old", True))
-    report = {"schema": 3, "rule": verdict.RULE, "scale": args.scale, "rounds": args.rounds, "passes": args.repeat,
+    report = {"schema": 4, "rule": verdict.RULE, "scale": args.scale, "rounds": args.rounds, "passes": args.repeat,
               "paired": bool(args.paired), "checkouts": [checkout(c.root, c.env) for c in contexts],
               "host": host(ctx), "rows": [], "failures": []}
     picked = []
@@ -486,23 +581,19 @@ def main():
     if not args.check:
         report["family"] = sum(len(verdict.pairs(list(c.commands))) for _, c in picked) or 1
     for turn in range(args.repeat):
-        for area, case in picked:
-            try:
-                row = measure(ctx, case, 0 if args.check else args.rounds, args.timeout)
-            except (OSError, ValueError) as error:
-                print("FAIL", area, error, file=sys.stderr, flush=True)
-                report["failures"].append({"area": area, "case": case.name, "error": str(error)[-2000:]})
-                continue
-            if args.check:
-                print("ok", case.name, flush=True)
-                continue
-            argv = row["commands"]
-            row.update(area=area, turn=turn, programs={n: digest(a[0]) for n, a in argv.items()},
-                       inputs={str(p): digest(p) for p in paths_of(ctx, case, argv)})
-            report["rows"].append(verdict.judge(row, report["family"], report["host"]["cores"]))
-            verdict.show(row)
-            if args.json:  # Keep finished cases if a later one fails.
-                write(args.json, report)
+        for area, group in itertools.groupby(picked, key=lambda p: p[0]):
+            for case, row in measure(ctx, [c for _, c in group], 0 if args.check else args.rounds, args.timeout):
+                if isinstance(row, Exception):
+                    print("FAIL", area, row, file=sys.stderr, flush=True)
+                    report["failures"].append({"area": area, "case": case.name, "error": str(row)[-2000:]})
+                elif args.check:
+                    print("ok", case.name, flush=True)
+                else:
+                    row.update(area=area, turn=turn)
+                    report["rows"].append(verdict.judge(row, report["family"], report["host"]["cores"]))
+                    verdict.show(row)
+                    if args.json:  # Keep finished cases if a later one fails.
+                        write(args.json, report)
     if report["rows"]:
         verdict.summary(report)
     if report["failures"]:
