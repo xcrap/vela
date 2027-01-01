@@ -95,8 +95,8 @@ read can observe its storage until the corresponding element is initialized.
 On Linux x86-64, a counted loop that fills a new word vector can
 reserve the same capacity that repeated doubling would reach. When
 a local vector goes out of scope, the runtime can reclaim its large
-buffer if it ends exactly at the end of the used arena. A later fill
-can write directly over that space and clear only the spare words
+buffer if it occupies the last block in the arena. A later fill can
+write directly over that space and clear only the spare words
 and padding. Ordinary allocations still return zeroed memory. If the
 reservation would exceed the available space, the loop uses checked
 growth as usual.

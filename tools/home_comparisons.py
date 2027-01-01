@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-quad")
+CURRENT = REPORTS.with_name("v0.9-linux-grow")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -550,7 +550,11 @@ def native_table(full, repeat):
     report = json.loads(full)
     require(report["samples_per_process"] == 5 and len(report["cases"]) == 41, "full suite")
     require(sha256(full).hexdigest() == repeat["full_sha256"], "repeat source")
-    require(len(repeat["cases"]) == 10 and repeat["cases"].keys() <= report["cases"].keys(), "repeat suite")
+    workloads = {
+        "hex_encode", "hex_decode", "str_push", "str_join", "bytes_push", "vec_push",
+        "vec_push_pop", "arena_alloc_20k", "alloc_churn_mixed", "nbody", "json_parse",
+    }
+    require(repeat["cases"].keys() == workloads <= report["cases"].keys(), "repeat suite")
     leads = []
     for key, case in repeat["cases"].items():
         first = report["cases"][key]
@@ -563,7 +567,7 @@ def native_table(full, repeat):
         elapsed_table(report["cases"], 1, "All 41 elapsed medians in milliseconds", leads),
         '</div>',
         '<details class="rivals" id="repeat"><summary>Repeat on one CPU · '
-        f'Vela led both runs on {len(leads)} of 10 workloads</summary>',
+        f'Vela led both runs on {len(leads)} of {len(workloads)} workloads</summary>',
         '<p>We ran the same three programs in each order twice on one logical CPU. '
         'A workload counts above only if Vela had a lower median than both Blood and Rust '
         'in the full run and in this repeat.</p>',

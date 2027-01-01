@@ -27,7 +27,7 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(board.count('data-result="ahead"'), sum(x < 0 for x in gaps))
         self.assertEqual(board.count('data-result="behind"'), sum(x > 0 for x in gaps))
         self.assertEqual(board.count('data-result="tied"'), gaps.count(0))
-        self.assertEqual(board.count('<th scope="row">'), 41 + 10)
+        self.assertEqual(board.count('<th scope="row">'), 41 + 11)
         self.assertEqual(board.count('Vela gap</th>'), 2)
         second = board.split('id="repeat"', 1)[1]
         first = json.loads(full)["cases"]
@@ -45,9 +45,15 @@ class Dashboard(unittest.TestCase):
             self.assertIn(f'<td>{expected}</td>', values.split('</tr>', 1)[0])
             self.assertIn('id="' + target.rsplit('href="#', 1)[1] + '"', board)
         self.assertEqual(board.count(" data-led-twice"), confirmed)
-        self.assertIn(f"led both runs on {confirmed} of 10 workloads", second)
+        self.assertIn(f"led both runs on {confirmed} of 11 workloads", second)
         with self.assertRaises(ValueError):
             charts.native_table(full + b" ", repeat)
+        # A different valid full-suite case must not replace the drain check.
+        altered = repeat["cases"].copy()
+        altered.pop("vec_push_pop")
+        altered["vec_sum_i64"] = first["vec_sum_i64"]
+        with self.assertRaisesRegex(ValueError, "repeat suite"):
+            charts.native_table(full, {**repeat, "cases": altered})
         next(iter(repeat["cases"].values()))["checksum"] = "changed"
         with self.assertRaises(ValueError):
             charts.native_table(full, repeat)
