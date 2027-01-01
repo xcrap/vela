@@ -18,6 +18,7 @@
     .quad 0x67f7947600000000, 0xc56d949600000000    // 192 bytes
     .quad 0x653d982200000000, 0xcad38e8f00000000    // 64 bytes
     .quad 0x65673b4600000000, 0x9ba54c6f00000000    // 16 bytes
+    .quad 0x9570d49500000000, 0x01b5fd1d00000000    // 32 bytes
 // Weights 128 down to 1, sixteen ones, then a mask for a partial block.
 .Nsum_weights:
     .byte 128, 127, 126, 125, 124, 123, 122, 121, 120, 119, 118, 117, 116, 115, 114, 113
@@ -181,18 +182,19 @@
     subs x3, x3, #64
     b.pl .Nsum_crc32_fours
 .Nsum_crc32_one:
-    ldr q31, [x4, #32]
+    // Join neighbours first, so that only two folds depend on each other.
+    ldp q31, q30, [x4, #32]
     pmull v26.1q, v0.1d, v31.1d
+    pmull2 v0.1q, v0.2d, v31.2d
+    pmull v27.1q, v2.1d, v31.1d
+    pmull2 v2.1q, v2.2d, v31.2d
     eor v26.16b, v26.16b, v1.16b
-    pmull2 v0.1q, v0.2d, v31.2d
     eor v0.16b, v0.16b, v26.16b
-    pmull v26.1q, v0.1d, v31.1d
+    eor v27.16b, v27.16b, v3.16b
+    eor v2.16b, v2.16b, v27.16b
+    pmull v26.1q, v0.1d, v30.1d
+    pmull2 v0.1q, v0.2d, v30.2d
     eor v26.16b, v26.16b, v2.16b
-    pmull2 v0.1q, v0.2d, v31.2d
-    eor v0.16b, v0.16b, v26.16b
-    pmull v26.1q, v0.1d, v31.1d
-    eor v26.16b, v26.16b, v3.16b
-    pmull2 v0.1q, v0.2d, v31.2d
     eor v0.16b, v0.16b, v26.16b
     // x3 is the remaining length minus 64.
     adds x3, x3, #48
@@ -228,7 +230,9 @@
     tbz x3, #3, 1f
     ldr x5, [x2], #8
     crc32x w0, w0, x5
-1:  tbz x3, #2, 1f
+1:  tst x3, #7
+    b.eq 2f
+    tbz x3, #2, 1f
     ldr w5, [x2], #4
     crc32w w0, w0, w5
 1:  tbz x3, #1, 1f
@@ -237,7 +241,8 @@
 1:  tbz x3, #0, 1f
     ldrb w5, [x2]
     crc32b w0, w0, w5
-1:  mvn w0, w0
+1:
+2:  mvn w0, w0
     ret
 
 // Over a block of n bytes the low sum a grows by the sum of the bytes, and
@@ -333,33 +338,72 @@
     b.hs .Nsum_adler32_chunk
 .Nsum_adler32_small:
     // Fewer than 128 bytes remain. 64-bit sums need one final reduction.
-    subs x3, x3, #16
-    b.lo .Nsum_adler32_last
-.Nsum_adler32_block:
-    ldr q29, [x2], #16
-    add x5, x5, x4, lsl #4
+    // Weigh all whole blocks at once, by their distance from the last one.
+    ands x6, x3, #0x70
+    b.eq .Nsum_adler32_last
+    sub x3, x3, x6
+    madd x5, x6, x4, x5
     movi v0.2d, #0
     movi v1.2d, #0
-    udot v0.4s, v29.16b, v24.16b
-    udot v1.4s, v29.16b, v23.16b
-    addv s0, v0.4s
+    cmp x6, #16
+    b.ne 2f
+    ldr q28, [x2], #16
+    udot v0.4s, v28.16b, v24.16b
+    udot v1.4s, v28.16b, v23.16b
+    b 3f
+2:  add x10, x8, #128
+    sub x10, x10, x6
+    // Steps of 64, 32 and 16 bytes add to sums of their own.
+.irp r, 2, 3, 4, 5, 6, 7
+    movi v\r\().2d, #0
+.endr
+    tbz x6, #6, 1f
+    ldp q28, q29, [x2], #32
+    ldp q30, q31, [x2], #32
+    ldp q16, q17, [x10], #32
+    ldp q18, q19, [x10], #32
+    udot v0.4s, v28.16b, v24.16b
+    udot v2.4s, v29.16b, v24.16b
+    udot v4.4s, v30.16b, v24.16b
+    udot v6.4s, v31.16b, v24.16b
+    udot v1.4s, v28.16b, v16.16b
+    udot v3.4s, v29.16b, v17.16b
+    udot v5.4s, v30.16b, v18.16b
+    udot v7.4s, v31.16b, v19.16b
+1:  tbz x6, #5, 1f
+    ldp q28, q29, [x2], #32
+    ldp q16, q17, [x10], #32
+    udot v0.4s, v28.16b, v24.16b
+    udot v2.4s, v29.16b, v24.16b
+    udot v1.4s, v28.16b, v16.16b
+    udot v3.4s, v29.16b, v17.16b
+1:  tbz x6, #4, 1f
+    ldr q28, [x2], #16
+    ldr q16, [x10]
+    udot v4.4s, v28.16b, v24.16b
+    udot v5.4s, v28.16b, v16.16b
+1:  add v0.4s, v0.4s, v2.4s
+    add v4.4s, v4.4s, v6.4s
+    add v1.4s, v1.4s, v3.4s
+    add v5.4s, v5.4s, v7.4s
+    add v0.4s, v0.4s, v4.4s
+    add v1.4s, v1.4s, v5.4s
+3:  addv s0, v0.4s
     addv s1, v1.4s
     fmov w7, s0
     fmov w9, s1
     add x4, x4, x7
     add x5, x5, x9
-    subs x3, x3, #16
-    b.hs .Nsum_adler32_block
 .Nsum_adler32_last:
     // Reread the block that ends the data, keeping only its new bytes. At
     // least 16 bytes precede the end here.
-    adds x3, x3, #16
-    b.eq .Nsum_adler32_done
+    cbz x3, .Nsum_adler32_done
     add x8, x8, #144
     ldr q30, [x8, x3]
     add x2, x2, x3
     ldur q29, [x2, #-16]
     and v29.16b, v29.16b, v30.16b
+.Nsum_adler32_block:
     madd x5, x3, x4, x5
     movi v0.2d, #0
     movi v1.2d, #0
@@ -379,10 +423,41 @@
     orr x0, x4, x5, lsl #16
     ret
 .Nsum_adler32_bytes:
+    // Fewer than 16 bytes. Two loads that may overlap cover them. Shift the
+    // first one so that the bytes end a block with zeros before them.
     cbz x3, .Nsum_adler32_done
-1:  ldrb w6, [x2], #1
-    add w4, w4, w6
-    add w5, w5, w4
-    subs x3, x3, #1
-    b.ne 1b
-    b .Nsum_adler32_done
+    adrp x8, .Nsum_weights
+    add x8, x8, :lo12:.Nsum_weights
+    ldp q23, q24, [x8, #112]
+    add x10, x2, x3
+    neg w7, w3, lsl #3              // unused bits of a word
+    tbz x3, #3, 1f
+    ldr x6, [x2]
+    ldur x9, [x10, #-8]
+    lsl x6, x6, x7
+    cmp x3, #8                      // then both loads are the same
+    csel x6, xzr, x6, eq
+    b 4f
+1:  tbz x3, #2, 2f
+    ldr w6, [x2]
+    ldur w9, [x10, #-4]
+    lsl w6, w6, w7
+    cmp x3, #4
+    csel x6, xzr, x6, eq
+    lsl x9, x9, #32
+    b 3f
+2:  ldrb w6, [x2]
+    lsr x9, x3, #1
+    ldrb w9, [x2, x9]
+    ldurb w10, [x10, #-1]
+    lsl x6, x6, x7
+    lsl x9, x9, #48
+    lsl x10, x10, #56
+    cmp x3, #3
+    csel x9, x9, xzr, eq
+    orr x9, x9, x10
+3:  orr x9, x9, x6
+    mov x6, #0
+4:  fmov d29, x6
+    mov v29.d[1], x9
+    b .Nsum_adler32_block
