@@ -219,6 +219,35 @@ fn main() {
     }
     let image = card(side, 7);
     let mut out = vec![0u32; side * side];
+    if let Some(frames) = args[0].strip_prefix("pipeline:") {
+        let Some(frames) = frames.parse::<i64>().ok().filter(|&f| f > 0) else { usage() };
+        let mut top = vec![0u32; side * side];
+        premultiply(&card(side, 11), &mut top);
+        let weights = black_box(vec![256u32, 2048, 7168, 14336, 17920, 14336, 7168, 2048, 256]);
+        let mut h = 0u64;
+        measure(reps, || {
+            // Allocated here, as in the Vela program.
+            let (mut a, mut between) = (vec![0u32; side * side], vec![0u32; side * side]);
+            let (mut blurred, mut ready) = (vec![0u32; side * side], vec![0u32; side * side]);
+            h = 14695981039346656037;
+            for f in 0..frames {
+                rows(&mut a, side, threads, |y, o| adjust(&image[y * side..][..o.len()], o, f % 32 - 16, 320));
+                rows(&mut between, side, threads, |y, o| blur_rows(&a, o, side, y, &weights));
+                rows(&mut blurred, side, threads, |y, o| blur_columns(&between, o, side, y, &weights));
+                rows(&mut ready, side, threads, |y, o| premultiply(&blurred[y * side..][..o.len()], o));
+                rows(&mut out, side, threads, |y, o| {
+                    let n = o.len();
+                    over(&top[y * side..][..n], &ready[y * side..][..n], o)
+                });
+                // Every 16th pixel stands for writing the frame.
+                for &p in out.iter().step_by(16) {
+                    h = (h ^ p as u64).wrapping_mul(1099511628211);
+                }
+            }
+            black_box(&mut h);
+        });
+        return println!("checksum {h}");
+    }
     match args[0].as_str() {
         "premultiply" => measure(reps, || {
             rows(&mut out, side, threads, |y, o| premultiply(&black_box(&image)[y * side..][..o.len()], o));

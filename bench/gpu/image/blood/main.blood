@@ -309,11 +309,55 @@ fn measure(name: str, side: u64, reps: u64) -> u64 needs { std.sys.Stdio, std.sy
     if name == "sobel" { plane_checksum(edges) } else { checksum(out) }
 }
 
+// Every frame passes through five stages and is then needed on the CPU.
+@overflow(wrap)
+fn pipeline(card: [u32], top: [u32], mut out: [u32], side: u64, frames: u64, weights: [u32]) -> u64 {
+    let count = side * side
+    let a = Vec.filled<u32>(count, 0)
+    let between = Vec.filled<u32>(count, 0)
+    let blurred = Vec.filled<u32>(count, 0)
+    let ready = Vec.filled<u32>(count, 0)
+    let h = START
+    for f in 0..frames {
+        adjust(card, mut a, (f % 32).to_i64() - 16, 320)
+        blur_rows(a, mut between, side, side, weights)
+        blur_columns(between, mut blurred, side, side, weights)
+        premultiply(blurred, mut ready)
+        over(top, ready, mut out)
+        for n in 0..(count + 15) / 16 { h = (h ^ out[n * 16].to_u64()) * PRIME }
+    }
+    h
+}
+
+fn measure_pipeline(side: u64, reps: u64, frames: u64) -> u64 needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let image = card(side, 7)
+    let top = Vec.filled<u32>(side * side, 0)
+    premultiply(card(side, 11), mut top)
+    let out = Vec.filled<u32>(side * side, 0)
+    let blur: Vec<u32> = [256, 2048, 7168, 14336, 17920, 14336, 7168, 2048, 256]
+    let h: u64 = 0
+    for r in 0..reps {
+        say("begin")?
+        let start = std.sys.Clock.now()
+        h = std.u64.black_box(pipeline(image, top, mut out, side, frames, blur))
+        let spent = std.sys.Clock.now() - start
+        say("sample $spent")?
+    }
+    h
+}
+
 fn run(args: Vec<str>) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.Overflow, Usage } {
     if args.len() != 3 { fail Usage {} }
     let side = std.num.parse_u64(args[1])?
     let reps = std.num.parse_u64(args[2])?
     if side == 0 || side > 4095 || reps == 0 { fail Usage {} }
+    if args[0].starts_with("pipeline:") {
+        let frames = std.num.parse_u64(args[0].split(":")[1])?
+        if frames == 0 { fail Usage {} }
+        let folded = measure_pipeline(side, reps, frames)?
+        say("checksum $folded")?
+        return
+    }
     let sum = measure(args[0], side, reps)?
     say("checksum $sum")?
 }

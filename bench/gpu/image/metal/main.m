@@ -111,7 +111,7 @@ typedef struct { uint32_t width, height, count, limit; float left, top, scale; i
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
-static id<MTLComputePipelineState> pipelines[2];
+static id<MTLComputePipelineState> pipelines[5];
 
 static void stop(const char *message) {
     fprintf(stderr, "%s\n", message);
@@ -160,6 +160,88 @@ static void premultiply(uint32_t *p, uint32_t count) {
     }
 }
 
+// One command buffer per frame with all five stages. The CPU folds a frame while
+// the device already works on the next ones, so there is an output for each.
+enum { FLIGHT = 3 };
+
+static id<MTLCommandBuffer> frame(Shape shape, const uint32_t *weights, id<MTLBuffer> card, id<MTLBuffer> top,
+                                  id<MTLBuffer> out, id<MTLBuffer> const *work) {
+    id<MTLBuffer> steps[5][2] = {{card, work[0]}, {work[0], work[1]}, {work[1], work[0]}, {work[0], work[1]}, {top, out}};
+    id<MTLCommandBuffer> command = [queue commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+    [encoder setBuffer:work[1] offset:0 atIndex:2];
+    [encoder setBytes:weights length:9 * sizeof *weights atIndex:3];
+    [encoder setBytes:&shape length:sizeof shape atIndex:4];
+    for (int s = 0; s < 5; s++) {
+        id<MTLComputePipelineState> pipeline = pipelines[s];
+        [encoder setComputePipelineState:pipeline];
+        [encoder setBuffer:steps[s][0] offset:0 atIndex:0];
+        [encoder setBuffer:steps[s][1] offset:0 atIndex:1];
+        BOOL rows = s == 1 || s == 2;
+        [encoder dispatchThreads:rows ? MTLSizeMake(shape.width, shape.height, 1) : MTLSizeMake(shape.count, 1, 1)
+           threadsPerThreadgroup:rows ? MTLSizeMake(pipeline.threadExecutionWidth, 8, 1)
+                                      : MTLSizeMake(pipeline.maxTotalThreadsPerThreadgroup, 1, 1)];
+    }
+    [encoder endEncoding];
+    [command commit];
+    return command;
+}
+
+static void pipeline(long frames, long side, long reps) {
+    uint32_t count = (uint32_t)(side * side);
+    Shape shape = {(uint32_t)side, (uint32_t)side, count, 0, 0, 0, 0, 0, 320};
+    const uint32_t weights[9] = {256, 2048, 7168, 14336, 17920, 14336, 7168, 2048, 256};
+    size_t length = count * 4ul, page = 16384, mapped = (length + page - 1) / page * page;
+    void *memory[2 + FLIGHT];
+    for (int i = 0; i < 2 + FLIGHT; i++) {
+        if (posix_memalign(&memory[i], page, mapped)) stop("out of memory");
+        memset(memory[i], 0, mapped);
+    }
+    card(memory[0], (uint32_t)side, 7);
+    card(memory[1], (uint32_t)side, 11);
+    premultiply(memory[1], count);
+    id<MTLBuffer> shared[2 + FLIGHT], work[2];
+    uint64_t h = 0;
+    for (long r = 0; r < reps; r++) {
+        puts("begin");
+        uint64_t start = nanos();
+        if (!device) {
+            device = MTLCreateSystemDefaultDevice();
+            if (!device) stop("no Metal device");
+            setup(@[@"bench_adjust", @"bench_rows", @"bench_columns", @"bench_premultiply", @"bench_over"]);
+            for (int i = 0; i < 2 + FLIGHT; i++)
+                shared[i] = [device newBufferWithBytesNoCopy:memory[i] length:mapped
+                                                     options:MTLResourceStorageModeShared deallocator:nil];
+            for (int i = 0; i < 2; i++) work[i] = [device newBufferWithLength:mapped options:MTLResourceStorageModePrivate];
+        }
+        h = 14695981039346656037ull;
+        id<MTLCommandBuffer> flight[FLIGHT] = {nil};
+        uint64_t sent[FLIGHT] = {0};
+        for (long f = 0; f < frames + FLIGHT; f++) {
+            @autoreleasepool {
+                int slot = (int)(f % FLIGHT);
+                if (flight[slot]) {
+                    id<MTLCommandBuffer> command = flight[slot];
+                    [command waitUntilCompleted];
+                    if (command.status != MTLCommandBufferStatusCompleted) stop("command buffer failed");
+                    fprintf(stderr, "metal: dispatch kernel=bench_over place=pipeline n=%u gpu_ns=%llu wall_ns=%llu zero_copy=3 copied_bytes=0\n",
+                            count, (unsigned long long)((command.GPUEndTime - command.GPUStartTime) * 1e9), nanos() - sent[slot]);
+                    const uint32_t *out = memory[2 + slot];
+                    for (uint32_t i = 0; i < count; i += 16) h = (h ^ out[i]) * 1099511628211ull;
+                    flight[slot] = nil;
+                }
+                if (f < frames) {
+                    shape.first = (int32_t)(f % 32) - 16;
+                    sent[slot] = nanos();
+                    flight[slot] = frame(shape, weights, shared[0], shared[1], shared[2 + slot], work);
+                }
+            }
+        }
+        printf("sample %llu\n", nanos() - start);
+    }
+    printf("checksum %llu\n", h);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
@@ -167,6 +249,11 @@ int main(int argc, char **argv) {
         NSString *name = @(argv[1]);
         long side = atol(argv[2]), reps = atol(argv[3]);
         if (side < 1 || side > 4095 || reps < 1) stop("usage: WORKLOAD SIZE REPS");
+        if ([name hasPrefix:@"pipeline:"]) {
+            long frames = atol(argv[1] + 9);
+            if (frames < 1) stop("usage: WORKLOAD SIZE REPS");
+            return pipeline(frames, side, reps), 0;
+        }
         NSDictionary<NSString *, NSArray<NSString *> *> *kernels = @{
             @"premultiply": @[@"bench_premultiply"], @"grayscale": @[@"bench_grayscale"],
             @"adjust": @[@"bench_adjust"], @"over": @[@"bench_over"],

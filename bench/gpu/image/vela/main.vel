@@ -27,6 +27,31 @@ fn sample(start: u64, stop: u64) {
     print("sample " + text(stop - start))
 }
 
+// Continues a checksum with every 16th pixel. It stands for writing the frame.
+fn fold(start: u64, pixels: u32[]) -> u64 {
+    h = start
+    for n in 0..(pixels.len + 15) / 16 { h = (h ^ u64(pixels[n * 16])) * 1099511628211 }
+    return h
+}
+
+// Every frame passes through five stages and is then needed on the CPU.
+fn pipeline(card: u32[], top: u32[], mut out: u32[], side: u64, frames: u64, weights: u32[]) -> u64 {
+    a = u32s(card.len)
+    between = u32s(card.len)
+    blurred = u32s(card.len)
+    ready = u32s(card.len)
+    h = 14695981039346656037
+    for f in 0..frames {
+        pixels.adjust(card, mut a, i64(f % 32) - 16, i64(320))
+        pixels.blurRows(a, mut between, side, side, weights)
+        pixels.blurColumns(between, mut blurred, side, side, weights)
+        pixels.premultiply(blurred, mut ready)
+        pixels.over(top, ready, mut out)
+        h = fold(h, out)
+    }
+    return h
+}
+
 fn main() {
     name = arg(1)
     side = number(arg(2))
@@ -126,6 +151,22 @@ fn main() {
             pixels.mandelbrot(mut out, side, side, f32(0.0 - 0.6), f32(0.0), scale, 256)
             sample(t, nanos())
         }
+    }
+    if name.len > 9 && slice(name, 0, 9)? == "pipeline:" {
+        frames = number(slice(name, 9, name.len)?)
+        other = u32s(count)
+        pixels.testCard(mut other, side, side, u32(11))
+        pixels.premultiply(other, mut top)
+        weights = pixels.gaussianWeights(4)
+        h = 0
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            h = pipeline(card, top, mut out, side, frames, weights)
+            sample(t, nanos())
+        }
+        print("checksum " + text(h))
+        return
     }
     if !known { fail("unknown workload " + name) }
     print("checksum " + text(pixels.checksum(out)))
