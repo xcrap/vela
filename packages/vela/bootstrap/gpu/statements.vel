@@ -280,7 +280,12 @@ fn statements(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u
             loop(words, d, nodes, kinds, info, mut p, mut out, n)
         } else if kind == tree.kindContinue() && p[6] == 0 && p[5] != 0 {
             // The next iteration of a planned loop belongs to another thread.
-            leave(mut p, mut out)
+            // With reductions this one still has to offer its values.
+            if p[10] == 0 { leave(mut p, mut out) }
+            else {
+                facts.line(mut out, p)
+                spelling.add(mut out, "break;")
+            }
         } else if (kind == tree.kindBreak() || kind == tree.kindContinue()) && p[6] != 0 {
             facts.line(mut out, p)
             if kind == tree.kindBreak() { spelling.add(mut out, "break;") }

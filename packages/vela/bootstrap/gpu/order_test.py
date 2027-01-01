@@ -69,6 +69,8 @@ TEST = """if (trap != 0) {
 """
 LOAD = "const ulong value1 = vela_load(v_a, v_i, len_a, trap);\n"
 STORE = "v_out[v_i] = value1;\n"
+JOIN = "vela_join_add(v_gpuTotals + 0, v_sum);\n"
+ONCE, DONE = "do {\n", "} while (false);\n"
 
 
 class Reader(unittest.TestCase):
@@ -83,6 +85,8 @@ class Reader(unittest.TestCase):
                 "nothing to test": STORE,
                 "report at the end": "ulong v_x = vela_load(v_a, v_i, len_a, trap);\nvela_report(fault, trap);\n",
                 "test after a loop": "for (ulong v_j = 0ul; trap == 0 && v_j < 3ul; v_j++) {\nv_x = vela_load(v_a, v_j, len_a, trap);\n}\n" + TEST + "v_out[v_i] = v_x;\n",
+                "test before a slot": ONCE + LOAD + "v_sum = v_sum + value1;\n" + DONE + TEST + JOIN + "vela_join_min(v_gpuTotals + 1, ulong(v_k));\n",
+                "test behind a break": ONCE + LOAD + "if (v_i < 3ul) {\nbreak;\n}\n" + TEST + STORE + DONE + TEST + JOIN,
                 "guard before the store": "for (ulong v_j = 0ul; trap == 0 && v_j < 3ul; v_j++) {\nv_out[v_i] = v_j;\nif (v_j == 1ul) {\nv_x = vela_load(v_a, v_j, len_a, trap);\ncontinue;\n}\n}\nvela_report(fault, trap);\n"}.items():
             with self.subTest(name):
                 self.assertEqual(self.problems(body), [])
@@ -102,12 +106,16 @@ class Reader(unittest.TestCase):
                 "trap in a condition after the test": LOAD + TEST + "if (vela_load(v_a, v_j, len_a, trap) == 1ul) {\n" + STORE + "}\nvela_report(fault, trap);\n",
                 "trap in the place of a store": "v_out[vela_load(v_a, v_i, len_a, trap)] = 1ul;\nvela_report(fault, trap);\n",
                 "test joined with another condition": LOAD + TEST.replace("trap != 0", "trap != 0 && v_i == 0ul") + STORE,
+                "no test before a slot": ONCE + LOAD + DONE + JOIN + "vela_report(fault, trap);\n",
+                "test that a break skips": ONCE + LOAD + "if (v_i < 3ul) {\nbreak;\n}\n" + TEST + STORE + DONE + JOIN + "vela_report(fault, trap);\n",
+                "no report behind a slot": ONCE + "v_x = 1ul;\n" + DONE + JOIN + LOAD,
                 "loop without a guard": LOAD + "for (ulong v_j = 0ul; v_j < value1; v_j++) {\nv_x = v_x + 1ul;\n}\nvela_report(fault, trap);\n"}.items():
             with self.subTest(name):
                 self.assertNotEqual(self.problems(body), [])
 
     def test_unknown_text(self):
-        for name, body in {"statement": "do_something(trap);\n", "missing brace": "if (v_i < 3ul) {\nv_x = 1ul;\n", "text after a jump": "return;\nv_x = 1ul;\n"}.items():
+        for name, body in {"statement": "do_something(trap);\n", "missing brace": "if (v_i < 3ul) {\nv_x = 1ul;\n", "text after a jump": "return;\nv_x = 1ul;\n",
+                "do loop that repeats": ONCE + "v_x = 1ul;\n} while (v_x < 3ul);\n", "unknown way to combine": "vela_join_mean(v_gpuTotals + 0, v_sum);\n"}.items():
             with self.subTest(name):
                 self.assertRaises(trap_order.Unknown, self.problems, body)
 

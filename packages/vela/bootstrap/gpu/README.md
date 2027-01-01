@@ -26,7 +26,7 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `indices.vel` | Proofs about index values inside one loop |
 | `forms.vel` | The constant distance between two index expressions |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
-| `reduce.vel` | Loops that combine values into outer integers, switched off until `shader.vel` can write them |
+| `reduce.vel`, `combine.vel` | Loops that combine values into outer integers: which ones qualify, and how the threads combine them |
 | `cost.vel` | The work estimate as a Vela expression |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
@@ -67,7 +67,7 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 
 - The last array argument is the hidden `u64[]` with one slot for each reduction. The bridge treats it like any other array that a kernel loads and stores.
 - The record in `plans` ends with the number of reductions and then a name, a type and an operation for each: 1 add, 2 or, 3 xor, 4 and, 5 min, 6 max. Subtraction from the variable is operation 1. Reduction `j` owns slot `j`. Its variable is not among the arguments.
-- Every thread declares the variable itself, starts it at the identity and runs the unchanged statements of the body on it. At its end, also after `continue`, the thread adds its value to the slot with the same operation. A thread that reports a fault offers nothing. How threads, SIMD groups and thread groups share that work is up to the shader, because the order cannot change the result.
+- Every thread declares the variable itself, starts it at the identity and runs the unchanged statements of the body on it. At its end, also after `continue`, the thread adds its value to the slot with the same operation. A thread that reports a fault offers nothing. How threads, SIMD groups and thread groups share that work is up to the shader, because the order cannot change the result. Today a SIMD group combines its values first, and one of its threads changes the slot.
 - The program presets a slot to the identity: 0 for add, or, xor and max, and all bits of the type for and and min. So 4294967295 for `u32` and `~0` for `u64` and `i64`.
 - There is no 64-bit atomic addition on Apple GPUs. Two 32-bit halves with a carry give the same sum once all threads are done.
 - `u32` results are read back as `u32(slot & 4294967295)`. The upper half of a `u32` slot has no meaning.

@@ -17,11 +17,14 @@ import program
 import tree
 import typing
 
-// Off until shader.vel can write such kernels.
+// Off until the fuzz run has compared such kernels with the CPU.
 fn ready() -> bool { return false }
 
 fn smallest() -> u64 { return 5 }
 fn largest() -> u64 { return 6 }
+
+// The place of the number of reductions in the record of a kernel, see plan.vel.
+fn place(plans: u64[], record: u64) -> u64 { return record + 9 + 4 * plans[record+7] + plans[record+8] }
 
 fn start() -> u64 { return 16 }
 fn limit() -> u64 { return 8 }

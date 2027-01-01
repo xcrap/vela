@@ -6,6 +6,7 @@
 // emission, bit 1 if it takes the trap word, bit 2 if it can set it and bit 3
 // if it returns a checked float. At each of its parameters it has bit 0 for a
 // checked float.
+import combine
 import facts
 import prelude
 import spelling
@@ -14,7 +15,7 @@ import tree
 
 fn reset(words: stringVector, mut p: u64[]) {
     facts.release(mut p, 0)
-    for i in 1..10 {
+    for i in 1..11 {
         if i != 7 { p[i] = 0 }
     }
     for i in 0..words.len { p[4096+words.len+i] = 0 }
@@ -186,6 +187,7 @@ fn kernel(
         t = plans[r+10+3*i]
         if !isArray(t) { scalarArgument(words, mut p, mut body, plans[r+9+3*i], t, "args[" + text(leading+i) + "]") }
     }
+    combine.open(words, plans, r, mut p, mut body)
     if inner == 0 {
         iteration(words, nodes, mut p, mut body, outer, "args[1] + at")
         statements.statements(words, d, nodes, kinds, info, mut p, mut body, nodes[5*bodyOf(nodes, outer)+3], 0)
@@ -196,6 +198,7 @@ fn kernel(
         iteration(words, nodes, mut p, mut body, inner, "args[3] + at.x")
         statements.statements(words, d, nodes, kinds, info, mut p, mut body, nodes[5*bodyOf(nodes, inner)+3], 0)
     }
+    combine.close(words, plans, r, mut p, mut body)
     if p[2] != 0 {
         facts.helper(mut p, prelude.report())
         facts.line(mut body, p)
@@ -244,5 +247,6 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
     for id in 0..prelude.count() {
         if p[7] >> id & 1 == 1 { spelling.add(mut out, prelude.code(id)) }
     }
+    combine.helpers(plans, mut out)
     spelling.append(mut out, body)
 }

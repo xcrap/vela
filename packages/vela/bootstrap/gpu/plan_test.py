@@ -406,7 +406,7 @@ class Refused(Case):
 
     def test_dependent_iterations(self):
         for reason, loop in {
-            "assigns sum, which is declared outside": "sum = u32(0)\nfor i in 0..n { sum = sum + a[i] }",
+            "assigns sum, which is declared outside": "sum = u32(0)\nfor i in 0..n { sum = sum * u32(3) + a[i] }",
             "uses elements of out that other": "for i in 0..n { out[i] = out[i + 1] * u32(2) }",
             "uses elements of out that": "for i in 1..n { out[i] = out[i - 1] * u32(2) }",
             "reads elements of out": "for i in 1..n { out[i] = out[i * 2] * u32(2) }",
@@ -920,7 +920,7 @@ def imitated(plan):
     return text
 
 
-@unittest.skipUnless(READY, "the shader does not combine values yet")
+@unittest.skipUnless(READY, "the planner does not select such loops yet")
 class Reduction(Case):
     """Loops that combine values into integers from outside."""
 
@@ -950,6 +950,7 @@ class Reduction(Case):
         "other order": ("t = u32(start & 4294967295)", "for i in 0..n { if t <= a[i] { t = a[i] } }", "u64(t)"),
         "u64 min": ("t = start", "for i in 0..n { x = u64(a[i]) + 1 & 4294967295\n if x < t { t = x } }", "t"),
         "u64 max": ("t = start", "for i in 0..n { x = w[i] % 1000003\n if t < x { t = x } }", "t"),
+        "u64 max of a shift": ("t = start", "for i in 0..n { if w[i] >> 40 > t { t = w[i] >> 40 } }", "t"),
         "u64 min of few": ("t = start", "for i in 0..n { if w[i] & 1023 == 5 { if u64(a[i]) < t { t = u64(a[i]) } } }", "t"),
         "none": ("t = start", "for i in 0..n { if w[i] == 1 { if u64(a[i]) / 2 < t { t = u64(a[i]) / 2 } } }", "t"),
         "count": ("t = start", "for i in 0..n { if a[i] & u32(3) != u32(1) { continue }\n t = t + 1 }", "t"),

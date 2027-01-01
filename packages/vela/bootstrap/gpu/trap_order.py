@@ -21,7 +21,8 @@ GUARDS = {"trap == 0": "trap", "low >= vela_enough": "low"}
 FUNCTION = re.compile(r"^(kernel void|static \w+) (vela_k\d+|quick_k\d+|q?\d*f?_\w+)\(([^{]*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 DECLARED = re.compile(r"(const )?(ulong|long|uint|int|float|bool|uchar) \w+ = .*;")
 ASSIGNED = re.compile(r"\w+ (\|)?= .*;")
-STORED = re.compile(r"v_\w+\[.*\] = .*;")
+# The value of a reduction goes into its slot, see combine.vel. That is a store.
+STORED = re.compile(r"v_\w+\[.*\] = .*;|vela_join_(add|or|xor|and|min|max)\(v_\w+ \+ \d+, (v_\w+|ulong\(v_\w+\))\);")
 
 
 class Unknown(Exception):
@@ -98,6 +99,13 @@ class Reader:
                 self.close(after)
                 # The body may not run at all.
                 at, marks = after + 1, marks | inside
+            elif line == "do {":
+                # The body of a kernel with reductions. It runs once, and what
+                # was open at a break in it is open behind it.
+                after, end, gone = self.block(at + 1, marks)
+                if self.lines[after:after + 1] != ["} while (false);"]:
+                    raise Unknown(f"{self.name}: a do loop without its end")
+                at, marks = after + 1, gone | (end or frozenset())
             elif found := re.fullmatch(r"if \((.*)\) \{", line):
                 at, marks, gone = self.branch(at, found[1], marks)
                 left = left | gone
