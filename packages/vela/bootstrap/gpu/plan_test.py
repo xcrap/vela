@@ -380,6 +380,24 @@ class Bounded(Case):
         self.assertEqual(self.flags(f"{mixed}\n for i in 0..n {{ out[i] = u32(short(i) & 255) }}", top=self.SHORT), [0, 16])
 
 
+class Largest(Case):
+    """The largest value of an expression decides which checks a kernel needs."""
+
+    def checked(self, value):
+        plan = self.body(f"for i in 0..n {{ small[i] = {value} }}", parameters="a: u32[], w: u64[], n: u64, mut small: u8[]")
+        self.assertEqual(plan.kernels, 1, plan.loops)
+        return b"> 255" in plan.assembly
+
+    def test_shifts(self):
+        for value in ("w[i] >> 56", "w[i] >> 63", "w[i] >> 40 >> 16", "u64(a[i] >> 24)"):
+            with self.subTest(value):
+                self.assertFalse(self.checked(value))
+        # The count wraps, at 32 for u32 and at 64 for u64.
+        for value in ("w[i] >> 55", "w[i] >> 64", "w[i] >> n", "u64(a[i] >> 32)", "u64(a[i] >> 56)", "u64(a[i] >> 23)"):
+            with self.subTest(value):
+                self.assertTrue(self.checked(value))
+
+
 class Refused(Case):
     def refused(self, reason, loop, **options):
         plan = self.body(loop, **options)

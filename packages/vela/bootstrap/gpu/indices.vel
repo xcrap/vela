@@ -259,7 +259,8 @@ fn top(
     if literal == ~0 || literal == 0 { return most }
     if op == '/' { return left / literal }
     if op == '%' { return literal - 1 }
-    if op == typing.shiftRight() && literal < 32 { return left >> literal }
+    // A count wraps at the width of the type, so u32(x) >> 32 is all of x.
+    if op == typing.shiftRight() && (literal < 32 || (t == 1 && literal < 64)) { return left >> literal }
     return most
 }
 
