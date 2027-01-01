@@ -850,6 +850,8 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         }
         if local && (following != '(' || hasKey(callbacks, key)) { continue }
         target = index[owner + "." + key]
+        // Directory services stay private to the runtime. Only fs may use them.
+        if target == 0 && owner == "fs" { target = index["~services." + key] }
         if following == '(' && key == "sort" { enqueue(index["~services.sortStrings"], mut meta) }
         if following == '(' && key == "files" { target = fileTarget(s, spans, i, n, index) }
         if following == '(' && key == "escapeHtml" { target = index["~managed.encodeHtml"] }
@@ -1174,6 +1176,7 @@ fn main() {
             intern("~sockets", mut modules, mut index)
             intern("~reactor", mut modules, mut index)
         }
+        if module == "fs" { intern("~services", mut modules, mut index) }
         if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
         if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }
         owner = owner + 1
