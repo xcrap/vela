@@ -13,7 +13,7 @@
 // The stub behind the kernel's fallback returns 1. The kernel keeps x0.
 uint64_t kernel_inflate(uint64_t *state, const void *data, uint8_t *out);
 uint64_t kernel_slide(uint8_t *out, uint64_t from, uint64_t count);
-enum { WORDS = 6864, PHASE = 1, BITS, COUNT, IN, OUT, BEGIN, FINAL, LENGTH = 11, FIXED = 18, JOINED, TABLES = 720 };
+enum { WORDS = 6864, PHASE = 1, BITS, COUNT, IN, OUT, BEGIN, FINAL, LENGTH = 11, FIXED = 18, JOINED, MASK, TABLES = 720 };
 static uint64_t cell[4];
 static uint64_t seed = 88172645463325252u;
 static uint64_t next(void) { seed ^= seed << 13; seed ^= seed >> 7; return seed ^= seed << 17; }
@@ -74,16 +74,17 @@ int main(void) {
         state[-1] = WORDS;
         state[PHASE] = kind < 3 ? 5 : 2;
         if (kind >= 3) {
-            for (int i = 20; i < WORDS; i++) state[i] = kind == 3 ? next() : entry();
+            for (int i = 24; i < WORDS; i++) state[i] = kind == 3 ? next() : entry();
             if (kind == 5) for (int i = 368; i < TABLES; i++) state[i] = next() % 20;
             state[COUNT] = next() % 57; state[BITS] = next(); state[FIXED] = next() % 3; state[JOINED] = next() % 3;
+            state[MASK] = next() % 4 ? (256u << next() % 4) - 1 : 255 + next() % 1793;
             state[LENGTH] = next();
             state[IN] = next() % (n + 1) / (1 + next() % 8);
             state[OUT] = next() % (m + 1) / (1 + next() % 8);
             state[BEGIN] = state[OUT] / (1 + next() % 3);
         }
         const void *data = view(in, n);
-        int bad = turn % 16 == 7 ? 1 + next() % (m ? 9 : 8) : 0;  // no bytes overlap nothing
+        int bad = turn % 16 == 7 ? 1 + next() % (m ? 10 : 8) : 0;  // no bytes overlap nothing
         uint64_t *s = state; uint8_t *to = out;
         if (bad == 1) state[COUNT] = 57 + (next() >> next() % 64);
         if (bad == 2) state[IN] = n + 1 + (next() >> (1 + next() % 60));
@@ -95,6 +96,7 @@ int main(void) {
         if (bad == 8) to = (uint8_t *)((uint64_t)out | 1ull << 63);
         if (bad == 9) { cell[1] = (uint64_t)out; cell[0] = m; }
         if (bad && state[PHASE] == 5 && bad == 5) state[PHASE] = 9;
+        if (bad == 10) { state[PHASE] = 2; state[MASK] = next() % 2 ? next() % 255 : 2048 + (next() >> next() % 53); }
         memcpy(old, state, WORDS * 8);
         uint64_t start = state[OUT];
         if (kernel_inflate(s, data, to) == 1) {

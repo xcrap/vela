@@ -39,6 +39,7 @@ const inflateFlags = 16     // gzip header flags
 const inflateHeader = 17    // running CRC of the gzip header
 const inflateFixed = 18     // the tables hold the fixed codes
 const inflateJoined = 19    // the kernel has joined entries for the tables
+const inflateMask = 20      // the bits that index the tables, 2047 or fewer
 const inflateOrder = 24     // 19 code length code lengths
 const inflateLens = 48      // 320 code lengths
 const inflateCounts = 368   // codes per length, 16 words for each alphabet
@@ -48,7 +49,8 @@ const inflateDistTable = 2768
 const inflateJoinTable = 4816 // for the native kernel only
 const inflateWords = 6864
 
-// A table entry describes what the next 11 bits decode to.
+// A table entry describes what the next 11 bits decode to. The native kernel
+// uses fewer bits for short inputs with short codes.
 //   0..5    bits to consume, code and extra bits together
 //   6       the value is a match length and a distance code follows
 //   8..13   63 minus the number of extra bits
@@ -165,6 +167,7 @@ fn inflateCode(mut s: u64[], lens: u64, n: u64, distances: bool) -> bool {
         table = inflateDistTable
     }
     s[inflateJoined] = 0
+    s[inflateMask] = 2047
     for i in counts..counts + 16 { s[i] = 0 }
     for i in lens..lens + n { s[counts + s[i]] = s[counts + s[i]] + 1 }
     left = 1
@@ -248,8 +251,9 @@ fn inflateSearch(s: u64[], distances: bool) -> u64 {
 fn inflateNext(mut s: u64[], data: u8[], distances: bool) -> u64 {
     table = inflateLitTable
     if distances { table = inflateDistTable }
+    mask = s[inflateMask] & 2047
     while true {
-        entry = s[table + (s[inflateBits] & 2047)]
+        entry = s[table + (s[inflateBits] & mask)]
         if (entry >> 16) & 511 == 509 { entry = inflateSearch(s, distances) }
         // Only a state that the caller changed has entries without bits.
         if entry != 0 && entry & 63 == 0 { return 15 | 0x1fe3f00 }
@@ -274,13 +278,14 @@ fn inflateFast(mut s: u64[], data: u8[], mut out: u8[]) {
     at = s[inflateIn]
     to = s[inflateOut]
     begin = s[inflateBegin]
+    mask = s[inflateMask] & 2047
     if s[inflatePhase] != inflateSymbol || count > 56 || at > data.len || to > out.len || begin > to { return }
     while data.len - at >= 16 && out.len - to >= 640 {
         // At least 56 bits are valid after this. One match takes 48.
         bits = bits | (scan.little64(data, at) << count)
         at = at + ((63 - count) >> 3)
         count = count | 56
-        entry = s[inflateLitTable + (bits & 2047)]
+        entry = s[inflateLitTable + (bits & mask)]
         if (entry >> 14) & 3 == 1 {
             out[to] = (entry >> 40) & 255
             to = to + 1
@@ -293,7 +298,7 @@ fn inflateFast(mut s: u64[], data: u8[], mut out: u8[]) {
         extra = 63 - ((entry >> 8) & 63)
         length = ((entry >> 25) & 32767) + ((bits >> (width - extra)) & ((1 << extra) - 1))
         rest = bits >> width
-        entry = s[inflateDistTable + (rest & 2047)]
+        entry = s[inflateDistTable + (rest & mask)]
         if (entry >> 16) & 511 != 0 { break }
         extra = 63 - ((entry >> 8) & 63)
         distance = ((entry >> 25) & 32767) + ((rest >> ((entry & 63) - extra)) & ((1 << extra) - 1))

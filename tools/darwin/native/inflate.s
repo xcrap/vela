@@ -28,6 +28,7 @@
 .set Ninflate_s_length, 88
 .set Ninflate_s_fixed, 144
 .set Ninflate_s_joined, 152
+.set Ninflate_s_mask, 160
 .set Ninflate_s_counts, 2944
 .set Ninflate_s_sorted, 3200
 .set Ninflate_s_lit, 5760
@@ -42,8 +43,8 @@
 .set Ninflate_f_args, 488
 .set Ninflate_f_order, 496      // 19 lengths for the code length code
 .set Ninflate_f_quick, 528      // its 128 entries, symbol * 8 + length
-.set Ninflate_f_count, 656      // 16 counters
-.set Ninflate_f_next, 784       // 16 positions
+.set Ninflate_f_count, 656      // 16 counters for each alphabet
+.set Ninflate_f_next, 784       // 16 positions for each
 .set Ninflate_f_codes, 912      // reversed codes, 288 and then 32 halfwords
 .set Ninflate_f_seen, 1552       // next input at the last check for progress
 .set Ninflate_f_bounced, 1560    // the input now ends in the frame
@@ -110,7 +111,7 @@
 
 .text
 // x0 state      x1 next input   x2 next output   x3 bits        x4 their count
-// x5 literals   x6 distances    x7 table now     x8 2047        x9 output start
+// x5 literals   x6 distances    x7 table now     x8 index mask  x9 output start
 // x10 last ip   x11 last op     x12 length whose distance follows
 // x13 64        x14 first input  x28 where empty matches go
 // x30 turns of the loop since the last check for progress
@@ -199,7 +200,14 @@
     ldr x15, [x0, #Ninflate_s_final]
     cbnz x15, .Ninflate_body
     // Distinct arrays cannot overlap. Leave a caller that managed it to Vela.
-2:  add x15, x11, x12
+2:  ldr x8, [x0, #Ninflate_s_mask]
+    sub x15, x8, #255
+    cmp x15, #2047 - 255
+    b.ls 1f
+    cmp x14, #2
+    b.eq .Ninflate_body
+    mov w8, #2047                   // no tables yet
+1:  add x15, x11, x12
     add x16, x2, x13
     cmp x15, x2
     b.ls 3f
@@ -230,7 +238,6 @@
     add x6, x6, #Ninflate_s_dist - 20480
     add x5, x0, #1, lsl #12
     add x5, x5, #Ninflate_s_lit - 4096
-    mov w8, #2047
     ldr x16, [x0, #Ninflate_s_joined]
     cmp x16, #1
     b.ne 4f
@@ -752,33 +759,58 @@
 .Ninflate_codes:
     // Once the lengths are in place, these tables replace the earlier ones.
     str xzr, [x0, #Ninflate_s_joined]
+    str xzr, [x0, #Ninflate_s_mask]
+    bl .Ninflate_tally
+    add x25, sp, #Ninflate_f_count
+    add x26, sp, #Ninflate_f_next
+    add x21, x0, #Ninflate_s_counts
+    mov x27, #8
+    bl .Ninflate_space
+    cbnz w16, .Ninflate_wait_header
+    add x25, x25, #64
+    add x26, x26, #64
+    add x21, x21, #128
+    bl .Ninflate_space
+    cbnz w16, .Ninflate_wait_header
+    // A short input does not repay tables beyond its longest code. Nothing
+    // needs fewer than 8 bits, and longer codes than 11 are rare.
+    mov w21, #11
+    sub x16, x10, x1
+    cmp x16, #2048
+    ccmp x27, x21, #2, lt
+    csel x21, x27, x21, lo
+    mov x8, #-1
+    lsl x8, x8, x21
+    mvn x8, x8
+    str x8, [x0, #Ninflate_s_mask]
+    add x19, sp, #Ninflate_f_lens
     adrp x20, .Ninflate_symbols
     add x20, x20, :lo12:.Ninflate_symbols
-    add x21, x0, #Ninflate_s_counts
     add x22, x0, #Ninflate_s_sorted
     add x23, x0, #1, lsl #12
     add x23, x23, #Ninflate_s_lit - 4096
     mov x24, #288
     add x8, sp, #Ninflate_f_codes
+    add x25, sp, #Ninflate_f_count
+    add x26, sp, #Ninflate_f_next
     bl .Ninflate_table
-    cbnz x16, .Ninflate_refuse
     add x19, sp, #Ninflate_f_dists
     add x20, x20, #2304
-    add x21, x0, #Ninflate_s_counts + 128
     add x22, x0, #4064
     add x22, x22, #Ninflate_s_sorted + 2304 - 4064
     mov x23, x6
     mov x24, #32
     add x8, x8, #576
+    add x25, sp, #Ninflate_f_count + 64
+    add x26, sp, #Ninflate_f_next + 64
     bl .Ninflate_table
-    cbnz x16, .Ninflate_refuse
     add x5, x0, #1, lsl #12
     add x5, x5, #Ninflate_s_lit - 4096
     sub x16, x10, x1
     cmp x16, #2048
     b.lt 1f
     bl .Ninflate_join
-1:  mov w8, #2047
+1:  ldr x8, [x0, #Ninflate_s_mask]
     mov x30, #0
     // The header is valid. Only now commit to this block.
     ldr x16, [sp, #Ninflate_f_start + 8]
@@ -802,6 +834,11 @@
     ldr x16, [x0, #Ninflate_s_fixed]
     cmp x16, #1
     b.ne 1f
+    ldr x16, [x0, #Ninflate_s_mask]
+    sub x17, x16, #255
+    cmp x17, #2047 - 255
+    b.hi 1f
+    mov x8, x16
     ldr x16, [sp, #Ninflate_f_start + 8]
     ldr x15, [sp, #Ninflate_f_start + 16]
     ldr x17, [sp, #Ninflate_f_start]
@@ -836,8 +873,6 @@
     b .Ninflate_codes
 
 // Return to the start of the block, whose header the Vela code will parse.
-.Ninflate_refuse:
-    mov w8, #2047
 .Ninflate_wait_header:
     ldp x1, x3, [sp, #Ninflate_f_start]
     ldr x4, [sp, #Ninflate_f_start + 16]
@@ -846,100 +881,149 @@
     mov x12, #0
     b .Ninflate_leave
 
-// Build a complete code. Takes lengths at x19 padded with zeros, entries for
-// each symbol at x20, and the words for counts at x21, for sorted symbols at
-// x22 and for the table at x23. x24 is the padded number of symbols. Returns
-// x16 = 0, or nonzero for a code that is not complete.
-// Records the reversed codes of at most 11 bits at x8.
-// Preserves x19 to x24 and uses x7, x12, x15 to x17, x25 to x27 and v0 to v3.
-.Ninflate_table:
-    add x25, sp, #Ninflate_f_count
-    movi v0.2d, #0
-    stp q0, q0, [x25]
-    stp q0, q0, [x25, #32]
-    mov x15, #0
-1:  ldrb w16, [x19, x15]
-    ldr w17, [x25, x16, lsl #2]
-    add w17, w17, #1
-    str w17, [x25, x16, lsl #2]
-    add x15, x15, #1
-    cmp x15, x24
+// Count the codes of each length in both alphabets at once. All 320 lengths
+// fit into registers, so each length takes one compare per 16 symbols.
+// Uses x15 to x17, v0 to v7 and v16 to v31.
+.Ninflate_tally:
+    add x15, sp, #Ninflate_f_lens
+    ldp q0, q1, [x15]
+    ldp q2, q3, [x15, #32]
+    ldp q4, q5, [x15, #64]
+    ldp q6, q7, [x15, #96]
+    ldp q16, q17, [x15, #128]
+    ldp q18, q19, [x15, #160]
+    ldp q20, q21, [x15, #192]
+    ldp q22, q23, [x15, #224]
+    ldp q24, q25, [x15, #256]
+    ldp q26, q27, [x15, #288]
+    add x15, sp, #Ninflate_f_count
+    mov w16, #15
+1:  dup v28.16b, w16
+    cmeq v29.16b, v26.16b, v28.16b
+    cmeq v30.16b, v27.16b, v28.16b
+    add v29.16b, v29.16b, v30.16b
+    neg v29.16b, v29.16b
+    addv b29, v29.16b
+    add x17, x15, x16, lsl #2
+    str s29, [x17, #64]
+    cmeq v29.16b, v0.16b, v28.16b
+    cmeq v30.16b, v1.16b, v28.16b
+.irp a, 2, 4, 6, 16, 18, 20, 22, 24
+    cmeq v31.16b, v\a\().16b, v28.16b
+    add v29.16b, v29.16b, v31.16b
+.endr
+.irp a, 3, 5, 7, 17, 19, 21, 23, 25
+    cmeq v31.16b, v\a\().16b, v28.16b
+    add v30.16b, v30.16b, v31.16b
+.endr
+    add v29.16b, v29.16b, v30.16b
+    neg v29.16b, v29.16b
+    uaddlv h29, v29.16b
+    str s29, [x17]
+    subs w16, w16, #1
     b.ne 1b
-    str wzr, [x25]
-    str xzr, [x21]
-    add x26, sp, #Ninflate_f_next
+    ret
+
+// Turn the counts at x25 into the first position for each length at x26 and
+// copy them to the words at x21. Codes of no length go behind all others.
+// Returns w16 = 0 for a complete code, and the longest length in x27 if it
+// is above the value there. Uses x12, x15 and x17.
+.Ninflate_space:
     mov x15, #1
     mov w16, #0                     // code space used, in units of 2^-15
     mov w17, #0                     // symbols so far
-2:  str w17, [x26, x15, lsl #2]
-    ldr w27, [x25, x15, lsl #2]
-    str x27, [x21, x15, lsl #3]
-    add w17, w17, w27
+    str xzr, [x21]
+1:  str w17, [x26, x15, lsl #2]
+    ldr w12, [x25, x15, lsl #2]
+    str x12, [x21, x15, lsl #3]
+    add w17, w17, w12
     lsl w16, w16, #1
-    add w16, w16, w27
+    add w16, w16, w12
+    cmp w12, #0
+    ccmp x15, x27, #0, ne
+    csel x27, x15, x27, hi
     add x15, x15, #1
     cmp x15, #16
-    b.ne 2b
-    mov w27, #32768
-    subs w16, w16, w27
-    b.ne 9f
-    // Sort the symbols by code.
+    b.ne 1b
+    str w17, [x26]
+    sub w16, w16, #8, lsl #12
+    ret
+
+// Build a complete code. Takes x24 lengths at x19, the entry for each symbol
+// at x20, the counts at x25 and the positions at x26. Writes the symbols in
+// the order of their codes at x22, and a table for x21 bits at x23. Records
+// the reversed codes of at most x21 bits at x8.
+// Preserves x8 and x19 to x25. Uses x7, x12, x15 to x17, x26, x27, v0 to v3.
+.Ninflate_table:
     mov x15, #0
-3:  ldrb w16, [x19, x15]
-    cbz w16, 4f
-    ldr w17, [x26, x16, lsl #2]
-    str x15, [x22, x17, lsl #3]
-    add w17, w17, #1
-    str w17, [x26, x16, lsl #2]
-4:  add x15, x15, #1
+1:  ldr x16, [x19, x15]
+    cbz x16, 2f
+.rept 8
+    and w17, w16, #15
+    lsr x16, x16, #8
+    ldr w27, [x26, x17, lsl #2]
+    str x15, [x22, x27, lsl #3]
+    add w27, w27, #1
+    str w27, [x26, x17, lsl #2]
+    add x15, x15, #1
+.endr
+    sub x15, x15, #8
+2:  add x15, x15, #8
     cmp x15, x24
-    b.ne 3b
+    b.ne 1b
     // Fill the part of the table that the current length indexes, and double
     // it before moving on to the next length. x12 counts codes of x15 bits.
     mov x26, x22
     mov x12, #0
     mov x15, #1
-5:  lsl x12, x12, #1
+3:  lsl x12, x12, #1
     ldr w27, [x25, x15, lsl #2]
-    cbz w27, 7f
-6:  ldr x16, [x26], #8
-    ldr x17, [x20, x16, lsl #3]
-    add x17, x17, x15
-    rbit w16, w12
     neg w7, w15
-    lsr w16, w16, w7
-    str x17, [x23, x16, lsl #3]
-    ldur x17, [x26, #-8]
-    strh w16, [x8, x17, lsl #1]
+    cbz w27, 5f
+4:  ldr x16, [x26], #8
+    rbit w17, w12
+    lsr w17, w17, w7
+    strh w17, [x8, x16, lsl #1]
+    ldr x16, [x20, x16, lsl #3]
+    add x16, x16, x15
+    str x16, [x23, x17, lsl #3]
     add x12, x12, #1
     subs w27, w27, #1
-    b.ne 6b
-7:  cmp x15, #11
+    b.ne 4b
+5:  cmp x15, x21
     b.eq 8f
     mov x17, #8
     lsl x17, x17, x15
     add x16, x23, x17
     mov x7, x23
-10: ldr q0, [x7], #16
+    add x15, x15, #1
+    cmp x17, #64
+    b.lo 7f
+6:  ldp q0, q1, [x7], #32
+    ldp q2, q3, [x7], #32
+    stp q0, q1, [x16], #32
+    stp q2, q3, [x16], #32
+    subs x17, x17, #64
+    b.ne 6b
+    b 3b
+7:  ldr q0, [x7], #16
     str q0, [x16], #16
     subs x17, x17, #16
-    b.ne 10b
-    add x15, x15, #1
-    b 5b
+    b.ne 7b
+    b 3b
     // The remaining prefixes belong to longer codes.
 8:  mov w17, #0x80
     movk w17, #0x1fd, lsl #16
-11: cmp x12, #2048
-    b.hs 12f
+    mov x26, #1
+    lsl x26, x26, x21
+9:  cmp x12, x26
+    b.hs 1f
     rbit w16, w12
-    lsr w16, w16, #21
+    lsr w16, w16, w7
     str x17, [x23, x16, lsl #3]
     add x12, x12, #1
-    b 11b
-12: mov x16, #0
-    ret
-9:  mov x16, #1
-    ret
+    b 9b
+1:  ret
 
 // Join entries whose codes all fall within the 11 bits of the index. A length
 // takes in its distance, and a short literal takes in what follows it. Joined
