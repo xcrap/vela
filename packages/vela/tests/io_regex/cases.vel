@@ -1,0 +1,72 @@
+import regex
+import reference
+import tiny
+import scan
+
+// Answer every case of io_regex.py with each engine. The first answer goes
+// to the Rust and Python oracles. Any engine that differs adds a line.
+fn size(data: u8[], at: u64) -> u64 {
+    return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24)
+}
+
+// BEGIN ENGINE
+fn regexAnswer(pattern: string, data: u8[], starts: u8[], room: u64) -> string {
+    r = regex.build(pattern, room)
+    if !r.ok { return "invalid" }
+    p = r.value
+    out = stringVector()
+    found = regex.count(p, data)
+    push(mut out, "count " + text(found))
+    if regex.matches(p, data) != (found != 0) { push(mut out, "matches") }
+    for i in 0..starts.len / 4 {
+        m = regex.find(p, data, size(starts, i * 4))
+        if m.found { push(mut out, text(m.start) + "-" + text(m.end)) }
+        else { push(mut out, "none") }
+    }
+    spans = vector()
+    total = regex.lines(p, data, mut spans)
+    push(mut out, "lines " + text(total))
+    if regex.countLines(p, data) != total { push(mut out, "countLines") }
+    at = 0
+    for i in 0..spans.len / 2 {
+        one = regex.line(p, data, at)
+        if !one.found || one.start != spans[i * 2] || one.end != spans[i * 2 + 1] { push(mut out, "line") }
+        at = one.end + 1
+        push(mut out, text(spans[i * 2]) + "-" + text(spans[i * 2 + 1]))
+    }
+    one = regex.line(p, data, at)
+    if one.found { push(mut out, "extra line") }
+    return joinText(out, " ")
+}
+// END ENGINE
+
+fn main() {
+    data = readBlob(arg(1))?
+    at = 0
+    answers = stringVector()
+    while at < data.len {
+        a = at + 4
+        b = a + size(data, at)
+        c = b + 4
+        d = c + size(data, b)
+        e = d + 4
+        at = e + size(data, d)
+        pattern = scan.asText(view(data, a, b - a))?
+        first = regexAnswer(pattern, view(data, c, d - c), view(data, e, at - e), 65536)
+        push(mut answers, first)
+        owned = snapshot(data, c, d - c)?
+        other = regexAnswer(pattern, owned, view(data, e, at - e), 0)
+        if other != first { push(mut answers, "! lazy " + other) }
+        other = referenceAnswer(pattern, view(data, c, d - c), view(data, e, at - e), 65536)
+        if other != first { push(mut answers, "! reference " + other) }
+        other = tinyAnswer(pattern, view(data, c, d - c), view(data, e, at - e), 0)
+        if other != first { push(mut answers, "! tiny lazy " + other) }
+        other = tinyAnswer(pattern, owned, view(data, e, at - e), 65536)
+        if other != first { push(mut answers, "! tiny " + other) }
+        if answers.len > 1000 {
+            print(joinText(answers, "\n"))
+            clear(mut answers)
+        }
+    }
+    if answers.len != 0 { print(joinText(answers, "\n")) }
+}
