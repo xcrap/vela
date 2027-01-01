@@ -251,6 +251,79 @@ class ScalarLoops(unittest.TestCase):
     {after}
 """)
 
+    def test_shifted_operand_keeps_both_temporaries_and_joins(self):
+        for edge in ("", "cbz x7, .restore", "cbz x7, .operand", "cbz x7, .shift"):
+            rhs = {"cbz x7, .restore": 7, "cbz x7, .operand": 71}.get(edge, 4)
+            image = self.counted(f"""
+    {edge}
+    mov x12, x0
+.shift:
+    lsr x0, x0, #4
+.operand:
+    mov x1, x0
+.restore:
+    mov x0, x12
+    eor x0, x0, x1
+""", "mov x0, #71\nmov x1, #7\nmov x12, #29", f"""
+    cmp x12, #{29 if edge else 71}
+    b.ne vc_trap
+    cmp x1, #{rhs}
+    b.ne vc_trap
+    cmp x0, #{(29 if edge else 71) ^ rhs}
+    b.ne vc_trap
+""", count=1)
+            direct = bytes.fromhex("49 89 d8 48 89 de 48 c1 ee 04")
+            self.assertEqual(direct in image, not edge)
+
+    def test_copied_product_operand_live_or_entered(self):
+        for edge, live in (("", False), ("", True), ("cbz x7, .mul", False)):
+            image = self.counted(f"""
+    {edge}
+    mov x1, x19
+.mul:
+    mul x0, x0, x1
+    lsr x0, x0, #1
+    {"mov x20, x1" if live else ""}
+    mov x1, x21
+""", "mov x0, #13\nmov x1, #3\nmov x19, #7\nmov x20, #0\nmov x21, #91", f"""
+    cmp x0, #{19 if edge else 45}
+    b.ne vc_trap
+    cmp x20, #{7 if live else 0}
+    b.ne vc_trap
+    cmp x1, #91
+    b.ne vc_trap
+""", count=1)
+            self.assertEqual(bytes.fromhex("49 0f af d9") in image, not (edge or live))
+
+    def test_indexed_load_with_alternate_address_and_base(self):
+        for edge, value in (("", 17), ("cbz x7, .address", 13), ("cbz x7, .load", 11)):
+            image = self.counted(f"""
+    {edge}
+    mov x0, x21
+.address:
+    add x0, x0, x1, lsl #3
+.load:
+    ldr x0, [x0]
+""", """
+    sub sp, sp, #32
+    mov x0, sp
+    add x21, sp, #8
+    mov x1, #11
+    str x1, [sp]
+    mov x1, #13
+    str x1, [sp, #8]
+    mov x1, #17
+    str x1, [sp, #16]
+    mov x1, #1
+""", f"""
+    cmp x0, #{value}
+    b.ne vc_trap
+    cmp x1, #1
+    b.ne vc_trap
+    add sp, sp, #32
+""", count=1)
+            self.assertEqual(bytes.fromhex("49 8b 5c f5 00") in image, not edge)
+
     def test_frame_store_forwarding(self):
         image = self.counted("""
     str x0, [x29, #8]
@@ -322,6 +395,47 @@ class ScalarLoops(unittest.TestCase):
     b.ne vc_trap
     add sp, sp, #16
 """, count=1)
+
+    def test_borrow_unused_x2_keeps_frame_and_restores_both_exits(self):
+        for limit in (2, 4):
+            image = self.execute(f"""
+    sub sp, sp, #16
+    mov x29, sp
+    mov x2, #79
+    mov x7, #0
+    mov x8, #3
+    mov x9, #7
+    mov x10, #11
+    mov x11, #{limit}
+    mov x0, #9
+    str x0, [x29, #8]
+.Lrepeat182:
+    ldr x0, [x29, #8]
+    add x0, x0, x9
+    add x0, x0, x10
+    str x0, [x29, #8]
+    add x7, x7, #1
+    cmp x7, x11
+    b.hs .checked
+    cmp x7, x8
+    b.lo .Lrepeat182
+.checked:
+    b.ne vc_trap
+    b.lo vc_trap
+    cmp x2, #79
+    b.ne vc_trap
+    cmp x7, #{min(limit, 3)}
+    b.ne vc_trap
+    mov x1, sp
+    cmp x29, x1
+    b.ne vc_trap
+    ldr x0, [x29, #8]
+    cmp x0, #{9 + 18*min(limit, 3)}
+    b.ne vc_trap
+    add sp, sp, #16
+""")
+            # Write X11 back from RDX and restore RDI on each exit.
+            self.assertEqual(image.count(bytes.fromhex("66 4c 0f 6e d2 5f e9")), 2)
 
     def test_bounds_exit_restores_all_five_spills_flags_and_frame(self):
         image = self.execute("""

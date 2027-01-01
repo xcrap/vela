@@ -1,6 +1,6 @@
 // Public: index emit pushes initialize pair arguments localSource loadLocal
 // Write counted values into the unused space of a managed word or byte
-// vector. An empty byte vector may reserve its final capacity before
+// vector. An empty vector may reserve its final capacity before
 // the first push. Other vectors grow as usual. Reproduce the scalar
 // loop's exit state when a batch finishes the entire range.
 import x86
@@ -699,15 +699,36 @@ fn vectorStart(src: u8[], i: u64, bytes: bool, symbols: dict, scans: u64[]) -> b
            x86row.word(src, call+1) == 0xf9000be0 && x86row.word(src, call+2) == 0x910003e0
 }
 
-// Only reserve ahead of the normal byte growth policy. A custom
+// Only reserve ahead of the normal vector growth policy. A custom
 // runtime that changes the initial size or doubling must grow itself.
-fn doubles(src: u8[], symbols: dict, size: u64) -> bool {
+fn doubles(src: u8[], symbols: dict, scans: u64[], byte: bool) -> bool {
+    size = scans.len
     grow = symbols[".Kgrow_vector"] / 4
     bytes = symbols["vc_push_byte"] / 4
-    if grow < 80 || grow+8 >= size || bytes < 80 || bytes+13 >= size { return false }
-    return x86row.word(src,bytes+11) == 0xd2800003 &&
-           x86row.word(src,bytes+12) == (0x14000000 | ((grow-bytes-12) & 0x3ffffff)) &&
-           x86row.word(src,grow+3) == 0xab0c0180 && // adds x0,x12,x12
+    if grow < 80 || grow+8 >= size { return false }
+    if byte {
+        if bytes < 80 || bytes+13 >= size || x86row.word(src,bytes+11) != 0xd2800003 ||
+           x86row.word(src,bytes+12) != (0x14000000 | ((grow-bytes-12) & 0x3ffffff)) { return false }
+    } else {
+        // Require the checked word allocator, including its normal
+        // free-list search and the growth path's word-size limit.
+        slow = symbols[".Awords"] / 4
+        if slow < 80 || slow >= size || scans[slow] != ((11 << 32) | 11) ||
+           symbols[".Kwords_allocate"]+8 != slow*4 || symbols["vc_push"]+40 != 4*grow ||
+           grow+21 >= size || x86row.word(src,grow-1) != 0xd2800063 ||
+           x86row.word(src,grow+7) != 0x1400000d || x86row.word(src,grow+8) != 0xb4000083 ||
+           x86row.word(src,grow+9) != 0xd357fc09 || x86row.word(src,grow+20) != 0xb4000063 {
+            return false
+        }
+        trap = x86row.word(src,grow+10)
+        call = x86row.word(src,grow+21)
+        if (trap & 0xff00001f) != 0xb5000009 ||
+           4*(grow+10+x86control.signedBits(trap >> 5, 19)) != symbols["vc_trap"] ||
+           (call >> 26) != 37 || 4*(grow+21+x86control.signedBits(call,26)) != symbols["vc_array"] {
+            return false
+        }
+    }
+    return x86row.word(src,grow+3) == 0xab0c0180 && // adds x0,x12,x12
            x86row.word(src,grow+5) == 0xb5000060 && // cbnz x0,resize
            x86row.word(src,grow+6) == 0xd2800100    // mov x0,#8
 }
@@ -720,14 +741,19 @@ fn counted(src: u8[], first: u64, values: Series, symbols: dict, mut scans: u64[
     start = first-20
     if bytes { start = first-17 }
     if start < 80 { return }
-    // A byte vector constructed without a capacity has a zeroed
+    // A vector constructed without a capacity has a zeroed
     // stack header. It can start at the final geometric capacity
     // when the entire append sequence has already been proved safe.
     if !vectorStart(src, start, bytes, symbols, scans) {
-        if !bytes || frame(x86row.word(src, values.call-1)) || !doubles(src, symbols, scans.len) { return }
+        if frame(x86row.word(src, values.call-1)) || !doubles(src, symbols, scans, bytes) { return }
         start = first-14
-        target = symbols["vc_bytes"] / 4
-        if target < 80 || target >= scans.len || scans[target] != ((11 << 32) | 5) { return }
+        target = symbols["vc_array"] / 4
+        expected = 11 << 32
+        if bytes {
+            target = symbols["vc_bytes"] / 4
+            expected = expected | 5
+        }
+        if target < 80 || target >= scans.len || scans[target] != expected { return }
         for j in start..first-10 { if scans[j] != 0 { return } }
         if x86row.word(src,start) != 0xa9be7fff || x86row.word(src,start+1) != 0xa9017fff ||
            x86row.word(src,start+2) != 0x910003e0 { return }
@@ -781,19 +807,76 @@ fn resume(link: u64, next: u64, flags: u64, mut out: u8[], at: u64) -> u64 {
     return x86control.rel(mut out, p, next)
 }
 
-// A fresh byte vector doubles from eight. Once the final buffer
-// needs a mapping, reserve the same power of two in one call. Leave
+// A reclaimed arena tail can hold a fresh word vector without a
+// collection or initial clear of the range the loop overwrites. The
+// previous high-water mark lies within the checked runtime capacity.
+// Record the full physical size, zero spare words and padding, then
+// transfer directly to the matched, non-allocating append loop.
+// RBX holds the final capacity. A fresh fitting tail still needs
+// the ordinary allocator. When space is tight, keep scalar growth.
+fn reuseWords(bound: u64, symbols: dict, bss: u64, mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    used = bss+(symbols[".Kused"] & 0xffffffff)
+    size = symbols[".Karena_end"]-symbols[".Karena"]
+    p = x86.op(mut out, at, 0x488b05)
+    p = x86control.rel(mut out, p, used)
+    // Reject malformed or unaligned offsets before adding the extent.
+    p = x86.op(mut out, p, 0x48a90f0000000f85)
+    push(mut misses, p)
+    p = x86.op(mut out, p+4, 0x483d)
+    p = x86.put(mut out, p, 4, size)
+    p = x86.op(mut out, p, 0x0f87)
+    push(mut misses, p)
+    p = x86.op(mut out, p+4, 0x8d14dd20000000) // extent = capacity*8+32
+    p = x86.op(mut out, p, 0x4c8d1c104981fb) // r11 = used + extent
+    p = x86.put(mut out, p, 4, size)
+    p = x86.op(mut out, p, 0x0f87)
+    push(mut misses, p)
+    p = x86.op(mut out, p+4, 0x4c8d15)
+    p = x86control.rel(mut out, p, bss+(symbols[".Karena"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4b8d0c1a483b0d) // end of reservation
+    p = x86control.rel(mut out, p, bss+(symbols[".Adirty_end"] & 0xffffffff))
+    fresh = x86.op(mut out, p, 0x0f87)
+    p = x86.op(mut out, fresh+4, 0x4c891d)
+    p = x86control.rel(mut out, p, used)
+    p = x86.op(mut out, p, 0x4901c2ffc2498912) // block = arena + used, set allocated bit
+    p = x86.op(mut out, p, 0x49895a088d4b02) // length, capacity + 2
+    p = x86.store(mut out, p, 3, 9)
+    p = x86.load(mut out, p, 0, bound)
+    p = x86.op(mut out, p, 0x498d5a10488d3cc3) // payload, first spare
+    p = x86.op(mut out, p, 0x29c131c0f348ab) // rep stosq
+    done = x86.op(mut out, p, 0xe9)
+    x86control.rel(mut out, fresh, done+4)
+    return done
+}
+
+// Both fresh vector kinds double from eight. For buffers larger
+// than 512 KiB, reserve the same power of two in one call. Leave
 // the count at zero and enter the checked loop as usual. The allocator
 // clears all spare capacity, including the byte after the logical end.
-fn presize(src: u8[], i: u64, offsets: u64[], symbols: dict, mut out: u8[], at: u64) -> u64 {
+fn presize(src: u8[], i: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 0, source(src,i+6))
-    small = x86.op(mut out, p, 0x483d000008000f86) // n <= 512 KiB
-    large = x86.op(mut out, small+4, 0x483d000040000f87) // n > 4 MiB
+    values = series(src, i+14, offsets.len)
+    minimum = 65536
+    if values.mask != 0 { minimum = 524288 }
+    p = x86.op(mut out, p, 0x483d)
+    p = x86.put(mut out, p, 4, minimum)
+    small = x86.op(mut out, p, 0x0f86)
+    // 2^22 is the largest doubled capacity below vc_array's 2^23 limit.
+    large = x86.op(mut out, small+4, 0x483d000040000f87)
     p = x86.op(mut out, large+4, 0xffc80fbdc8ffc1) // 1 + bsr(n-1)
     p = x86.op(mut out, p, 0xbb01000000d3e3) // capacity
+    misses = vector()
+    entry = symbols["vc_bytes"] / 4
+    reused = 0
+    if values.mask == 0 {
+        entry = symbols["vc_array"] / 4
+        reused = reuseWords(source(src,i+6), symbols, bss, mut out, p, mut misses)
+        p = reused+4
+    }
     p = x86control.remember(mut out, p, 5)
     p = x86.op(mut out, p, 0xe9)
-    p = x86control.rel(mut out, p, x86control.target(symbols["vc_bytes"]/4,offsets))
+    p = x86control.rel(mut out, p, x86control.target(entry, offsets))
+    if reused != 0 { x86control.rel(mut out, reused, p) }
     p = x86.op(mut out, p, 0x4983ee2031c9) // sp -= 32
     p = x86.op(mut out, p, 0x49890e49894e18) // count, padding
     p = x86.op(mut out, p, 0x488b43f849894608) // capacity
@@ -801,6 +884,7 @@ fn presize(src: u8[], i: u64, offsets: u64[], symbols: dict, mut out: u8[], at: 
     p = x86control.rel(mut out, p, offsets[i+2])
     x86control.rel(mut out, small, p)
     x86control.rel(mut out, large, p)
+    for miss in misses { x86control.rel(mut out, miss, p) }
     return p
 }
 
@@ -835,7 +919,7 @@ fn initialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
     stack = x86.op(mut out, p, 0x4939c60f82)
     out[before] = stack+4-before-1
     if first == 0 && n == 14 {
-        p = presize(src, i, offsets, symbols, mut out, stack+4)
+        p = presize(src, i, offsets, symbols, bss, mut out, stack+4)
         x86control.rel(mut out, stack, p)
         return p
     }

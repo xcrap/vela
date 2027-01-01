@@ -401,9 +401,11 @@ class IndexedLoops(unittest.TestCase):
     mov x8, #2
     mov x9, #3
     mov x10, #4
+    mov x2, #71
     mov x0, #7
     str x0, [x29, #{slot}]
 .Lrepeat310:
+    add x2, x2, #1
     ldr x1, [x29, #{slot}]
     add x0, x1, x8
     add x0, x0, x9
@@ -412,6 +414,8 @@ class IndexedLoops(unittest.TestCase):
     add x6, x6, #1
     cmp x6, x7
     b.lo .Lrepeat310
+    b.ne vc_trap
+    cmp x2, #82
     b.ne vc_trap
     cmp x1, #97
     b.ne vc_trap

@@ -581,9 +581,46 @@ fn decline(mut out: u8[], at: u64, branch: u64, mut exits: vector) -> u64 {
     return p+1
 }
 
-// The outgoing row owns its current buffer even after a swap. Only
-// recycle exact small arena blocks. Leave empty vectors, mappings and
-// large or unfamiliar layouts to GC. No guest register changes here.
+// Keep the maximum dirty address across drops and earlier sweeps.
+// RCX = bins, R10 = block header, RDX = extent.
+fn dirtyVector(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4c01d2) // end = header + extent
+    dirty = x86.op(mut out, p, 0x483b910809000076)
+    p = x86.op(mut out, dirty+1, 0x48899108090000)
+    out[dirty] = p-dirty-1
+    p = x86.op(mut out, p, 0x31d2)
+    return x86.op(mut out, p, 0x48899198080000) // disable cached split
+}
+
+// Rewind a large, exclusively owned word buffer only if it occupies
+// the very end of the arena. Never remove an intervening allocation
+// or free extent. Keep the high-water mark so other users of the
+// reclaimed space still see zeroes. No guest registers change here.
+// R10 = block, R11 = offset, EDX = extent, RAX = used.
+fn dropTail(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    exits = vector()
+    p = decline(mut out, at, 0x81fa0010000072, mut exits) // at least 4096
+    p = decline(mut out, p, 0xf6c20f75, mut exits) // allocated, aligned
+    p = decline(mut out, p, 0x41837a040075, mut exits) // no mark link
+    p = decline(mut out, p, 0x4901d34939c375, mut exits) // offset + extent == used
+    p = x86.op(mut out, p, 0x498b4a08493b4e08) // length == capacity
+    p = decline(mut out, p, 0x75, mut exits)
+    p = decline(mut out, p, 0x493b0e72, mut exits) // capacity >= count
+    p = decline(mut out, p, 0x4881f90000800073, mut exits) // vc_array bound
+    p = x86.op(mut out, p, 0x8d0ccd20000000) // aligned 8*capacity + 32
+    p = decline(mut out, p, 0x83e1f039d175, mut exits)
+    p = x86.op(mut out, p, 0x4929d34c891d) // used -= extent
+    p = x86control.rel(mut out, p, bss+(symbols[".Kused"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x488d0d)
+    p = x86control.rel(mut out, p, bss+(symbols[".Abins"] & 0xffffffff))
+    p = dirtyVector(mut out, p)
+    for target in exits { out[target] = p-target-1 }
+    return p
+}
+
+// The outgoing row owns its current buffer even after a swap. Recycle
+// exact small arena blocks or an exact large word buffer at the tail.
+// Leave empty vectors, mappings and unfamiliar layouts to GC.
 fn dropVector(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     exits = vector()
     p = x86.op(mut out, at, 0x4d8b56104983ea10) // r10 = data - 16
@@ -599,8 +636,8 @@ fn dropVector(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     // other flags and misaligned sizes in the same unsigned test.
     // For [32,4096) the surviving quotient is exactly extent/16 - 2.
     p = x86.op(mut out, p, 0x8d4ae0c1c904) // ror ecx,4
-    p = decline(mut out, p, 0x81f9fe00000073, mut exits)
-    p = decline(mut out, p, 0x4901d34939c377, mut exits)
+    large = x86.op(mut out, p, 0x81f9fe00000073)
+    p = decline(mut out, large+1, 0x4901d34939c377, mut exits)
     p = x86.op(mut out, p, 0x498b4208493b4608) // buffer length == capacity
     p = decline(mut out, p, 0x75, mut exits)
     p = x86.op(mut out, p, 0xb81201000029c8) // bin = 274 - quotient
@@ -611,17 +648,16 @@ fn dropVector(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4c8b1cc1) // previous head
     p = x86.op(mut out, p, 0x4989124d895a08) // free extent and link
     p = x86.op(mut out, p, 0x4c8914c1) // new head
-    p = x86.op(mut out, p, 0x4c01d2) // end = header + extent
-    dirty = x86.op(mut out, p, 0x483b910809000076)
-    p = x86.op(mut out, dirty+1, 0x48899108090000)
-    out[dirty] = p-dirty-1
-    p = x86.op(mut out, p, 0x31d2)
-    p = x86.op(mut out, p, 0x48899198080000) // disable cached split
+    p = dirtyVector(mut out, p)
     // Empty chains do not yet have a bit in the five-word bitmap.
     linked = x86.op(mut out, p, 0x4d85db75)
     p = x86.op(mut out, linked+1, 0x480fab81c0080000)
     out[linked] = p-linked-1
     for target in exits { out[target] = p-target-1 }
+    done = x86.op(mut out, p, 0xeb)
+    out[large] = done-large
+    p = dropTail(symbols, bss, mut out, done+1)
+    out[done] = p-done-1
     return p
 }
 

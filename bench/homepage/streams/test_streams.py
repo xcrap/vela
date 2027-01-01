@@ -55,6 +55,15 @@ class Checks(unittest.TestCase):
                             "123456789012345678", "12345678901234567.8", "18446744073709551615",
                             "3.1415926535897932384626433832795028841971"]:
                 check("[" + literal + "]", ["vela"])
+            # Rounding the integer coefficient before division gives a
+            # different binary64 value on each side of these powers of two.
+            # Isolate each number so opposite errors cannot cancel in the sum.
+            for literal in ("16383.999999999999", "16384.000000000013",
+                            "127.99999999999999", "128.00000000000005",
+                            "15.999999999999999", "16.000000000000009",
+                            "0.9999999999999999", "1.0000000000000003",
+                            "0.015624999999999999", "0.015625000000000009"):
+                check("[" + literal + ",null,false,true]", ["vela"])
             for position in range(1, 19):
                 for n in range(9007199254740990, 9007199254740996):
                     raw = str(n).zfill(position + 1)
@@ -71,6 +80,11 @@ class Checks(unittest.TestCase):
             for width in range(1, 20):
                 for suffix in ('', 'e2', 'E-3'):
                     check('1.' + ('1234567890' * 2)[:width] + suffix, ["vela"])
+            # Keep enough trailing data to exercise a full 16-byte
+            # fractional scan, even for an exponent in the first few lanes.
+            for width in range(1, 17):
+                prefix = "7." + "3" * width
+                check("[" + prefix + "E-2,true,null,false,[]]", ["vela"])
             rng = random.Random(37)
             values = []
             for n in range(1, 19):
@@ -134,6 +148,10 @@ class Checks(unittest.TestCase):
                          b'{"k":}', b'{"x":1]', b"{true:1}", b"null false", b"[,]", b"[1, ]",
                          b'["\\uDC00"]', b'["\\uD800\\u1234"]', b'["\\uFFFF\\"]',
                          b'{"k":[' * 64 + b"{}" + b"]}" * 64]
+            for width in range(1, 17):
+                prefix = b"[7." + b"3" * width
+                for exponent in (b"e", b"E+", b"e-"):
+                    malformed.append(prefix + exponent + b",true,null,false,[]]")
             for i in range(32):
                 prefix = b"x" * (i + 8)
                 for bad in [b"\x01", b"\x1f", b"\n", b"\\q", b"\\udfff", b"\\u0000"]:

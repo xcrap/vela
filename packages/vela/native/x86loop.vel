@@ -303,6 +303,7 @@ fn plan(src: u8[], first: u64, last: u64, mut homes: u64[]) -> bool {
     flags = x86row.condition(x86row.word(src, last))
     mask = 0
     product = false
+    frame = false
     for i in first..last+1 {
         w = x86row.word(src, i)
         if x86row.condition(w) || select(w) {
@@ -331,6 +332,7 @@ fn plan(src: u8[], first: u64, last: u64, mut homes: u64[]) -> bool {
             if (!x86row.moveZero(prev) && !x86row.insert(prev)) || ((prev ^ w) & 31) != 0 { return false }
             continue
         }
+        if x86indexed.frame(w) { frame = true }
         uses = operands(w)
         if uses == 0 || (uses & 0x80000000) != 0 { return false }
         mask = mask | uses
@@ -345,6 +347,13 @@ fn plan(src: u8[], first: u64, last: u64, mut homes: u64[]) -> bool {
             if count == 5 || (count == 4 && product) ||
                (count == 3 && (mask & (1 << 29)) != 0) { return false }
             host = (0x251ba >> (4 * count)) & 15 // R10, R11, RCX, saved RBP, RDX
+            // Preserve the frame base for repeated local transfers.
+            // X2 normally lives in RDI. Borrow it only when the entire
+            // loop, including checked memory accesses, leaves X2 alone.
+            if count == 3 {
+                if frame && (mask & 4) == 0 { host = 7 }
+                homes[33] = host
+            }
             count = count + 1
         }
         homes[g] = host + 1
@@ -363,7 +372,7 @@ fn shift(reg: u64, group: u64, bits: u64, mut out: u8[], at: u64) -> u64 {
     return x86.put(mut out, p, 1, bits)
 }
 
-// Follow only copies and immediate arithmetic until the register is
+// Follow only copies, shifts and immediate arithmetic until the register is
 // replaced. Stop on any read, branch or possible fault.
 fn replaced(src: u8[], start: u64, last: u64, reg: u64) -> bool {
     for i in start..last {
@@ -371,7 +380,7 @@ fn replaced(src: u8[], start: u64, last: u64, reg: u64) -> bool {
         if x86row.moveZero(w) { return (w & 31) == reg }
         if x86row.copy(w) {
             if ((w >> 16) & 31) == reg { return false }
-        } else if (w & 0xbf800000) == 0x91000000 {
+        } else if (w & 0xbf800000) == 0x91000000 || x86row.rightShift(w) {
             if ((w >> 5) & 31) == reg { return false }
         } else { return false }
         if (w & 31) == reg { return true }
@@ -426,7 +435,7 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
     d = homes[w & 31] - 1
     n = homes[(w >> 5) & 31] - 1
     m = homes[(w >> 16) & 31] - 1
-    if x86indexed.operands(w) != 0 { return x86indexed.memory(w, homes[31] >= 4, mut out, at) }
+    if x86indexed.operands(w) != 0 { return x86indexed.memory(w, homes[33] == 5, mut out, at) }
     if x86row.copy(w) { return copyReg(m, d, mut out, at) }
     if x86row.compare(w) { return x86.registers(mut out, at, 0x39, m, n) }
     if compare(w) {
@@ -521,6 +530,18 @@ fn update(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[],
     p = x86.registers(mut out, at, opcode, homes[right]-1, homes[left]-1)
     p = copyReg(homes[left]-1, 3, mut out, p)
     return ((i+4) << 32) | p
+}
+
+// A local copied to X1 can feed an in-place binary operation directly
+// if the next expression overwrites X1 before any read or side exit.
+fn copiedOperand(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    if i+2 >= last { return 0 }
+    op = x86row.word(src, i+1)
+    if (op & 0x001f03ff) != 0x00010000 || x86row.binary(op) == 0 ||
+       !replaced(src, i+2, last, 1) || entered(src, first, i, i+1) { return 0 }
+    source = x86row.word(src, i) & 0x001f0000
+    use = (op & ~0x001f0000) | source
+    return ((i+2) << 32) | arithmetic(use, homes, mut out, at)
 }
 
 // Forward MOV into a narrowing AND, or a compare if both successors
@@ -630,9 +651,28 @@ fn leave(homes: u64[], flags: bool, dest: u64, mut out: u8[], at: u64) -> u64 {
         p = x86.save(mut out, p)
     }
     p = x86row.exchange(homes, mut out, p, true)
-    if homes[31] >= 4 { p = x86.op(mut out, p, 0x5d) }
+    if homes[33] != 0 { p = x86.op(mut out, p, 0x58 + homes[33]) }
     p = x86.op(mut out, p, 0xe9)
     return x86control.rel(mut out, p, dest)
+}
+
+// A word read replaces the address in X0. Use the same SIB and
+// displacement as LEA, selecting MOV to consume the address directly.
+// The preceding copy may also disappear unless an edge enters the ADD.
+fn wordRead(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    add = i
+    base = 3
+    w = x86row.word(src, i)
+    if (w & 0xffe0ffff) == 0xaa0003e0 {
+        add = i+1
+        base = homes[(w >> 16) & 31]-1
+    }
+    if add+1 >= last || x86row.word(src, add) != 0x8b010c00 ||
+       x86row.word(src, add+1) != 0xf9400000 || entered(src, first, i, add+1) ||
+       (add != i && entered(src, first, i, add)) { return 0 }
+    p = x86integer.lea(3, base, 6, 3, 0, mut out, at)
+    out[at+1] = 0x8b
+    return ((add+2) << 32) | p
 }
 
 // Keep the frame write visible to aliases. A reload from exactly that
@@ -643,14 +683,14 @@ fn forwardFrame(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out:
     load = store | 0x400000
     next = x86row.word(src, i+1)
     if next == load && !entered(src, first, last, i+1) {
-        p = x86indexed.memory(store, homes[31] >= 4, mut out, at)
+        p = x86indexed.memory(store, homes[33] == 5, mut out, at)
         return ((i+2) << 32) | p
     }
     if i+2 >= last || !x86row.copy(next) || (next & 31) != 0 ||
        x86row.word(src, i+2) != (load | 1) { return 0 }
     from = (next >> 16) & 31
     if from == 1 || entered(src, first, last, i+1) || entered(src, first, last, i+2) { return 0 }
-    p = x86indexed.memory(store, homes[31] >= 4, mut out, at)
+    p = x86indexed.memory(store, homes[33] == 5, mut out, at)
     p = copyReg(3, 6, mut out, p)
     p = copyReg(homes[from]-1, 3, mut out, p)
     return ((i+3) << 32) | p
@@ -659,10 +699,10 @@ fn forwardFrame(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out:
 // Preserve each guest register at both exits. An external jump
 // into the original body still uses the normal register convention.
 fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
-    homes = array(33)
+    homes = array(34)
     if !plan(src, first, last, mut homes) { return 0 }
     p = x86indexed.histogram(src, first, last, homes[32], mut out, at)
-    if homes[31] >= 4 { p = x86.op(mut out, p, 0x55) }
+    if homes[33] != 0 { p = x86.op(mut out, p, 0x50 + homes[33]) }
     p = x86row.exchange(homes, mut out, p, false)
     fault = 0
     cycle = 0
@@ -684,6 +724,14 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         loc[i - first] = p
         w = x86row.word(src, i)
         if i <= skip || x86row.insert(w) { continue }
+        if w == 0x8b010c00 || (w & 0xffe0ffff) == 0xaa0003e0 {
+            read = wordRead(src, first, i, last, homes, mut out, p)
+            if read != 0 {
+                skip = (read >> 32) - 1
+                p = read & 0xffffffff
+                continue
+            }
+        }
         if (w & 0xffe0ffff) == 0xaa0003e0 {
             folded = x86indexed.fold(src, first, i, last, homes, fault, mut out, p)
             if folded != 0 {
@@ -704,10 +752,17 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         if (w & 0xffc003ff) == 0xf90003a0 {
             choice = forwardFrame(src, first, i, last, homes, mut out, p)
         } else if x86row.copy(w) {
+            if x86row.stagedShift(src, i, last) && !entered(src, first, i, i+1) &&
+               !entered(src, first, i, i+2) && !entered(src, first, i, i+3) {
+                p = x86row.shiftOperand(x86row.word(src, i+1), mut out, p)
+                skip = i+3
+                continue
+            }
             choice = update(src, first, i, last, homes, mut out, p)
             if choice == 0 { choice = copiedTest(src, first, i, last, homes, mut out, p) }
             if choice == 0 && (w & 31) == 1 {
-                choice = guardedFold(src, first, i, last, homes, mut out, p)
+                choice = copiedOperand(src, first, i, last, homes, mut out, p)
+                if choice == 0 { choice = guardedFold(src, first, i, last, homes, mut out, p) }
             }
         } else if homes[31] < 5 && (w & 0xff800000) == 0x92000000 {
             choice = x86choose.emit(src, first, i, last, homes, mut out, p)

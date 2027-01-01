@@ -17,7 +17,7 @@ class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
                 sweep_probe=False, split=True, mapped_bounds=True, mark=True, live=True,
-                trap=True, initializers=0, index_probe=False, low_stack=False):
+                trap=True, initializers=0, index_probe=False, low_stack=False, growth=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -43,6 +43,9 @@ class SmallArrays(unittest.TestCase):
                                           ".Asplit:\n    sub x12, x11, x20\n    cmp x12, #48")
             if not bound:
                 runtime = runtime.replace("cmp x0, #4064", "cmp x0, #4048")
+            if not growth:
+                runtime = runtime.replace("mov x0, #8\n    b .Knew_data",
+                                          "mov x0, #16\n    b .Knew_data")
             if not collector:
                 runtime = runtime.replace("lsr x11, x6, #7", "lsr x11, x6, #6")
                 runtime = runtime.replace("and x2, x2, #0x7fffffffffffffff", "mov x2, x2")
@@ -221,6 +224,170 @@ class SmallArrays(unittest.TestCase):
         for size in (1, 16, 160, 162, 163, 177, 4097):
             changed = body.replace("mov x8, #16", f"mov x9, #{size}\n    stur x9, [x19, #-16]\n    mov x8, #16")
             self.execute(changed.replace("cmp x9, #161", f"mov x8, #{size}\n    cmp x9, x8"))
+
+    @staticmethod
+    def word_series(count):
+        return f"""
+    movz x22, #{count & 65535}
+    movk x22, #{count >> 16}, lsl #16
+    stp xzr, xzr, [sp, #-32]!
+    stp xzr, xzr, [sp, #16]
+    mov x0, sp
+    mov x21, x0
+    movz x0, #0
+    mov x12, x0
+    mov x0, x22
+    mov x20, x0
+    mov x0, x12
+    mov x19, x0
+    mov x1, x20
+    mov x0, x19
+    cmp x0, x1
+    b.hs .done
+.Lrepeat932:
+    mov x0, x19
+    mov x1, x0
+    mov x0, x21
+    bl vc_push
+    add x19, x19, #1
+    mov x1, x20
+    cmp x19, x1
+    b.lo .Lrepeat932
+.done:
+"""
+
+    def test_word_vector_tail_reuse(self):
+        # Drop a dirty allocation, then grow a new vector over it.
+        # Check every word, spare slot, padding and the first word
+        # past the physical extent. An ordinary array reusing the
+        # second vector's storage must also see a zeroed payload.
+        for count in (65536, 65537, 131071, *range(131072, 131080), 4194304):
+            capacity = 1 << (count - 1).bit_length()
+            extent = 8 * capacity + 32
+            body = f"""
+    movz x26, #{capacity >> 16}, lsl #16
+    mov x0, x26
+    bl vc_array
+    mov x24, x0
+    add x23, x24, x26, lsl #3
+    mov x25, #-1
+    stp x25, x25, [x23]
+    str x25, [x23, #16]
+    stur x25, [x23, #-8]
+    stp x26, x26, [sp, #-32]!
+    stp x24, xzr, [sp, #16]
+    cmp x24, x0
+.Lvector_drop_v1_47:
+    add sp, sp, #32
+    b.ne vc_trap
+    cmp x24, x0
+    b.ne vc_trap
+    adrp x27, .Kused
+    ldr x7, [x27, :lo12:.Kused]
+    cbnz x7, vc_trap
+    adrp x28, .Adirty_end
+    ldr x7, [x28, :lo12:.Adirty_end]
+    add x6, x23, #16
+    cmp x7, x6
+    b.ne vc_trap
+""" + self.word_series(count) + """
+    b.ne vc_trap
+    cmp x19, x22
+    b.ne vc_trap
+    ldp x4, x5, [sp]
+    cmp x4, x22
+    b.ne vc_trap
+    cmp x5, x26
+    b.ne vc_trap
+    ldp x6, x7, [sp, #16]
+    cbnz x7, vc_trap
+    cmp x6, x24
+    b.ne vc_trap
+    ldur x9, [x6, #-8]
+    cmp x9, x26
+    b.ne vc_trap
+    mov x8, #0
+.active:
+    ldr x9, [x6, x8, lsl #3]
+    cmp x9, x8
+    b.ne vc_trap
+    add x8, x8, #1
+    cmp x8, x22
+    b.lo .active
+    add x7, x26, #2
+.spare:
+    ldr x9, [x6, x8, lsl #3]
+    cbnz x9, vc_trap
+    add x8, x8, #1
+    cmp x8, x7
+    b.lo .spare
+    ldr x9, [x23, #16]
+    cmp x9, x25
+    b.ne vc_trap
+.Lvector_drop_v1_48:
+    add sp, sp, #32
+    ldr x7, [x27, :lo12:.Kused]
+    cbnz x7, vc_trap
+    mov x0, x26
+    bl vc_array
+    ldr x9, [x0, #8]
+    cbnz x9, vc_trap
+    sub x22, x22, #1
+    ldr x9, [x0, x22, lsl #3]
+    cbnz x9, vc_trap
+"""
+            with self.subTest(count=count):
+                image = self.execute(body, capacity=extent+16)
+                self.assertIn(bytes.fromhex("49 8d 5a 10 48 8d 3c c3 29 c1 31 c0 f3 48 ab"), image)
+
+    def test_word_reserve_guards(self):
+        probe = bytes.fromhex("ff c8 0f bd c8 ff c1 bb 01 00 00 00 d3 e3")
+        for count in (0, 1, 16, 65537):
+            body = self.word_series(count) + """
+    ldr x8, [sp]
+    cmp x8, x22
+    b.ne vc_trap
+    add sp, sp, #32
+"""
+            with self.subTest(count=count):
+                self.assertIn(probe, self.execute(body, capacity=2097152))
+                self.assertNotIn(probe, self.execute(body, capacity=2097152, marker=False))
+                self.assertNotIn(probe, self.execute(body, capacity=2097152, bound=False))
+                self.assertNotIn(probe, self.execute(body, capacity=2097152, split=False))
+                self.assertNotIn(probe, self.execute(body, capacity=2097152, growth=False))
+                altered = body.replace("mov x0, sp", "mov x0, sp\n    mov x0, x0")
+                self.assertNotIn(probe, self.execute(altered, capacity=2097152))
+        # One byte short of the final allocation. Above the largest
+        # power of two, preserve the original failing growth step.
+        for count, size in ((65537, 8*131072+31), (4194305, 8*4194304+32)):
+            body = self.word_series(count) + "    add sp, sp, #32\n"
+            self.execute(body, capacity=size, status=70)
+
+    def test_word_drop_guards(self):
+        # A later allocation or an inconsistent owner must prevent
+        # rewinding the arena, including at the first large size.
+        for change in ("mov x0, #1\n    bl vc_array", "mov x7, #509", "mov x8, #507",
+                       "mov x9, #4098\n    stur x9, [x19, #-16]",
+                       "mov x9, #1\n    stur w9, [x19, #-12]"):
+            body = f"""
+    mov x0, #508
+    bl vc_array
+    mov x19, x0
+    mov x7, #508
+    mov x8, #508
+    {change}
+    adrp x20, .Kused
+    ldr x21, [x20, :lo12:.Kused]
+    stp x7, x8, [sp, #-32]!
+    stp x19, xzr, [sp, #16]
+.Lvector_drop_v1_55:
+    add sp, sp, #32
+    ldr x9, [x20, :lo12:.Kused]
+    cmp x9, x21
+    b.ne vc_trap
+"""
+            with self.subTest(change=change):
+                self.execute(body, capacity=16384)
 
     def test_empty_byte_vector_growth(self):
         # The large cases cannot fit in this regular arena. A proven

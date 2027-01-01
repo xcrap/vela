@@ -102,6 +102,73 @@ class Rows(unittest.TestCase):
     add sp, sp, #256
 """)
 
+    def test_row_word_arithmetic_and_live_temporaries(self):
+        # Four borrowed registers, including RAX. The sign mask is
+        # applied before a wrapping product and a logical shift.
+        values = {23: MASK - 2, 26: MASK - 31, 27: 53, 28: (1 << 63) + 71}
+        expected = []
+        lines = ["sub sp, sp, #64", "mov x2, sp", "mov x3, #4"]
+        for reg, value in values.items():
+            lines += load(reg, value)
+        for i, x in enumerate((0, MASK, 1 << 63, 5123)):
+            lines += load(0, x) + [f"str x0, [x2, #{i*16}]"]
+            x ^= values[28]
+            x ^= MASK if x >> 63 else 0
+            product = (x * values[23]) & MASK
+            shifted = product >> 17
+            expected.append(((product | shifted) & values[26]) ^ values[27])
+        lines += """
+.Lrow113:
+    ldr x0, [x2]
+    eor x0, x0, x28
+    mov x12, x0
+    asr x0, x0, #63
+    mov x1, x0
+    mov x0, x12
+    eor x0, x0, x1
+    mov x1, x23
+    mul x0, x0, x1
+    mov x12, x0
+    lsr x0, x0, #17
+    mov x1, x0
+    mov x0, x12
+    orr x0, x0, x1
+    and x0, x0, x26
+    eor x0, x0, x27
+    str x0, [x2, #8]
+    add x2, x2, #16
+    sub x3, x3, #1
+    cbnz x3, .Lrow113
+    cmp x3, #0
+    b.ne vc_trap
+""".strip().splitlines()
+        for reg, value in ((0, expected[-1]), (1, shifted), (12, product), *values.items()):
+            lines += load(4, value) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+        for i, value in enumerate(expected):
+            lines += [f"ldr x1, [sp, #{16*i+8}]"] + load(4, value) + ["cmp x1, x4", "b.ne vc_trap"]
+        image = self.execute("\n".join(lines + ["add sp, sp, #64"]))
+        self.assertIn(BACKEDGE, image)
+        self.assertIn(bytes.fromhex("49 0f af db"), image)  # imul rbx,r11
+
+    def test_shift_join_and_live_multiplier(self):
+        image = self.loop("""
+    tbz x0, #63, .operand
+    mov x12, x0
+    lsr x0, x0, #2
+.operand:
+    mov x1, x0
+    mov x0, x12
+    eor x0, x0, x1
+    mov x1, x23
+    mul x0, x0, x1
+    lsr x0, x0, #1
+    mov x19, x1
+    mov x1, x12
+""", before="mov x12, #11\nmov x23, #5", after="cmp x19, #5\nb.ne vc_trap", expected=30)
+        self.assertIn(BACKEDGE, image)
+        self.assertNotIn(BACKEDGE, self.loop("mul x0, x0, x3"))
+        self.assertNotIn(BACKEDGE, self.loop("lsr x0, x19, #1", before="mov x19, #14"))
+
     def test_joins_and_alternate_entry(self):
         for before in ("", "b .join"):
             image = self.loop("""
