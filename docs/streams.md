@@ -137,8 +137,9 @@ file systems. New files are private to the user, like those from `writeFile`.
 
 `print` writes each line at once, in order with standard error. On macOS a line
 and its line feed go out in one system call, so lines of up to 511 bytes from
-processes that share a pipe stay whole. Linux uses two calls. Print messages and
-buffer data.
+processes that share a pipe stay whole. Linux uses two calls. A full nonblocking
+pipe or terminal makes `print` wait, like `fs.drain`. Print messages and buffer
+data.
 
 ## Copying
 

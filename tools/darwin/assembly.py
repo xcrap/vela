@@ -36,10 +36,34 @@ LINE = """.Kline:
     cmn x0, #4
     b.eq .Kwrite_more
     cmp x0, #0
-    b.le .Kwrite_failed
+    b.le .Kwrite_full
     add x1, x1, x0
     subs x2, x2, x0
     b.ne .Kwrite_more
+    ret
+// A nonblocking pipe or terminal is full. Wait for room, as a blocking one
+// does, and write again. The eight bytes at sp + 32 are one pollfd.
+.Kwrite_full:
+    cmn x0, #11
+    b.ne .Kwrite_failed
+    stp x1, x2, [sp, #-48]!
+    stp x3, x4, [sp, #16]
+    mov x3, #4
+    add x3, x9, x3, lsl #32
+    str x3, [sp, #32]
+    add x0, sp, #32
+    mov x1, #1
+    mov x2, #0
+    mov x3, #0
+    mov x4, #8
+    mov x8, #73
+    svc #0
+    ldp x3, x4, [sp, #16]
+    ldp x1, x2, [sp], #48
+    cmn x0, #4
+    b.eq .Kwrite_more
+    tbnz x0, #63, .Kwrite_full
+    b .Kwrite_more
 """
 DARWIN_LINE = """.Kline:
     ldur x2, [x1, #-8]

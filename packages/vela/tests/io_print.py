@@ -2,11 +2,14 @@
 from collections import Counter
 import os
 from pathlib import Path
+import pty
 import resource
 import shutil
 import signal
 import subprocess
 import tempfile
+import time
+import tty
 import unittest
 
 from io_stream import DARWIN, ROOT, build
@@ -75,6 +78,87 @@ class Print(unittest.TestCase):
             self.assertEqual(p.stdout.read(7), line[:7])
             self.assertEqual(p.stdout.read(), ((line + b"\n") * 2000)[7:])
         self.assertEqual(p.returncode, 0)
+
+    def start(self, out, *args, name="stdout", **options):
+        """Run the program with one output on a nonblocking descriptor, which closes here."""
+        os.set_blocking(out, False)
+        p = subprocess.Popen([self.program, *map(str, args)], **{name: out}, **options)
+        os.close(out)
+        return p
+
+    def finish(self, p):
+        """The exit status and the seconds of CPU time."""
+        _, status, used = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+        return p.returncode, used.ru_utime + used.ru_stime
+
+    def test_nonblocking_pipe(self):
+        """A full pipe makes print wait without spinning. Nothing is lost."""
+        for size in (0, 5, 99, 511, 512, 513, 5000, 70000, 200000):
+            line = b"0123456789"[:max(size, 1)] * (size // 10 + 1)
+            line, count = line[:size], 300000 // (size + 1) + 3
+            a, b = os.pipe()
+            p = self.start(b, "many", count, line.decode())
+            time.sleep(.3)
+            got = b""
+            while part := os.read(a, 4000 + len(got) % 7):
+                got += part
+                time.sleep(.0005)
+            os.close(a)
+            status, used = self.finish(p)
+            self.assertEqual(status, 0, size)
+            self.assertTrue(got == (line + b"\n") * count, size)
+            if size >= 5000:
+                self.assertLess(used, .25, size)
+
+    def test_nonblocking_message(self):
+        """The message of fail waits for room on standard error too."""
+        a, b = os.pipe()
+        os.set_blocking(b, False)
+        filled = 0
+        for size in (4096, 1):
+            try:
+                while True:
+                    filled += os.write(b, b"." * size)
+            except BlockingIOError:
+                pass
+        p = self.start(b, "fail", "a message", name="stderr")
+        time.sleep(.2)
+        self.assertIsNone(p.poll())
+        got = b""
+        while part := os.read(a, 5000):
+            got += part
+        os.close(a)
+        self.assertEqual((self.finish(p)[0], got), (1, b"." * filled + b"a message\n"))
+
+    def test_reader_leaves(self):
+        """The reader closes while print waits, which ends the program as on a blocking pipe."""
+        for ignored, status in ((False, -signal.SIGPIPE), (True, 70)):
+            for size in (9, 300000):
+                a, b = os.pipe()
+                p = self.start(b, "many", 100000, "x" * size, restore_signals=not ignored)
+                self.assertEqual(os.read(a, 5), b"xxxxx")
+                time.sleep(.2)
+                self.assertIsNone(p.poll())
+                os.close(a)
+                self.assertEqual(self.finish(p)[0], status, (ignored, size))
+
+    def test_nonblocking_terminal(self):
+        for size in (5, 99, 3000):
+            a, b = pty.openpty()
+            tty.setraw(b)
+            keep = os.dup(b)
+            want = (b"y" * size + b"\n") * (40000 // size)
+            p = self.start(b, "many", 40000 // size, "y" * size)
+            time.sleep(.2)
+            self.assertIsNone(p.poll())
+            got = b""
+            while len(got) < len(want):
+                got += os.read(a, 300)
+                time.sleep(.0002)
+            self.assertEqual((self.finish(p)[0], got), (0, want))
+            os.close(keep)
+            os.close(a)
 
     @unittest.skipUnless(DARWIN, "Linux sends the line feed separately")
     def test_whole_lines(self):

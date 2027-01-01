@@ -44,8 +44,17 @@ fn kernel(source: string, vectorMode: bool) -> string {
         "    ldp x0, x30, [sp], #16\n    adrp x1, .Klf\n    add x1, x1, :lo12:.Klf\n    mov x2, #1\n"
     write = ".Kwrite:\n    cbz x2, .Kwritten\n    mov x9, x0\n.Kwrite_more:\n    mov x0, x9\n" +
         "    mov x8, #64\n    svc #0\n    cmn x0, #4\n    b.eq .Kwrite_more\n    cmp x0, #0\n" +
-        "    b.le .Kwrite_failed\n    add x1, x1, x0\n    subs x2, x2, x0\n    b.ne .Kwrite_more\n"
-    s = patch(s, line + write, ".Kline:\n    ldur x2, [x1, #-8]\n    mov x9, x0\n" +
+        "    b.le .Kwrite_full\n    add x1, x1, x0\n    subs x2, x2, x0\n    b.ne .Kwrite_more\n"
+    wait = "    ret\n" +
+        "// A nonblocking pipe or terminal is full. Wait for room, as a blocking one\n" +
+        "// does, and write again. The eight bytes at sp + 32 are one pollfd.\n" +
+        ".Kwrite_full:\n    cmn x0, #11\n    b.ne .Kwrite_failed\n    stp x1, x2, [sp, #-48]!\n" +
+        "    stp x3, x4, [sp, #16]\n    mov x3, #4\n    add x3, x9, x3, lsl #32\n" +
+        "    str x3, [sp, #32]\n    add x0, sp, #32\n    mov x1, #1\n    mov x2, #0\n    mov x3, #0\n" +
+        "    mov x4, #8\n    mov x8, #73\n    svc #0\n    ldp x3, x4, [sp, #16]\n" +
+        "    ldp x1, x2, [sp], #48\n    cmn x0, #4\n    b.eq .Kwrite_more\n" +
+        "    tbnz x0, #63, .Kwrite_full\n    b .Kwrite_more\n"
+    s = patch(s, line + write + wait, ".Kline:\n    ldur x2, [x1, #-8]\n    mov x9, x0\n" +
         "    mov x8, #512\n    svc #0\n    cbnz x0, .Kwrite_failed\n")
     if vectorMode {
         head = "// surrogate code points and scalars above U+10FFFF.\n.Kvalidate:\n"

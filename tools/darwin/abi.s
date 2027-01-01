@@ -101,10 +101,22 @@ Labi_line:
     mov x0, #0
     b Labi_done
 2:  b.eq Labi_error
-    bl _vela_darwin_errno
+3:  bl _vela_darwin_errno
     cmn x0, #4
     b.eq 1b
-    b Labi_done
+    cmn x0, #11
+    b.ne Labi_done
+    // A nonblocking pipe or terminal is full. Wait for room, as a blocking
+    // one does, and write again. The eight bytes at sp + 40 are one pollfd.
+    ldr w9, [sp, #32]
+    mov w10, #4                     // POLLOUT
+    stp w9, w10, [sp, #40]
+    add x0, sp, #40
+    mov w1, #1
+    mov w2, #-1
+    bl _poll
+    tbnz w0, #31, 3b
+    b 1b
 
 // Only anonymous private read/write allocations are used by arena.s.
 Labi_map:
