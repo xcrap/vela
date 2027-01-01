@@ -78,6 +78,13 @@ vc_bytes:
     mov x1, #2
     b .Asave
 
+// The same for at least 1 MiB and at most 1 GiB, but return zero if
+// no mapping is available even after a collection.
+.Atry_bytes_v1:
+    stp x0, x1, [sp, #-256]!
+    mov x1, #3
+    b .Asave
+
 // Reserve a vector header and its small buffer together. x0 holds the
 // logical capacity, x9 the checked byte count. Bit 63 tags this probe
 // only until the two independent block headers have been installed.
@@ -240,7 +247,7 @@ vc_bytes:
     stp x24, x25, [sp, #192]
     stp x26, x27, [sp, #208]
     stp x28, x29, [sp, #224]
-    stp x30, x1, [sp, #240]  // word, byte or complete-overwrite request
+    stp x30, x1, [sp, #240]  // word, byte or one of two overwrite requests
 
     adds x20, x0, #32
     b.cs vc_trap
@@ -686,8 +693,12 @@ vc_bytes:
     stur x17, [x16, #-24]
     b .Arestore
 .Amap_full:
-    cbnz x28, vc_trap
-    b .Acollect
+    cbz x28, .Acollect
+    ldr x9, [sp, #248]
+    cmp x9, #3
+    b.ne vc_trap
+    mov x0, #0
+    b .Arestore
 
 // Build the lookup index from trusted block boundaries, never from a
 // candidate pointer. A pointer may refer to a field or even to an
@@ -1007,7 +1018,7 @@ vc_bytes:
     sub x9, x20, #16
     ldr x11, [sp, #248]
     cmp x11, #2
-    b.ne .Azero_bulk
+    b.lo .Azero_bulk
     ldr x11, [sp]
     and x11, x11, #-16
     add x12, x12, x11

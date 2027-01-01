@@ -56,7 +56,21 @@ VALUES_UTF8 = (("""    mov x2, x1
 .Vlead:
     cbz x3, .Vcopy_result
     ldrb w4, [x0], #1
-"""),)
+"""), ("""    ldur x3, [x0, #-8]
+    b .Vlead
+""", """    ldur x3, [x0, #-8]
+    cmp x3, #19
+    b.lo .Vlead
+    mov x1, x0
+    mov x2, x3
+    mov x12, #1
+    bl .Uvalidate
+    cbz x0, .Vtext_error
+    mov x2, x1
+    b .Vowned_ready
+"""))
+# services.s reads files straight into their final storage.
+READ = ((".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n"),)
 # The loader reserves this name for scan.utf8. Its Vela body still handles
 # short and invalid ranges, as it does in the x86-64 linker.
 SCAN_UTF8 = "\nuser_9600_scan_utf8:\n"
@@ -75,7 +89,7 @@ SCAN_UTF8_ENTRY = SCAN_UTF8 + """    sub x11, x2, x1
 def replace(text, edits):
     for before, after in edits:
         if text.count(before) != 1:
-            raise ValueError("unexpected UTF-8 validation code in the shared runtime")
+            raise ValueError("unexpected validation or file code in the shared runtime")
         text = text.replace(before, after)
     return text
 
@@ -107,7 +121,7 @@ def runtime(profile):
     if vector_utf8(profile):
         yield UTF8.read_text()
     if profile == "hosted":
-        yield (CORE / "files.s").read_text()
+        yield replace((CORE / "files.s").read_text(), READ)
         # Shared Vela descriptors carry their length in the preceding word.
         # Export the same entry points that linux.sh supplies to Vela code.
         for line in (CORE / "linux.s").read_text().splitlines():

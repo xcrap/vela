@@ -290,6 +290,8 @@ vc_write_file:
 .Fmessages:
     .byte 2
     .asciz ": No such file or directory"
+    .byte 12
+    .asciz ": Cannot allocate memory"
     .byte 13
     .asciz ": Permission denied"
     .byte 20

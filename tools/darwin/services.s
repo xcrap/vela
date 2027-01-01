@@ -311,3 +311,187 @@ Lpush_pair_grow:
     ldr x30, [sp, #16]
     ldp x0, x1, [sp], #32
     b vc_push
+
+// readBlob and readFile. x0 = path, x2 = 1 for a Blob and 0 for text.
+// Read a regular file straight into its final storage, sized by fstat.
+// Always ask for one byte more than the expected rest. A short count that
+// ends exactly at the expected size then proves the end of the file, so an
+// unchanged file needs open, fstat, read and close. A file that shrank
+// reads on to a zero count, and one that grew moves to a larger buffer.
+// Streams and empty files start in the shared 16 MiB area, like files.s.
+// /dev/stdin may share an offset with its parent, so never use pread.
+//
+// x19 path, x20 fd, x21 buffer, x22 bytes read, x23 capacity without the
+// spare byte, x24 Blob flag, x25 regular file, x26 private buffer.
+Lread_file:
+    stp x19, x20, [sp, #-80]!
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x26, [sp, #48]
+    str x30, [sp, #64]
+    mov x19, x0
+    mov x24, x2
+    // Copy the path to the stack with a terminator and refuse a NUL.
+    ldur x2, [x19, #-8]
+    mov x0, #-36                    // ENAMETOOLONG
+    cmp x2, #4096
+    b.hs Lread_error
+    sub sp, sp, #1, lsl #12
+    mov x9, #0
+1:  cmp x9, x2
+    b.eq 2f
+    ldrb w10, [x19, x9]
+    strb w10, [sp, x9]
+    add x9, x9, #1
+    cbnz w10, 1b
+    add sp, sp, #1, lsl #12
+    mov x0, #-22                    // EINVAL
+    b Lread_error
+2:  strb wzr, [sp, x9]
+3:  mov x0, sp
+    mov w1, #0x1000000              // O_RDONLY | O_CLOEXEC, follow links
+    mov x2, #0
+    hos_sys 5
+    b.cc 4f
+    cmp x0, #4                      // EINTR
+    b.eq 3b
+    add sp, sp, #1, lsl #12
+    bl Lhos_error
+    b Lread_error
+4:  add sp, sp, #1, lsl #12
+    mov x20, x0
+    mov x22, #0
+    mov x25, #0
+    mov x26, #0
+    adrp x21, .Ksource@PAGE
+    add x21, x21, .Ksource@PAGEOFF
+    adrp x23, .Kinput_limit@PAGE
+    ldr x23, [x23, .Kinput_limit@PAGEOFF]
+    sub sp, sp, #144
+    mov x1, sp
+    hos_sys 339                     // fstat64
+    ldrh w9, [sp, #4]               // st_mode
+    ldr x10, [sp, #96]              // st_size
+    add sp, sp, #144
+    b.cs Lread_more
+    and w9, w9, #0xf000
+    cmp w9, #0x8000                 // S_IFREG
+    b.ne Lread_more
+    mov x25, #1
+    cbz x10, Lread_more
+    mov x23, x10
+    bl Lread_storage
+Lread_more:
+    mov x0, x20
+    add x1, x21, x22
+    sub x2, x23, x22
+    add x2, x2, #1
+    hos_sys 3
+    b.cs Lread_failed
+    cbz x0, Lread_end
+    add x22, x22, x0
+    cmp x22, x23
+    b.lo Lread_more
+    b.hi Lread_grow
+    cbz x25, Lread_more             // only a regular file ends this way
+Lread_end:
+    // The data is complete, so a close error has nothing to add.
+    mov x0, x20
+    hos_sys 6
+    cbz x22, Lread_empty
+    cbz x26, Lread_shared
+    // Shorten the buffer if the file did. Bytes past the end were never
+    // read and stay invisible behind the new length.
+    stur x22, [x21, #-8]
+    strb wzr, [x21, x22]
+    mov x0, x21
+    cbnz x24, Lread_success
+    bl .Vowned_text
+    b Lread_done
+Lread_empty:
+    bl vc_empty
+Lread_success:
+    bl vc_success
+    b Lread_done
+Lread_shared:
+    cbnz x24, Lread_copy
+    // A temporary read-only view lets vc_as_text validate and copy once.
+    stp x22, x21, [sp, #-16]!
+    add x0, sp, #8
+    orr x0, x0, #0x8000000000000000
+    bl vc_as_text
+    add sp, sp, #16
+    b Lread_done
+Lread_copy:
+    mov x1, x21
+    mov x2, x22
+    bl .Kstring
+    b Lread_success
+
+// The spare byte is part of the data. Keep it and continue from the same
+// descriptor in a buffer with room for more, up to 1 GiB.
+Lread_grow:
+    mov x9, #0x40000000
+    cmp x23, x9
+    b.hs Lread_large
+    lsl x23, x23, #2
+    mov x10, #0x200000
+    cmp x23, x10
+    csel x23, x23, x10, hi
+    cmp x23, x9
+    csel x23, x23, x9, lo
+    str x21, [sp, #72]              // keep the old data reachable
+    bl Lread_storage
+    mov x0, x21
+    ldr x1, [sp, #72]
+    mov x2, x22
+    bl .Kcopy
+    b Lread_more
+
+// Replace x21 with x23 private bytes plus a spare one. The caller has
+// filled every byte that becomes visible, so skip the initial clearing.
+Lread_storage:
+    str x30, [sp, #-16]!
+    mov x0, x23
+    mov x26, #1
+    cmp x0, #256, lsl #12
+    b.hs 1f
+    bl vc_bytes
+    b 2f
+1:  mov x9, #0x40000000
+    cmp x0, x9
+    b.hi Lread_oversize
+    bl .Atry_bytes_v1
+    cbz x0, Lread_memory
+2:  mov x21, x0
+    ldr x30, [sp], #16
+    ret
+Lread_oversize:
+    add sp, sp, #16
+Lread_large:
+    mov x0, #-27                    // EFBIG
+    b Lread_abort
+Lread_memory:
+    add sp, sp, #16
+    mov x0, #-12                    // ENOMEM
+    b Lread_abort
+Lread_failed:
+    cmp x0, #4
+    b.eq Lread_more
+    bl Lhos_error
+Lread_abort:
+    mov x23, x0
+    mov x0, x20
+    hos_sys 6
+    mov x0, x23
+Lread_error:
+    mov x1, x0
+    mov x0, x19
+    bl .Freport
+Lread_done:
+    ldr x30, [sp, #64]
+    ldp x25, x26, [sp, #48]
+    ldp x23, x24, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #80
+    ret

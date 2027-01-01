@@ -53,7 +53,17 @@ fn values(source: string, vectorMode: bool) -> string {
     if !vectorMode { return source }
     head = "    mov x2, x1\n    mov x1, x0\n    mov x3, x2\n"
     tail = ".Vlead:\n    cbz x3, .Vcopy_result\n    ldrb w4, [x0], #1\n"
-    return patch(source, head + tail, head + "    cmp x2, #19\n    b.hs .Uas_text\n" + tail)
+    s = patch(source, head + tail, head + "    cmp x2, #19\n    b.hs .Uas_text\n" + tail)
+    // A file read owns its buffer, so validate it without another copy.
+    owned = "    ldur x3, [x0, #-8]\n"
+    return patch(s, owned + "    b .Vlead\n", owned + "    cmp x3, #19\n    b.lo .Vlead\n" +
+        "    mov x1, x0\n    mov x2, x3\n    mov x12, #1\n    bl .Uvalidate\n" +
+        "    cbz x0, .Vtext_error\n    mov x2, x1\n    b .Vowned_ready\n")
+}
+
+// services.s reads files straight into their final storage.
+fn files(source: string) -> string {
+    return patch(source, ".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n")
 }
 
 fn services(source: string) -> string {
@@ -186,7 +196,7 @@ fn render(root: string, profile: string, vectorMode: bool) {
     append(mut lines, load(core + "checks.s"), false)
     if fast { append(mut lines, load(darwin + "utf8.s"), false) }
     if hosted {
-        append(mut lines, load(core + "files.s"), false)
+        append(mut lines, files(load(core + "files.s")), false)
         append(mut lines, load(core + "linux.s"), true)
         append(mut lines, services(load(core + "services.s")), false)
         append(mut lines, load(core + "reactor.s"), false)

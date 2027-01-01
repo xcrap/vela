@@ -1,0 +1,48 @@
+// Whole-file reads and writes with the built-in functions.
+// Sample three bytes so that every answer depends on the contents.
+fn sample(data: Blob) -> u64 {
+    if data.len == 0 { return 1 }
+    return data.len + data[0] + data[data.len / 2] * 256 + data[data.len - 1] * 65536
+}
+
+fn lines(text: string, mut out: stringVector) -> Result {
+    start = 0
+    for i in 0..text.len {
+        if text[i] == '\n' {
+            push(mut out, slice(text, start, i)?)
+            start = i + 1
+        }
+    }
+    return success("")
+}
+
+fn number(s: string) -> u64 {
+    n = 0
+    for c in s { n = n * 10 + c - '0' }
+    return n
+}
+
+fn main() {
+    mode = arg(1)
+    repeat = number(arg(3))
+    paths = stringVector()
+    lines(readFile(arg(2))?, mut paths)?
+    sum = 0
+    for turn in 0..repeat {
+        for path in paths {
+            if mode == "text" {
+                text = readFile(path)?
+                sum = sum + text.len + text[text.len / 2]
+            } else if mode == "write" {
+                body = readBlob(path)?
+                for copy in 0..repeat { writeBlob(arg(4), body)? }
+                sum = sum + sample(readBlob(arg(4))?)
+            } else {
+                data = readBlob(path)?
+                sum = sum + sample(data)
+            }
+        }
+        if mode == "write" { break }
+    }
+    print(sum)
+}
