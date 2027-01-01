@@ -121,7 +121,14 @@ entry _vx_ext_osPeer
 // FIFOs. Truncation happens only after fstat verifies the open descriptor.
 entry _vx_ext_osOpen
     host_path x0
-    cmp x1, #3
+    cmp x1, #4                       // input stream: follow links, any type
+    b.ne 6f
+    mov x1, x0
+    mov x0, #-100                    // AT_FDCWD
+    mov x2, #0x80000                 // CLOEXEC
+    mov x3, #0
+    invoke 56                        // openat
+6:  cmp x1, #3
     b.hi .Linvalid
     mov x9, x1
     mov x1, x0

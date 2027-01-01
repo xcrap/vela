@@ -143,6 +143,7 @@ static int vx_os_path(const char *s) {
 uint64_t vx_host_osOpen(const char *path, uint64_t mode) {
     int error = vx_os_path(path);
     if (error) return -error;
+    if (mode == 4) return vx_os_result(open(path, O_RDONLY | O_CLOEXEC));
     if (mode > 3) return -EINVAL;
     int flags = O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW;
     if (mode) flags |= O_WRONLY | O_CREAT;
