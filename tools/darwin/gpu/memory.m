@@ -99,15 +99,20 @@ static void finish(void) {
     vela_gpu_buffers_end();
 }
 
+// No array comes near this size. Sums and products of smaller ones fit.
+static bool measure(const struct vela_gpu_array *array, size_t *bytes) {
+    unsigned shift = array->role >> VELA_GPU_SIZE_SHIFT;
+    *bytes = (size_t)array->count << shift;
+    return array->count <= (UINT64_C(1) << 40) >> shift;
+}
+
 static bool prepare(const struct vela_gpu_array *arrays, size_t count, bool batch) {
     for (size_t i = 0; i < count; i++) {
-        unsigned shift = arrays[i].role >> VELA_GPU_SIZE_SHIFT;
-        if (arrays[i].count > (UINT64_C(1) << 40) >> shift) return false;
         arguments[i] = (struct argument){
             .address = arrays[i].address,
-            .bytes = (size_t)arrays[i].count << shift,
             .access = arrays[i].role & VELA_GPU_ACCESS,
         };
+        if (!measure(&arrays[i], &arguments[i].bytes)) return false;
     }
     argument_count = count;
     if (!independent()) return false;
@@ -156,8 +161,8 @@ bool vela_gpu_memory_begin(const struct vela_gpu_array *arrays, size_t count, st
 bool vela_gpu_memory_find(const struct vela_gpu_array *arrays, size_t count, struct vela_gpu_slot *slots) {
     for (size_t i = 0; i < count; i++) {
         uint64_t address = arrays[i].address;
-        uint64_t bytes = arrays[i].count << (arrays[i].role >> VELA_GPU_SIZE_SHIFT);
-        size_t k = 0;
+        size_t bytes, k = 0;
+        if (!measure(&arrays[i], &bytes)) return false;
         for (; k < argument_count; k++) {
             const struct argument *a = &arguments[k];
             if (arrays[i].role & VELA_GPU_ACCESS & ~a->access || address < a->address) continue;

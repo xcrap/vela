@@ -157,7 +157,7 @@ static void find(void) {
         CHECK(vela_gpu_memory_find(&one, 1, &part) && part.offset < part.buffer.length);
         one = array(b, n, ROLE(WRITE, 2));
         CHECK(vela_gpu_memory_find(&one, 1, &part) && part.offset == whole[1].offset);
-        one.count = UINT64_MAX / 4; // the size does not fit in a word
+        one.count = UINT64_C(1) << 62; // the size in bytes wraps to zero
         CHECK(!vela_gpu_memory_find(&one, 1, &part));
         vela_gpu_memory_rollback();
         CHECK(!vela_gpu_memory_find(all, 1, &part));
