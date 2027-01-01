@@ -1,0 +1,222 @@
+// Scenarios for failure_test.py. The first argument names one and the second
+// gives its size. Every scenario prints checksums, so an ordinary build of
+// this file says what a build with --with-gpu must print.
+import net
+import scan
+import taskgroup
+
+fn sum32(a: u32[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = (h ^ u64(a[i])) * 0x100000001b3 }
+    return h
+}
+
+fn sumFloats(a: f32[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = (h ^ u64(f32Bits(a[i]))) * 0x100000001b3 }
+    return h
+}
+
+fn sum64(a: u64[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = ((h ^ a[i]) * 0x100000001b3) ^ (h >> 29) }
+    return h
+}
+
+fn sumBytes(a: u8[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = (h ^ a[i]) * 0x100000001b3 }
+    return h
+}
+
+// A random sequence depends on its own past, so it stays on the CPU.
+fn fill(mut a: u32[], seed: u64) {
+    s = seed
+    for i in 0..a.len {
+        s = s * 6364136223846793005 + 1442695040888963407
+        a[i] = u32(s >> 32)
+    }
+}
+
+// Each of these updates an array in place. A replay that saw a new value
+// would apply the operation twice.
+fn stir(mut a: u32[], b: u32[]) {
+    for i in 0..a.len { a[i] = a[i] * u32(3) + (b[i] ^ u32(0x5bd1e995)) }
+}
+
+fn divide(mut a: u32[], b: u32[]) {
+    for i in 0..a.len { a[i] = a[i] * u32(3) / b[i] }
+}
+
+fn scale(mut a: f32[], k: f32) {
+    for i in 0..a.len { a[i] = a[i] * k + f32(1.0) }
+}
+
+fn halve(mut a: f32[], k: f32) {
+    for i in 0..a.len { a[i] = a[i] * k }
+}
+
+fn lookup(mut a: u32[], b: u32[]) {
+    for i in 0..a.len { a[i] = a[i] * u32(3) + b[u64(b[i])] }
+}
+
+fn narrow(mut a: u32[], b: u64[]) {
+    for i in 0..a.len { a[i] = u32(b[i] + 1) + a[i] }
+}
+
+fn store(mut a: u8[], b: u64[]) {
+    for i in 0..a.len { a[i] = a[i] / 2 + b[i] }
+}
+
+fn reciprocal(mut a: f32[], b: f32[]) {
+    for i in 0..a.len { a[i] = (a[i] + f32(1.0)) / b[i] }
+}
+
+fn middle(mut a: u32[], b: u32[], start: u64, end: u64) {
+    for i in start..end { a[i] = b[i] * u32(7) + u32(1) }
+}
+
+// The last element decides what goes wrong, after all others were stored.
+fn trap(kind: string, n: u64) {
+    a = u32s(n)
+    b = u32s(n)
+    fill(mut a, 1)
+    for i in 0..n { b[i] = u32(i % 91 + 1) }
+    print(sum32(a))
+    if kind == "divide" {
+        b[n - 1] = u32(0)
+        divide(mut a, b)
+    }
+    if kind == "index" {
+        b[n - 1] = u32(n)
+        lookup(mut a, b)
+    }
+    wide = array(n)
+    for i in 0..n { wide[i] = i % 97 }
+    if kind == "narrow" {
+        wide[n - 1] = 0xffffffff
+        narrow(mut a, wide)
+    }
+    if kind == "byte" {
+        c = heap(n)
+        wide[n - 1] = 256
+        store(mut c, wide)
+    }
+    if kind == "zero" {
+        x = f32s(n)
+        y = f32s(n)
+        for i in 0..n { y[i] = f32(f64(i % 9 + 1)) }
+        y[n - 1] = -f32(0.0)
+        reciprocal(mut x, y)
+    }
+    print("not reached")
+}
+
+// Values that only the device cannot compute. The CPU must finish the job.
+fn odd(bits: u32, n: u64) {
+    a = f32s(n)
+    for i in 0..n { a[i] = f32(f64(i % 1000 + 1)) }
+    a[n - 1] = f32FromBits(bits)
+    for round in 0..3 {
+        halve(mut a, f32(0.5))
+        print(sumFloats(a))
+    }
+}
+
+fn rounds(n: u64) {
+    a = u32s(n)
+    b = u32s(n)
+    x = f32s(n)
+    fill(mut a, 3)
+    fill(mut b, 4)
+    for round in 0..4 {
+        stir(mut a, b)
+        scale(mut x, f32(1.5))
+        print(sum32(a))
+        print(sumFloats(x))
+    }
+}
+
+// Allocate and drop arrays of changing sizes, so addresses come back.
+fn recycled(n: u64, round: u64) -> u64 {
+    a = u32s(n + round * 40009 % 300000)
+    b = u32s(n + round * 40009 % 300000)
+    fill(mut b, round)
+    stir(mut a, b)
+    return sum32(a)
+}
+
+fn neighbours(n: u64) {
+    left = u32s(n)
+    a = u32s(n)
+    right = u32s(n)
+    b = u32s(n)
+    fill(mut left, 5)
+    fill(mut a, 6)
+    fill(mut right, 7)
+    fill(mut b, 8)
+    middle(mut a, b, 3, n - 5)
+    middle(mut a, b, 1, 1)
+    print(sum32(left))
+    print(sum32(a))
+    print(sum32(right))
+    print(sum32(b))
+}
+
+fn work(payload: string) -> Result<u64> {
+    n = scan.integer(payload, 0)
+    size = u64(n.value)
+    a = u32s(size)
+    b = u32s(size)
+    fill(mut a, size)
+    fill(mut b, size + 1)
+    stir(mut a, b)
+    return success(sum32(a))
+}
+
+fn cleanup(key: u64, cancelled: bool) {
+    if cancelled { print("cancelled " + text(key)) }
+}
+
+fn workers(n: u64) -> Result {
+    a = u32s(n)
+    b = u32s(n)
+    fill(mut a, 9)
+    fill(mut b, 10)
+    stir(mut a, b)
+    print(sum32(a))
+    inputs = stringVector()
+    for i in 0..6 { push(mut inputs, text(n + i)) }
+    sums = vector()
+    taskgroup.allValues(inputs, net.now() + 60000, work, mut sums, cleanup)?
+    for i in 0..sums.len { print(sums[i]) }
+    stir(mut a, b)
+    print(sum32(a))
+    return success("")
+}
+
+fn main() {
+    what = arg(1)
+    size = scan.integer(arg(2), 0)
+    n = u64(size.value)
+    print(what)
+    if what == "rounds" { rounds(n) }
+    if what == "subnormal" { odd(u32(0x00800000), n) }
+    if what == "nan" { odd(u32(0x7fa12345), n) }
+    if what == "neighbours" { neighbours(n) }
+    if what == "recycled" {
+        for round in 0..40 { print(recycled(n, round)) }
+    }
+    if what == "workers" { workers(n)? }
+    if what == "fail" {
+        rounds(n)
+        fail("stopped after a dispatch")
+    }
+    if what == "late" {
+        rounds(n)
+        empty = u32s(n - n)
+        print(empty[n])
+    }
+    if what == "divide" || what == "index" || what == "narrow" || what == "byte" || what == "zero" { trap(what, n) }
+    print("end")
+}

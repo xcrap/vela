@@ -1,0 +1,858 @@
+"""Generate random Vela programs made of array loops, with the same program in C.
+
+A program is a tree of plain lists, so a failing one can be reduced by editing
+the tree. vela(program) and c(program) print it. The C version evaluates every
+operand in Vela's order and traps with the same message and status, which makes
+it an oracle that shares no code with the compiler.
+
+Expressions are [kind, type, ...]. Statements are [kind, ...]. The generator
+stays near the loops that the GPU planner accepts, and some programs cross the
+line on purpose: two iterations store to one element, an iteration reads what
+another one wrote, or a local carries a value from one iteration to the next.
+"""
+import random
+
+TYPES = ("u64", "i64", "u32", "f32")
+ELEMENT = {"u8": "u64", "u32": "u32", "f32": "f32", "u64": "u64"}
+MASK = {"u64": 2**64 - 1, "i64": 2**64 - 1, "u32": 2**32 - 1}
+SIZES = (0, 1, 2, 3, 7, 31, 32, 33, 63, 64, 65, 127, 129, 255, 256, 257, 1000, 1023, 1024, 1025, 4095, 4096, 4097, 9001)
+LARGE = (16384, 40000, 65535, 65536, 65537)
+HUGE = (262142, 262143, 262144, 262145, 300001)
+HAZARDS = (0, 1, 1, 2, 2, 3, 5, 2**32, 2**63, 2**64 - 1)
+# Zero, infinities, NaNs with payloads, subnormals and the limits of f32.
+SPECIAL = (0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x7FA12345, 0xFFC00001, 1, 0x807FFFFF, 0x00800000, 0x7F7FFFFF, 0x80800001)
+
+# Scalars that every kernel receives. n counts elements, w and m are small
+# widths, p is a multiplier that can make indices collide, h and v are the
+# sides of a grid.
+SCALARS = (("n", "u64"), ("w", "u64"), ("m", "u64"), ("p", "u64"), ("h", "u64"), ("v", "u64"),
+           ("q", "u32"), ("x", "f32"), ("y", "f32"), ("z", "i64"))
+# Array lengths in terms of the scalars.
+LENGTHS = {"n": "n", "n+3": "n + 3", "2n+1": "n * 2 + 1", "nw": "n * w", "nw+m": "n * w + m", "hv": "h * v", "5": "5"}
+
+
+def const(t, value):
+    return ["const", t, value]
+
+
+def var(t, name):
+    return ["var", t, name]
+
+
+def binary(op, a, b):
+    return ["bin", a[1], op, a, b]
+
+
+class Generator:
+    def __init__(self, seed):
+        self.random = random.Random(seed)
+        self.count = 0
+        # Most programs cannot trap. The rest take a risk now and then.
+        self.danger = self.random.choice((0, 0, 0, 0.02, 0.1))
+        # How often a program leaves the domain of independent iterations.
+        self.conflict = self.random.choice((0, 0, 0, 0.3, 0.6))
+        self.helpers = []
+        self.scope = []
+        self.arrays = []
+        self.loops = []
+        self.budget = 0
+
+    def chance(self, p):
+        return self.random.random() < p
+
+    def name(self, prefix):
+        self.count += 1
+        return f"{prefix}{self.count}"
+
+    def program(self):
+        r = self.random
+        for _ in range(r.choice((0, 1, 1, 2))):
+            self.helpers.append(self.helper())
+        kernels = [self.kernel(k) for k in range(r.choice((1, 2, 2, 3)))]
+        nested = any(k["cost"] > 1 for k in kernels)
+        sizes = r.sample(SIZES, 9) + [r.choice(LARGE)] + ([] if nested else [r.choice(HUGE)])
+        cases = []
+        for n in sizes:
+            sides = r.choice(((1, 1), (3, 5), (16, 16), (17, 31), (64, 65), (1, 300), (300, 1), (130, 127)))
+            cases.append([n, r.choice((0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
+                          r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.03), self.float_bits(0.03),
+                          r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.getrandbits(32), r.choice((0, 0, 1, 1, 2))])
+        return {"helpers": self.helpers, "kernels": kernels, "cases": cases}
+
+    def float_bits(self, special):
+        r = self.random
+        if self.chance(special):
+            return r.choice(SPECIAL)
+        return r.getrandbits(1) << 31 | r.randint(118, 136) << 23 | r.choice((0, 0x400000, r.getrandbits(23)))
+
+    # Expressions.
+
+    def constant(self, t):
+        r = self.random
+        if t == "bool":
+            return const(t, r.random() < 0.5)
+        if t == "f32":
+            return const(t, self.float_bits(0.02))
+        value = r.choice((0, 1, 2, 3, 7, 8, 31, 32, 255, 1000, 65535, 2**31, 2**32 - 1, r.getrandbits(8), r.getrandbits(32)))
+        if t == "u64":
+            value = r.choice((value, value, value, 2**63, 2**64 - 1, r.getrandbits(64)))
+        if t == "i64":
+            value = r.choice((value, -value, -1, r.getrandbits(62), -2**63))
+        return const(t, value)
+
+    def leaf(self, t):
+        found = [var(t, name) for name, kind, _ in self.scope if kind == t]
+        if found and self.chance(0.75):
+            # Recent names are more often part of the loop.
+            return self.random.choice(found[-4:] if self.chance(0.6) else found)
+        loads = [a for a in self.arrays if ELEMENT[a["element"]] == t]
+        if loads and self.loops and self.chance(0.7):
+            return self.load(self.random.choice(loads))
+        return self.constant(t)
+
+    def expr(self, t, depth):
+        r = self.random
+        if depth <= 0 or self.budget <= 0 or self.chance(0.12):
+            return self.leaf(t)
+        self.budget -= 1
+        sub = lambda kind: self.expr(kind, depth - 1)
+        if t == "bool":
+            pick = r.random()
+            if pick < 0.7:
+                kind = r.choice(TYPES)
+                return ["cmp", "bool", r.choice(("<", "<=", ">", ">=", "==", "!=")), sub(kind), sub(kind)]
+            if pick < 0.9:
+                return [r.choice(("and", "or")), "bool", sub("bool"), sub("bool")]
+            return ["not", "bool", sub("bool")]
+        helpers = [h for h in self.helpers if h["result"] == t]
+        if helpers and self.loops and self.chance(0.15):
+            h = r.choice(helpers)
+            return ["call", t, h["name"], *[sub(kind) for _, kind in h["params"]]]
+        if t == "f32":
+            pick = r.random()
+            if pick < 0.62:
+                return binary(r.choice("++--***"), sub(t), sub(t))
+            if pick < 0.74:
+                right = sub(t) if self.chance(self.danger + 0.1) else const(t, r.choice((0x40400000, 0x437F0000, 0x3F000000, 0xC0A00000)))
+                return binary("/", sub(t), right)
+            if pick < 0.80:
+                inner = sub(t)
+                return ["sqrt", t, inner if self.chance(0.2) else binary("*", inner, inner)]
+            if pick < 0.84:
+                return ["neg", t, sub(t)]
+            if pick < 0.86:
+                return ["frombits", t, binary("|", binary("&", sub("u32"), const("u32", 0x007FFFFF)), const("u32", 0x3F800000))]
+            if pick < 0.90:
+                return ["widened", t, r.choice("+-*/"), sub(t), const(t, r.choice((0x40400000, 0x437F0000, 0x3F000000)))]
+            return ["cast", t, sub(r.choice(("u64", "i64")))]
+        # Integers.
+        pick = r.random()
+        if pick < 0.14:
+            if t == "u64":
+                return ["cast", t, sub(r.choice(("u32", "u32", "i64", "f32")))]
+            if t == "i64":
+                return ["cast", t, sub(r.choice(("u64", "u64", "f32")))]
+            if self.chance(0.3):
+                return ["bits", t, sub("f32")]
+            inner = sub("u64")
+            return ["cast", t, inner if self.chance(self.danger) else binary("&", inner, const("u64", 2**32 - 1))]
+        if pick < 0.26:
+            count = const("u64", r.choice((0, 1, 5, 8, 16, 24, 31, 32, 33, 63, 64, 65))) if self.chance(0.7) else sub("u64")
+            return ["bin", t, r.choice(("<<", ">>")), sub(t), count]
+        if pick < 0.36:
+            right = sub(t)
+            if not self.chance(self.danger):
+                # An odd number is never zero, and -1 stays possible.
+                right = binary("|", right, const(t, 1))
+            return binary(r.choice("/%"), sub(t), right)
+        if pick < 0.39:
+            return ["inv", t, sub(t)]
+        if pick < 0.41 and t == "i64":
+            return ["neg", t, sub(t)]
+        return binary(r.choice("+++--**&|^"), sub(t), sub(t))
+
+    # An index that stays inside the array, unless this program takes risks.
+    def safe_index(self, array):
+        length = ["len", "u64", array["name"]]
+        inner = self.expr("u64", 1)
+        return binary("%", inner, length)
+
+    def index(self, array):
+        r = self.random
+        i = self.loops[0]
+        size = array["length"]
+        options = []
+        if self.grid:
+            if size == "hv":
+                j = self.loops[1] if len(self.loops) > 1 else None
+                if j:
+                    cell = binary("+", binary("*", i, var("u64", "v")), j)
+                    options += [cell] * 6
+        elif size in ("n", "n+3", "2n+1"):
+            options += [i] * 6
+            if size == "n+3":
+                options += [binary("+", i, const("u64", r.randint(1, 3)))] * 3
+            if size == "2n+1":
+                options += [binary("+", binary("*", i, const("u64", 2)), const("u64", r.randint(0, 2)))] * 3
+        if options and self.chance(0.7):
+            return r.choice(options)
+        if self.chance(self.danger):
+            return self.expr("u64", 2)
+        return self.safe_index(array)
+
+    def load(self, array):
+        if array["store"]:
+            # A loop may load only the element it stores. Anything else makes
+            # the result depend on the order of the iterations.
+            if not self.chance(self.conflict):
+                return ["load", ELEMENT[array["element"]], array["name"], array["store"]]
+            i = self.loops[0]
+            other = self.random.choice((binary("+", i, const("u64", 1)), binary("-", i, const("u64", 1)),
+                                        binary("-", binary("-", ["len", "u64", array["name"]], const("u64", 1)), i), self.expr("u64", 1)))
+            return ["load", ELEMENT[array["element"]], array["name"], binary("%", other, ["len", "u64", array["name"]])]
+        return ["load", ELEMENT[array["element"]], array["name"], self.index(array)]
+
+    # Statements.
+
+    def insert(self, body, statement):
+        """Put it at a random place after every name that it uses."""
+        first = 0
+        for k, other in enumerate(body):
+            if other[0] == "let" and mentions(statement, other[1]):
+                first = k + 1
+        body.insert(self.random.randint(first, len(body)), statement)
+
+    def value(self, t, depth=3):
+        self.budget = 14
+        return self.expr(t, depth)
+
+    def stored(self, array, depth=3):
+        value = self.value(ELEMENT[array["element"]], depth)
+        if array["element"] == "u8" and not self.chance(self.danger):
+            value = binary("&", value, const("u64", 255))
+        return value
+
+    def block(self, depth, writes, inner=True):
+        """Some statements with their own scope. writes lists arrays to store."""
+        r = self.random
+        mark = len(self.scope)
+        body = []
+        for _ in range(r.randint(0, 2)):
+            body.append(self.local())
+        if inner and depth < 2 and self.chance(0.3):
+            body += self.inner_loop(depth)
+        own = [(name, t) for name, t, level in self.scope[mark:] if level == "local"]
+        if own and self.chance(0.4):
+            name, t = r.choice(own)
+            body.append(["if", self.value("bool", 2), [["set", name, self.value(t, 2)]], [["set", name, self.value(t, 2)]] if self.chance(0.4) else []])
+        for array in writes:
+            store = ["store", array["name"], array["store"], self.stored(array)]
+            pick = r.random()
+            if pick < 0.2:
+                store = ["if", self.value("bool", 2), [store], []]
+            elif pick < 0.3:
+                store = ["if", self.value("bool", 2), [store], [["store", array["name"], array["store"], self.stored(array, 1)]]]
+            body.append(store)
+            if self.chance(0.1):
+                body.append(["store", array["name"], array["store"], self.stored(array, 2)])
+        if self.chance(0.08):
+            self.insert(body, ["if", self.value("bool", 2), [["continue"]], []])
+        del self.scope[mark:]
+        return body
+
+    def local(self):
+        t = self.random.choice(("u64", "u32", "f32", "f32", "i64", "bool"))
+        name = self.name("t")
+        made = ["let", name, self.value(t)]
+        self.scope.append((name, t, "local"))
+        return made
+
+    def inner_loop(self, depth):
+        """A bounded loop that folds into a local of the current iteration."""
+        r = self.random
+        self.cost = max(self.cost, 8)
+        t = r.choice(("u64", "u32", "f32", "f32"))
+        total = self.name("s")
+        start = ["let", total, self.constant(t)]
+        self.scope.append((total, t, "local"))
+        mark = len(self.scope)
+        if self.chance(0.75):
+            j = self.name("j")
+            self.scope.append((j, "u64", "index"))
+            self.loops.append(var("u64", j))
+            body = [["set", total, binary(r.choice("++-*"), var(t, total), self.value(t, 2))]]
+            if self.chance(0.3):
+                body.insert(0, self.local())
+                body[1][2][4] = self.value(t, 2)
+            if self.chance(0.25):
+                self.insert(body, ["if", self.value("bool", 2), [[r.choice(("break", "continue"))]], []])
+            self.loops.pop()
+            loop = ["for", j, const("u64", r.choice((0, 0, 1))), r.choice((var("u64", "w"), var("u64", "m"), const("u64", r.randint(1, 9)))), body]
+            made = [start, loop]
+        else:
+            k = self.name("k")
+            self.scope.append((k, "u64", "index"))
+            counter = var("u64", k)
+            condition = ["and", "bool", ["cmp", "bool", "<", counter, const("u64", r.randint(1, 12))], self.value("bool", 2)]
+            body = [["set", k, binary("+", counter, const("u64", 1))],
+                    ["set", total, binary(r.choice("+-*"), var(t, total), self.value(t, 2))]]
+            made = [start, ["let", k, const("u64", 0)], ["while", condition, body]]
+        del self.scope[mark:]
+        return made
+
+    def store_index(self, i, j):
+        r = self.random
+        u = lambda n: const("u64", n)
+        name = lambda n: var("u64", n)
+        if j:
+            if self.chance(self.conflict):
+                return r.choice((("hv", binary("+", binary("*", i, name("h")), j)), ("hv", binary("+", i, j)), ("hv", j), ("hv", i)))
+            return "hv", binary("+", binary("*", i, name("v")), j)
+        if self.chance(self.conflict):
+            return r.choice((("n", binary("/", i, u(2))), ("n", binary("%", i, u(5))), ("n", binary("&", i, u(6))), ("5", u(0)),
+                             ("n", binary("%", binary("*", i, name("p")), ["len", "u64", None])), ("2n+1", binary("*", i, name("m"))),
+                             ("nw+m", binary("*", i, name("w"))), ("n", binary("%", binary("+", i, name("z64")), ["len", "u64", None]))))
+        return r.choice((("n", i), ("n", i), ("n", i), ("n", i), ("n+3", i), ("2n+1", i), ("n", binary("-", binary("-", name("n"), u(1)), i)),
+                         ("n+3", binary("+", i, u(r.randint(1, 3)))), ("2n+1", binary("*", i, u(2))),
+                         ("2n+1", binary("+", binary("*", i, u(2)), u(1)))))
+
+    def loop(self, outputs):
+        """One outer loop with a store for each output."""
+        r = self.random
+        mark = len(self.scope)
+        i = self.name("i")
+        self.scope.append((i, "u64", "index"))
+        self.loops = [var("u64", i)]
+        before, after = [], []
+        fields = self.name("j") if self.grid else None
+        if self.grid:
+            self.scope.append((fields, "u64", "index"))
+            self.loops.append(var("u64", fields))
+        for array in outputs:
+            size, index = self.store_index(self.loops[0], self.loops[1] if self.grid else None)
+            if array["length"] not in (None, size):
+                size, index = array["length"], self.loops[0] if not self.grid else binary("+", binary("*", self.loops[0], var("u64", "v")), self.loops[1])
+            array["length"] = size
+            array["store"] = fix_length(index, array["name"])
+        carried = None
+        if self.chance(self.conflict / 2):
+            # A reduction or another dependence through a local.
+            t = r.choice(("u64", "f32", "u32"))
+            carried = self.name("c")
+            before.append(["let", carried, self.constant(t)])
+            self.scope.insert(mark, (carried, t, "index"))
+        body = self.block(0, outputs)
+        if carried:
+            body.append(["set", carried, binary(r.choice("+*-"), var(t, carried), self.value(t, 2))])
+            bits = ["bits", "u32", var(t, carried)] if t == "f32" else var(t, carried)
+            after.append(["report", bits])
+        if self.conflict and self.chance(0.1):
+            self.insert(body, ["if", self.value("bool", 2), [["break"]], []])
+        if self.grid:
+            body = [["for", fields, const("u64", 0), var("u64", "v"), body]]
+            if self.chance(0.4):
+                # Name the start of the row, as people write it.
+                row, start = self.name("row"), binary("*", self.loops[0], var("u64", "v"))
+                body = [["let", row, start], *exchange(body, start, var("u64", row))]
+            outer = ["for", i, const("u64", 0), var("u64", "h"), body]
+        else:
+            low = const("u64", r.choice((0, 0, 0, 0, 1, 2)))
+            high = var("u64", "n")
+            if outputs[0]["length"] == "n" and self.chance(0.4):
+                high = ["len", "u64", outputs[0]["name"]]
+            outer = ["for", i, low, high, body]
+        for array in outputs:
+            array["store"] = None
+        self.loops = []
+        del self.scope[mark:]
+        return before + [outer] + after
+
+    def kernel(self, number):
+        r = self.random
+        self.cost = 1
+        self.grid = self.chance(0.3)
+        self.arrays = []
+        for k in range(r.randint(1, 3)):
+            self.arrays.append({"name": f"a{k}", "element": r.choice(("u8", "u32", "f32", "f32", "u64")), "mutable": False, "store": None,
+                                "length": r.choice(("hv", "hv", "5")) if self.grid else r.choice(("n", "n", "n+3", "2n+1", "5")), "view": self.chance(0.3)})
+        outputs = []
+        for k in range(r.choice((1, 1, 1, 2))):
+            outputs.append({"name": f"o{k}", "element": r.choice(("u8", "u32", "f32", "f32", "u64")), "mutable": True, "store": None, "length": None, "view": False})
+        self.arrays += outputs
+        # z64 is the signed scalar as u64, so it is usually enormous.
+        self.scope = [(name, t, "scalar") for name, t in SCALARS]
+        body = [["let", "z64", ["cast", "u64", var("i64", "z")]]]
+        for _ in range(r.choice((1, 1, 2))):
+            body += self.loop(outputs)
+        inputs = [a for a in self.arrays if not a["mutable"]]
+        same = [(a, b) for a in inputs for b in inputs if a["name"] < b["name"] and a["element"] == b["element"] and a["length"] == b["length"]]
+        if same and self.chance(0.5):
+            a, b = r.choice(same)
+            b["alias"] = a["name"]
+        return {"name": f"kernel{number}", "arrays": self.arrays, "body": body, "cost": self.cost * (2 if self.grid else 1)}
+
+    def helper(self):
+        r = self.random
+        self.loops = []
+        self.arrays = []
+        self.cost = 1
+        params = [(self.name("g"), r.choice(TYPES)) for _ in range(r.randint(1, 3))]
+        result = r.choice(TYPES)
+        self.scope = [(name, t, "scalar") for name, t in params]
+        known = self.helpers
+        body = []
+        for _ in range(r.randint(0, 2)):
+            body.append(self.local())
+        if self.chance(0.5):
+            body.append(["if", self.value("bool", 2), [["return", self.value(result, 2)]], []])
+        if self.chance(0.2):
+            body += self.inner_loop_without_scalars()
+        body.append(["return", self.value(result)])
+        self.helpers = known
+        return {"name": self.name("help"), "params": params, "result": result, "body": body}
+
+    def inner_loop_without_scalars(self):
+        total, j = self.name("s"), self.name("j")
+        self.scope.append((total, "f32", "local"))
+        made = [["let", total, self.constant("f32")],
+                ["for", j, const("u64", 0), const("u64", self.random.randint(1, 6)),
+                 [["set", total, binary("+", binary("*", var("f32", total), const("f32", 0x3F400000)), self.value("f32", 1))]]]]
+        return made
+
+
+def fix_length(tree, name):
+    """Point a length without an array at the array being stored."""
+    if not isinstance(tree, list):
+        return tree
+    if tree[0] == "len" and tree[2] is None:
+        return ["len", "u64", name]
+    return [fix_length(part, name) for part in tree]
+
+
+def mentions(tree, name):
+    if not isinstance(tree, list):
+        return False
+    return tree[:1] == ["var"] and tree[2] == name or any(mentions(part, name) for part in tree)
+
+
+def exchange(tree, old, new):
+    if tree == old:
+        return new
+    return [exchange(part, old, new) for part in tree] if isinstance(tree, list) else tree
+
+
+# Vela source.
+
+def vela_const(t, value):
+    if t == "bool":
+        return "true" if value else "false"
+    if t == "f32":
+        return f"f32FromBits(u32({value}))"
+    if t == "u32":
+        return f"u32({value})"
+    if t == "i64":
+        return "(i64(1) << 63)" if value == -2**63 else f"(-{-value})" if value < 0 else f"i64({value})"
+    return str(value)
+
+
+def vela_expr(e):
+    kind, t = e[0], e[1]
+    if kind == "const":
+        return vela_const(t, e[2])
+    if kind == "var":
+        return e[2]
+    if kind in ("bin", "cmp"):
+        return f"({vela_expr(e[3])} {e[2]} {vela_expr(e[4])})"
+    if kind in ("and", "or"):
+        return f"({vela_expr(e[2])} {'&&' if kind == 'and' else '||'} {vela_expr(e[3])})"
+    if kind in ("not", "neg", "inv"):
+        return f"({dict(neg='-', inv='~')[kind] if kind != 'not' else '!'}{vela_expr(e[2])})"
+    if kind == "load":
+        return f"{e[2]}[{vela_expr(e[3])}]"
+    if kind == "len":
+        return f"{e[2]}.len"
+    if kind == "call":
+        return f"{e[2]}({', '.join(map(vela_expr, e[3:]))})"
+    if kind == "sqrt":
+        return f"sqrt({vela_expr(e[2])})"
+    if kind == "bits":
+        return f"f32Bits({vela_expr(e[2])})"
+    if kind == "frombits":
+        return f"f32FromBits({vela_expr(e[2])})"
+    if kind == "widened":
+        return f"f32(f64({vela_expr(e[3])}) {e[2]} f64({vela_expr(e[4])}))"
+    if kind == "cast":
+        inner = vela_expr(e[2])
+        if t == "f32" or e[2][1] == "f32":
+            inner = f"f64({inner})"
+        return f"{t}({inner})"
+    raise ValueError(kind)
+
+
+def vela_block(body, depth):
+    pad = "    " * depth
+    out = []
+    for s in body:
+        kind = s[0]
+        if kind in ("let", "set"):
+            out.append(f"{pad}{s[1]} = {vela_expr(s[2])}")
+        elif kind == "store":
+            out.append(f"{pad}{s[1]}[{vela_expr(s[2])}] = {vela_expr(s[3])}")
+        elif kind == "if":
+            out.append(f"{pad}if {vela_expr(s[1])} {{")
+            out += vela_block(s[2], depth + 1)
+            if s[3]:
+                out.append(f"{pad}}} else {{")
+                out += vela_block(s[3], depth + 1)
+            out.append(f"{pad}}}")
+        elif kind == "for":
+            out.append(f"{pad}for {s[1]} in {vela_expr(s[2])}..{vela_expr(s[3])} {{")
+            out += vela_block(s[4], depth + 1) + [f"{pad}}}"]
+        elif kind == "while":
+            out.append(f"{pad}while {vela_expr(s[1])} {{")
+            out += vela_block(s[2], depth + 1) + [f"{pad}}}"]
+        elif kind == "return":
+            out.append(f"{pad}return {vela_expr(s[1])}")
+        elif kind == "report":
+            value = vela_expr(s[1])
+            out.append(f"{pad}print({'u64(' + value + ')' if s[1][1] == 'u32' else value})")
+        else:
+            out.append(pad + kind)
+    return out
+
+
+VELA_RUNTIME = """
+fn next(s: u64) -> u64 { return s * 6364136223846793005 + 1442695040888963407 }
+
+fn word(s: u64, mode: u64) -> u64 {
+    r = s >> 24
+    if mode == 0 { return r % 300 }
+    if mode == 1 { return r ^ (s << 30) }
+    k = r & 7
+    if k == 0 { return 0 }
+    if k == 1 { return 0 - 1 }
+    if k == 2 { return 1 << 63 }
+    if k == 3 { return (r >> 3) & 1 }
+    return r >> ((r >> 5) & 31)
+}
+
+fn real(s: u64, mode: u64) -> u32 {
+    r = s >> 24
+    if mode == 0 { return f32Bits((f32(f64(r & 255)) - f32(96.0)) / f32(8.0)) }
+    if mode == 2 && r % 499 == 0 {
+        k = (r >> 20) % 6
+        if k == 0 { return u32(1) }
+        if k == 1 { return u32(0x807fffff) }
+        if k == 2 { return u32(0x7fa12345) }
+        if k == 3 { return u32(0xffc00001) }
+        if k == 4 { return u32(0x7f800000) }
+        return u32(0x80000000)
+    }
+    spread = 15
+    if mode == 2 { spread = 127 }
+    return u32((r & 0x807fffff) | ((64 + ((s >> 57) & spread) + ((127 - spread) >> 1)) << 23))
+}
+
+fn fill_u8(mut a: u8[], seed: u64, mode: u64) {
+    s = seed
+    for i in 0..a.len {
+        s = next(s)
+        a[i] = word(s, mode) & 255
+    }
+}
+fn fill_u64(mut a: u64[], seed: u64, mode: u64) {
+    s = seed
+    for i in 0..a.len {
+        s = next(s)
+        a[i] = word(s, mode)
+    }
+}
+fn fill_u32(mut a: u32[], seed: u64, mode: u64) {
+    s = seed
+    for i in 0..a.len {
+        s = next(s)
+        a[i] = u32(word(s, mode) & 0xffffffff)
+    }
+}
+fn fill_f32(mut a: f32[], seed: u64, mode: u64) {
+    s = seed
+    for i in 0..a.len {
+        s = next(s)
+        a[i] = f32FromBits(real(s, mode))
+    }
+}
+fn sum_u8(a: u8[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = (h ^ a[i]) * 0x100000001b3 }
+    return h
+}
+fn sum_u64(a: u64[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = ((h ^ a[i]) * 0x100000001b3) ^ (h >> 29) }
+    return h
+}
+fn sum_u32(a: u32[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = (h ^ u64(a[i])) * 0x100000001b3 }
+    return h
+}
+fn sum_f32(a: f32[]) -> u64 {
+    h = a.len
+    for i in 0..a.len { h = (h ^ u64(f32Bits(a[i]))) * 0x100000001b3 }
+    return h
+}
+"""
+MAKE = {"u8": "heap", "u32": "u32s", "f32": "f32s", "u64": "array"}
+
+
+def vela(program):
+    out = [VELA_RUNTIME]
+    for h in program["helpers"]:
+        out.append(f"fn {h['name']}({', '.join(f'{n}: {t}' for n, t in h['params'])}) -> {h['result']} {{")
+        out += vela_block(h["body"], 1) + ["}"]
+    scalars = ", ".join(f"{n}: {t}" for n, t in SCALARS)
+    for k in program["kernels"]:
+        arrays = ", ".join(f"{'mut ' if a['mutable'] else ''}{a['name']}: {a['element']}[]" for a in k["arrays"])
+        out.append(f"fn {k['name']}({arrays}, {scalars}) {{")
+        out += vela_block(k["body"], 1) + ["}"]
+        out.append(f"fn run_{k['name']}({scalars}, seed: u64, mode: u64) {{")
+        actual = []
+        for i, a in enumerate(k["arrays"]):
+            if a.get("alias"):
+                # The same array again, or an overlapping view of it.
+                source = next(b for b in k["arrays"] if b["name"] == a["alias"])
+                actual.append(actual[k["arrays"].index(source)])
+                continue
+            pad = " + 5" if a["view"] else ""
+            out.append(f"    {a['name']} = {MAKE[a['element']]}({LENGTHS[a['length']]}{pad})")
+            out.append(f"    fill_{a['element']}(mut {a['name']}, seed + {i}, mode)")
+            actual.append(f"mut {a['name']}" if a["mutable"] else f"view({a['name']}, 2, {LENGTHS[a['length']]})" if a["view"] else a["name"])
+        out.append(f"    {k['name']}({', '.join(actual)}, {', '.join(n for n, _ in SCALARS)})")
+        for a in k["arrays"]:
+            if not a.get("alias"):
+                out.append(f"    print(sum_{a['element']}({a['name']}))")
+        out.append("}")
+    out += ["fn main() {", "    skip = arg(1)", "    from = skip.len"]
+    for c, case in enumerate(program["cases"]):
+        values = ", ".join(vela_const(t, v) for (_, t), v in zip(SCALARS, case))
+        out.append(f"    if from <= {c} {{")
+        out += [f"        run_{k['name']}({values}, {case[-2]}, {case[-1]})" for k in program["kernels"]]
+        out += [f'        print("case {c}")', "    }"]
+    return "\n".join(out + ["}"]) + "\n"
+
+
+# C source. Each operation gets its own statement, which fixes the order.
+
+C_TYPE = {"u64": "uint64_t", "i64": "int64_t", "u32": "uint32_t", "f32": "float", "bool": "int"}
+C_ELEMENT = {"u8": "uint8_t", "u32": "uint32_t", "f32": "float", "u64": "uint64_t"}
+C_RUNTIME = """
+#include <inttypes.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static void trap(void) { fflush(stdout); _Exit(70); }
+static void bad_index(uint64_t i, uint64_t n) { fprintf(stderr, "index %" PRIu64 ", length %" PRIu64 "\\n", i, n); trap(); }
+static void check(uint64_t i, uint64_t n) { if (i >= n) bad_index(i, n); }
+static uint32_t narrow(uint64_t x) { if (x >> 32) { fprintf(stderr, "u32 out of range\\n"); trap(); } return (uint32_t)x; }
+static uint32_t bits(float x) { uint32_t u; memcpy(&u, &x, 4); return u; }
+static float unbits(uint32_t u) { float x; memcpy(&x, &u, 4); return x; }
+static uint64_t to_u64(float x) { return !(x > 0) ? 0 : x >= 0x1p64f ? UINT64_MAX : (uint64_t)x; }
+static int64_t to_i64(float x) { return x != x ? 0 : x >= 0x1p63f ? INT64_MAX : x < -0x1p63f ? INT64_MIN : (int64_t)x; }
+static int64_t divide(int64_t a, int64_t b) { return b == -1 ? (int64_t)(0 - (uint64_t)a) : a / b; }
+static int64_t rest(int64_t a, int64_t b) { return b == -1 ? 0 : a % b; }
+static uint64_t next(uint64_t s) { return s * 6364136223846793005u + 1442695040888963407u; }
+static uint64_t word(uint64_t s, uint64_t mode) {
+    uint64_t r = s >> 24;
+    if (mode == 0) return r % 300;
+    if (mode == 1) return r ^ s << 30;
+    switch (r & 7) { case 0: return 0; case 1: return UINT64_MAX; case 2: return 1ull << 63; case 3: return r >> 3 & 1; }
+    return r >> (r >> 5 & 31);
+}
+static uint32_t real(uint64_t s, uint64_t mode) {
+    static const uint32_t special[] = {1, 0x807fffff, 0x7fa12345, 0xffc00001, 0x7f800000, 0x80000000};
+    uint64_t r = s >> 24, spread = mode == 2 ? 127 : 15;
+    if (mode == 0) return bits(((float)(r & 255) - 96) / 8);
+    if (mode == 2 && r % 499 == 0) return special[(r >> 20) % 6];
+    return (uint32_t)((r & 0x807fffff) | (64 + (s >> 57 & spread) + ((127 - spread) >> 1)) << 23);
+}
+#define FILL(name, type, value) static type *name(uint64_t n, uint64_t s, uint64_t mode) { \\
+    type *a = calloc(n + 1, sizeof *a); for (uint64_t i = 0; i < n; i++) { s = next(s); a[i] = value; } return a; }
+FILL(fill_u8, uint8_t, (uint8_t)word(s, mode))
+FILL(fill_u32, uint32_t, (uint32_t)word(s, mode))
+FILL(fill_u64, uint64_t, word(s, mode))
+FILL(fill_f32, float, unbits(real(s, mode)))
+#define SUM(name, type, value, more) static void name(const type *a, uint64_t n) { uint64_t h = n; \\
+    for (uint64_t i = 0; i < n; i++) h = ((h ^ (value)) * 0x100000001b3u) ^ (more); printf("%" PRIu64 "\\n", h); }
+SUM(sum_u8, uint8_t, a[i], 0)
+SUM(sum_u32, uint32_t, a[i], 0)
+SUM(sum_u64, uint64_t, a[i], h >> 29)
+SUM(sum_f32, float, bits(a[i]), 0)
+"""
+
+
+class C:
+    def __init__(self):
+        self.out = []
+        self.temps = 0
+
+    def line(self, text):
+        self.out.append(text)
+
+    def temp(self, t, value):
+        self.temps += 1
+        name = f"_{self.temps}"
+        self.line(f"{C_TYPE[t]} {name} = {value};")
+        return name
+
+    def const(self, t, value):
+        if t == "f32":
+            return f"unbits({value}u)"
+        if t == "i64":
+            return f"(int64_t){value % 2**64}u"
+        return str(int(value)) + ("u" if t != "bool" else "")
+
+    def expr(self, e):
+        kind, t = e[0], e[1]
+        if kind == "const":
+            return self.temp(t, self.const(t, e[2]))
+        if kind == "var":
+            # A temporary, because Vela reads the variable now.
+            return self.temp(t, e[2])
+        if kind == "bin":
+            op, a, b = e[2], self.expr(e[3]), self.expr(e[4])
+            if op in ("/", "%"):
+                self.line(f"if ({b} == 0) trap();")
+                if t == "i64":
+                    return self.temp(t, f"{'divide' if op == '/' else 'rest'}({a}, {b})")
+            if op in ("<<", ">>"):
+                mask = 31 if t == "u32" else 63
+                if t == "i64" and op == "<<":
+                    return self.temp(t, f"(int64_t)((uint64_t){a} << ({b} & {mask}))")
+                return self.temp(t, f"{a} {op} ({b} & {mask})")
+            if t == "i64" and op in "+-*":
+                return self.temp(t, f"(int64_t)((uint64_t){a} {op} (uint64_t){b})")
+            return self.temp(t, f"{a} {op} {b}")
+        if kind == "cmp":
+            a, b = self.expr(e[3]), self.expr(e[4])
+            return self.temp(t, f"{a} {e[2]} {b}")
+        if kind in ("and", "or"):
+            left = self.temp("bool", self.expr(e[2]))
+            self.line(f"if ({'' if kind == 'and' else '!'}{left}) {{")
+            self.line(f"{left} = {self.expr(e[3])}; }}")
+            return left
+        if kind == "not":
+            return self.temp(t, f"!{self.expr(e[2])}")
+        if kind == "neg":
+            a = self.expr(e[2])
+            return self.temp(t, f"unbits(bits({a}) ^ 0x80000000u)" if t == "f32" else f"(int64_t)(0 - (uint64_t){a})")
+        if kind == "inv":
+            return self.temp(t, f"~{self.expr(e[2])}")
+        if kind == "load":
+            i = self.expr(e[3])
+            self.line(f"check({i}, {e[2]}_n);")
+            return self.temp(t, f"{e[2]}[{i}]")
+        if kind == "len":
+            return self.temp(t, f"{e[2]}_n")
+        if kind == "call":
+            return self.temp(t, f"{e[2]}({', '.join([self.expr(a) for a in e[3:]])})")
+        if kind == "sqrt":
+            return self.temp(t, f"sqrtf({self.expr(e[2])})")
+        if kind == "bits":
+            return self.temp(t, f"bits({self.expr(e[2])})")
+        if kind == "frombits":
+            return self.temp(t, f"unbits({self.expr(e[2])})")
+        if kind == "widened":
+            a, b = self.expr(e[3]), self.expr(e[4])
+            if e[2] == "/":
+                self.line(f"if ({b} == 0) trap();")
+            return self.temp(t, f"(float)((double){a} {e[2]} (double){b})")
+        if kind == "cast":
+            a, source = self.expr(e[2]), e[2][1]
+            if t == "f32":
+                return self.temp(t, f"(float)(double){a}")
+            if source == "f32":
+                return self.temp(t, f"to_{t}({a})")
+            return self.temp(t, f"narrow({a})" if t == "u32" else f"({C_TYPE[t]}){a}")
+        raise ValueError(kind)
+
+    # Variables live in the C block that matches their Vela block.
+    def block(self, body, elements):
+        for s in body:
+            kind = s[0]
+            if kind == "let":
+                value = self.expr(s[2])
+                self.line(f"{C_TYPE[s[2][1]]} {s[1]} = {value};")
+            elif kind == "set":
+                self.line(f"{s[1]} = {self.expr(s[2])};")
+            elif kind == "store":
+                i = self.expr(s[2])
+                self.line(f"check({i}, {s[1]}_n);")
+                value = self.expr(s[3])
+                if elements[s[1]] == "u8":
+                    self.line(f"if ({value} > 255) trap();")
+                self.line(f"{s[1]}[{i}] = {value};")
+            elif kind == "if":
+                self.line(f"if ({self.expr(s[1])}) {{")
+                self.block(s[2], elements)
+                self.line("} else {")
+                self.block(s[3], elements)
+                self.line("}")
+            elif kind == "for":
+                low, high = self.expr(s[2]), self.expr(s[3])
+                self.line(f"for (uint64_t {s[1]} = {low}; {s[1]} < {high}; {s[1]}++) {{")
+                self.block(s[4], elements)
+                self.line("}")
+            elif kind == "while":
+                self.line("for (;;) {")
+                self.line(f"if (!{self.expr(s[1])}) break;")
+                self.block(s[2], elements)
+                self.line("}")
+            elif kind == "return":
+                self.line(f"return {self.expr(s[1])};")
+            elif kind == "report":
+                self.line(f'printf("%" PRIu64 "\\n", (uint64_t){self.expr(s[1])});')
+            else:
+                self.line(kind + ";")
+
+
+def c(program):
+    made = C()
+    made.line(C_RUNTIME)
+    for h in program["helpers"]:
+        params = ", ".join(f"{C_TYPE[t]} {n}" for n, t in h["params"])
+        made.line(f"static {C_TYPE[h['result']]} {h['name']}({params}) {{")
+        made.block(h["body"], {})
+        made.line("}")
+    scalars = ", ".join(f"{C_TYPE[t]} {n}" for n, t in SCALARS)
+    names = ", ".join(n for n, _ in SCALARS)
+    for k in program["kernels"]:
+        arrays = ", ".join(f"{C_ELEMENT[a['element']]} *{a['name']}, uint64_t {a['name']}_n" for a in k["arrays"])
+        made.line(f"static void {k['name']}({arrays}, {scalars}) {{")
+        made.block(k["body"], {a["name"]: a["element"] for a in k["arrays"]})
+        made.line("}")
+        made.line(f"static void run_{k['name']}({scalars}, uint64_t seed, uint64_t mode) {{")
+        actual, sums = {}, []
+        for i, a in enumerate(k["arrays"]):
+            if a.get("alias"):
+                actual[a["name"]] = actual[a["alias"]]
+                continue
+            length, pad = LENGTHS[a["length"]], 5 if a["view"] else 0
+            made.line(f"uint64_t {a['name']}_n = {length}; {C_ELEMENT[a['element']]} *{a['name']} = fill_{a['element']}({a['name']}_n + {pad}, seed + {i}, mode);")
+            actual[a["name"]] = f"{a['name']} + {2 if a['view'] else 0}, {a['name']}_n"
+            sums.append(f"sum_{a['element']}({a['name']}, {a['name']}_n + {pad}); free({a['name']});")
+        made.line(f"{k['name']}({', '.join(actual[a['name']] for a in k['arrays'])}, {names});")
+        made.out += sums + ["}"]
+    made.line("int main(int argc, char **argv) { uint64_t from = argc > 1 ? strlen(argv[1]) : 0;")
+    for number, case in enumerate(program["cases"]):
+        values = ", ".join(made.const(t, v) for (_, t), v in zip(SCALARS, case))
+        made.line(f"if (from <= {number}) {{")
+        made.out += [f"run_{k['name']}({values}, {case[-2]}u, {case[-1]}u);" for k in program["kernels"]]
+        made.line(f'puts("case {number}"); }}')
+    made.line("}")
+    return "\n".join(made.out) + "\n"
+
+
+def generate(seed):
+    return Generator(seed).program()

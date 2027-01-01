@@ -1,0 +1,335 @@
+"""Run random programs on the CPU, on the GPU and in C, and compare everything.
+
+    python3 differential_test.py                   a short run for the test suite
+    python3 differential_test.py --seeds 100-400   more programs
+    python3 differential_test.py --seeds 17 --show print one program
+    python3 differential_test.py --cpu             check the CPU compiler against C
+
+Each program runs about ten cases with different sizes, scalars and contents.
+A case prints a checksum of every array, including the ones it only reads. A
+trap ends the process, so the next run starts after the case that trapped. A
+failure is reduced automatically and written to .build/gpu-fuzz/SEED.vel.
+"""
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import fuzz_program
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+FAILURES = ROOT / ".build" / "gpu-fuzz"
+TRACE = re.compile(r"^vela-gpu: .*\n?", re.M)
+
+
+class BuildError(Exception):
+    pass
+
+
+def build(source, path, gpu=False):
+    """Compile one Vela source and return the executable."""
+    path.mkdir(exist_ok=True)
+    file = path / "fuzz.vel"
+    file.write_text(source)
+    command = [ROOT / "vela", "build", file, *(["--with-gpu"] if gpu else []), "-o", path / "fuzz"]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        raise BuildError(f"{'GPU' if gpu else 'CPU'} build: {result.stdout}{result.stderr}")
+    return path / "fuzz", result.stderr
+
+
+def build_c(source, path):
+    path.mkdir(exist_ok=True)
+    (path / "fuzz.c").write_text(source)
+    # Without optimization clang keeps operand order, which decides which NaN survives.
+    subprocess.run(["clang", "-std=gnu11", "-O0", "-w", "-ffp-contract=off", path / "fuzz.c", "-o", path / "fuzz"], check=True, timeout=120)
+    return path / "fuzz"
+
+
+def run(program, cases, gpu=None):
+    """Return the output, status and messages of every case, and the trace."""
+    results, trace, first = [], [], 0
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+    if gpu:
+        environment.update(VELA_GPU=gpu, VELA_GPU_TRACE="1")
+    while first < cases:
+        try:
+            done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=environment)
+            status, out, err = done.returncode, done.stdout, done.stderr
+        except subprocess.TimeoutExpired:
+            status, out, err = "timeout", "", ""
+        trace += re.findall(r"^vela-gpu: .*", err, re.M)
+        parts = re.split(r"^case \d+\n", out, flags=re.M)
+        finished = len(parts) - 1
+        results += [(part, 0, "") for part in parts[:-1]]
+        first += finished
+        if first == cases and status == 0:
+            break
+        # The remaining text belongs to the case that stopped the program.
+        results.append((parts[-1], status, TRACE.sub("", err)))
+        first += 1
+    return results, trace
+
+
+def difference(names, runs):
+    """Describe the first case in which two runs disagree."""
+    for name, other in zip(names[1:], runs[1:]):
+        for case, (want, got) in enumerate(zip(runs[0], other)):
+            if want != got:
+                return f"case {case}: {names[0]} {shorten(want)} but {name} {shorten(got)}", case
+        if len(runs[0]) != len(other):
+            return f"{names[0]} has {len(runs[0])} cases but {name} {len(other)}", 0
+    return None
+
+
+def shorten(result):
+    out, status, err = result
+    return f"status {status} {out.split()} {err.strip()!r}"
+
+
+class Check:
+    """Compare one program. The name of a mode says what runs beside the CPU."""
+
+    def __init__(self, modes):
+        self.modes = modes
+
+    def __call__(self, program):
+        stats = Counter()
+        with tempfile.TemporaryDirectory(prefix="vela-gpu-fuzz-") as directory:
+            directory = Path(directory)
+            source, count = fuzz_program.vela(program), len(program["cases"])
+            names, runs = ["cpu"], []
+            try:
+                executable, _ = build(source, directory / "cpu")
+            except BuildError as error:
+                return str(error), None, stats
+            runs.append(run(executable, count)[0])
+            stats["cases"] += count
+            stats["traps"] += sum(status == 70 for _, status, _ in runs[0])
+            if "c" in self.modes:
+                names.append("c")
+                runs.append(run(build_c(fuzz_program.c(program), directory / "c"), count)[0])
+            if "gpu" in self.modes:
+                try:
+                    executable, _ = build(source, directory / "gpu", gpu=True)
+                except BuildError as error:
+                    return str(error), None, stats
+                results, trace = run(executable, count, "force")
+                names.append("gpu")
+                runs.append(results)
+                for line in trace:
+                    words = line.split()
+                    if words[1] == "dispatch":
+                        stats["dispatches"] += 1
+                    elif words[1] == "fallback":
+                        stats["fallback " + next((w for w in words if w.startswith("reason=")), "reason=?")] += 1
+            found = difference(names, runs)
+            return (found[0], found[1], stats) if found else (None, None, stats)
+
+
+# Reduction. A candidate is a smaller tree. Keep it if it still fails.
+
+def statements(body, path=()):
+    for i, s in enumerate(body):
+        yield path + (i,)
+        for part, value in enumerate(s):
+            if isinstance(value, list) and value and isinstance(value[0], list):
+                yield from statements(value, path + (i, part))
+
+
+def expressions(tree, path=()):
+    """Paths of every typed expression below a statement or expression."""
+    for i, part in enumerate(tree):
+        if not isinstance(part, list) or not part:
+            continue
+        if isinstance(part[0], str) and len(part) > 1 and part[1] in ("u64", "i64", "u32", "f32", "bool") and part[0] not in ("let", "set", "store", "for"):
+            yield path + (i,)
+        yield from expressions(part, path + (i,))
+
+
+def at(tree, path):
+    for step in path:
+        tree = tree[step]
+    return tree
+
+
+def replace(tree, path, value):
+    tree = copy.deepcopy(tree)
+    if path:
+        at(tree, path[:-1])[path[-1]] = copy.deepcopy(value)
+        return tree
+    return value
+
+
+def candidates(program, case):
+    if case is not None and len(program["cases"]) > 1:
+        yield dict(program, cases=[program["cases"][case]])
+        return
+    kernels = program["kernels"]
+    if len(kernels) > 1:
+        for k in range(len(kernels)):
+            yield dict(program, kernels=kernels[:k] + kernels[k + 1:])
+    for k, kernel in enumerate(kernels):
+        rebuilt = lambda body: dict(program, kernels=kernels[:k] + [dict(kernel, body=body)] + kernels[k + 1:])
+        body = kernel["body"]
+        for path in list(statements(body)):
+            smaller = copy.deepcopy(body)
+            del at(smaller, path[:-1])[path[-1]]
+            yield rebuilt(smaller)
+            s = at(body, path)
+            if s[0] == "if":
+                # Replace a condition with what it guards.
+                smaller = copy.deepcopy(body)
+                at(smaller, path[:-1])[path[-1]:path[-1] + 1] = copy.deepcopy(s[2])
+                yield rebuilt(smaller)
+        for path in list(expressions(body)):
+            e = at(body, path)
+            if e[0] in ("const", "var", "len"):
+                continue
+            for part in e[2:]:
+                if isinstance(part, list) and part[1] == e[1]:
+                    yield rebuilt(replace(body, path, part))
+            yield rebuilt(replace(body, path, ["const", e[1], 1 if e[1] != "f32" else 0x3F800000]))
+        used = json.dumps(body)
+        for a, array in enumerate(kernel["arrays"]):
+            if f'"{array["name"]}"' not in used and len(kernel["arrays"]) > 1 and not any(b.get("alias") == array["name"] for b in kernel["arrays"]):
+                arrays = kernel["arrays"][:a] + kernel["arrays"][a + 1:]
+                yield dict(program, kernels=kernels[:k] + [dict(kernel, arrays=arrays)] + kernels[k + 1:])
+            if array["view"]:
+                arrays = copy.deepcopy(kernel["arrays"])
+                arrays[a]["view"] = False
+                yield dict(program, kernels=kernels[:k] + [dict(kernel, arrays=arrays)] + kernels[k + 1:])
+    used = json.dumps([k["body"] for k in kernels] + [h["body"] for h in program["helpers"]])
+    for h, helper in enumerate(program["helpers"]):
+        if f'"{helper["name"]}"' not in used:
+            yield dict(program, helpers=program["helpers"][:h] + program["helpers"][h + 1:])
+    if len(program["cases"]) == 1:
+        case = program["cases"][0]
+        if case[0] > 1:
+            for n in (1, 64, case[0] // 2, case[0] - 1):
+                if n < case[0]:
+                    yield dict(program, cases=[[n] + case[1:]])
+
+
+def kind(message):
+    """Keep a reduction on the same sort of failure."""
+    return "build" if " build: " in message else "timeout" if "timeout" in message else "result"
+
+
+def shrink(check, program, message, case, limit=250):
+    tried = 0
+    progress = True
+    while progress and tried < limit:
+        progress = False
+        for smaller in candidates(program, case):
+            tried += 1
+            if tried >= limit:
+                break
+            try:
+                found, where, _ = check(smaller)
+            except (subprocess.SubprocessError, KeyError, IndexError):
+                continue
+            # Deleting a declaration breaks both builds. That is not the failure.
+            if found and kind(found) == kind(message) and not (kind(found) == "build" and "CPU build" in found and "CPU build" not in message):
+                program, message, case, progress = smaller, found, where, True
+                break
+    return program, message, tried
+
+
+def examine(seed, modes, reduce=True):
+    check = Check(modes)
+    program = fuzz_program.generate(seed)
+    message, case, stats = check(program)
+    if message:
+        if reduce:
+            program, message, _ = shrink(check, program, message, case)
+        FAILURES.mkdir(parents=True, exist_ok=True)
+        (FAILURES / f"{seed}.vel").write_text(f"// seed {seed}, {' '.join(message.split())}\n" + fuzz_program.vela(program))
+        (FAILURES / f"{seed}.c").write_text(fuzz_program.c(program))
+    return seed, message, stats
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def sweep(seeds, modes, jobs=3, reduce=True, report=say):
+    total, failed = Counter(), []
+    with ThreadPoolExecutor(jobs) as pool:
+        for seed, message, stats in pool.map(lambda s: examine(s, modes, reduce), seeds):
+            total += stats
+            if message:
+                failed.append((seed, message))
+                report(f"seed {seed}: {message}\n  {FAILURES / f'{seed}.vel'}")
+    report(f"{len(seeds)} programs, {len(failed)} failures, " + ", ".join(f"{v} {k}" for k, v in sorted(total.items())))
+    return failed, total
+
+
+def gpu_ready():
+    """Say why the GPU cannot be compared, or return nothing."""
+    source = "fn f(a: u32[], mut b: u32[]) {\n    for i in 0..a.len { b[i] = a[i] + u32(1) }\n}\nfn main() {\n    a = u32s(5000)\n    b = u32s(5000)\n    f(a, mut b)\n    print(b[4999])\n}\n"
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            program, _ = build(source, Path(directory) / "gpu", gpu=True)
+        except BuildError as error:
+            return str(error).strip()
+        environment = dict(os.environ, VELA_GPU="force", VELA_GPU_TRACE="1")
+        done = subprocess.run([program], capture_output=True, text=True, timeout=60, env=environment)
+        if "vela-gpu: dispatch" not in done.stderr:
+            return f"a trivial loop was not dispatched: {done.stderr.strip()}"
+    return None
+
+
+class Differential(unittest.TestCase):
+    def test_cpu_agrees_with_c(self):
+        failed, total = sweep(range(1, 13), ("c",), report=lambda text: None)
+        self.assertEqual(failed, [])
+        self.assertGreater(total["cases"], 100)
+
+    def test_gpu_agrees_with_cpu(self):
+        reason = gpu_ready()
+        if reason:
+            self.skipTest(reason)
+        failed, total = sweep(range(100, 124), ("gpu",), report=lambda text: None)
+        self.assertEqual(failed, [])
+        self.assertGreater(total["dispatches"], 50)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seeds", default="1-50")
+    parser.add_argument("--cpu", action="store_true", help="compare only the CPU build with C")
+    parser.add_argument("--all", action="store_true", help="compare the CPU, the GPU and C")
+    parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--no-shrink", action="store_true")
+    parser.add_argument("--show", action="store_true", help="print the programs and stop")
+    options = parser.parse_args()
+    first, _, last = options.seeds.partition("-")
+    seeds = range(int(first), int(last or first) + 1)
+    if options.show:
+        for seed in seeds:
+            print(fuzz_program.vela(fuzz_program.generate(seed)))
+        return 0
+    modes = ("c",) if options.cpu else ("c", "gpu") if options.all else ("gpu",)
+    if "gpu" in modes:
+        reason = gpu_ready()
+        if reason:
+            print(f"The GPU is not available: {reason}", file=sys.stderr)
+            return 2
+    failed, _ = sweep(seeds, modes, options.jobs, not options.no_shrink)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1].startswith("--"):
+        sys.exit(main())
+    unittest.main()
