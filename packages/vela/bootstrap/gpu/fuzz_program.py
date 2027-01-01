@@ -19,6 +19,9 @@ MASK = {"u64": 2**64 - 1, "i64": 2**64 - 1, "u32": 2**32 - 1}
 SIZES = (0, 1, 2, 3, 7, 31, 32, 33, 63, 64, 65, 127, 129, 255, 256, 257, 1000, 1023, 1024, 1025, 4095, 4096, 4097, 9001)
 LARGE = (16384, 40000, 65535, 65536, 65537)
 HUGE = (262142, 262143, 262144, 262145, 300001)
+# Loops that are worth a dispatch without VELA_GPU=force.
+BIG = (1000003, 1500000, 2097152, 2500001)
+BIG_SIDES = ((1024, 1024), (1000, 2000), (3000, 700), (100000, 13), (50, 40000), (2000, 0), (1000000, 0), (1000000, 1))
 HAZARDS = (0, 1, 1, 2, 2, 3, 5, 2**32, 2**63, 2**64 - 1)
 # Zero, infinities, NaNs with payloads, subnormals and the limits of f32.
 SPECIAL = (0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x7FA12345, 0xFFC00001, 1, 0x807FFFFF, 0x00800000, 0x7F7FFFFF, 0x80800001)
@@ -48,8 +51,9 @@ def binary(op, a, b):
 
 
 class Generator:
-    def __init__(self, seed):
+    def __init__(self, seed, big=False):
         self.random = random.Random(seed)
+        self.big = big
         self.count = 0
         # Most programs cannot trap. The rest take a risk now and then.
         self.danger = self.random.choice((0, 0, 0, 0.02, 0.1))
@@ -81,10 +85,15 @@ class Generator:
         kernels = [self.kernel(k) for k in range(5 if self.simple else r.choice((1, 2, 2, 3)))]
         nested = any(k["cost"] > 1 for k in kernels)
         sizes = r.sample(SIZES, 20) + [r.choice(LARGE)] + ([] if nested else [r.choice(HUGE)])
+        if self.big:
+            sizes = [*r.sample(BIG, 3), r.choice(SIZES)]
         cases = []
         for n in sizes:
-            sides = r.choice(((1, 1), (3, 5), (16, 16), (17, 31), (64, 65), (1, 300), (300, 1), (130, 127)))
-            cases.append([n, r.choice((0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
+            sides = r.choice(((1, 1), (3, 5), (16, 16), (17, 31), (64, 65), (1, 300), (300, 1), (130, 127),
+                              (0, 5), (5, 0), (17, 0), (300, 0), (0, 0)))
+            if self.big:
+                sides = r.choice(BIG_SIDES)
+            cases.append([n, r.choice((0, 1, 2, 3) if self.big else (0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
                           r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.15), self.float_bits(0.08),
                           r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5,
                           self.float_bits(0.03), r.getrandbits(32), r.choice((0, 1, 3, 4, 2**32 + 1)), r.getrandbits(32), r.choice((0, 1, 1, 2, 3, 4, 5, 5))])
@@ -476,7 +485,7 @@ class Generator:
         i = self.name("i")
         self.scope.append((i, "u64", "index"))
         self.loops = [var("u64", i)]
-        before, after = [], []
+        before, after, between = [], [], []
         fields = self.name("j") if self.grid else None
         if self.grid:
             self.scope.append((fields, "u64", "index"))
@@ -493,6 +502,8 @@ class Generator:
                 size, index = array["length"], self.loops[0] if not self.grid else binary("+", binary("*", self.loops[0], var("u64", "v")), self.loops[1])
             array["length"] = size
             array["store"] = fix_length(index, array["name"])
+        if self.grid and self.chance(0.6):
+            between = self.between()
         carried = None
         named = [a for a in outputs if a["offsets"]]
         if self.chance(self.conflict / 2):
@@ -514,22 +525,21 @@ class Generator:
         if self.conflict and self.chance(0.1):
             self.insert(body, ["if", self.value("bool", 2), [["break"]], []])
         if self.grid:
-            low, high = const("u64", r.choice((0, 0, 0, 1))), var("u64", "v")
-            if self.chance(0.1):
+            low, high = self.start(), var("u64", "v")
+            if self.chance(0.15):
                 low, high = r.choice(((low, self.loops[0]), (self.loops[0], high)))
-            body = [["for", fields, low, high, body]]
+            body = [*between, ["for", fields, low, high, body]]
             if self.chance(0.4):
                 # Name the start of the row, as people write it.
                 row, start = self.name("row"), binary("*", self.loops[0], var("u64", "v"))
                 body = [["let", row, start], *exchange(body, start, var("u64", row))]
-            outer = ["for", i, const("u64", r.choice((0, 0, 0, 2))), var("u64", "h"), body]
+            outer = ["for", i, self.start(), var("u64", "h"), body]
         else:
             if named and self.chance(0.5):
                 # Name the start of the block, as people write it.
                 at = self.name("at")
                 body = [["let", at, named[0]["store"]], *exchange(body, named[0]["store"], var("u64", at))]
-            low = const("u64", r.choice((0, 0, 0, 0, 1, 2)))
-            high = var("u64", "n")
+            low, high = self.start(), var("u64", "n")
             if outputs[0]["length"] == "n" and self.chance(0.9 if self.simple else 0.5):
                 high = ["len", "u64", outputs[0]["name"]]
             outer = ["for", i, low, high, body]
@@ -538,6 +548,51 @@ class Generator:
         self.loops = []
         del self.scope[mark:]
         return before + [outer] + after
+
+    def start(self):
+        """Where a range begins. Some ranges turn out to be empty, in some time
+        steps or in all, which nobody can see in the text."""
+        r = self.random
+        options = [const("u64", r.choice((0, 0, 0, 1, 2)))] * 7 + [var("u64", "w"), var("u64", "m")]
+        if self.turn:
+            turn = var("u64", self.turn)
+            options += [turn, binary("*", turn, const("u64", r.choice((2, 5, 40)))), binary("*", turn, var("u64", "w"))]
+        return r.choice(options)
+
+    def between(self):
+        """Names between the headers of two loops. They are evaluated once for
+        each row, also if the row has no columns, and may trap there."""
+        r, i, made = self.random, self.loops[0], []
+        column, self.loops = self.scope.pop(), self.loops[:1]
+        arrays, self.arrays = self.arrays, [a for a in self.arrays if not a["store"]]
+        for _ in range(r.choice((1, 1, 2))):
+            t = r.choice(self.types)
+            pick = r.random()
+            if self.arrays and pick < 0.6:
+                array = r.choice(self.arrays)
+                t = ELEMENT[array["element"]]
+                near = [i, i, binary("+", i, const("u64", r.randint(1, 3))), binary("*", i, var("u64", "v"))]
+                if self.turn:
+                    # A later step may trap where the first ones did not.
+                    near += [binary("+", i, var("u64", self.turn))] * 2
+                index = r.choice(near)
+                value = ["load", t, array["name"], index if self.chance(0.5) else self.safe_index(array)]
+            elif t != "f32" and pick < 0.8:
+                divisor = r.choice((var("u64", "v"), var("u64", "m"), binary("-", i, const("u64", r.randint(0, 20)))))
+                value = binary(r.choice("/%"), i, divisor)
+                t = "u64"
+            elif pick < 0.9:
+                value = ["cast", "u32", binary("*", i, r.choice((var("u64", "p"), const("u64", 2**25))))]
+                t = "u32"
+            else:
+                value = self.constant(t)
+            name = self.name("t")
+            made.append(["let", name, value])
+            self.scope.append((name, t, "index"))
+        self.arrays = arrays
+        self.scope.append(column)
+        self.loops.append(var("u64", column[0]))
+        return made
 
     def lonely_loop(self, array):
         """A late copy or a steered store and nothing else, as any other check
@@ -586,7 +641,7 @@ class Generator:
         r = self.random
         self.cost = max(self.cost, 4)
         mark = len(self.scope)
-        turn = self.name("turn")
+        turn = self.turn = self.name("turn")
         self.scope.append((turn, "u64", "scalar"))
         body = []
         kept, self.kept = self.kept, []  # what a step declares ends with it
@@ -607,8 +662,9 @@ class Generator:
         if self.chance(0.08):
             self.insert(body, ["if", when, [["break"]], []])
         del self.scope[mark:]
+        self.turn = None
         self.kept = kept
-        return [["for", turn, const("u64", r.choice((0, 0, 1))), const("u64", r.choice((0, 1, 2, 3, 4, 6))), body]]
+        return [["for", turn, const("u64", r.choice((0, 0, 1))), const("u64", r.choice((3, 6, 10, 20) if self.big else (0, 1, 2, 3, 4, 6))), body]]
 
     def function(self, outputs, depth=0):
         """The loops of a step in a function of their own, or two deep."""
@@ -642,6 +698,7 @@ class Generator:
     def kernel(self, number):
         r = self.random
         self.cost = 1
+        self.turn = None
         self.kept = []
         self.grid = self.chance(0.3)
         self.arrays = []
@@ -656,7 +713,7 @@ class Generator:
         self.scope = [(name, t, "scalar") for name, t in SCALARS + FIELDS]
         body = [["let", "z64", ["cast", "u64", var("i64", "z")]]]
         for _ in range(r.choice((1, 1, 2))):
-            body += self.steps(outputs) if self.chance(0.25) else self.loop(outputs)
+            body += self.steps(outputs) if self.chance(0.5 if self.grid else 0.25) else self.loop(outputs)
         for array in outputs:
             array["length"] = array["length"] or "n"  # no loop stored to it
         inputs = [a for a in self.arrays if not a["mutable"]]
@@ -1226,5 +1283,5 @@ def c(program):
     return "\n".join(made.out) + "\n"
 
 
-def generate(seed):
-    return Generator(seed).program()
+def generate(seed, big=False):
+    return Generator(seed, big).program()

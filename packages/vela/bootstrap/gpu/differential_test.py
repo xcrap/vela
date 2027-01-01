@@ -3,6 +3,7 @@
     python3 differential_test.py                   a short run for the test suite
     python3 differential_test.py --seeds 100-400   more programs
     python3 differential_test.py --seeds 17 --show print one program
+    python3 differential_test.py --default         large programs in default mode
     python3 differential_test.py --cpu             check the CPU compiler against C
 
 Each program runs about ten cases with different sizes, scalars and contents.
@@ -60,7 +61,9 @@ def run(program, cases, gpu=None):
     results, trace, first = [], [], 0
     environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
     if gpu:
-        environment.update(VELA_GPU=gpu, VELA_GPU_TRACE="1")
+        environment["VELA_GPU_TRACE"] = "1"
+    if gpu == "force":
+        environment["VELA_GPU"] = gpu
     while first < cases:
         try:
             done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=environment)
@@ -123,15 +126,25 @@ class Check:
                     executable, _ = build(source, directory / "gpu", gpu=True)
                 except BuildError as error:
                     return str(error), None, stats
-                results, trace = run(executable, count, "force")
-                names.append("gpu")
-                runs.append(results)
+                trace = []
+                # The first run in default mode may end before its kernels
+                # are compiled. The second one finds them in Metal's cache.
+                for mode in ("default", "default again") if "default" in self.modes else ("force",):
+                    results, lines = run(executable, count, mode)
+                    names.append(f"gpu ({mode})")
+                    runs.append(results)
+                    trace += lines
+                ran = {line.split()[1] for line in trace}
+                stats["programs on the device"] += bool(ran & {"dispatch", "batch"})
+                stats["programs with a batch"] += "batch" in ran
                 for line in trace:
                     words = line.split()
                     if words[1] == "dispatch":
                         stats["dispatches"] += 1
                     elif words[1] == "batch":
                         stats["batches"] += 1
+                    elif words[1] == "fallback" and "reason=library" in words:
+                        return f"GPU build: {line}", None, stats
                     elif words[1] == "fallback":
                         stats["fallback " + next((w for w in words if w.startswith("reason=")), "reason=?")] += 1
             found = difference(names, runs)
@@ -249,7 +262,7 @@ def shrink(check, program, message, case, limit=250):
 
 def examine(seed, modes, reduce=True):
     check = Check(modes)
-    program = fuzz_program.generate(seed)
+    program = fuzz_program.generate(seed, "default" in modes)
     message, case, stats = check(program)
     if message:
         if reduce:
@@ -317,6 +330,14 @@ HOSTILE = {
     "stop": (1, {"steps": 9}),
     "stale": (0, {"spin": 3, "halve": 0, "stale": 0}),
     "reach": (70, {"reach": 0}),
+    "spill": (0, {"spill": 0}),
+    "leave": (0, {"leave": 0}),
+    "hollow": (70, {}),
+    "narrowing": (70, {}),
+    "level": (0, {"hollow": 0}),
+    "late": (0, {"late": 0}),
+    "later": (70, {"late": 0}),
+    "fade": (0, {"fade": 8}),
 }
 
 
@@ -336,8 +357,9 @@ class Hostile(unittest.TestCase):
                     with self.subTest(name=name, mode=mode):
                         got = self.launch(gpu, name, mode)
                         self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
+                        self.assertNotIn("reason=library", got.stderr)
                         if mode == "force":
-                            kind = "batch" if "steps" in expected else "dispatch"
+                            kind = "batch" if {"steps", "hollow", "late", "fade"} & set(expected) else "dispatch"
                             ran = Counter(re.findall(rf"^vela-gpu: {kind} .*?place=(\w+)", got.stderr, re.M))
                             self.assertEqual({place: ran[place] for place in expected}, expected)
 
@@ -355,6 +377,7 @@ def main():
     parser.add_argument("--seeds", default="1-50")
     parser.add_argument("--cpu", action="store_true", help="compare only the CPU build with C")
     parser.add_argument("--all", action="store_true", help="compare the CPU, the GPU and C")
+    parser.add_argument("--default", action="store_true", help="large programs without VELA_GPU=force")
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--no-shrink", action="store_true")
     parser.add_argument("--show", action="store_true", help="print the programs and stop")
@@ -363,9 +386,11 @@ def main():
     seeds = range(int(first), int(last or first) + 1)
     if options.show:
         for seed in seeds:
-            print(fuzz_program.vela(fuzz_program.generate(seed)))
+            print(fuzz_program.vela(fuzz_program.generate(seed, options.default)))
         return 0
     modes = ("c",) if options.cpu else ("c", "gpu") if options.all else ("gpu",)
+    if options.default:
+        modes += ("default",)
     if "gpu" in modes:
         reason = missing_device()
         if reason:
