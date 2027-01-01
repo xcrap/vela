@@ -21,6 +21,7 @@ import fuzz_program
 import operand_test
 import shader_test
 import trap_order
+import undefined
 from plan_test import ROOT, TOOLS, environment
 
 HERE = Path(__file__).resolve().parent
@@ -163,6 +164,8 @@ class Generated(unittest.TestCase):
         found = [text for reader in readers for text in reader.problems.values()]
         with self.subTest(name):
             self.assertEqual(found, [])
+            # The same programs serve for the rules of undefined.py.
+            self.assertEqual(undefined.problems(source), [])
         return len(readers)
 
     def test_programs(self):

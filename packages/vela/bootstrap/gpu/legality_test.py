@@ -543,6 +543,20 @@ for i in 0..n {
     v = i64(1) << (63 - i % 2)
     big[i] = u64(v / -1) * 3 + u64(v % -1)
 }""", device()),
+    # Metal's compiler leaves out the store if it can work out such a result.
+    "lowest number divided by minus one": ("""
+for i in 0..n {
+    v = i64(1) << 63
+    big[i] = big[i] * 3 + u64(v / -1) + u64(v % -1)
+}""", device()),
+    # It also takes for granted that signed numbers do not overflow.
+    "signed sums that wrap": ("""
+for i in 0..n {
+    if s + 1 > s { out[i] = out[i] * q }
+    if -s < 0 { out[i] = out[i] + u32(1) }
+    if s * 2 / 2 == s { out[i] = out[i] + u32(2) }
+    if s - i64(w[i]) < s { out[i] = out[i] ^ q }
+}""", [Run(s=s, device=True) for s in (2**63 - 1, -2**63, 1 - 2**63, 2**62, 5)]),
     "shift counts": ("""
 for i in 0..n {
     big[i] = (big[i] << i) ^ (big[i] >> (i * k))

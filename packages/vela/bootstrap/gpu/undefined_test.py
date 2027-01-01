@@ -1,0 +1,375 @@
+"""Check that generated Metal asks for nothing that Metal leaves undefined.
+undefined.py explains the rules.
+
+    python3 -B packages/vela/bootstrap/gpu/undefined_test.py
+
+This reads text and runs the helper functions on the CPU. It needs no GPU.
+order_test.py applies the same rules to every program that it writes.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import math
+import platform
+import re
+import struct
+import subprocess
+import tempfile
+import unittest
+
+import order_test
+import undefined
+from plan_test import ROOT, TOOLS, environment
+
+HERE = Path(__file__).resolve().parent
+NEEDED = unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
+LOWEST = -2**63
+TYPES = {"u64": ("ulong", 64, "w[i]", "k", "big[i] = {}"),
+         "i64": ("long", 64, "i64(w[i])", "s", "big[i] = u64({})"),
+         "u32": ("uint", 32, "a[i]", "q", "out[i] = {}")}
+PARAMETERS = "w: u64[], a: u32[], b: u8[], f: f32[], k: u64, s: i64, q: u32, x: f32, mut big: u64[], mut out: u32[]"
+
+
+def operations():
+    """A statement for every operation with an edge that Metal leaves open, and
+    what the reader has to find in its kernel."""
+    for name, (metal, width, element, scalar, store) in TYPES.items():
+        for op in ("<<", ">>"):
+            # The bits of a signed number move left as those of an unsigned one.
+            kind = "ulong" if (name, op) == ("i64", "<<") else metal
+            for left in (element, scalar):
+                for count in ("k", "i", "(i * k + 1)", "w[i]", "u64(a[i])"):
+                    yield store.format(f"{left} {op} {count}"), f"{kind} {op} count"
+                for count in (0, width - 1, width, width + 9, 64, 200):
+                    yield store.format(f"{left} {op} {count}"), f"{kind} {op} literal"
+        for op, helper in (("/", "vela_divide"), ("%", "vela_remainder")):
+            divisors = {"u64": ["k", "w[i]", "(k | 1)"], "u32": ["q", "a[i]", "(q | u32(1))"],
+                        "i64": ["s", "i64(w[i])", "i64(k | 1)", "-1", "i64(-1)", "-3", str(LOWEST), "-s"]}[name]
+            for divisor in divisors:
+                for left in (element, scalar):
+                    yield store.format(f"{left} {op} {divisor}"), f"{helper} {metal}"
+            seven = "u32(7)" if name == "u32" else "7"
+            yield store.format(f"{element} {op} {seven}"), f"{metal} {op} literal"
+        # Sums and products of signed numbers use the unsigned type, too.
+        kind = metal.replace("long", "ulong") if name == "i64" else metal
+        for op in "+-*":
+            yield store.format(f"{element} {op} {scalar}"), f"{kind} {op}"
+    for op in "+-*":
+        yield f"if s {op} 1 > s {{ out[i] = q }}", f"ulong {op}"
+        yield f"t = i64(0)\n    for j in 0..3 {{ t = t {op} s }}\n    big[i] = u64(t)", f"ulong {op}"
+    yield "big[i] = u64(-s)", "ulong -"
+    yield "big[i] = u64(-(i64(w[i]) * s))", "ulong *"
+    yield f"big[i] = u64({LOWEST} - i64(w[i]))", "ulong -"
+    yield "big[i] = b[i] * b[i] - b[i]", "ulong *"
+    yield "big[i] = b[i] << 40", "ulong << literal"
+    yield "big[i] = u64(f64(f[i]))", "vela_ulong uint"
+    yield "big[i] = u64(i64(f64(f[i])))", "vela_long uint"
+    yield "big[i] = u64(f64(f[i] * x)) + u64(i64(f64(x)))", "vela_ulong uint"
+
+
+HEAD = "kernel void vela_k0(constant ulong *args [[buffer(0)]], device uint *v_a [[buffer(2)]], uint at [[thread_position_in_grid]])\n{\n"
+NAMES = "    const ulong v_n = args[1];\n    const long v_s = long(args[2]);\n    const uint v_q = uint(args[3]);\n    const float v_x = 1.5f;\n    ulong v_t = 0ul;\n"
+HELPERS = ("#include <metal_stdlib>\n" + "template <typename T> static T vela_divide(T a, T b) { return a / b; }\n"
+           "static long vela_divide(long a, long b) { return b == -1 ? 0l : a / b; }\nstatic ulong vela_ulong(uint bits) { return 0; }\n")
+
+
+class Reader(unittest.TestCase):
+    """The rules on small texts, which needs neither the compiler nor a Mac."""
+    def problems(self, line):
+        return undefined.problems(HELPERS + HEAD + NAMES + f"    {line}\n}}\n")
+
+    def test_accepted(self):
+        for line in ("v_t = v_n << (v_t & 63ul);", "v_t = v_n >> 63;", "v_a[at] = v_q << (v_n & 31ul);", "v_a[v_n] = v_a[v_a[3]] >> 31;",
+                     "v_t = ulong(v_s >> (v_n & 63ul));", "v_t = ulong(v_s) * ulong(v_s) - 5ul;", "v_t = ulong(vela_divide(v_s, -1l));",
+                     "v_t = ulong(v_s / 3l);", "v_a[at] = vela_divide(v_q, v_a[at]);", "v_t = vela_ulong(as_type<uint>(v_x));", "v_t = v_n % 7ul;",
+                     "if (v_s > -3l && !(v_x < -v_x)) { v_t = 0ul - ulong(v_s); } else { return; }", "const long v_y = long(0x8000000000000000ul);",
+                     "for (ulong v_j = 0, end1 = v_n; v_j < end1; v_j++) { if (v_j == 3ul) { continue; } v_t = v_t ^ v_j; }",
+                     "v_a[at] = 4294967295u - v_q;", "v_t = ulong(-9223372036854775807l);"):
+            with self.subTest(line):
+                self.assertEqual(self.problems(line), [])
+
+    def test_refused(self):
+        for line, what in {
+                "v_t = v_n << v_t;": "64 bits", "v_t = v_n >> 64;": "64 bits", "v_t = v_n << (v_t & 127ul);": "64 bits", "v_t = v_n << (v_t | 63ul);": "64 bits",
+                "v_a[at] = v_q << (v_n & 63ul);": "32 bits", "v_a[at] = v_a[at] >> 32;": "32 bits", "v_a[at] = uint(v_n) >> (v_n & 63ul);": "32 bits",
+                "v_t = ulong(v_q << (v_n & 63ul));": "32 bits", "v_t = ulong(v_s >> v_n);": "64 bits", "v_t = ulong(v_s << 3);": "signed number left",
+                "v_t = ulong(v_s + 1l);": "calculates + with signed", "if (v_s - 1l > v_s) { return; }": "calculates - with signed",
+                "v_t = ulong(v_s * v_s);": "calculates * with signed", "v_t = ulong(-v_s);": "negates", "for (long v_j = 0l; v_j < v_s; v_j++) { v_t = 1ul; }": "counts",
+                "v_t = ulong(v_s / v_s);": "zero or -1", "v_t = ulong(v_s / -1l);": "zero or -1", "v_t = ulong(v_s % -1l);": "zero or -1",
+                "v_t = v_n / v_t;": "may be zero", "v_t = v_n % 0ul;": "may be zero", "v_t = ulong(v_x);": "float into an integer", "v_t = v_x;": "float into an integer",
+                "v_a[at] = uint(v_x * 2.0f);": "float into an integer", "v_t = ulong(9223372036854775808l);": "does not fit", "v_a[at] = 4294967296u;": "does not fit"}.items():
+            with self.subTest(line):
+                found = self.problems(line)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(what, found[0])
+
+    def test_unknown_text(self):
+        for line in ("v_t = clamp(v_t, 0ul, 3ul);", "v_t = v_u;", "v_a = v_a - 1;", "goto next;", "half v_h = 1.0h;", "v_t = vela_ulong(v_n, v_n);", "v_t <<= 3;", "v_t = v_n << v_x;"):
+            with self.subTest(line):
+                self.assertRaises(undefined.Unknown, self.problems, line)
+
+
+def written(work, source):
+    """The Metal for a program, by way of the planner that a build uses."""
+    with tempfile.TemporaryDirectory(dir=work) as directory:
+        program, *outputs = (Path(directory) / name for name in ("program.vel", "flat.vel", "out.vel", "out.s", "out.report"))
+        program.write_text(source)
+        outputs[0].write_bytes(subprocess.run([TOOLS / "vela-bundle", "--hosted", ROOT, program], check=True, capture_output=True).stdout)
+        subprocess.run([TOOLS / "vela-gpu", *outputs], check=True, capture_output=True)
+        return order_test.metal(outputs[2].read_bytes())
+
+
+def prepare(case):
+    directory = tempfile.TemporaryDirectory()
+    case.addClassCleanup(directory.cleanup)
+    case.work = Path(directory.name).resolve()
+    start = case.work / "start.vel"
+    start.write_text("fn main() {\n    a = u32s(100)\n    for i in 0..a.len { a[i] = u32(i) * u32(3) }\n}\n")
+    # This also builds the planner, which the tests run directly.
+    subprocess.run([ROOT / "vela", "build", start, "--with-gpu", "-o", case.work / "start"], check=True, capture_output=True, env=environment())
+
+
+def swapped(text, name, op):
+    """Write the calls of a helper that divides as plain divisions."""
+    while (at := text.find(name + "(")) >= 0:
+        depth, end, commas = 0, at + len(name), []
+        while True:
+            depth += (text[end] == "(") - (text[end] == ")")
+            if depth == 1 and text[end] == ",":
+                commas.append(end)
+            if depth == 0:
+                break
+            end += 1
+        last = commas[1] if len(commas) > 1 else end
+        text = text[:at] + "(" + text[at + len(name) + 1:commas[0]] + f" {op}" + text[commas[0] + 1:last] + ")" + text[end + 1:]
+    return text
+
+
+@NEEDED
+class Operations(unittest.TestCase):
+    """Every operation by itself, so that none of them is missing by chance."""
+    @classmethod
+    def setUpClass(cls):
+        prepare(cls)
+        cls.operations = list(operations())
+        functions = [f"fn work{i}({PARAMETERS}) {{\nfor i in 0..w.len {{\n    {line}\n}}\n}}\n" for i, (line, _) in enumerate(cls.operations)]
+        cls.source = written(cls.work, "".join(functions) + "fn main() {}\n")
+        kernels = re.findall(r"^// work(\d+)\n(kernel void (\w+)\(.*?^}\n)", cls.source, re.M | re.S)
+        cls.kernels = {int(i): (name, text) for i, text, name in kernels}
+        cls.helpers = cls.source[:cls.source.index("\n// work")] + "\n"
+
+    def test_guarded(self):
+        self.assertEqual(undefined.problems(self.source), [])
+        seen = undefined.read(self.source).seen
+        for i, (line, wanted) in enumerate(self.operations):
+            with self.subTest(line):
+                self.assertIn(i, self.kernels, "no kernel")
+                self.assertGreater(seen[self.kernels[i][0]][wanted], 0, f"no {wanted} in {dict(seen[self.kernels[i][0]])}")
+
+    def test_header(self):
+        # The bridge asks for both as well, so nothing else would miss them here.
+        for line in ("#pragma METAL fp math_mode(safe)\n", "#pragma METAL fp contract(off)\n"):
+            self.assertIn(line, self.source[:self.source.index("static ")])
+
+    def test_the_reader_misses_no_guard_that_is_taken_out(self):
+        taken = 0
+        for i, (line, wanted) in enumerate(self.operations):
+            _, text = self.kernels[i]
+            if wanted.endswith("count"):
+                without = [re.sub(r" & (31|63)ul\)", ")", text), re.sub(r" & (31|63)ul\)", lambda m: f" & {2 * int(m[1]) + 1}ul)", text)]
+            elif wanted.startswith("vela_divide"):
+                without = [swapped(text, "vela_divide", "/")]
+            elif wanted.startswith("vela_remainder"):
+                without = [swapped(text, "vela_remainder", "%")]
+            elif wanted.startswith(("vela_ulong", "vela_long")):
+                without = [re.sub(r"vela_(ulong|long)\(", r"\1(1.0f * ", text)]
+            elif wanted in ("ulong +", "ulong -", "ulong *") and "v_s" in text:
+                without = [re.sub(r"ulong\((v_s|v_t)\)", r"\1", text).replace("ul", "l")]
+            else:
+                continue
+            for changed in without:
+                taken += 1
+                with self.subTest(line, changed=changed):
+                    self.assertNotEqual(changed, text)
+                    self.assertNotEqual(undefined.problems(self.helpers + changed), [])
+        self.assertGreater(taken, 150)
+
+
+# Enough of Metal's library for the helpers. as_type copies bits, clz and ctz
+# are defined for zero, and there is only one thread.
+LIBRARY = """
+#include <atomic>
+#include <bit>
+#include <cmath>
+typedef unsigned char uchar;
+typedef unsigned int uint;
+typedef unsigned long ulong;
+#define device
+#define thread
+#define constant
+namespace metal {
+using std::abs;
+using std::memory_order_relaxed;
+typedef std::atomic<uint> atomic_uint;
+struct uint2 { uint low, high; uint2(uint a, uint b) : low(a), high(b) {} };
+template <typename T, typename F> T as_type(F x) { return std::bit_cast<T>(x); }
+inline ulong clz(ulong x) { return x == 0 ? 64 : __builtin_clzl(x); }
+inline uint ctz(uint x) { return x == 0 ? 32 : __builtin_ctz(x); }
+inline void atomic_store_explicit(atomic_uint *to, uint x, std::memory_order) { *to = x; }
+namespace precise { using std::sqrt; }
+}
+"""
+# Call every helper with the edges, or all pairs of them, and print the bits of
+# the results.
+CALLS = """
+#include <cstdio>
+static const ulong words[] = {WORDS};
+static const ulong factors[] = {FACTORS};
+static const uint floats[] = {FLOATS};
+template <typename T> static void integers(const char *name) {
+    for (ulong x : factors) for (ulong y : factors) {
+        const T a = T(x), b = T(y);
+        uint zero = 0, rest = 0;
+        const T first = vela_divide(a, b, zero), second = vela_remainder(a, b, rest);
+        printf("%s %lu %lu %lu %lu %u %u\\n", name, ulong(a), ulong(b), ulong(first), ulong(second), zero, rest);
+        if (b != 0 && (first != vela_divide(a, b) || second != vela_remainder(a, b))) return;
+    }
+}
+int main() {
+    integers<ulong>("ulong");
+    integers<long>("long");
+    integers<uint>("uint");
+    for (ulong x : words) {
+        uint trap = 0, other = 0;
+        const uint small = vela_narrow(x, trap);
+        const float a = vela_float(x), b = vela_float(long(x));
+        const ulong loaded = vela_load(words, x, 3, other);
+        printf("word %lu %u %u %u %u %lu %u %lu %ld\\n", x, small, trap, as_type<uint>(a), as_type<uint>(b), loaded, other, vela_apart(x), vela_apart(long(x)));
+    }
+    for (uint x : floats) {
+        uint trap = 0;
+        vela_take(x, trap);
+        printf("float %u %lu %ld %u %u\\n", x, vela_ulong(x), vela_long(x), vela_quiet(x), trap);
+        for (uint y : floats) {
+            const float a = as_type<float>(x), b = as_type<float>(y);
+            vela_add(a, b, trap), vela_sub(a, b, trap), vela_mul(a, b, trap), vela_div(a, b, trap), vela_sqrt(a, trap);
+        }
+    }
+    for (uint trap = 0; trap < 16; trap++) {
+        atomic_uint fault{0};
+        vela_report(&fault, trap);
+        printf("report %u %u\\n", trap, uint(fault));
+    }
+}
+"""
+EVERY = f"""fn work({PARAMETERS}) {{
+for i in 0..w.len {{
+    big[i] = (w[i] / k + w[i] % k) ^ u64(s / i64(k) + s % i64(k)) ^ u64(f64(x)) ^ u64(i64(f64(x)))
+    out[i] = f32Bits(sqrt(f[i] + x) - f[i] * x / f32(f64(w[i])) * f32(f64(s))) ^ u32(w[i])
+    f[i] = f32(f64(f[i]))
+    t = 0
+    for j in 0..i {{ t = t + j * k }}
+    big[i] = big[i] + t
+}}
+}}
+fn main() {{}}
+""".replace("f: f32[]", "mut f: f32[]")
+
+
+def float_bits(x):
+    """The bits of a number that was rounded to f64 and then to f32."""
+    return struct.unpack("<I", struct.pack("<f", float(x)))[0]
+
+
+def truncated(bits, low, high):
+    x = struct.unpack("<f", struct.pack("<I", bits))[0]
+    return 0 if math.isnan(x) else low if x <= low else high if x >= high else int(x)
+
+
+@NEEDED
+class Helpers(unittest.TestCase):
+    """Run the helpers on the CPU, where Clang stops at anything undefined."""
+    @classmethod
+    def setUpClass(cls):
+        prepare(cls)
+        source = written(cls.work, EVERY)
+        cls.text = source[:source.index("\n// work")] + "\n"
+
+        def edges(powers, *others):
+            return sorted({(sign * x + d) % 2**64 for x in (0, *others, *(1 << i for i in powers)) for sign in (1, -1) for d in (-1, 0, 1)})
+
+        cls.words = edges(range(64), 3 << 52, 5 << 53, 2**60 + 2**36)
+        cls.factors = edges((2, 7, 31, 32, 62, 63), 10)
+        sizes = [0, 1, 0x7FFFFF, 0x7F800000, 0x7F800001, 0x7FC00000, 0x7FFFFFFF, *((126 + i << 23) + d for i in range(0, 129) for d in (-1, 0, 1, 0x555555))]
+        cls.floats = sorted({x | sign for x in sizes for sign in (0, 1 << 31)})
+
+    def run_helpers(self, text):
+        with tempfile.TemporaryDirectory(dir=self.work) as directory:
+            (Path(directory) / "metal_stdlib").write_text(LIBRARY)
+            code = Path(directory) / "helpers.cpp"
+            calls = CALLS
+            for name, numbers in {"WORDS": self.words, "FACTORS": self.factors, "FLOATS": self.floats}.items():
+                calls = calls.replace(name, ", ".join(f"{x}ul" for x in numbers))
+            code.write_text(text + calls)
+            program = Path(directory) / "helpers"
+            subprocess.run(["/usr/bin/clang++", "-std=c++20", "-O1", "-Wno-unknown-pragmas", "-fsanitize=undefined,float-cast-overflow",
+                            "-fno-sanitize-recover=all", "-I", directory, code, "-o", program], check=True, capture_output=True, text=True)
+            return subprocess.run([program], capture_output=True, text=True)
+
+    def test_every_helper_runs(self):
+        named = set(re.findall(r"^(?:template <typename T> )?static \w+ (vela_\w+)\(", self.text, re.M))
+        known = set(re.findall(r"static \w+ (vela_\w+)\(|static T \" \+ name", (HERE / "prelude.vel").read_text())) - {""}
+        self.assertEqual(named, known | set(re.findall(r'return "(vela_\w+)"', (HERE / "prelude.vel").read_text())))
+        for name in named:
+            self.assertIn(name + "(", CALLS)
+
+    def test_results(self):
+        done = self.run_helpers(self.text)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        lines = [line.split() for line in done.stdout.splitlines()]
+        self.assertEqual(len(lines), 3 * len(self.factors)**2 + len(self.words) + len(self.floats) + 16)
+
+        def signed(x):
+            return x - 2**64 if x >> 63 else x
+
+        for kind, *numbers in lines:
+            numbers = [int(x) for x in numbers]
+            if kind in ("ulong", "uint", "long"):
+                a, b, *got = numbers
+                if b == 0:
+                    want = [0, 0, 2, 2]
+                else:
+                    if kind == "long":
+                        a, b = signed(a), signed(b)
+                    quotient = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+                    want = [quotient % 2**64, (a - quotient * b) % 2**64, 0, 0]
+            elif kind == "word":
+                x, *got = numbers
+                fits = x < 2**32
+                want = [x % 2**32, 0 if fits else 4, float_bits(x), float_bits(signed(x)), self.words[x] if x < 3 else 0, 0 if x < 3 else 1, x, signed(x)]
+            elif kind == "float":
+                x, *got = numbers
+                size = x & 0x7FFFFFFF
+                want = [truncated(x, 0, 2**64 - 1), truncated(x, LOWEST, 2**63 - 1), x | 0x400000 if size > 0x7F800000 else x,
+                        8 if 0 < size < 0x800000 or size > 0x7F800000 else 0]
+            else:
+                trap, *got = numbers
+                want = [0 if trap == 0 else (trap & -trap).bit_length()]
+            self.assertEqual(got, want, (kind, numbers))
+
+    def test_a_missing_guard_is_noticed(self):
+        guards = {
+            "b == -1 ? long(0ul - ulong(a)) : a / b": "a / b", "b == -1 ? 0l : a % b": "a % b", "if (b == 0) { trap |= 2u; return 0; }": "",
+            "if (n >> 53 == 0) return float(n);": "", "-vela_float(0ul - ulong(n))": "-vela_float(ulong(-n))",
+            "if (power > 190u) return ~0ul;": "", "if (power > 189u) return": "if (power > 250u) return"}
+        for guard in guards:
+            self.assertIn(guard, self.text)
+        with ThreadPoolExecutor(3) as pool:
+            results = list(pool.map(lambda guard: self.run_helpers(self.text.replace(guard, guards[guard])), guards))
+        for guard, done in zip(guards, results):
+            with self.subTest(guard):
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("runtime error: ", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
