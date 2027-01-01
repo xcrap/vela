@@ -194,15 +194,34 @@ class Particles(unittest.TestCase):
                 self.assertEqual(result.stdout,
                                  f"{work} {count} particles {steps} steps checksum {sum_}\n")
 
-    def test_picture(self):
+    def test_pictures(self):
         main = self.build("main")
-        path = self.work / "picture.pgm"
-        subprocess.run([main, "drift", "5000", "20", path], check=True, capture_output=True)
-        data = path.read_bytes()
-        header = b"P5\n512 512\n255\n"
-        self.assertTrue(data.startswith(header))
-        self.assertEqual(len(data), len(header) + 512 * 512)
-        self.assertGreater(sum(1 for n in data[len(header):] if n), 3000)
+        path = self.work / "picture.ppm"
+        header = b"P6\n1920 320\n255\n"
+        for work, count, steps in (("drift", 5000, 21), ("bodies", 300, 7), ("bodies", 300, 0)):
+            with self.subTest(work=work, steps=steps):
+                plain = subprocess.run([main, work, str(count), str(steps)], check=True, capture_output=True).stdout
+                drawn = subprocess.run([main, work, str(count), str(steps), path], check=True, capture_output=True).stdout
+                self.assertEqual(plain, drawn, "drawing must not change the simulation")
+                data = path.read_bytes()
+                self.assertTrue(data.startswith(header))
+                self.assertEqual(len(data), len(header) + 1920 * 320 * 3)
+                for frame in range(6):
+                    lit = sum(data[len(header) + (y * 1920 + frame * 320 + x) * 3 + 2] > 20 for y in range(320) for x in range(320))
+                    self.assertGreater(lit, count / 3, f"frame {frame}")
+
+    def test_readme_commands(self):
+        commands = re.search(r"```sh\n(\./vela run .*?)```", (HERE / "README.md").read_text(), re.S)[1].splitlines()
+        self.assertEqual(len(commands), 5)
+        printed = {}
+        for command in commands:
+            if "--with-gpu" in command and not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
+                continue
+            with self.subTest(command=command):
+                result = subprocess.run(command, shell=True, cwd=ROOT, capture_output=True, text=True, timeout=300)
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+                printed[command] = result.stdout
+        self.assertEqual(printed[commands[0]], printed.get(commands[1], printed[commands[0]]))
 
     def test_wind_prevents_subnormal_values(self):
         # 20,000 steps are more than five minutes of simulated time.

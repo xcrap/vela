@@ -1,6 +1,6 @@
-// Starting states, checksums and a picture for the particle simulations.
+// Starting states, checksums and pictures for the particle simulations.
 
-// Public: scatter, cloud, spread, sumFloats, sumWords, newSum, paint
+// Public: scatter, cloud, spread, sumFloats, sumWords, newSum, splat, develop
 
 // Spreads the bits of a counter, so that every value depends only on its index.
 fn mix(n: u64) -> u64 {
@@ -76,24 +76,40 @@ fn sumWords(seed: u64, data: u32[]) -> u64 {
     return h
 }
 
-// Draws a grey picture of `size` by `size` pixels, seen along the third axis.
-// `low` is the coordinate of the left and lower edges, `span` the visible width.
-fn paint(x: f32[], y: f32[], low: f32, span: f32, size: u64) -> Blob {
-    header = "P5\n" + text(size) + " " + text(size) + "\n255\n"
-    picture = heap(header.len + size * size)
-    for i in 0..header.len { picture[i] = header[i] }
-    scale = f32(f64(size)) / span
+// Counts the particles behind each pixel of one square frame on a sheet, seen
+// along the third axis. `low` is the coordinate of the left and lower edges and
+// `span` the visible width.
+fn splat(x: f32[], y: f32[], low: f32, span: f32, mut sheet: u32[], width: u64, left: u64, top: u64, size: u64) {
     edge = f32(f64(size))
-    step = 64000 * size / (x.len * 250 + 1) * size / 1000 + 24
+    scale = edge / span
     for i in 0..x.len {
         across = (x[i] - low) * scale
         up = (y[i] - low) * scale
         if across >= f32(0.0) && across < edge && up >= f32(0.0) && up < edge {
-            at = header.len + (size - 1 - u64(f64(up))) * size + u64(f64(across))
-            level = u64(picture[at]) + step
-            if level > 255 { level = 255 }
-            picture[at] = level
+            at = (top + size - 1 - u64(f64(up))) * width + left + u64(f64(across))
+            sheet[at] = sheet[at] + u32(1)
         }
+    }
+}
+
+// Turns the counts into a colour picture in the portable pixmap format. Single
+// particles are blue, and crowded places become white.
+fn develop(sheet: u32[], width: u64, strength: u64) -> Blob {
+    header = "P6\n" + text(width) + " " + text(sheet.len / width) + "\n255\n"
+    picture = heap(header.len + sheet.len * 3)
+    for i in 0..header.len { picture[i] = header[i] }
+    for i in 0..sheet.len {
+        light = u64(sheet[i]) * strength
+        red = light * 2 / 9 + 6
+        green = light * 5 / 9 + 8
+        blue = light + 20
+        if red > 255 { red = 255 }
+        if green > 255 { green = 255 }
+        if blue > 255 { blue = 255 }
+        at = header.len + i * 3
+        picture[at] = red
+        picture[at + 1] = green
+        picture[at + 2] = blue
     }
     return freeze(picture)
 }

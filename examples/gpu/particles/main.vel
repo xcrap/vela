@@ -1,9 +1,10 @@
 // Runs one particle simulation and prints a checksum of every result bit.
 //
-//     main.vel drift 200000 60 [PICTURE.pgm]
-//     main.vel bodies 2048 20 [PICTURE.pgm]
+//     main.vel drift 200000 60 [PICTURE.ppm]
+//     main.vel bodies 2048 20 [PICTURE.ppm]
 //     main.vel tumble 200000 60
 //
+// A picture shows six moments from left to right, the last one after all steps.
 // The checksum is the same on the CPU and, with --with-gpu, on the device.
 import particles
 import scan
@@ -20,8 +21,18 @@ fn report(name: string, count: u64, steps: u64, sum: u64) {
     print(name + " " + text(count) + " particles " + text(steps) + " steps checksum " + text(sum))
 }
 
+const frames = 6
+const frame = 320
+
 // Hail in a steady wind. Still air would let the sideways speeds fade away
 // until they became subnormal, which a device cannot represent.
+fn fall(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[], steps: u64) {
+    for step in 0..steps {
+        particles.drift(mut x, mut y, mut z, mut vx, mut vy, mut vz,
+            f32(3.0), f32(1.25), f32(0.1), f32(9.8125), f32(16.0), f32(0.015625))
+    }
+}
+
 fn drift(count: u64, steps: u64, picture: string) -> Result {
     x = f32s(count)
     y = f32s(count)
@@ -30,9 +41,15 @@ fn drift(count: u64, steps: u64, picture: string) -> Result {
     vy = f32s(count)
     vz = f32s(count)
     scene.scatter(mut x, mut y, mut z, mut vx, mut vy, mut vz)
-    for step in 0..steps {
-        particles.drift(mut x, mut y, mut z, mut vx, mut vy, mut vz,
-            f32(3.0), f32(1.25), f32(0.1), f32(9.8125), f32(16.0), f32(0.015625))
+    if picture == "" {
+        fall(mut x, mut y, mut z, mut vx, mut vy, mut vz, steps)
+    } else {
+        sheet = u32s(frames * frame * frame)
+        for k in 0..frames {
+            if k > 0 { fall(mut x, mut y, mut z, mut vx, mut vy, mut vz, steps * k / (frames - 1) - steps * (k - 1) / (frames - 1)) }
+            scene.splat(x, y, f32(0.0), f32(16.0), mut sheet, frames * frame, k * frame, 0, frame)
+        }
+        writeBlob(picture, scene.develop(sheet, frames * frame, 4000000 / (count + 50000) + 12))?
     }
     sum = scene.sumFloats(scene.newSum(), x)
     sum = scene.sumFloats(sum, y)
@@ -41,11 +58,18 @@ fn drift(count: u64, steps: u64, picture: string) -> Result {
     sum = scene.sumFloats(sum, vy)
     sum = scene.sumFloats(sum, vz)
     report("drift", count, steps, sum)
-    if picture != "" { writeBlob(picture, scene.paint(x, y, f32(0.0), f32(16.0), 512))? }
     return success("")
 }
 
 // A turning cloud of bodies that attract each other.
+fn orbit(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[],
+         mass: f32[], mut ax: f32[], mut ay: f32[], mut az: f32[], steps: u64) {
+    for step in 0..steps {
+        particles.attract(x, y, z, mass, f32(0.0009765625), mut ax, mut ay, mut az)
+        particles.advance(mut x, mut y, mut z, mut vx, mut vy, mut vz, ax, ay, az, f32(0.0078125))
+    }
+}
+
 fn bodies(count: u64, steps: u64, picture: string) -> Result {
     x = f32s(count)
     y = f32s(count)
@@ -58,9 +82,18 @@ fn bodies(count: u64, steps: u64, picture: string) -> Result {
     ay = f32s(count)
     az = f32s(count)
     scene.cloud(mut x, mut y, mut z, mut vx, mut vy, mut vz, mut mass)
-    for step in 0..steps {
-        particles.attract(x, y, z, mass, f32(0.0009765625), mut ax, mut ay, mut az)
-        particles.advance(mut x, mut y, mut z, mut vx, mut vy, mut vz, ax, ay, az, f32(0.0078125))
+    if picture == "" {
+        orbit(mut x, mut y, mut z, mut vx, mut vy, mut vz, mass, mut ax, mut ay, mut az, steps)
+    } else {
+        sheet = u32s(frames * frame * frame)
+        for k in 0..frames {
+            if k > 0 {
+                orbit(mut x, mut y, mut z, mut vx, mut vy, mut vz, mass, mut ax, mut ay, mut az,
+                    steps * k / (frames - 1) - steps * (k - 1) / (frames - 1))
+            }
+            scene.splat(x, y, f32(-1.25), f32(2.5), mut sheet, frames * frame, k * frame, 0, frame)
+        }
+        writeBlob(picture, scene.develop(sheet, frames * frame, 1000000 / (count + 5000) + 24))?
     }
     sum = scene.sumFloats(scene.newSum(), x)
     sum = scene.sumFloats(sum, y)
@@ -69,7 +102,6 @@ fn bodies(count: u64, steps: u64, picture: string) -> Result {
     sum = scene.sumFloats(sum, vy)
     sum = scene.sumFloats(sum, vz)
     report("bodies", count, steps, sum)
-    if picture != "" { writeBlob(picture, scene.paint(x, y, f32(-1.5), f32(3.0), 512))? }
     return success("")
 }
 

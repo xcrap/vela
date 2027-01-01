@@ -1,6 +1,6 @@
 # Particles
 
-Three simulations written as ordinary Vela loops over one array per coordinate. [particles.vel](particles.vel) holds the loops, [scene.vel](scene.vel) the starting states, checksums and picture.
+Three simulations written as ordinary Vela loops over one array per coordinate. [particles.vel](particles.vel) holds the loops, [scene.vel](scene.vel) the starting states, checksums and pictures.
 
 | Name | Work in each step |
 | --- | --- |
@@ -8,13 +8,19 @@ Three simulations written as ordinary Vela loops over one array per coordinate. 
 | `bodies` | Every body attracts every other one. The accelerations go to separate arrays, then a second loop moves the bodies. |
 | `tumble` | Independent particles in fixed-point `u32` arithmetic. No result depends on rounding. |
 
+Run these commands from the repository root. Without arguments, the program runs a small case of each simulation.
+
 ```sh
-./vela run examples/gpu/particles/main.vel -- drift 200000 60 drift.pgm
-./vela run examples/gpu/particles/main.vel -- bodies 2048 200 bodies.pgm
 ./vela run examples/gpu/particles/main.vel
+./vela run examples/gpu/particles/main.vel --with-gpu
+./vela run examples/gpu/particles/main.vel -- drift 200000 60 .build/drift.ppm
+./vela run examples/gpu/particles/main.vel --with-gpu -- bodies 16384 300 .build/bodies.ppm
+sips -s format png .build/bodies.ppm --out .build/bodies.png
 ```
 
-The arguments are a name, a particle count, a number of steps and an optional path for a picture in the portable graymap format. Each run prints a checksum over the exact bits of every position and speed. It does not depend on `--with-gpu`.
+The arguments are a name, a particle count, a number of steps and an optional path for a picture of `drift` or `bodies`. The picture shows six moments of the run side by side. In the last example a square cloud of 16,384 bodies turns, breaks into threads and ends with four arms. It computes 80 billion pairs, which takes seconds on an M4 Pro GPU and many minutes on one CPU core.
+
+Each run prints a checksum over the exact bits of every position and speed. It is the same with and without `--with-gpu`.
 
 ## Speeds that fade away
 
