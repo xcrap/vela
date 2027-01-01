@@ -30,7 +30,9 @@ A matching declaration `extern fn vx_gpu_0(...) -> bool` is appended. `OUT.s` ho
 - `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count.
 - `buffer(1)` is `device atomic_uint *fault`.
 - `buffer(2 + k)` is the k-th array argument in call order.
-- The thread position supplies the offset from `args[1]`, and from `args[3]` in a second dimension.
+- With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.
+- The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
+- The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 512 arguments.
 
 ## Rules that keep results exact
 
