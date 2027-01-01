@@ -1,0 +1,362 @@
+// Choose the loops that run on the device and describe them for shader.vel.
+//
+// Shared with shader.vel, all of them read-only there:
+//
+//   words  interned names, see program.vel
+//   d      declarations, see program.vel
+//   nodes  the syntax tree. Names are words. Constants, enum cases and
+//          negative literals are already plain literals, and a scalar field
+//          of a record is a variable with a name of its own.
+//   kinds  one word per node
+//          bits 0 to 7    type from types.vel: 1 u64, 2 i64, 3 f64, 4 bool,
+//                         24 u32, 25 f32. An index and a store to an index
+//                         have the type of the value, so u64 for u8[]. A
+//                         literal has the type it adapts to. A range or a
+//                         loop over an array has the type of its variable.
+//          bit 32         an index is inside the array
+//          bit 33         a divisor is not zero
+//          bit 34         u32(x) cannot trap, or the value stored into u8[]
+//                         is at most 255. An assignment to the variable of
+//                         `for mut x in data` counts as such a store.
+//          bit 35         an assignment declares its variable
+//          bits 40 to 63  offset in d of the called function, zero for a
+//                         builtin
+//          A clear bit 32, 33 or 34 means that the shader must check.
+//
+//   plans[0]  number of kernels
+//   plans[1]  first free word. Records start at plans[8].
+//
+//   r+0  next record, which is plans[1] for the last one
+//   r+1  number of the kernel
+//   r+2  the outer loop, a range or a loop over an array. In the latter the
+//        range is 0..data.len and the variable starts as data[index]. With
+//        the mut marker every assignment to it also stores the element.
+//   r+3  the inner range, or zero with one dimension
+//   r+4  dimensions, 1 or 2
+//   r+5  name of the enclosing function
+//   r+6  flags of vela_gpu.h, written by shader.vel
+//   r+7  A, the number of arguments after the ranges
+//   r+8  F, the number of functions called, directly or not
+//   r+9  A times a name, a type and a role byte of vela_gpu.h. Types are
+//        scalars as above, 8 u64[], 9 u8[], 26 u32[] or 27 f32[].
+//   then F offsets in d, with every function after the ones it calls
+//   then A words with the spelling of each argument in the source, which
+//        only rewrite.vel reads
+//
+// With two dimensions, assignments to scalars may precede the inner range.
+// Every thread repeats them. Nothing follows the inner range.
+import cost
+import indices
+import legal
+import program
+import rewrite
+import syntax
+import tree
+import typing
+
+// Loops over arrays wait for shader.vel. Change both together.
+fn elementLoops() -> bool { return false }
+
+fn kernelLimit() -> u64 { return 512 }
+fn planRoom() -> u64 { return 8 + 512 * 400 }
+
+// The byte after the closing brace of the loop at a position. The header
+// has no brace of its own once its bounds are known to be plain.
+fn loopEnd(data: u8[], tokens: u64[], pos: u64) -> u64 {
+    n = program.tokenFrom(tokens, pos)
+    depth = 0
+    while tokens[2*n+1] != 0 {
+        at = syntax.offsetAt(tokens, n)
+        if tokens[2*n+1] == 1 && data[at] == '{' { depth = depth + 1 }
+        if tokens[2*n+1] == 1 && data[at] == '}' {
+            depth = depth - 1
+            if depth == 0 { return at + 1 }
+        }
+        n = n + 1
+    }
+    return 0
+}
+
+fn bodyOf(nodes: u64[], loop: u64) -> u64 {
+    first = nodes[loop*5+3]
+    if indices.kindAt(nodes, loop) == tree.kindEach() { return first }
+    return nodes[nodes[first*5+4]*5+4]
+}
+
+// The range that ends a body, if only assignments come before it.
+fn nested(nodes: u64[], loop: u64) -> u64 {
+    if indices.kindAt(nodes, loop) != tree.kindRange() { return 0 }
+    at = nodes[bodyOf(nodes, loop)*5+3]
+    while at != 0 {
+        kind = indices.kindAt(nodes, at)
+        if nodes[at*5+4] == 0 && kind == tree.kindRange() { return at }
+        if kind != tree.kindAssign() { return 0 }
+        at = nodes[at*5+4]
+    }
+    return 0
+}
+
+// The state of a search: the line count reached so far in r[0] and r[1], the
+// enclosing function in r[2], the number of a kernel whose inner loops are
+// being listed in r[3], and the nesting of statements in r[4].
+fn lineAt(data: u8[], mut r: u64[], pos: u64) -> u64 {
+    if pos < r[0] {
+        r[0] = 0
+        r[1] = 1
+    }
+    for i in r[0]..pos {
+        if data[i] == '\n' { r[1] = r[1] + 1 }
+    }
+    r[0] = pos
+    return r[1]
+}
+
+fn note(
+    words: stringVector, d: u64[], data: u8[], mut r: u64[], mut lines: stringVector, pos: u64, decision: string
+) {
+    push(mut lines, words[d[r[2]+1]] + ":" + text(lineAt(data, mut r, pos)) + ": " + decision)
+}
+
+fn attempt(
+    h: indices.Helpers, mut words: stringVector, mut ids: dict, mut d: u64[], nodes: u64[], mut kinds: u64[],
+    links: u64[], b: u64[], mut c: u64[], mut plans: u64[], mut sites: u64[], data: u8[], tokens: u64[], f: u64,
+    loop: u64, inner: u64
+) -> string {
+    for i in 0..64 { c[i] = 0 }
+    c[0] = nodes[loop*5+1]
+    c[1] = loopEnd(data, tokens, c[0])
+    if c[1] == 0 { return "has no end that this tool can find" }
+    c[2] = 1
+    c[3] = loop
+    c[5] = links[loop]
+    if inner != 0 {
+        c[2] = 2
+        c[4] = inner
+        c[6] = links[inner]
+        c[11] = nodes[inner*5+1]
+    }
+    start = indices.startOf(words, nodes, kinds, links, b, mut c, loop)
+    end = indices.endOf(words, nodes, kinds, links, b, mut c, loop)
+    if start == "" || end == "" {
+        return "has a bound that may trap or have an effect. Assign it to a local before the loop"
+    }
+    innerStart = ""
+    innerEnd = ""
+    if inner != 0 {
+        innerStart = indices.startOf(words, nodes, kinds, links, b, mut c, inner)
+        innerEnd = indices.endOf(words, nodes, kinds, links, b, mut c, inner)
+        if innerStart == "" || innerEnd == "" { return "has an inner loop whose bounds change" }
+    }
+    problem = ""
+    if inner == 0 {
+        problem = legal.block(words, mut d, nodes, mut kinds, links, b, mut c, bodyOf(nodes, loop), 0)
+    } else {
+        at = nodes[bodyOf(nodes, loop)*5+3]
+        while at != inner && problem == "" {
+            problem = legal.statement(words, mut d, nodes, mut kinds, links, b, mut c, at, 0)
+            at = nodes[at*5+4]
+        }
+        if problem == "" {
+            problem = legal.block(words, mut d, nodes, mut kinds, links, b, mut c, bodyOf(nodes, inner), 0)
+        }
+    }
+    if problem != "" { return problem }
+    guards = stringVector()
+    problem = legal.stores(h, words, nodes, kinds, links, b, mut c, mut guards)
+    if problem != "" { return problem }
+    if c[10] == 0 { return "only moves values, which the CPU does faster than a dispatch" }
+    if inner == 0 && cost.digits(start) && cost.digits(end) {
+        first = nodes[loop*5+3]
+        count = cost.literalSteps(nodes, first, nodes[first*5+4])
+        if count < 64 { return "has only " + text(count) + " iterations" }
+    }
+    if plans[0] >= kernelLimit() { return "comes after the " + text(kernelLimit()) + " loops that fit into one program" }
+
+    // Everything holds. Describe the kernel.
+    body = cost.block(h, words, mut d, nodes, kinds, links, b, mut c, bodyOf(nodes, loop))
+    steps = cost.steps(h, words, nodes, kinds, links, b, mut c, loop)
+    if inner != 0 {
+        steps = indices.product(h, steps, cost.steps(h, words, nodes, kinds, links, b, mut c, inner))
+    }
+    work = indices.product(h, steps, cost.spelling(h, body))
+    checks = empty(start, end)
+    if inner != 0 { checks = checks + empty(innerStart, innerEnd) }
+    for i in 0..guards.len { checks = checks + guards[i] + " || " }
+
+    record = plans[1]
+    k = plans[0]
+    plans[0] = k + 1
+    plans[record+1] = k
+    plans[record+2] = loop
+    plans[record+3] = inner
+    plans[record+4] = c[2]
+    plans[record+5] = d[f+1]
+    plans[record+6] = 0
+    plans[record+7] = c[7]
+    used = record + 9
+    for i in 0..c[7] {
+        at = indices.argumentStart() + 3 * i
+        plans[used] = b[c[at]]
+        plans[used+1] = c[at+1]
+        plans[used+2] = c[at+2] | (widthOf(c[at+1]) << 2)
+        used = used + 3
+    }
+    first = used
+    used = calls(d, nodes, kinds, c[0], c[1], d[f+8], lastNode(d, f), mut plans, first, used)
+    plans[record+8] = used - first
+    for i in 0..c[7] {
+        plans[used] = b[c[indices.argumentStart()+3*i]+4]
+        used = used + 1
+    }
+    plans[record] = used
+    plans[1] = used
+
+    at = k * rewrite.siteWords()
+    sites[at] = c[0]
+    sites[at+1] = c[1]
+    sites[at+2] = program.intern(mut words, mut ids, work)
+    sites[at+3] = program.intern(mut words, mut ids, start)
+    sites[at+4] = program.intern(mut words, mut ids, end)
+    sites[at+5] = program.intern(mut words, mut ids, innerStart)
+    sites[at+6] = program.intern(mut words, mut ids, innerEnd)
+    sites[at+7] = program.intern(mut words, mut ids, checks)
+    sites[at+8] = record
+    return ""
+}
+
+// The bridge sees no empty range. Statements between two headers would
+// otherwise never run on the device, and one of them might have to trap.
+fn empty(start: string, end: string) -> string {
+    if start == "0" { return end + " == 0 || " }
+    return end + " <= " + start + " || "
+}
+
+// The base two logarithm of the element size. Scalars have a role of zero.
+fn widthOf(t: u64) -> u64 {
+    if t == 8 { return 3 }
+    if t == 26 || t == 27 { return 2 }
+    return 0
+}
+
+fn lastNode(d: u64[], f: u64) -> u64 {
+    if d[f] < d[0] { return d[d[f]+8] }
+    return d[1]
+}
+
+// List the functions called from nodes between two positions, callees first.
+fn calls(
+    d: u64[], nodes: u64[], kinds: u64[], from: u64, to: u64, start: u64, stop: u64, mut plans: u64[], first: u64, end: u64
+) -> u64 {
+    used = end
+    for n in start..stop {
+        if nodes[n*5] & 255 != tree.kindCall() || nodes[n*5+1] < from || nodes[n*5+1] >= to { continue }
+        f = kinds[n] >> 40
+        if f == 0 || d[f+5] != 3 { continue }
+        known = false
+        for i in first..used {
+            if plans[i] == f { known = true }
+        }
+        if known { continue }
+        used = calls(d, nodes, kinds, 0, ~0, d[f+8], lastNode(d, f), mut plans, first, used)
+        plans[used] = f
+        used = used + 1
+    }
+    return used
+}
+
+fn consider(
+    h: indices.Helpers, mut words: stringVector, mut ids: dict, mut d: u64[], nodes: u64[], mut kinds: u64[],
+    links: u64[], b: u64[], mut c: u64[], mut plans: u64[], mut sites: u64[], data: u8[], tokens: u64[],
+    mut r: u64[], mut lines: stringVector, loop: u64
+) {
+    pos = nodes[loop*5+1]
+    if r[3] != 0 {
+        note(words, d, data, mut r, mut lines, pos, "inner: part of vela_k" + text(r[3] - 1))
+        block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,
+            mut r, mut lines, bodyOf(nodes, loop))
+        return
+    }
+    problem = ""
+    count = plans[0]
+    if indices.kindAt(nodes, loop) == tree.kindEach() && !elementLoops() {
+        problem = "walks over elements. Use a range with an index for now"
+    } else if r[4] > 40 {
+        problem = "is nested too deeply to add a condition around it"
+    } else {
+        inner = nested(nodes, loop)
+        if inner != 0 {
+            problem = attempt(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites,
+                data, tokens, r[2], loop, inner)
+        }
+        if plans[0] == count {
+            other = attempt(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites,
+                data, tokens, r[2], loop, 0)
+            if problem == "" { problem = other }
+        }
+    }
+    if plans[0] != count {
+        shape = "one dimension"
+        if c[2] == 2 { shape = "two dimensions" }
+        note(words, d, data, mut r, mut lines, pos, "accepted: vela_k" + text(count) + ", " + shape)
+        r[3] = count + 1
+    } else { note(words, d, data, mut r, mut lines, pos, "refused: " + problem) }
+    block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,
+        mut r, mut lines, bodyOf(nodes, loop))
+    r[3] = 0
+}
+
+fn block(
+    h: indices.Helpers, mut words: stringVector, mut ids: dict, mut d: u64[], nodes: u64[], mut kinds: u64[],
+    links: u64[], b: u64[], mut c: u64[], mut plans: u64[], mut sites: u64[], data: u8[], tokens: u64[],
+    mut r: u64[], mut lines: stringVector, n: u64
+) {
+    r[4] = r[4] + 1
+    at = nodes[n*5+3]
+    while at != 0 {
+        kind = indices.kindAt(nodes, at)
+        first = nodes[at*5+3]
+        if kind == tree.kindRange() || kind == tree.kindEach() {
+            consider(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,
+                mut r, mut lines, at)
+        } else if kind == tree.kindIf() || kind == tree.kindWhile() || kind == tree.kindMatch() {
+            branch = nodes[first*5+4]
+            while branch != 0 {
+                body = branch
+                if kind == tree.kindMatch() { body = nodes[branch*5+3] }
+                block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,
+                    mut r, mut lines, body)
+                branch = nodes[branch*5+4]
+            }
+        }
+        at = nodes[at*5+4]
+    }
+    r[4] = r[4] - 1
+}
+
+// Visit every function. Loops in a closure stay out of reach, because the
+// closure's parameters have no written types.
+fn find(
+    h: indices.Helpers, mut words: stringVector, mut ids: dict, mut d: u64[], nodes: u64[], mut kinds: u64[],
+    links: u64[], b: u64[], mut plans: u64[], mut sites: u64[], data: u8[], tokens: u64[], mut lines: stringVector
+) {
+    plans[1] = 8
+    c = array(indices.contextWords())
+    r = array(8)
+    r[1] = 1
+    f = 128
+    while f < d[0] {
+        if d[f+5] == 3 {
+            r[2] = f
+            r[4] = 0
+            block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,
+                mut r, mut lines, d[f+4])
+            for n in d[f+8]..lastNode(d, f) {
+                kind = indices.kindAt(nodes, n)
+                if (kind == tree.kindRange() || kind == tree.kindEach()) && links[n] == 0 {
+                    note(words, d, data, mut r, mut lines, nodes[n*5+1], "refused: is inside a closure")
+                }
+            }
+        }
+        f = d[f]
+    }
+}

@@ -1,0 +1,266 @@
+// Read a flattened program that the ordinary compiler has accepted. Nothing
+// here judges the program. Types and constructs that no kernel can use are
+// kept as they are, so that plan.vel can skip or explain them.
+//
+// A declaration occupies d[f..]. The layout extends the one of the
+// WebAssembly loader.
+//
+//   f+0  offset of the next declaration
+//   f+1  name
+//   f+2  unused
+//   f+3  byte position
+//   f+4  syntax root, zero for records, enums and externs
+//   f+5  kind from declarations.vel, 2 record, 3 function, 4 extern,
+//        5 constant, 6 enum
+//   f+6  number of parameters, fields or cases
+//   f+7  result type, or the type of a constant
+//   f+8  first syntax node
+//   f+9  bits of a constant
+//   f+10 a name and a type for each parameter, field or case
+//
+// d[0] is the end of the table, d[1] the next free node. The first
+// declaration is at d[128].
+import scanner
+import declarations
+import syntax
+import decimal
+import tree
+
+// A type is a word from types.vel with the kind in its low byte. Records and
+// enums add the offset of their declaration in the upper 24 bits.
+fn kindOf(t: u64) -> u64 { return t & 255 }
+fn ownerOf(t: u64) -> u64 { return t >> 40 }
+fn recordKind() -> u64 { return 7 }
+fn callbackKind() -> u64 { return 21 }
+fn enumKind() -> u64 { return 28 }
+fn mutable() -> u64 { return 1024 }
+fn resultFlag() -> u64 { return 256 }
+
+fn part(s: string, a: u64, b: u64) -> string {
+    value = slice(s, a, b)
+    if !value.ok { fail("vela-gpu: invalid source span") }
+    return value.value
+}
+
+fn token(s: string, tokens: u64[], n: u64) -> string {
+    at = syntax.offsetAt(tokens, n)
+    return part(s, at, at + tokens[2 * n + 1])
+}
+
+// The first token at or after a byte position.
+fn tokenFrom(tokens: u64[], pos: u64) -> u64 {
+    lo = 0
+    hi = tokens.len / 2
+    while lo < hi {
+        mid = lo + (hi - lo) / 2
+        if syntax.offsetAt(tokens, mid) < pos { lo = mid + 1 }
+        else { hi = mid }
+    }
+    return lo
+}
+
+fn intern(mut words: stringVector, mut ids: dict, key: string) -> u64 {
+    slot = "$" + key
+    if hasKey(ids, slot) { return ids[slot] }
+    i = words.len
+    ids[slot] = i
+    push(mut words, key)
+    return i
+}
+
+// Names with a period are decoded apart from the source. Rejoin their tokens
+// to skip comments and line breaks around the period.
+fn span(s: string, tokens: u64[], pos: u64, packed: u64) -> string {
+    if packed >> 63 == 0 {
+        at = packed & 0xffffffff
+        return part(s, at, at + (packed >> 32))
+    }
+    n = tokenFrom(tokens, pos)
+    return token(s, tokens, n) + "." + token(s, tokens, n + 2)
+}
+
+fn bytesOf(s: string) -> u8[] {
+    data = heap(s.len)
+    for i in 0..s.len { data[i] = s[i] }
+    return move data
+}
+
+fn tokensOf(data: u8[]) -> u64[] {
+    scratch = array(2 * data.len + 2)
+    batch = scanner.vela_scan_batch(data, 0, mut scratch)
+    end = scratch[batch.words - 2] & ~(1 << 63)
+    if end != data.len { fail("vela-gpu: invalid token at byte " + text(end + batch.offset)) }
+    tokens = array(batch.words)
+    for i in 0..batch.words { tokens[i] = scratch[i] }
+    return move tokens
+}
+
+// Enough nodes and declaration words for any program with these tokens.
+fn nodeRoom(tokens: u64[]) -> u64 { return tokens.len + 2 }
+fn tableRoom(tokens: u64[]) -> u64 { return 128 + 6 * tokens.len }
+
+fn load(s: string, data: u8[], tokens: u64[], mut words: stringVector, mut d: u64[], mut ids: dict, mut nodes: u64[]) {
+    push(mut words, "")
+    d[0] = 128
+    d[1] = 1
+    header = array(tokens.len / 2 + 4)
+    state = array(8)
+    state[1] = 1
+    decoded = heap(s.len)
+    while true {
+        start = state[0]
+        entry = declarations.vela_parse_declaration(data, tokens, start, false, mut header)
+        if entry.problem != 0 {
+            fail("vela-gpu: invalid declaration at byte " + text(syntax.offsetAt(tokens, entry.next)))
+        }
+        tag = header[0]
+        if tag == 0 { break }
+        state[0] = entry.next
+        f = d[0]
+        key = token(s, tokens, header[1] >> 32)
+        count = header[2]
+        if tag == 5 { count = 0 }
+        d[0] = f + 10 + count * 2
+        d[f] = d[0]
+        d[f+1] = intern(mut words, mut ids, key)
+        d[f+3] = syntax.offsetAt(tokens, start)
+        d[f+5] = tag
+        d[f+6] = count
+        d[f+8] = state[1]
+        ids[key] = f
+        at = 3
+        for j in 0..count {
+            marks = header[at] & mutable()
+            d[f+10+2*j] = intern(mut words, mut ids, token(s, tokens, header[at] >> 32))
+            at = at + 1
+            if tag != 6 {
+                t = header[at]
+                d[f+11+2*j] = t | marks
+                at = at + 1
+                // The inputs and the output of a callback follow its type.
+                if t & 255 == callbackKind() || t & 255 == callbackKind() + 1 {
+                    d[f+11+2*j] = callbackKind()
+                    at = at + (t >> 32) + 1
+                }
+            }
+        }
+        if tag == 3 || tag == 4 { d[f+7] = header[at] }
+        if tag == 3 || tag == 5 {
+            root = syntax.vela_parse_syntax(data, tokens, mut nodes, mut decoded, mut state, tag == 5)
+            if root == 0 {
+                fail("vela-gpu: invalid syntax at byte " + text(syntax.offsetAt(tokens, state[0])))
+            }
+            d[f+4] = root
+        }
+    }
+    d[1] = state[1]
+    normalize(s, tokens, mut words, d, mut ids, mut nodes)
+    bindTypes(s, tokens, mut d, ids)
+    f = 128
+    while f < d[0] {
+        if d[f+5] == 5 { constant(words, mut d, ids, nodes, f) }
+        f = d[f]
+    }
+}
+
+// Intern every name and decode every decimal literal once.
+fn normalize(s: string, tokens: u64[], mut words: stringVector, d: u64[], mut ids: dict, mut nodes: u64[]) {
+    for n in 1..d[1] {
+        at = n * 5
+        kind = nodes[at] & 255
+        if kind == tree.kindFloat() {
+            nodes[at+2] = decimal.bits(token(s, tokens, nodes[at+2]))
+            nodes[at+3] = 0
+        }
+        if kind == tree.kindVar() || kind == tree.kindIndex() || kind == tree.kindLen() || kind == tree.kindField() ||
+           kind == tree.kindCall() || kind == tree.kindAssign() || kind == tree.kindMove() || kind == tree.kindSetIndex() ||
+           kind == tree.kindSetField() || kind == tree.kindReturnMove() || kind == tree.kindRange() ||
+           kind == tree.kindEach() || kind == tree.kindFieldName() || kind == tree.kindSourceName() ||
+           kind == tree.kindBinding() || kind == tree.kindCaseName() {
+            nodes[at+2] = intern(mut words, mut ids, span(s, tokens, nodes[at+1], nodes[at+2]))
+        }
+        if kind == tree.kindField() || kind == tree.kindMove() {
+            nodes[at+3] = intern(mut words, mut ids, span(s, tokens, nodes[at+1], nodes[at+3]))
+        }
+    }
+}
+
+// Replace the token in a named type with the declaration it refers to.
+fn bound(s: string, tokens: u64[], d: u64[], ids: dict, t: u64) -> u64 {
+    if t & 255 != recordKind() { return t & 0x7ff }
+    key = token(s, tokens, t >> 32)
+    marks = t & 0x700
+    if !hasKey(ids, key) { return marks }
+    owner = ids[key]
+    if d[owner+5] == 6 { return enumKind() | marks | (owner << 40) }
+    return recordKind() | marks | (owner << 40)
+}
+
+fn bindTypes(s: string, tokens: u64[], mut d: u64[], ids: dict) {
+    f = 128
+    while f < d[0] {
+        tag = d[f+5]
+        if tag == 2 || tag == 3 || tag == 4 {
+            for j in 0..d[f+6] { d[f+11+2*j] = bound(s, tokens, d, ids, d[f+11+2*j]) }
+            if tag != 2 { d[f+7] = bound(s, tokens, d, ids, d[f+7]) }
+        }
+        f = d[f]
+    }
+}
+
+// The position of a case in its enum, or the number of cases if there is none.
+fn caseNumber(d: u64[], owner: u64, name: u64) -> u64 {
+    for j in 0..d[owner+6] {
+        if d[owner+10+2*j] == name { return j }
+    }
+    return d[owner+6]
+}
+
+// Constants only refer to earlier ones, so a single pass folds them all.
+fn constant(words: stringVector, mut d: u64[], ids: dict, nodes: u64[], f: u64) {
+    at = d[f+4] * 5
+    negative = false
+    signed = false
+    while true {
+        kind = nodes[at] & 255
+        if kind == tree.kindUnary() { negative = true }
+        else if kind == tree.kindCall() { signed = true }
+        else { break }
+        at = nodes[at+3] * 5
+    }
+    kind = nodes[at] & 255
+    t = 0
+    bits = nodes[at+2]
+    if kind == tree.kindNum() { t = 1 }
+    if kind == tree.kindFloat() { t = 3 }
+    if kind == tree.kindBool() { t = 4 }
+    if kind == tree.kindStr() { t = 5 }
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindField() {
+        key = words[bits]
+        if hasKey(ids, key) {
+            other = ids[key]
+            if kind == tree.kindVar() && d[other+5] == 5 {
+                t = d[other+7]
+                bits = d[other+9]
+            }
+            if kind == tree.kindLen() && d[other+5] == 6 {
+                t = 1
+                bits = d[other+6]
+            }
+            if kind == tree.kindField() && d[other+5] == 6 {
+                t = enumKind() | (other << 40)
+                bits = caseNumber(d, other, nodes[at+3])
+            }
+        }
+    }
+    if negative {
+        if t == 3 { bits = bits ^ (1 << 63) }
+        else {
+            bits = 0 - bits
+            t = 2
+        }
+    }
+    if signed { t = 2 }
+    d[f+7] = t
+    d[f+9] = bits
+}

@@ -1,0 +1,83 @@
+// Write the program with every selected loop wrapped in a call to the
+// bridge. Nothing else changes, so all other bytes come from the source.
+// A wrapper adds text to existing lines only, and the source keeps its
+// line numbers.
+import indices
+import program
+import typing
+
+// One selected loop occupies nine words of sites: its first and last byte,
+// then the words for the work, the start and end of both ranges, the
+// conditions that keep it on the CPU, and its record in plans.
+fn siteWords() -> u64 { return 9 }
+
+fn typeSpelling(t: u64) -> string {
+    if t == 1 { return "u64" }
+    if t == 2 { return "i64" }
+    if t == 4 { return "bool" }
+    if t == 8 { return "u64[]" }
+    if t == 9 { return "u8[]" }
+    if t == 24 { return "u32" }
+    if t == 25 { return "f32" }
+    if t == 26 { return "u32[]" }
+    return "f32[]"
+}
+
+fn condition(words: stringVector, plans: u64[], sites: u64[], k: u64) -> string {
+    at = k * siteWords()
+    record = sites[at+8]
+    s = words[sites[at+7]] + "!vx_gpu_" + text(k) + "(" + words[sites[at+2]] + ", " +
+        words[sites[at+3]] + ", " + words[sites[at+4]]
+    if plans[record+4] == 2 { s = s + ", " + words[sites[at+5]] + ", " + words[sites[at+6]] }
+    count = plans[record+7]
+    spellings = record + 9 + 3 * count + plans[record+8]
+    for i in 0..count {
+        s = s + ", "
+        if plans[record+11+3*i] & 2 != 0 { s = s + "mut " }
+        s = s + words[plans[spellings+i]]
+    }
+    return s + ")"
+}
+
+fn declaration(plans: u64[], sites: u64[], k: u64) -> string {
+    record = sites[k*siteWords()+8]
+    s = "extern fn vx_gpu_" + text(k) + "(a0: u64, a1: u64, a2: u64"
+    n = 3
+    if plans[record+4] == 2 {
+        s = s + ", a3: u64, a4: u64"
+        n = 5
+    }
+    for i in 0..plans[record+7] {
+        s = s + ", "
+        if plans[record+11+3*i] & 2 != 0 { s = s + "mut " }
+        s = s + "a" + text(n + i) + ": " + typeSpelling(plans[record+10+3*i])
+    }
+    return s + ") -> bool\n"
+}
+
+fn helpers(h: indices.Helpers) -> string {
+    return "fn " + h.span + "(a: u64, b: u64) -> u64 {\n    if b > a { return b - a }\n    return 0\n}\n" +
+        "fn " + h.plus + "(a: u64, b: u64) -> u64 {\n    if a > ~0 - b { return ~0 }\n    return a + b\n}\n" +
+        "fn " + h.times + "(a: u64, b: u64) -> u64 {\n    if b != 0 && a > ~0 / b { return ~0 }\n    return a * b\n}\n"
+}
+
+fn rewritten(
+    source: string, words: stringVector, plans: u64[], sites: u64[], h: indices.Helpers
+) -> string {
+    if plans[0] == 0 { return source }
+    pieces = stringVector()
+    at = 0
+    for k in 0..plans[0] {
+        start = sites[k*siteWords()]
+        end = sites[k*siteWords()+1]
+        push(mut pieces, program.part(source, at, start))
+        push(mut pieces, "if " + condition(words, plans, sites, k) + " { ")
+        push(mut pieces, program.part(source, start, end))
+        push(mut pieces, " }")
+        at = end
+    }
+    push(mut pieces, program.part(source, at, source.len))
+    push(mut pieces, "\n" + helpers(h))
+    for k in 0..plans[0] { push(mut pieces, declaration(plans, sites, k)) }
+    return joinText(pieces, "")
+}

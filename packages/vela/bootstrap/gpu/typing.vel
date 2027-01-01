@@ -1,0 +1,478 @@
+// Give every expression its type and every name its binding, in the order
+// the program runs. The compiler has already checked the program, so a type
+// this file cannot work out is zero and keeps the code around it on the CPU.
+//
+//   kinds[n]  the type of node n. plan.vel describes the bits above it.
+//   links[n]  the binding that node n reads, assigns or declares
+//
+// A binding occupies b[g..g + 6].
+//
+//   g+0  name
+//   g+1  type
+//   g+2  byte position of its declaration, zero for a parameter
+//   g+3  flags, see below
+//   g+4  spelling in the source, which is "p.x" for a field
+//   g+5  value of a declaring assignment, or the loop of its variable
+//
+// b[0] is the end of the table and b[1] the number of names in scope, whose
+// bindings are in b[2..]. The compiler allows far fewer locals than fit here.
+import program
+import tree
+
+fn bindingStart() -> u64 { return 4096 }
+fn bindingWords() -> u64 { return 6 }
+fn bindingRoom(tokens: u64[]) -> u64 { return bindingStart() + 3 * tokens.len + 16 }
+
+fn reassigned() -> u64 { return 1 }
+fn loopVariable() -> u64 { return 2 }
+fn fieldBinding() -> u64 { return 4 }
+
+fn scalar(t: u64) -> bool { return t == 1 || t == 2 || t == 4 || t == 24 || t == 25 }
+fn integer(t: u64) -> bool { return t == 1 || t == 2 || t == 24 }
+fn isArray(t: u64) -> bool { return t == 8 || t == 9 || t == 23 || t == 26 || t == 27 }
+
+// What an index or a loop over a sequence yields.
+fn elementOf(t: u64) -> u64 {
+    if t == 23 { return 3 }
+    if t == 26 { return 24 }
+    if t == 27 { return 25 }
+    if t == 13 { return 5 }
+    if t == 14 { return 11 }
+    if t == 15 { return 12 }
+    if t == 5 || t == 6 || (t >= 8 && t <= 12) || t == 16 { return 1 }
+    return 0
+}
+
+fn typeName(t: u64) -> string {
+    if t & program.resultFlag() != 0 { return "a Result" }
+    k = t & 255
+    if k == 1 { return "u64" }
+    if k == 2 { return "i64" }
+    if k == 3 { return "f64" }
+    if k == 4 { return "bool" }
+    if k == 5 { return "a string" }
+    if k == 6 { return "a Blob" }
+    if k == 7 { return "a record" }
+    if k == 8 { return "u64[]" }
+    if k == 9 { return "u8[]" }
+    if k == 10 { return "a dict" }
+    if k >= 11 && k <= 15 { return "a vector" }
+    if k == 16 { return "a wordMap" }
+    if k == 23 { return "f64[]" }
+    if k == 24 { return "u32" }
+    if k == 25 { return "f32" }
+    if k == 26 { return "u32[]" }
+    if k == 27 { return "f32[]" }
+    if k == 28 { return "an enum" }
+    return "a value without a device type"
+}
+
+fn find(b: u64[], name: u64) -> u64 {
+    i = b[1]
+    while i > 0 {
+        i = i - 1
+        if b[b[2+i]] == name { return b[2+i] }
+    }
+    return 0
+}
+
+fn add(mut b: u64[], name: u64, t: u64, pos: u64, flags: u64, text: u64, value: u64) -> u64 {
+    g = b[0]
+    b[0] = g + bindingWords()
+    b[g] = name
+    b[g+1] = t
+    b[g+2] = pos
+    b[g+3] = flags
+    b[g+4] = text
+    b[g+5] = value
+    return g
+}
+
+fn declare(mut b: u64[], name: u64, t: u64, pos: u64, flags: u64, value: u64) -> u64 {
+    g = add(mut b, name, t, pos, flags, name, value)
+    b[2+b[1]] = g
+    b[1] = b[1] + 1
+    return g
+}
+
+// Only an integer literal adapts to i64, as in `n + 1`.
+fn adapt(nodes: u64[], mut kinds: u64[], n: u64, expected: u64) {
+    if expected == 2 && kinds[n] == 1 && nodes[n*5] & 255 == tree.kindNum() { kinds[n] = 2 }
+}
+
+fn spelledAs(words: stringVector, n: u64, key: string) -> bool {
+    return words[n] == key
+}
+
+// A member of a record or a Result.
+fn memberType(words: stringVector, d: u64[], t: u64, key: string) -> u64 {
+    if t & program.resultFlag() != 0 {
+        if key == "value" { return t & ~program.resultFlag() }
+        if key == "ok" { return 4 }
+        if key == "error" { return 5 }
+        return 0
+    }
+    if t & 255 == program.recordKind() {
+        owner = program.ownerOf(t)
+        for j in 0..d[owner+6] {
+            if words[d[owner+10+2*j]] == key { return d[owner+11+2*j] }
+        }
+        return 0
+    }
+    if key == "len" && elementOf(t) != 0 { return 1 }
+    return 0
+}
+
+// Resolve box.point.x one name at a time.
+fn pathType(words: stringVector, d: u64[], start: u64, base: string, member: string) -> u64 {
+    t = start
+    from = 0
+    while from < base.len && base[from] != '.' { from = from + 1 }
+    while from < base.len {
+        end = from + 1
+        while end < base.len && base[end] != '.' { end = end + 1 }
+        t = memberType(words, d, t, program.part(base, from + 1, end))
+        from = end
+    }
+    return memberType(words, d, t, member)
+}
+
+fn headOf(base: string) -> string {
+    for i in 0..base.len {
+        if base[i] == '.' { return program.part(base, 0, i) }
+    }
+    return base
+}
+
+// A name that occurs nowhere in the program.
+fn freshName(mut words: stringVector, mut ids: dict, base: string) -> u64 {
+    n = words.len
+    while hasKey(ids, "$" + base + text(n)) { n = n + 1 }
+    return program.intern(mut words, mut ids, base + text(n))
+}
+
+fn setLiteral(mut nodes: u64[], mut kinds: u64[], n: u64, t: u64, bits: u64) -> u64 {
+    kind = tree.kindNum()
+    if t == 3 { kind = tree.kindFloat() }
+    if t == 4 { kind = tree.kindBool() }
+    nodes[n*5] = kind | (nodes[n*5] & tree.mutMarker())
+    nodes[n*5+2] = bits
+    nodes[n*5+3] = 0
+    kinds[n] = t
+    return t
+}
+
+fn resultOf(t: u64) -> u64 {
+    if t & 255 == 19 { return 5 | program.resultFlag() }
+    return t & ~program.mutable()
+}
+
+// The type a builtin returns. Only the ones with a device form matter to a
+// kernel. The others tell apart locals that a loop may merely pass over.
+fn builtin(key: string, first: u64) -> u64 {
+    if key == "u64" || key == "popcount" || key == "floatBits" || key == "valueAt" || key == "internKey" { return 1 }
+    if key == "i64" { return 2 }
+    if key == "f64" || key == "fromBits" { return 3 }
+    if key == "u32" || key == "f32Bits" { return 24 }
+    if key == "f32" || key == "f32FromBits" { return 25 }
+    if key == "sqrt" { return first }
+    if key == "heap" || key == "bytes" || key == "thaw" { return 9 }
+    if key == "array" { return 8 }
+    if key == "floats" { return 23 }
+    if key == "u32s" { return 26 }
+    if key == "f32s" { return 27 }
+    if key == "contains" || key == "hasKey" || key == "copyBytes" { return 4 }
+    if key == "text" || key == "arg" || key == "joinText" || key == "home" { return 5 }
+    if key == "freeze" { return 6 }
+    if key == "dict" { return 10 }
+    if key == "vector" { return 11 }
+    if key == "byteVector" { return 12 }
+    if key == "stringVector" { return 13 }
+    if key == "wordMap" { return 16 }
+    if key == "pop" || key == "keyAt" {
+        if first == 13 || first == 10 { return 5 }
+        return 1
+    }
+    if key == "slice" || key == "readFile" || key == "writeFile" || key == "writeBlob" || key == "failure" {
+        return 5 | program.resultFlag()
+    }
+    if key == "readBlob" || key == "snapshot" { return 6 | program.resultFlag() }
+    if key == "success" && first != 0 { return first | program.resultFlag() }
+    return 0
+}
+
+fn expression(
+    mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
+    n: u64
+) -> u64 {
+    t = expressionType(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, n)
+    kinds[n] = t
+    return t
+}
+
+fn expressionType(
+    mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
+    n: u64
+) -> u64 {
+    at = n * 5
+    kind = nodes[at] & 255
+    op = (nodes[at] >> 8) & 0xffff
+    if kind == tree.kindNum() {
+        // A folded negative literal keeps its type when visited again.
+        if kinds[n] != 0 { return kinds[n] }
+        return 1
+    }
+    if kind == tree.kindFloat() { return 3 }
+    if kind == tree.kindBool() { return 4 }
+    if kind == tree.kindStr() { return 5 }
+    if kind == tree.kindVar() {
+        g = find(b, nodes[at+2])
+        links[n] = g
+        if g != 0 { return b[g+1] }
+        key = words[nodes[at+2]]
+        if !hasKey(ids, key) { return 0 }
+        f = ids[key]
+        if d[f+5] != 5 { return 0 }
+        t = d[f+7]
+        if t == 5 { return 5 }
+        return setLiteral(mut nodes, mut kinds, n, t, d[f+9])
+    }
+    if kind == tree.kindIndex() {
+        g = find(b, nodes[at+2])
+        links[n] = g
+        expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, nodes[at+3])
+        // Only a string constant can be indexed without a binding.
+        if g == 0 { return 1 }
+        return elementOf(b[g+1])
+    }
+    if kind == tree.kindLen() {
+        g = find(b, nodes[at+2])
+        links[n] = g
+        if g != 0 { return 1 }
+        key = words[nodes[at+2]]
+        if hasKey(ids, key) && d[ids[key]+5] == 6 {
+            return setLiteral(mut nodes, mut kinds, n, 1, d[ids[key]+6])
+        }
+        return 1
+    }
+    if kind == tree.kindField() {
+        return field(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, n)
+    }
+    if kind == tree.kindCall() {
+        return callType(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, n)
+    }
+    if kind == tree.kindUnary() {
+        child = nodes[at+3]
+        t = expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, child)
+        if op == '?' { return t & ~program.resultFlag() }
+        if op == '-' && nodes[child*5] & 255 == tree.kindNum() && t == 1 {
+            return setLiteral(mut nodes, mut kinds, n, 2, 0 - nodes[child*5+2])
+        }
+        if op == '-' && nodes[child*5] & 255 == tree.kindFloat() {
+            return setLiteral(mut nodes, mut kinds, n, 3, nodes[child*5+2] ^ (1 << 63))
+        }
+        return t
+    }
+    if kind == tree.kindBinary() {
+        left = expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, nodes[at+2])
+        right = expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, nodes[at+3])
+        if op != shiftLeft() && op != shiftRight() {
+            adapt(nodes, mut kinds, nodes[at+3], left)
+            right = kinds[nodes[at+3]]
+            if left != right { return 0 }
+        }
+        if comparison(op) { return 4 }
+        return left
+    }
+    if kind == tree.kindArray() {
+        item = nodes[at+3]
+        while item != 0 {
+            expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, item)
+            item = nodes[item*5+4]
+        }
+        return 9
+    }
+    return 0
+}
+
+fn shiftLeft() -> u64 { return '<' | ('<' << 8) }
+fn shiftRight() -> u64 { return '>' | ('>' << 8) }
+
+// Operators whose result is a bool.
+fn comparison(op: u64) -> bool {
+    return op == '<' || op == '>' || op == '=' | ('=' << 8) || op == '!' | ('=' << 8) || op == '<' | ('=' << 8) ||
+        op == '>' | ('=' << 8) || op == '&' | ('&' << 8) || op == '|' | ('|' << 8)
+}
+
+// A scalar field of a record local acts like a variable with a spelling of
+// its own. A kernel then receives the field instead of the record.
+fn field(
+    mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
+    n: u64
+) -> u64 {
+    at = n * 5
+    base = words[nodes[at+2]]
+    member = words[nodes[at+3]]
+    g = find(b, program.intern(mut words, mut ids, headOf(base)))
+    if g == 0 {
+        if !hasKey(ids, base) { return 0 }
+        owner = ids[base]
+        if d[owner+5] != 6 { return 0 }
+        t = program.enumKind() | (owner << 40)
+        return setLiteral(mut nodes, mut kinds, n, t, program.caseNumber(d, owner, nodes[at+3]))
+    }
+    links[n] = g
+    t = pathType(words, d, b[g+1], base, member)
+    if scalar(t) && b[g+1] & 255 == program.recordKind() && b[g+1] & program.resultFlag() == 0 {
+        spelling = program.intern(mut words, mut ids, base + "." + member)
+        f = bindingStart()
+        while f < b[0] && (b[f+3] & fieldBinding() == 0 || b[f+5] != g || b[f+4] != spelling) {
+            f = f + bindingWords()
+        }
+        if f == b[0] { f = add(mut b, freshName(mut words, mut ids, "field"), t, b[g+2], fieldBinding(), spelling, g) }
+        nodes[at] = tree.kindVar() | (nodes[at] & tree.mutMarker())
+        nodes[at+2] = b[f]
+        nodes[at+3] = 0
+        links[n] = f
+    }
+    return t
+}
+
+fn callType(
+    mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
+    n: u64
+) -> u64 {
+    at = n * 5
+    item = nodes[at+3]
+    first = 0
+    while item != 0 {
+        t = expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, item)
+        if item == nodes[at+3] { first = t }
+        item = nodes[item*5+4]
+    }
+    g = find(b, nodes[at+2])
+    if g != 0 && b[g+1] & 255 == program.callbackKind() {
+        links[n] = g
+        return 0
+    }
+    key = words[nodes[at+2]]
+    if !hasKey(ids, key) { return builtin(key, first) }
+    f = ids[key]
+    links[n] = f
+    if d[f+5] == 2 { return program.recordKind() | (f << 40) }
+    if d[f+5] == 6 { return program.enumKind() | (f << 40) }
+    if d[f+5] != 3 && d[f+5] != 4 { return 0 }
+    item = nodes[at+3]
+    for j in 0..d[f+6] {
+        if item == 0 { break }
+        adapt(nodes, mut kinds, item, d[f+11+2*j])
+        item = nodes[item*5+4]
+    }
+    return resultOf(d[f+7])
+}
+
+fn block(
+    mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
+    n: u64, result: u64
+) {
+    outer = b[1]
+    at = nodes[n*5+3]
+    while at != 0 {
+        statement(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, at, result)
+        at = nodes[at*5+4]
+    }
+    b[1] = outer
+}
+
+fn statement(
+    mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
+    n: u64, result: u64
+) {
+    at = n * 5
+    kind = nodes[at] & 255
+    first = nodes[at+3]
+    if kind == tree.kindAssign() {
+        t = expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first)
+        g = find(b, nodes[at+2])
+        if g != 0 {
+            b[g+3] = b[g+3] | reassigned()
+            kinds[n] = b[g+1]
+        } else {
+            g = declare(mut b, nodes[at+2], t, nodes[at+1], 0, first)
+            kinds[n] = t | declares()
+        }
+        links[n] = g
+    } else if kind == tree.kindMove() {
+        g = find(b, first)
+        t = 0
+        if g != 0 { t = b[g+1] }
+        links[n] = declare(mut b, nodes[at+2], t, nodes[at+1], 0, 0)
+    } else if kind == tree.kindSetIndex() || kind == tree.kindSetField() {
+        g = find(b, nodes[at+2])
+        links[n] = g
+        value = first
+        if kind == tree.kindSetIndex() {
+            expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first)
+            value = nodes[first*5+4]
+            if g != 0 { kinds[n] = elementOf(b[g+1]) }
+        } else if g != 0 { b[g+3] = b[g+3] | reassigned() }
+        expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, value)
+    } else if kind == tree.kindEval() {
+        expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first)
+    } else if kind == tree.kindReturn() {
+        if first != 0 {
+            expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first)
+            adapt(nodes, mut kinds, first, result)
+        }
+    } else if kind == tree.kindIf() || kind == tree.kindWhile() {
+        expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first)
+        branch = nodes[first*5+4]
+        while branch != 0 {
+            block(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, branch, result)
+            branch = nodes[branch*5+4]
+        }
+    } else if kind == tree.kindRange() {
+        end = nodes[first*5+4]
+        expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first)
+        expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, end)
+        outer = b[1]
+        links[n] = declare(mut b, nodes[at+2], 1, nodes[at+1], loopVariable(), n)
+        kinds[n] = 1
+        block(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, nodes[end*5+4], result)
+        b[1] = outer
+    } else if kind == tree.kindEach() {
+        source = nodes[first*5+4]
+        g = find(b, nodes[source*5+2])
+        links[source] = g
+        t = 0
+        if g != 0 { t = b[g+1] }
+        kinds[source] = t
+        outer = b[1]
+        links[n] = declare(mut b, nodes[at+2], elementOf(t), nodes[at+1], loopVariable(), n)
+        kinds[n] = elementOf(t)
+        block(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first, result)
+        b[1] = outer
+    } else if kind == tree.kindMatch() {
+        expression(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, first)
+        arm = nodes[first*5+4]
+        while arm != 0 {
+            block(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, nodes[arm*5+3], result)
+            arm = nodes[arm*5+4]
+        }
+    }
+}
+
+// Set on the assignment that introduces a variable.
+fn declares() -> u64 { return 1 << 35 }
+
+// Annotate one function. Bindings stay in the table after their scope ends.
+fn function(
+    mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
+    f: u64
+) {
+    b[1] = 0
+    for j in 0..d[f+6] {
+        declare(mut b, d[f+10+2*j], resultOf(d[f+11+2*j]), 0, 0, 0)
+    }
+    block(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, d[f+4], resultOf(d[f+7]))
+}

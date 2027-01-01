@@ -1,0 +1,399 @@
+// Decide whether the body of a loop can run on the device. Each check
+// returns an empty string or the reason for a refusal. While walking, the
+// context collects the arguments and the array accesses that plan.vel
+// judges afterwards.
+//
+// Two arrays with different names never share storage inside one function,
+// so it is enough to compare accesses to the same binding. These are the
+// ways in which a name could come to refer to existing storage:
+//
+// - A parameter. The compiler rejects a call that passes one local twice if
+//   either use is mut, also through any depth of view(...), where it keeps
+//   the local that owns the elements. A record field passed directly is a
+//   private copy that no name can write to.
+// - A local. It can only hold the result of a constructor or of a call,
+//   never another name. A function cannot return a parameter. `b = move a`
+//   ends the use of a. Reading an array from a record copies it, and so do
+//   building the record, freeze and thaw.
+// - A closure. It captures scalars and strings, never arrays. plan.vel does
+//   not enter closures at all.
+// - A loop over an array. `for mut x in data` names one element, and the
+//   access list holds it as an access to data.
+//
+// There are no globals, and no operation resizes an array.
+import indices
+import program
+import tree
+import typing
+
+fn readAccess() -> u64 { return 1 }
+fn writeAccess() -> u64 { return 2 }
+
+// Proof bits in kinds, see plan.vel.
+fn inBounds() -> u64 { return 1 << 32 }
+fn divisorProved() -> u64 { return 1 << 33 }
+fn valueProved() -> u64 { return 1 << 34 }
+
+fn nameOf(words: stringVector, b: u64[], g: u64) -> string { return words[b[g+4]] }
+
+fn argument(words: stringVector, b: u64[], mut c: u64[], g: u64, access: u64) -> string {
+    for i in 0..c[7] {
+        at = indices.argumentStart() + 3 * i
+        if c[at] == g {
+            c[at+2] = c[at+2] | access
+            return ""
+        }
+    }
+    if c[7] >= indices.argumentLimit() - 5 { return "needs too many variables from outside the loop" }
+    at = indices.argumentStart() + 3 * c[7]
+    c[at] = g
+    c[at+1] = b[g+1] & 255
+    c[at+2] = access
+    c[7] = c[7] + 1
+    return ""
+}
+
+fn access(
+    words: stringVector, b: u64[], mut c: u64[], g: u64, index: u64, mode: u64
+) -> string {
+    if c[8] >= indices.accessLimit() { return "has too many array accesses" }
+    at = indices.accessStart() + 3 * c[8]
+    c[at] = g
+    c[at+1] = index
+    c[at+2] = mode
+    c[8] = c[8] + 1
+    return argument(words, b, mut c, g, mode)
+}
+
+// The array must come from outside the loop and have a device type.
+fn usable(words: stringVector, d: u64[], b: u64[], c: u64[], g: u64, name: u64) -> string {
+    if g == 0 { return "uses " + words[name] + ", which has no device form" }
+    t = b[g+1]
+    if t != 8 && t != 9 && t != 26 && t != 27 {
+        if t == 0 { return "uses " + nameOf(words, b, g) + ", whose type has no device form" }
+        return "uses " + nameOf(words, b, g) + ", which is " + typing.typeName(t)
+    }
+    if c[0] == 0 { return "uses the array " + nameOf(words, b, g) }
+    if indices.inside(b, c, g) { return "creates the array " + nameOf(words, b, g) + " in each iteration" }
+    return ""
+}
+
+fn expression(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
+) -> string {
+    at = n * 5
+    kind = indices.kindAt(nodes, n)
+    t = kinds[n] & 255
+    if kind == tree.kindStr() { return "uses a string" }
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 { return "uses " + words[nodes[at+2]] + ", which has no device form" }
+        if !typing.scalar(t) || b[g+1] & program.resultFlag() != 0 {
+            if b[g+1] == 0 { return "uses " + nameOf(words, b, g) + ", whose type has no device form" }
+            return "uses " + nameOf(words, b, g) + ", which is " + typing.typeName(b[g+1])
+        }
+        if indices.inside(b, c, g) { return "" }
+        return argument(words, b, mut c, g, 0)
+    }
+    if kind == tree.kindLen() {
+        g = links[n]
+        problem = usable(words, d, b, c, g, nodes[at+2])
+        if problem != "" { return problem }
+        return argument(words, b, mut c, g, readAccess())
+    }
+    if kind == tree.kindIndex() {
+        g = links[n]
+        problem = usable(words, d, b, c, g, nodes[at+2])
+        if problem != "" { return problem }
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, nodes[at+3])
+        if problem != "" { return problem }
+        if indices.withinRange(nodes, kinds, links, b, mut c, g, nodes[at+3]) { kinds[n] = kinds[n] | inBounds() }
+        return access(words, b, mut c, g, nodes[at+3], readAccess())
+    }
+    if kind == tree.kindCall() { return called(words, mut d, nodes, mut kinds, links, b, mut c, n) }
+    if kind == tree.kindField() {
+        if t == program.enumKind() { return "uses an enum" }
+        return "uses a field of " + words[nodes[at+2]]
+    }
+    if kind == tree.kindClosure() { return "uses a closure" }
+    if kind == tree.kindArray() { return "creates an array in each iteration" }
+    if t == 3 { return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough" }
+    if t == program.enumKind() { return "uses an enum" }
+    if t == 5 { return "uses a string" }
+    if !typing.scalar(t) { return "uses a value without a device type" }
+    if kind == tree.kindNum() || kind == tree.kindBool() { return "" }
+    if kind == tree.kindUnary() {
+        if indices.operatorAt(nodes, n) == '?' { return "uses a Result" }
+        c[10] = c[10] + 1
+        return expression(words, mut d, nodes, mut kinds, links, b, mut c, nodes[at+3])
+    }
+    if kind == tree.kindBinary() {
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, nodes[at+2])
+        if problem != "" { return problem }
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, nodes[at+3])
+        op = indices.operatorAt(nodes, n)
+        if (op == '/' || op == '%') && indices.nonzero(words, nodes, kinds, links, nodes[at+3]) {
+            kinds[n] = kinds[n] | divisorProved()
+        }
+        c[10] = c[10] + 1
+        return problem
+    }
+    return "uses an expression without a device form"
+}
+
+// f64 exists only as the literal or the exact integer inside f32(...), and
+// as the exact f32 inside u64(...) or i64(...).
+fn through(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    target: string, n: u64
+) -> string {
+    kind = indices.kindAt(nodes, n)
+    if kind == tree.kindFloat() && target == "f32" { return "" }
+    if kind == tree.kindCall() && links[n] == 0 && words[nodes[n*5+2]] == "f64" {
+        value = nodes[n*5+3]
+        from = kinds[value] & 255
+        if from == 25 || (target == "f32" && (from == 1 || from == 2)) {
+            return expression(words, mut d, nodes, mut kinds, links, b, mut c, value)
+        }
+    }
+    return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
+}
+
+fn called(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
+) -> string {
+    at = n * 5
+    key = words[nodes[at+2]]
+    f = links[n]
+    first = nodes[at+3]
+    if f != 0 {
+        if f >= d[0] || d[f+1] != nodes[at+2] { return "calls " + key + ", which is not a known function" }
+        if d[f+5] == 2 { return "creates the record " + key }
+        if d[f+5] == 6 { return "uses the enum " + key }
+        if d[f+5] != 3 { return "calls " + key + ", which is not a Vela function" }
+        problem = function(words, mut d, nodes, mut kinds, links, b, f)
+        if problem != "" { return "calls " + key + ", which " + problem }
+        item = first
+        while item != 0 {
+            problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, item)
+            if problem != "" { return problem }
+            item = nodes[item*5+4]
+        }
+        kinds[n] = (kinds[n] & 0xffffffffff) | (f << 40)
+        c[10] = c[10] + 1
+        return ""
+    }
+    if key != "u64" && key != "i64" && key != "u32" && key != "f32" && key != "f64" && key != "sqrt" &&
+       key != "popcount" && key != "f32Bits" && key != "f32FromBits" {
+        if kinds[n] & 255 == 3 || key == "floatBits" {
+            return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
+        }
+        return "calls " + key
+    }
+    if first == 0 || !typing.scalar(kinds[n] & 255) {
+        return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
+    }
+    c[10] = c[10] + 1
+    if kinds[first] & 255 == 3 { return through(words, mut d, nodes, mut kinds, links, b, mut c, key, first) }
+    if key == "u32" && indices.top(words, nodes, kinds, links, b, c, first, 6) <= 0xffffffff {
+        kinds[n] = kinds[n] | valueProved()
+    }
+    return expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
+}
+
+// A function can run on the device if it takes and returns scalars, touches
+// no array and only calls functions like itself. d[f+2] is one while the
+// question is open and two once the answer is yes.
+fn function(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], f: u64
+) -> string {
+    if d[f+2] == 1 { return "calls itself" }
+    if d[f+2] == 2 { return "" }
+    if d[f+6] > 32 { return "has too many parameters" }
+    for j in 0..d[f+6] {
+        t = d[f+11+2*j]
+        if t & program.mutable() != 0 || !typing.scalar(t) {
+            return "takes " + typing.typeName(t & ~program.mutable())
+        }
+    }
+    if !typing.scalar(d[f+7]) {
+        if d[f+7] == 20 { return "returns nothing" }
+        return "returns " + typing.typeName(typing.resultOf(d[f+7]))
+    }
+    d[f+2] = 1
+    c = array(indices.contextWords())
+    problem = block(words, mut d, nodes, mut kinds, links, b, mut c, d[f+4], 0)
+    d[f+2] = 2
+    // Explain a refused function again at the next call.
+    if problem != "" { d[f+2] = 0 }
+    return problem
+}
+
+fn block(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    n: u64, loops: u64
+) -> string {
+    at = nodes[n*5+3]
+    while at != 0 {
+        problem = statement(words, mut d, nodes, mut kinds, links, b, mut c, at, loops)
+        if problem != "" { return problem }
+        at = nodes[at*5+4]
+    }
+    return ""
+}
+
+// The number of loops around a statement within the body tells whether a
+// break leaves one of them or the loop that runs in parallel.
+fn statement(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    n: u64, loops: u64
+) -> string {
+    at = n * 5
+    kind = indices.kindAt(nodes, n)
+    first = nodes[at+3]
+    if kind == tree.kindAssign() { return assignment(words, mut d, nodes, mut kinds, links, b, mut c, n) }
+    if kind == tree.kindSetIndex() {
+        g = links[n]
+        problem = usable(words, d, b, c, g, nodes[at+2])
+        if problem != "" { return problem }
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
+        if problem != "" { return problem }
+        value = nodes[first*5+4]
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, value)
+        if problem != "" { return problem }
+        if indices.withinRange(nodes, kinds, links, b, mut c, g, first) { kinds[n] = kinds[n] | inBounds() }
+        if b[g+1] != 9 || indices.top(words, nodes, kinds, links, b, c, value, 6) <= 255 {
+            kinds[n] = kinds[n] | valueProved()
+        }
+        return access(words, b, mut c, g, first, writeAccess())
+    }
+    if kind == tree.kindIf() || kind == tree.kindWhile() {
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
+        if problem != "" { return problem }
+        depth = loops
+        if kind == tree.kindWhile() { depth = loops + 1 }
+        branch = nodes[first*5+4]
+        while branch != 0 {
+            problem = block(words, mut d, nodes, mut kinds, links, b, mut c, branch, depth)
+            if problem != "" { return problem }
+            branch = nodes[branch*5+4]
+        }
+        return ""
+    }
+    if kind == tree.kindRange() {
+        end = nodes[first*5+4]
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
+        if problem != "" { return problem }
+        problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, end)
+        if problem != "" { return problem }
+        return block(words, mut d, nodes, mut kinds, links, b, mut c, nodes[end*5+4], loops + 1)
+    }
+    if kind == tree.kindEach() {
+        source = nodes[first*5+4]
+        g = links[source]
+        problem = usable(words, d, b, c, g, nodes[source*5+2])
+        if problem != "" { return problem }
+        if nodes[at] & tree.mutMarker() != 0 { return "changes " + nameOf(words, b, g) + " in an inner loop over its elements" }
+        problem = access(words, b, mut c, g, 0, readAccess())
+        if problem != "" { return problem }
+        return block(words, mut d, nodes, mut kinds, links, b, mut c, first, loops + 1)
+    }
+    if kind == tree.kindContinue() { return "" }
+    if kind == tree.kindBreak() {
+        if loops == 0 { return "leaves the loop early with break" }
+        return ""
+    }
+    if kind == tree.kindReturn() && c[0] == 0 && first != 0 {
+        return expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
+    }
+    if kind == tree.kindReturn() || kind == tree.kindReturnMove() { return "returns from inside the loop" }
+    if kind == tree.kindEval() {
+        if indices.kindAt(nodes, first) == tree.kindCall() { return "calls " + words[nodes[first*5+2]] }
+        return "evaluates an expression for its effect"
+    }
+    if kind == tree.kindMove() { return "moves an array" }
+    if kind == tree.kindSetField() { return "assigns a field of " + words[nodes[at+2]] }
+    if kind == tree.kindMatch() { return "uses match" }
+    return "contains a statement without a device form"
+}
+
+fn assignment(
+    words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
+) -> string {
+    g = links[n]
+    value = nodes[n*5+3]
+    if g == 0 { return "assigns " + words[nodes[n*5+2]] }
+    name = nameOf(words, b, g)
+    if !indices.inside(b, c, g) {
+        return "assigns " + name + ", which is declared outside the loop, so an iteration can depend on the one before"
+    }
+    if c[2] == 2 && b[g+2] < c[11] && nodes[n*5+1] > c[11] {
+        return "updates " + name + " from one step of the inner loop to the next"
+    }
+    t = b[g+1]
+    if t == 0 { return "creates " + name + ", whose type has no device form" }
+    if typing.isArray(t) { return "creates the array " + name + " in each iteration" }
+    if t & 255 == 3 {
+        return "calculates " + name + " with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
+    }
+    if t & program.resultFlag() != 0 || !typing.scalar(t & 255) {
+        return "creates " + name + ", which is " + typing.typeName(t)
+    }
+    problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, value)
+    if problem != "" { return problem }
+    if b[g+3] & typing.loopVariable() != 0 {
+        // Only `for mut x in data` has a variable that can be assigned. Each
+        // assignment stores the element at once.
+        loop = b[g+5]
+        source = nodes[nodes[loop*5+3]*5+4]
+        owner = links[source]
+        if b[owner+1] != 9 || indices.top(words, nodes, kinds, links, b, c, value, 6) <= 255 {
+            kinds[n] = kinds[n] | valueProved()
+        }
+        return argument(words, b, mut c, owner, writeAccess())
+    }
+    return ""
+}
+
+// Judge the stores once the whole body is known.
+fn stores(
+    h: indices.Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    mut guards: stringVector
+) -> string {
+    written = 0
+    owner = 0
+    if indices.kindAt(nodes, c[3]) == tree.kindEach() {
+        owner = links[nodes[nodes[c[3]*5+3]*5+4]]
+    }
+    for k in 0..c[7] {
+        at = indices.argumentStart() + 3 * k
+        if c[at+2] & writeAccess() == 0 { continue }
+        written = written + 1
+        g = c[at]
+        name = nameOf(words, b, g)
+        index = 0
+        for i in 0..c[8] {
+            entry = indices.accessStart() + 3 * i
+            if c[entry] != g { continue }
+            // The loop variable already stands for the only element that an
+            // iteration may touch.
+            if g == owner { return "uses " + name + " by index while changing its elements" }
+            if c[entry+2] == writeAccess() && index == 0 { index = c[entry+1] }
+        }
+        if g == owner { continue }
+        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, name, mut guards)
+        if problem != "" { return problem }
+        for i in 0..c[8] {
+            entry = indices.accessStart() + 3 * i
+            if c[entry] != g { continue }
+            if c[entry+1] == 0 { return "reads all of " + name + " while storing to it" }
+            indices.question(mut c)
+            if !indices.same(nodes, kinds, links, b, mut c, c[entry+1], index) {
+                if c[entry+2] == writeAccess() { return "stores to more than one element of " + name }
+                return "reads elements of " + name + " that other iterations may store"
+            }
+        }
+    }
+    if written == 0 { return "stores nothing outside the loop" }
+    return ""
+}

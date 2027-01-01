@@ -1,0 +1,187 @@
+// Estimate the scalar operations of a loop as a Vela expression that is
+// evaluated right before it. Both sides of a branch count, because a thread
+// group waits for the longer one. Loops with an unknown end count as a small
+// fixed number of steps.
+import indices
+import program
+import tree
+import typing
+
+// Operations known now, and an expression for the rest or an empty string.
+struct Cost {
+    fixed: u64
+    more: string
+}
+
+fn unknownSteps() -> u64 { return 16 }
+
+// A sum of literals cannot get near the limit of u64. Products can.
+fn scaled(n: u64, by: u64) -> u64 {
+    if by != 0 && n > (~0 >> 1) / by { return ~0 >> 1 }
+    return n * by
+}
+
+fn sum(h: indices.Helpers, x: Cost, y: Cost) -> Cost {
+    fixed = x.fixed + y.fixed
+    if fixed > ~0 >> 1 { fixed = ~0 >> 1 }
+    if x.more == "" { return Cost(fixed, y.more) }
+    if y.more == "" { return Cost(fixed, x.more) }
+    return Cost(fixed, h.plus + "(" + x.more + ", " + y.more + ")")
+}
+
+fn spelling(h: indices.Helpers, x: Cost) -> string {
+    if x.more == "" { return text(x.fixed) }
+    if x.fixed == 0 { return x.more }
+    return h.plus + "(" + text(x.fixed) + ", " + x.more + ")"
+}
+
+fn expression(
+    words: stringVector, mut d: u64[], nodes: u64[], links: u64[], n: u64
+) -> u64 {
+    kind = indices.kindAt(nodes, n)
+    at = n * 5
+    if kind == tree.kindUnary() { return 1 + expression(words, mut d, nodes, links, nodes[at+3]) }
+    if kind == tree.kindIndex() { return 1 + expression(words, mut d, nodes, links, nodes[at+3]) }
+    if kind == tree.kindBinary() {
+        return 1 + expression(words, mut d, nodes, links, nodes[at+2]) + expression(words, mut d, nodes, links, nodes[at+3])
+    }
+    if kind != tree.kindCall() { return 0 }
+    total = 1
+    if links[n] != 0 { total = function(words, mut d, nodes, links, links[n]) }
+    item = nodes[at+3]
+    while item != 0 {
+        total = total + expression(words, mut d, nodes, links, item)
+        item = nodes[item*5+4]
+    }
+    return total
+}
+
+// The cost of one call, remembered with one added in the unused d[f+9].
+fn function(words: stringVector, mut d: u64[], nodes: u64[], links: u64[], f: u64) -> u64 {
+    if d[f+9] != 0 { return d[f+9] - 1 }
+    total = plainBlock(words, mut d, nodes, links, d[f+4])
+    if total > 1 << 40 { total = 1 << 40 }
+    d[f+9] = total + 1
+    return total
+}
+
+fn plainBlock(words: stringVector, mut d: u64[], nodes: u64[], links: u64[], n: u64) -> u64 {
+    total = 0
+    at = nodes[n*5+3]
+    while at != 0 {
+        kind = indices.kindAt(nodes, at)
+        first = nodes[at*5+3]
+        if first != 0 && kind != tree.kindEach() { total = total + expression(words, mut d, nodes, links, first) }
+        steps = 1
+        if kind == tree.kindWhile() { steps = unknownSteps() }
+        branch = 0
+        if kind == tree.kindIf() || kind == tree.kindWhile() { branch = nodes[first*5+4] }
+        if kind == tree.kindRange() {
+            end = nodes[first*5+4]
+            steps = literalSteps(nodes, first, end)
+            branch = nodes[end*5+4]
+        }
+        while branch != 0 {
+            total = total + scaled(1 + plainBlock(words, mut d, nodes, links, branch), steps)
+            branch = nodes[branch*5+4]
+        }
+        if total > 1 << 40 { total = 1 << 40 }
+        at = nodes[at*5+4]
+    }
+    return total
+}
+
+fn literalSteps(nodes: u64[], start: u64, end: u64) -> u64 {
+    if indices.kindAt(nodes, start) != tree.kindNum() || indices.kindAt(nodes, end) != tree.kindNum() {
+        return unknownSteps()
+    }
+    if nodes[end*5+2] <= nodes[start*5+2] { return 0 }
+    return nodes[end*5+2] - nodes[start*5+2]
+}
+
+// The same walk for the body of a kernel, where the end of an inner loop can
+// name variables that exist outside.
+fn block(
+    h: indices.Helpers, words: stringVector, mut d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    n: u64
+) -> Cost {
+    total = Cost(0, "")
+    at = nodes[n*5+3]
+    while at != 0 {
+        // The inner loop of a kernel with two dimensions is not repeated in
+        // a thread. plan.vel multiplies by its range.
+        part = statement(h, words, mut d, nodes, kinds, links, b, mut c, at)
+        total = sum(h, total, part)
+        at = nodes[at*5+4]
+    }
+    return total
+}
+
+fn statement(
+    h: indices.Helpers, words: stringVector, mut d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    at: u64
+) -> Cost {
+    kind = indices.kindAt(nodes, at)
+    first = nodes[at*5+3]
+    if kind == tree.kindAssign() { return Cost(expression(words, mut d, nodes, links, first), "") }
+    if kind == tree.kindSetIndex() {
+        return Cost(1 + expression(words, mut d, nodes, links, first) +
+            expression(words, mut d, nodes, links, nodes[first*5+4]), "")
+    }
+    if kind == tree.kindIf() {
+        total = Cost(expression(words, mut d, nodes, links, first), "")
+        branch = nodes[first*5+4]
+        while branch != 0 {
+            part = block(h, words, mut d, nodes, kinds, links, b, mut c, branch)
+            total = sum(h, total, part)
+            branch = nodes[branch*5+4]
+        }
+        return total
+    }
+    if kind == tree.kindWhile() {
+        step = expression(words, mut d, nodes, links, first)
+        body = block(h, words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4])
+        return repeated(h, text(unknownSteps()), sum(h, Cost(step, ""), body))
+    }
+    if kind != tree.kindRange() && kind != tree.kindEach() { return Cost(0, "") }
+    body = first
+    if kind == tree.kindRange() { body = nodes[nodes[first*5+4]*5+4] }
+    inner = block(h, words, mut d, nodes, kinds, links, b, mut c, body)
+    if at == c[4] { return inner }
+    return repeated(h, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, Cost(1, ""), inner))
+}
+
+fn repeated(h: indices.Helpers, count: string, body: Cost) -> Cost {
+    if digits(count) && body.more == "" {
+        n = 0
+        for x in count { n = scaled(n, 10) + x - '0' }
+        return Cost(scaled(body.fixed, n), "")
+    }
+    return Cost(0, indices.product(h, count, spelling(h, body)))
+}
+
+fn digits(s: string) -> bool {
+    if s.len == 0 || s.len > 18 { return false }
+    for x in s {
+        if x - '0' > 9 { return false }
+    }
+    return true
+}
+
+fn steps(
+    h: indices.Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], loop: u64
+) -> string {
+    end = indices.endOf(words, nodes, kinds, links, b, mut c, loop)
+    start = indices.startOf(words, nodes, kinds, links, b, mut c, loop)
+    if start == "" || end == "" { return text(unknownSteps()) }
+    if start == "0" { return end }
+    if digits(start) && digits(end) {
+        first = nodes[loop*5+3]
+        return text(literalSteps(nodes, resolvedNumber(nodes, links, b, c, first), resolvedNumber(nodes, links, b, c, nodes[first*5+4])))
+    }
+    return h.span + "(" + start + ", " + end + ")"
+}
+
+fn resolvedNumber(nodes: u64[], links: u64[], b: u64[], c: u64[], n: u64) -> u64 {
+    return indices.resolved(nodes, links, b, c, n)
+}

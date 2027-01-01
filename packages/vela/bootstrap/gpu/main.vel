@@ -1,0 +1,70 @@
+// Find loops in a flattened program that an Apple GPU can run.
+//
+//   vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report
+//
+// README.md describes the outputs. Without a suitable loop OUT.vel is a copy
+// of the program and OUT.s is empty.
+import indices
+import plan
+import program
+import rewrite
+import shader
+import table
+import typing
+
+fn save(path: string, data: byteVector) {
+    copy = heap(data.len)
+    for i in 0..data.len { copy[i] = data[i] }
+    done = writeBlob(path, freeze(copy))
+    if !done.ok { fail("vela-gpu: " + done.error) }
+}
+
+fn saveText(path: string, body: string) {
+    done = writeFile(path, body)
+    if !done.ok { fail("vela-gpu: " + done.error) }
+}
+
+fn main() {
+    if arg(4) == "" || arg(5) != "" { fail("usage: vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report") }
+    source = readFile(arg(1))?
+    data = program.bytesOf(source)
+    tokens = program.tokensOf(data)
+    words = stringVector()
+    ids = dict()
+    d = array(program.tableRoom(tokens))
+    nodes = array(5 * program.nodeRoom(tokens))
+    program.load(source, data, tokens, mut words, mut d, mut ids, mut nodes)
+
+    kinds = array(program.nodeRoom(tokens))
+    links = array(program.nodeRoom(tokens))
+    b = array(typing.bindingRoom(tokens))
+    b[0] = typing.bindingStart()
+    f = 128
+    while f < d[0] {
+        if d[f+5] == 3 { typing.function(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, f) }
+        f = d[f]
+    }
+
+    h = indices.Helpers(helper(mut words, mut ids, "gpuTimes"), helper(mut words, mut ids, "gpuPlus"),
+        helper(mut words, mut ids, "gpuSpan"))
+    plans = array(plan.planRoom())
+    sites = array(plan.kernelLimit() * rewrite.siteWords())
+    lines = stringVector()
+    plan.find(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut plans, mut sites, data, tokens, mut lines)
+
+    metal = byteVector()
+    assembly = byteVector()
+    if plans[0] != 0 {
+        shader.source(words, d, nodes, mut kinds, mut plans, mut metal)
+        table.assembly(words, plans, metal, mut assembly)
+    }
+    saveText(arg(2), rewrite.rewritten(source, words, plans, sites, h))
+    save(arg(3), assembly)
+    report = ""
+    if lines.len != 0 { report = joinText(lines, "\n") + "\n" }
+    saveText(arg(4), report)
+}
+
+fn helper(mut words: stringVector, mut ids: dict, base: string) -> string {
+    return words[typing.freshName(mut words, mut ids, base)]
+}

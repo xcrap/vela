@@ -1,0 +1,428 @@
+// Facts about values inside one loop. Every answer here is either proved or
+// negative, so a caller may always treat "no" as "unknown".
+//
+// The context c describes the loop under consideration. plan.vel fills in
+// the first words, and the checks in legal.vel add the rest.
+//
+//   c[0], c[1]  bytes of the loop, or zero and zero for a called function
+//   c[2]        1 or 2 dimensions
+//   c[3], c[4]  outer and inner loop node, the inner one only in 2 dimensions
+//   c[5], c[6]  the bindings of their variables
+//   c[7]        number of arguments at c[64..], three words each, the
+//               binding, its type and the access bits of vela_gpu.h
+//   c[8]        number of array accesses at c[256..], three words each, the
+//               binding, the index node (zero for a loop over the array)
+//               and one for a store
+//   c[9]        steps left before giving up on a question
+//   c[10]       arithmetic operations seen in the body
+//   c[11]       first byte of the inner loop in 2 dimensions
+import program
+import tree
+import typing
+
+fn argumentStart() -> u64 { return 64 }
+fn argumentLimit() -> u64 { return 32 }
+fn accessStart() -> u64 { return 256 }
+fn accessLimit() -> u64 { return 512 }
+fn contextWords() -> u64 { return 256 + 3 * 512 }
+
+// Substituting definitions can repeat work many times over. Bound it.
+fn question(mut c: u64[]) { c[9] = 2000 }
+
+fn spent(mut c: u64[]) -> bool {
+    if c[9] == 0 { return true }
+    c[9] = c[9] - 1
+    return false
+}
+
+fn inside(b: u64[], c: u64[], g: u64) -> bool {
+    return c[0] == 0 || (b[g+2] >= c[0] && b[g+2] < c[1])
+}
+
+fn kindAt(nodes: u64[], n: u64) -> u64 { return nodes[n*5] & 255 }
+fn operatorAt(nodes: u64[], n: u64) -> u64 { return (nodes[n*5] >> 8) & 0xffff }
+
+// A local of the loop that is assigned only where it is declared stands for
+// that value throughout the iteration.
+fn resolved(nodes: u64[], links: u64[], b: u64[], c: u64[], start: u64) -> u64 {
+    n = start
+    for i in 0..64 {
+        if kindAt(nodes, n) != tree.kindVar() { return n }
+        g = links[n]
+        if g == 0 || !inside(b, c, g) { return n }
+        if b[g+3] != 0 || b[g+5] == 0 { return n }
+        n = b[g+5]
+    }
+    return n
+}
+
+// Calls without an effect or a trap whose result depends on nothing else.
+fn plainCall(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], n: u64) -> bool {
+    if links[n] != 0 { return false }
+    key = words[nodes[n*5+2]]
+    return key == "u64" || key == "i64" || key == "popcount" || key == "f32Bits" || key == "f32FromBits"
+}
+
+// The value is the same in every iteration of the loop.
+fn invariant(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], start: u64
+) -> bool {
+    if spent(mut c) { return false }
+    n = resolved(nodes, links, b, c, start)
+    if !typing.scalar(kinds[n] & 255) { return false }
+    kind = kindAt(nodes, n)
+    if kind == tree.kindNum() || kind == tree.kindBool() { return true }
+    if kind == tree.kindVar() || kind == tree.kindLen() {
+        g = links[n]
+        return g != 0 && !inside(b, c, g)
+    }
+    if kind == tree.kindUnary() {
+        return operatorAt(nodes, n) != '?' && invariant(words, nodes, kinds, links, b, mut c, nodes[n*5+3])
+    }
+    if kind == tree.kindBinary() {
+        return invariant(words, nodes, kinds, links, b, mut c, nodes[n*5+2]) &&
+            invariant(words, nodes, kinds, links, b, mut c, nodes[n*5+3])
+    }
+    if kind == tree.kindCall() && plainCall(words, nodes, kinds, links, n) {
+        return invariant(words, nodes, kinds, links, b, mut c, nodes[n*5+3])
+    }
+    return false
+}
+
+// Spell an invariant value as an expression that can run just before the
+// loop. Anything that might trap gives an empty string.
+fn spelled(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], start: u64
+) -> string {
+    if spent(mut c) { return "" }
+    n = resolved(nodes, links, b, c, start)
+    at = n * 5
+    kind = kindAt(nodes, n)
+    t = kinds[n] & 255
+    if !typing.scalar(t) { return "" }
+    if kind == tree.kindNum() {
+        if t == 2 && nodes[at+2] >> 63 != 0 { return "(-" + text(0 - nodes[at+2]) + ")" }
+        if t == 2 { return "i64(" + text(nodes[at+2]) + ")" }
+        return text(nodes[at+2])
+    }
+    if kind == tree.kindVar() || kind == tree.kindLen() {
+        g = links[n]
+        if g == 0 || inside(b, c, g) { return "" }
+        if kind == tree.kindLen() { return words[b[g+4]] + ".len" }
+        return words[b[g+4]]
+    }
+    if kind == tree.kindUnary() {
+        op = operatorAt(nodes, n)
+        if op != '~' && op != '-' { return "" }
+        value = spelled(words, nodes, kinds, links, b, mut c, nodes[at+3])
+        if value == "" { return "" }
+        if op == '~' { return "(~" + value + ")" }
+        return "(-" + value + ")"
+    }
+    if kind == tree.kindBinary() {
+        op = operatorAt(nodes, n)
+        if typing.comparison(op) { return "" }
+        if (op == '/' || op == '%') && !nonzero(words, nodes, kinds, links, nodes[at+3]) { return "" }
+        left = spelled(words, nodes, kinds, links, b, mut c, nodes[at+2])
+        right = spelled(words, nodes, kinds, links, b, mut c, nodes[at+3])
+        if left == "" || right == "" || left.len + right.len > 400 { return "" }
+        sign = ""
+        if op == '+' { sign = " + " }
+        if op == '-' { sign = " - " }
+        if op == '*' { sign = " * " }
+        if op == '/' { sign = " / " }
+        if op == '%' { sign = " % " }
+        if op == '&' { sign = " & " }
+        if op == '|' { sign = " | " }
+        if op == '^' { sign = " ^ " }
+        if op == typing.shiftLeft() { sign = " << " }
+        if op == typing.shiftRight() { sign = " >> " }
+        if sign == "" { return "" }
+        return "(" + left + sign + right + ")"
+    }
+    if kind == tree.kindCall() && plainCall(words, nodes, kinds, links, n) {
+        value = spelled(words, nodes, kinds, links, b, mut c, nodes[at+3])
+        if value == "" { return "" }
+        return words[nodes[at+2]] + "(" + value + ")"
+    }
+    return ""
+}
+
+// A literal divisor, possibly inside a conversion such as u32(255).
+fn nonzero(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], n: u64) -> bool {
+    kind = kindAt(nodes, n)
+    if kind == tree.kindNum() { return nodes[n*5+2] != 0 }
+    if kind == tree.kindFloat() {
+        // The value must stay nonzero after rounding to f32.
+        return f32Bits(f32(fromBits(nodes[n*5+2]))) << 1 != u32(0)
+    }
+    if kind != tree.kindCall() || links[n] != 0 { return false }
+    key = words[nodes[n*5+2]]
+    if key != "u32" && key != "u64" && key != "i64" && key != "f32" { return false }
+    return nonzero(words, nodes, kinds, links, nodes[n*5+3])
+}
+
+// Both expressions have one value in any iteration. Callers ask this only
+// about indices that depend on nothing but the loop variables and invariants.
+fn same(nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], first: u64, second: u64) -> bool {
+    if spent(mut c) { return false }
+    x = resolved(nodes, links, b, c, first)
+    y = resolved(nodes, links, b, c, second)
+    if x == y { return true }
+    kind = kindAt(nodes, x)
+    if kind != kindAt(nodes, y) || operatorAt(nodes, x) != operatorAt(nodes, y) ||
+       kinds[x] & 255 != kinds[y] & 255 { return false }
+    if kind == tree.kindNum() || kind == tree.kindBool() { return nodes[x*5+2] == nodes[y*5+2] }
+    if kind == tree.kindVar() || kind == tree.kindLen() {
+        g = links[x]
+        // A variable that changes during the iteration has no single value.
+        return g != 0 && g == links[y] && (!inside(b, c, g) || b[g+3] == typing.loopVariable())
+    }
+    if kind == tree.kindUnary() { return same(nodes, kinds, links, b, mut c, nodes[x*5+3], nodes[y*5+3]) }
+    if kind == tree.kindBinary() {
+        return same(nodes, kinds, links, b, mut c, nodes[x*5+2], nodes[y*5+2]) &&
+            same(nodes, kinds, links, b, mut c, nodes[x*5+3], nodes[y*5+3])
+    }
+    return false
+}
+
+// An upper bound of an unsigned value, or the largest value of its type.
+fn top(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], c: u64[], start: u64, depth: u64
+) -> u64 {
+    n = resolved(nodes, links, b, c, start)
+    at = n * 5
+    t = kinds[n] & 255
+    most = ~0
+    if t == 24 { most = 0xffffffff }
+    if depth == 0 || (t != 1 && t != 24) { return most }
+    kind = kindAt(nodes, n)
+    if kind == tree.kindNum() { return nodes[at+2] }
+    if kind == tree.kindIndex() && links[n] != 0 && b[links[n]+1] & 255 == 9 { return 255 }
+    if kind == tree.kindVar() && links[n] != 0 {
+        g = links[n]
+        if b[g+3] != typing.loopVariable() || b[g+5] == 0 { return most }
+        loop = b[g+5]
+        first = nodes[loop*5+3]
+        other = nodes[first*5+4]
+        if kindAt(nodes, loop) == tree.kindEach() {
+            if kinds[other] & 255 == 9 { return 255 }
+            return most
+        }
+        end = top(words, nodes, kinds, links, b, c, other, depth - 1)
+        if end == 0 || end == ~0 { return most }
+        return end - 1
+    }
+    if kind == tree.kindCall() && links[n] == 0 {
+        key = words[nodes[at+2]]
+        if key == "popcount" { return 64 }
+        if key != "u64" && key != "u32" { return most }
+        from = kinds[nodes[at+3]] & 255
+        if from != 1 && from != 24 { return most }
+        value = top(words, nodes, kinds, links, b, c, nodes[at+3], depth - 1)
+        if value < most { return value }
+        return most
+    }
+    if kind != tree.kindBinary() { return most }
+    op = operatorAt(nodes, n)
+    if typing.comparison(op) { return most }
+    left = top(words, nodes, kinds, links, b, c, nodes[at+2], depth - 1)
+    right = top(words, nodes, kinds, links, b, c, nodes[at+3], depth - 1)
+    literal = literalOf(words, nodes, links, nodes[at+3])
+    if op == '&' {
+        if left < right { return left }
+        return right
+    }
+    if op == '|' || op == '^' {
+        mask = left | right
+        for i in 0..6 { mask = mask | (mask >> (1 << i)) }
+        return mask
+    }
+    if op == '+' {
+        if left + right < left || left + right > most { return most }
+        return left + right
+    }
+    if op == '*' {
+        if right != 0 && left > most / right { return most }
+        return left * right
+    }
+    if literal == ~0 || literal == 0 { return most }
+    if op == '/' { return left / literal }
+    if op == '%' { return literal - 1 }
+    if op == typing.shiftRight() && literal < 32 { return left >> literal }
+    return most
+}
+
+// The value of a literal operand, also inside u32(...), or the largest u64.
+fn literalOf(words: stringVector, nodes: u64[], links: u64[], n: u64) -> u64 {
+    if kindAt(nodes, n) == tree.kindNum() { return nodes[n*5+2] }
+    if kindAt(nodes, n) != tree.kindCall() || links[n] != 0 { return ~0 }
+    key = words[nodes[n*5+2]]
+    if key != "u32" && key != "u64" { return ~0 }
+    return literalOf(words, nodes, links, nodes[n*5+3])
+}
+
+// A range from zero to data.len, or a loop over data, proves data[i].
+fn withinRange(nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], array: u64, index: u64) -> bool {
+    question(mut c)
+    n = resolved(nodes, links, b, c, index)
+    if kindAt(nodes, n) != tree.kindVar() || links[n] == 0 { return false }
+    g = links[n]
+    if b[g+3] != typing.loopVariable() || b[g+5] == 0 { return false }
+    loop = b[g+5]
+    if kindAt(nodes, loop) != tree.kindRange() { return false }
+    end = resolved(nodes, links, b, c, nodes[nodes[loop*5+3]*5+4])
+    return kindAt(nodes, end) == tree.kindLen() && links[end] == array
+}
+
+// Names of the helpers that rewrite.vel appends. They saturate instead of
+// wrapping, so a huge range never looks small.
+struct Helpers {
+    times: string
+    plus: string
+    span: string
+}
+
+fn product(h: Helpers, x: string, y: string) -> string {
+    if x == "" || x == "1" { return y }
+    if y == "" || y == "1" { return x }
+    return h.times + "(" + x + ", " + y + ")"
+}
+
+// Split an index into outer * y + inner * x + invariant. An empty
+// coefficient means that the variable is absent. Signs do not matter to
+// the question below, because a difference and its negation are both zero or
+// both not.
+struct Linear {
+    ok: bool
+    outer: string
+    inner: string
+}
+
+fn joined(first: Linear, second: Linear) -> Linear {
+    if !first.ok || !second.ok { return Linear(false, "", "") }
+    if (first.outer != "" && second.outer != "") || (first.inner != "" && second.inner != "") {
+        return Linear(false, "", "")
+    }
+    return Linear(true, first.outer + second.outer, first.inner + second.inner)
+}
+
+fn linear(
+    h: Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    start: u64, scale: string
+) -> Linear {
+    none = Linear(false, "", "")
+    if spent(mut c) { return none }
+    n = resolved(nodes, links, b, c, start)
+    if kinds[n] & 255 != 1 { return none }
+    if invariant(words, nodes, kinds, links, b, mut c, n) { return Linear(true, "", "") }
+    kind = kindAt(nodes, n)
+    if kind == tree.kindVar() {
+        if links[n] == c[5] { return Linear(true, scale, "") }
+        if links[n] == c[6] { return Linear(true, "", scale) }
+        return none
+    }
+    if kind != tree.kindBinary() { return none }
+    left = nodes[n*5+2]
+    right = nodes[n*5+3]
+    op = operatorAt(nodes, n)
+    if op == '+' || op == '-' {
+        first = linear(h, words, nodes, kinds, links, b, mut c, left, scale)
+        if !first.ok { return none }
+        second = linear(h, words, nodes, kinds, links, b, mut c, right, scale)
+        return joined(first, second)
+    }
+    if op == '*' {
+        moving = left
+        factor = right
+        if invariant(words, nodes, kinds, links, b, mut c, left) {
+            moving = right
+            factor = left
+        } else if !invariant(words, nodes, kinds, links, b, mut c, right) { return none }
+        value = spelled(words, nodes, kinds, links, b, mut c, factor)
+        if value == "" { return none }
+        return linear(h, words, nodes, kinds, links, b, mut c, moving, product(h, scale, value))
+    }
+    if op == typing.shiftLeft() {
+        bits = resolved(nodes, links, b, c, right)
+        if kindAt(nodes, bits) != tree.kindNum() || nodes[bits*5+2] > 62 { return none }
+        value = text(1 << nodes[bits*5+2])
+        return linear(h, words, nodes, kinds, links, b, mut c, left, product(h, scale, value))
+    }
+    return none
+}
+
+// Prove that no two iterations share an index, adding the conditions that
+// only the running program can check. Each one is true when the loop has to
+// stay on the CPU. Return a reason when there is no proof.
+//
+// With one dimension the index is k * i plus an invariant. Two iterations
+// differ by k times at most end - 1, which is not zero modulo 2^64 if k is
+// not zero and k * end does not overflow.
+//
+// With two dimensions call the coefficients major and minor and the ends of
+// their ranges rows and columns. If minor * columns <= major then different
+// columns of one row differ by less than major, so an index never reaches
+// the next row. If also major * rows does not overflow then no difference is
+// a multiple of 2^64 other than zero.
+fn distinct(
+    h: Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    index: u64, name: string, mut guards: stringVector
+) -> string {
+    question(mut c)
+    form = linear(h, words, nodes, kinds, links, b, mut c, index, "1")
+    if !form.ok { return "cannot prove that each iteration stores to its own element of " + name }
+    if form.outer == "" || (c[2] == 2 && form.inner == "") {
+        return "several iterations store to the same element of " + name
+    }
+    rows = endOf(words, nodes, kinds, links, b, mut c, c[3])
+    if c[2] == 1 {
+        if form.outer == "1" { return "" }
+        guard(mut guards, form.outer + " == 0")
+        guard(mut guards, product(h, rows, form.outer) + " == ~0")
+        return ""
+    }
+    columns = endOf(words, nodes, kinds, links, b, mut c, c[4])
+    major = form.outer
+    minor = form.inner
+    if major == "1" {
+        major = form.inner
+        minor = form.outer
+        other = rows
+        rows = columns
+        columns = other
+    }
+    if minor != "1" { guard(mut guards, minor + " == 0") }
+    if minor != "1" || columns != major {
+        guard(mut guards, product(h, minor, columns) + " > " + major)
+    }
+    guard(mut guards, h.times + "(" + major + ", " + rows + ") == ~0")
+    return ""
+}
+
+fn guard(mut guards: stringVector, condition: string) {
+    for i in 0..guards.len {
+        if guards[i] == condition { return }
+    }
+    push(mut guards, condition)
+}
+
+fn endOf(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], loop: u64
+) -> string {
+    question(mut c)
+    first = nodes[loop*5+3]
+    if kindAt(nodes, loop) == tree.kindEach() {
+        g = links[nodes[first*5+4]]
+        return words[b[g+4]] + ".len"
+    }
+    return spelled(words, nodes, kinds, links, b, mut c, nodes[first*5+4])
+}
+
+fn startOf(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], loop: u64
+) -> string {
+    question(mut c)
+    if kindAt(nodes, loop) == tree.kindEach() { return "0" }
+    return spelled(words, nodes, kinds, links, b, mut c, nodes[loop*5+3])
+}
