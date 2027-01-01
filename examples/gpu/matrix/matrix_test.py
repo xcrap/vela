@@ -110,6 +110,13 @@ class Matrix(unittest.TestCase):
             with self.subTest(args=args):
                 run(self.base / "main", *args, status=status)
 
+    def test_every_element_without_the_device(self):
+        program = self.flagged("results")
+        for size in SIZES:
+            with self.subTest(size=size):
+                stderr = self.compare(program, size, VELA_GPU="off", VELA_GPU_TRACE="1")
+                self.assertEqual(trace(stderr, "dispatch"), [], stderr)
+
     @needs_device()
     def test_every_element_on_the_device(self):
         program = self.flagged("results")

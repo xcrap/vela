@@ -70,6 +70,8 @@ def run(program, cases, gpu=None):
         environment["VELA_GPU_TRACE"] = "1"
     if gpu in ("force", "pieces"):
         environment["VELA_GPU"] = "force"
+    if gpu == "off":
+        environment["VELA_GPU"] = "off"
     if gpu == "pieces":
         environment["VELA_GPU_PIECE_NS"] = "1000"
     while first < cases:
@@ -143,7 +145,7 @@ class Check:
                 trace = []
                 # The first run in default mode may end before its kernels
                 # are compiled. The second one finds them in Metal's cache.
-                for mode in ("default", "default again") if "default" in self.modes else ("pieces",) if "pieces" in self.modes else ("force",):
+                for mode in ("default", "default again") if "default" in self.modes else ("pieces",) if "pieces" in self.modes else ("off",) if "off" in self.modes else ("force",):
                     results, lines = run(executable, count, mode)
                     names.append(f"gpu ({mode})")
                     runs.append(results)
@@ -314,6 +316,12 @@ class Differential(unittest.TestCase):
         self.assertEqual(failed, [])
         self.assertGreater(total["cases"], 100)
 
+    def test_rewritten_programs_without_the_device(self):
+        failed, total = sweep(range(100, 124), ("gpu", "off"), report=lambda text: None)
+        self.assertEqual(failed, [])
+        self.assertEqual(total["programs on the device"], 0)
+        self.assertGreater(total["fallback reason=off"], 50)
+
     @needs_device()
     def test_gpu_agrees_with_cpu(self):
         failed, total = sweep(range(100, 124), ("gpu",), report=lambda text: None)
@@ -365,12 +373,26 @@ class Hostile(unittest.TestCase):
                             self.assertEqual({place: ran[place] for place in expected}, expected)
             self.assertGreater(split, 50, "hardly any loop ran in pieces")
 
+    def test_fixed_programs_without_the_device(self):
+        source = (HERE / "hostile_program.vel").read_text()
+        with tempfile.TemporaryDirectory(prefix="vela-gpu-hostile-") as directory:
+            cpu, _ = build(source, Path(directory) / "cpu")
+            gpu, _ = build(source, Path(directory) / "gpu", gpu=True)
+            for name, (status, _) in HOSTILE.items():
+                with self.subTest(name=name):
+                    want, got = self.launch(cpu, name), self.launch(gpu, name, "off")
+                    self.assertEqual(want.returncode, status)
+                    self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
+                    self.assertNotRegex(got.stderr, r"(?m)^vela-gpu: (dispatch|batch) ")
+
     def launch(self, program, name, mode=None):
         environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
         if mode:
             environment["VELA_GPU_TRACE"] = "1"
         if mode in ("force", "pieces"):
             environment["VELA_GPU"] = "force"
+        if mode == "off":
+            environment["VELA_GPU"] = "off"
         if mode == "pieces":
             environment["VELA_GPU_PIECE_NS"] = "1000"
         return subprocess.run([program, name], capture_output=True, text=True, timeout=120, env=environment)

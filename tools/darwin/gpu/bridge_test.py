@@ -15,7 +15,8 @@ SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "st
 LINE = re.compile(r"vela-gpu: (dispatch|batch|fallback|summary)((?: [a-z_]+=\S+)+)")
 
 
-@needs_device(but=("test_off_never_creates_a_device", "test_small_loops_stay_on_the_cpu"))
+@needs_device(but=("test_off_never_creates_a_device", "test_ranges_that_no_grid_can_number",
+                   "test_small_loops_stay_on_the_cpu"))
 class Bridge(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

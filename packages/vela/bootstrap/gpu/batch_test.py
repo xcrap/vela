@@ -175,8 +175,14 @@ class Batches(unittest.TestCase):
         def check(case, end, traces):
             self.assertNotRegex(traces["off"], r"(?m)^vela-gpu: (dispatch|batch) ")
 
-        self.run_all([(name, COPIED, 3, 0) for name in (*BATCHED, *WAITING)]
-                     + [(name, COPIED, WRONG_STEPS, 3) for name in WRONG], check, ("off",))
+        # Nothing here needs a GPU, so a Mac without one still compares every
+        # scenario with the ordinary build.
+        names = (*BATCHED, *WAITING)
+        cases = [(name, COPIED, steps, 1) for name in names for steps in COUNTS]
+        cases += [(name, n, 3, 0) for name in names for n in (0, 1, SHARED)]
+        cases += [(name, COPIED, WRONG_STEPS, at) for name in WRONG for at in (0, 4, WRONG_STEPS - 1)]
+        cases += [("phases", 3, 1000, 0), ("breakAt", 2, 700, 444), ("shrink", 5, 8, 0), ("grow", 5, 8, 0)]
+        self.run_all(cases, check, ("off",))
 
     def test_every_number_of_steps(self):
         self.run_all([(name, COPIED, steps, 1) for name in (*BATCHED, *WAITING) for steps in COUNTS], self.survived,

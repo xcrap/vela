@@ -1108,7 +1108,7 @@ def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
 
 
-@needs_device()
+@needs_device(but=("test_without_the_device",))
 class Hard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1132,9 +1132,9 @@ class Hard(unittest.TestCase):
     def start(program, call, **variables):
         return subprocess.run([program, str(call)], capture_output=True, text=True, timeout=120, env=dict(clean(), **variables))
 
-    def compare(self, call):
+    def compare(self, call, mode="force"):
         want = self.start(self.cpu, call)
-        got = self.start(self.gpu, call, VELA_GPU="force", VELA_GPU_TRACE="1")
+        got = self.start(self.gpu, call, VELA_GPU=mode, VELA_GPU_TRACE="1")
         ordinary = RUNTIME.sub("", got.stderr)
         return (want.returncode, want.stdout, want.stderr), (got.returncode, got.stdout, ordinary), got.stderr
 
@@ -1148,6 +1148,15 @@ class Hard(unittest.TestCase):
                 # Otherwise a loop that is now refused would pass without a test.
                 if start.device and "INTERRUPTED" not in trace:
                     self.assertRegex(trace, r"(?m)^vela-gpu: (dispatch|batch) ", "nothing ran on the device")
+
+    def test_without_the_device(self):
+        # The rewritten program has to keep its meaning when every offer is refused.
+        with ThreadPoolExecutor(3) as pool:
+            results = list(pool.map(lambda call: self.compare(call, "off"), range(len(self.calls))))
+        for (name, _, start), (want, got, trace) in zip(self.calls, results):
+            with self.subTest(name, run=start.text):
+                self.assertEqual(got, want, trace)
+                self.assertNotRegex(trace, r"(?m)^vela-gpu: (dispatch|batch) ")
 
     def test_indices(self):
         self.group("indices")

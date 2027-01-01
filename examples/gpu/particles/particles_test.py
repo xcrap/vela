@@ -263,6 +263,15 @@ class Particles(unittest.TestCase):
         for name in ("particles.vel", "scene.vel"):
             self.assertEqual((BENCH / name).read_text(), (HERE / name).read_text(), name)
 
+    def test_every_word_without_the_device(self):
+        binary = self.build("dump", "--with-gpu", suffix="-gpu")
+        for work, count, steps in self.cases():
+            with self.subTest(work=work, count=count):
+                expected, _, _ = self.oracle(work, count, steps)
+                actual, trace = self.dump(binary, work, count, steps, env={"VELA_GPU": "off", "VELA_GPU_TRACE": "1"})
+                self.same(work, count, actual, expected)
+                self.assertNotRegex(trace, r"(?m)^vela-gpu: (dispatch|batch) ")
+
     @needs_device()
     def test_every_word_on_the_device(self):
         binary = self.build("dump", "--with-gpu", suffix="-gpu")
