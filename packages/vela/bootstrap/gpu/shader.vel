@@ -201,6 +201,11 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
     body = byteVector()
     r = 8
     for i in 0..plans[0] {
+        // A record that opens or closes a batch has no loop.
+        if plans[r+6] & 6 != 0 {
+            r = plans[r]
+            continue
+        }
         free = plans[r+7]
         for j in 0..plans[r+8] {
             f = plans[r+9+3*free+j]

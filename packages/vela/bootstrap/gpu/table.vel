@@ -51,7 +51,9 @@ fn assembly(words: stringVector, plans: u64[], source: byteVector, mut out: byte
     r = 8
     for k in 0..plans[0] {
         label(mut out, "name", k)
-        string0(mut out, "vela_k" + text(plans[r+1]))
+        // The records that open and close a batch have no function.
+        if plans[r+6] & 6 != 0 { string0(mut out, "") }
+        else { string0(mut out, "vela_k" + text(plans[r+1])) }
         label(mut out, "place", k)
         string0(mut out, words[plans[r+5]])
         label(mut out, "roles", k)
