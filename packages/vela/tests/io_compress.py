@@ -513,7 +513,7 @@ def hostile():
         "packIndex": "packIndex(data, mut work, a, b, c, d)",
         "packSearch": "packSearch(data, mut work, a, b, c)",
         "packIndexLong": "packIndexLong(data, mut work, a, b, c)",
-        "packDeep": "packDeep(data, mut work, a, b)",
+        "packDeep": "packDeep(data, mut work, a, b, c)",
         "packGreedy": "packGreedy(data, mut work, a, b, c)",
         "packWalk": "packWalk(data, mut work, a, b, c, d, e)",
         "packChoose": "packChoose(data, mut work, a, b, c)",
@@ -678,6 +678,9 @@ fn main() {
         if name == "packDeep" {
             if a >= 16384 { plain.packIndexLong(data, mut work, a - 16384, 16384, c) }
             plain.packIndexLong(data, mut work, a, b, c)
+            c = 6
+            if draw(mut seed) & 1 == 0 { c = 259 }
+            if draw(mut seed) % 4 == 0 { c = draw(mut seed) % 260 }
         }
         if name == "packSearch" || name == "packIndex" { if draw(mut seed) & 1 == 0 && b > 32 { b = b - 32 } }
         if name == "packWrite" { b = first
@@ -741,6 +744,14 @@ fn main() {
             at = area(mut seed, k)
             if draw(mut seed) & 1 == 0 { work[at] = nasty(mut seed) } else { work[at] = work[at] ^ (1 << (draw(mut seed) % 64)) }
         }
+    }
+    // A match that is too long, or comes from too far back.
+    if name == "packChoose" && work.len == 98328 && b > 1 && draw(mut seed) % 3 == 0 {
+        at = 12800 + draw(mut seed) % ((b + c - 1) / c)
+        far = 1 + draw(mut seed) % 300
+        n = 3 + draw(mut seed) % 256
+        if draw(mut seed) & 1 == 0 { n = 259 + draw(mut seed) % 40 } else { far = 32769 + draw(mut seed) % 32767 }
+        work[at] = far | (n << 16)
     }
     if harm & 1 == 1 {
         k = draw(mut seed) % 5

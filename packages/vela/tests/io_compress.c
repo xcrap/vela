@@ -167,7 +167,7 @@ int main(void) {
             work[80752] = MARK;
         }
         if (!strcmp(names[target], "packEntropy")) { args[0] = (uint64_t)work; args[1] = 16; args[2] = 336; }
-        if (target == further || target == deep) { args[3] = near; args[4] = size_hashed; }
+        if (target == further || target == deep) { args[3] = near; args[4] = target == further ? size_hashed : draw() & 1 ? 6 : draw() % 300; }
         if (!strcmp(names[target], "packLiterals")) args[3] = from + count;
         if (!strcmp(names[target], "packPrice")) {
             args[0] = (uint64_t)work;

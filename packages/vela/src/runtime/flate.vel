@@ -45,6 +45,7 @@ const packMore = 98008     // extra bits of the 320 symbols
 const packWords = 98328
 const packKinds = 150      // literals in use from which three bytes are indexed
 const packNice = 64        // see packDeep
+const packAny = 259        // longer than any match
 
 // The largest possible output of any function and level. A block never costs
 // more than its stored form, five bytes for each piece of up to 65535 bytes.
@@ -298,14 +299,20 @@ fn packIndexLong(data: u8[], mut work: u64[], from: u64, count: u64, size: u64) 
     }
 }
 
-// Look for longer matches than packSearch found, or equal ones nearer by, and
-// measure all four candidates in full. Behind a position with a match of more
-// than packNice bytes, its rest is good enough. That also keeps the work on
-// repetitive input in proportion to its length.
-fn packDeep(data: u8[], mut work: u64[], from: u64, count: u64) {
+// Where the match at packFound is shorter than enough, look for a longer one,
+// or an equal one nearer by, and measure all four candidates in full. Behind
+// a position with a match of more than packNice bytes, its rest will do. That
+// also keeps the work on repetitive input in proportion to its length.
+fn packDeep(data: u8[], mut work: u64[], from: u64, count: u64, enough: u64) {
     best = 0
     far = 0
     for i in 0..count {
+        old = work[packFound + i]
+        size = (old >> 16) & 511
+        if size >= enough {
+            best = 0
+            continue
+        }
         at = from + i
         reach = at
         if reach > packWindow { reach = packWindow }
@@ -329,8 +336,6 @@ fn packDeep(data: u8[], mut work: u64[], from: u64, count: u64) {
                 }
             }
         }
-        old = work[packFound + i]
-        size = (old >> 16) & 511
         if best > 3 && (best > size || (best == size && far < old & 65535)) {
             back = 0
             if at >= far + 16 {
@@ -974,11 +979,11 @@ fn packPart(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
     packSearch(data, mut work, from, searched, stride)
     if level > 6 {
         packIndexLong(data, mut work, from, searched, 8)
-        packDeep(data, mut work, from, searched)
+        packDeep(data, mut work, from, searched, packAny)
     }
     if level > 8 {
         packIndexLong(data, mut work, from, searched, 5)
-        packDeep(data, mut work, from, searched)
+        packDeep(data, mut work, from, searched, 6)
     }
     for k in (searched + stride - 1) / stride..(count + stride - 1) / stride { work[packFound + k] = 0 }
     packPrice(mut work)

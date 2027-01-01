@@ -506,12 +506,12 @@
     b.ne 4b
 5:  ret
 
-// packDeep(data, work, from, count)
+// packDeep(data, work, from, count, enough)
 // The distances are clamped as in packSearch, so that no load leaves the input
 // whatever the rows contain, and matches already at packFound are compared but
 // never followed. x0 points at the current byte, x1 at its match, x5 is the
 // distance from there to its old row, x6 the end of the input, x7 the length
-// of the best match here and x8 minus its distance.
+// of the best match here and x8 minus its distance, x30 is enough.
 .macro DFULL bit, offset, careful
     tbz x16, #\bit, 79f
     add x14, x0, \offset
@@ -565,7 +565,11 @@
 
 .macro DDEEP near
 .p2align 4
-1:  cmp x7, #64
+1:  ldr x15, [x1]                   // the match so far
+    ubfx x9, x15, #16, #9
+    cmp x9, x30
+    b.hs 6f
+    cmp x7, #64
     b.hi 5f
     ldr d0, [x1, x5]
     sub v0.4h, v0.4h, v1.4h
@@ -606,8 +610,15 @@
     sxth x8, w12
     mov w9, #16
     sub x7, x9, x14, lsr #2
+    // Compare lengths, then distances. Few candidates win.
+2:  ldr x9, [x1]
+    and x10, x9, #0x1ff0000
+    sub x10, x10, w9, uxth
+    add x11, x8, x7, lsl #16
+    cmp x11, x10
+    ccmp x7, #3, #0, gt
+    b.ls 7f
     // Equal bytes before both ends, as in packSearch.
-2:
 .if \near
     add x12, x2, x8
     cmp x12, #16
@@ -635,26 +646,32 @@
     sub x14, x14, x7
     cmp x12, x14
     csel x12, x12, x14, lo
-    // Compare lengths, then distances.
-    ldr x9, [x1]
-    and x10, x9, #0x1ff0000
-    sub x10, x10, w9, uxth
-    add x11, x8, x7, lsl #16
     sub x13, x11, x8, lsl #1
     add x13, x13, x12, lsl #32
-    cmp x11, x10
-    ccmp x7, #3, #0, gt
-    csel x13, x13, x9, hi
-    str x13, [x1], #8
+    str x13, [x1]
+7:  add x1, x1, #8
     add x0, x0, #1
-    add x2, x2, #1
     add v1.4h, v1.4h, v27.4h
 .if \near
+    add x2, x2, #1
     sqsub v26.4h, v26.4h, v27.4h
 .endif
     subs x3, x3, #1
     b.ne 1b
-    ret
+    b .Ndeflate_deep_done
+// The match here is good enough. Its distance may be forged, so the next
+// position must not take it over.
+6:  mov x7, #0
+    add x0, x0, #1
+    add x1, x1, #8
+    add v1.4h, v1.4h, v27.4h
+.if \near
+    add x2, x2, #1
+    sqsub v26.4h, v26.4h, v27.4h
+.endif
+    subs x3, x3, #1
+    b.ne 1b
+    b .Ndeflate_deep_done
 // Measure the candidates that match in all 16 bytes, the first one first.
 3:  sub x17, x6, x0
     mov x7, #0
@@ -703,6 +720,8 @@
     add x9, x3, #15                 // 16 bytes from the last position
     cmp x8, x9
     b.lo .Ndeflate_deep_leave
+    str x30, [sp, #-16]!
+    mov x30, x4
     add x0, x6, x2
     add x6, x6, x7
     DAREA x1, x1, PACK_FOUND
@@ -712,6 +731,10 @@
     mov x8, #0
     cbnz x2, .Ndeflate_deep_enter
     // Position zero has nothing before it.
+    ldr x9, [x1]
+    ubfx x9, x9, #16, #9
+    cmp x9, x4
+    b.hs .Ndeflate_deep_enter
     add x0, x0, #1
     add x1, x1, #8
     mov x2, #1
@@ -736,6 +759,7 @@
     dup v26.4h, w9
     DDEEP 1
 .Ndeflate_deep_done:
+    ldr x30, [sp], #16
     ret
 
 // packEntropy(work, a, b)
