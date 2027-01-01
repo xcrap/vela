@@ -10,14 +10,14 @@
 // 2^24, so one compare finds both an event and a damaged row. Kernels only
 // serve tables of fewer than 2^24 entries.
 //
-// hook user_9600_regex_walk .Rx_walk
-// hook user_9600_regex_walkBack .Rx_back
-// hook user_9600_regex_walkLines .Rx_lines
-// hook user_9600_regex_newline .Rx_newline
-// hook user_9600_regex_lineStart .Rx_start
-// hook user_9600_regex_mark .Rx_mark
-// hook user_9600_regex_nextBit .Rx_next
-// hook user_9600_regex_candidate .Rx_candidate
+// hook user_9600_regex_walk .Nregex_walk
+// hook user_9600_regex_walkBack .Nregex_back
+// hook user_9600_regex_walkLines .Nregex_lines
+// hook user_9600_regex_newline .Nregex_newline
+// hook user_9600_regex_lineStart .Nregex_start
+// hook user_9600_regex_mark .Nregex_mark
+// hook user_9600_regex_nextBit .Nregex_next
+// hook user_9600_regex_candidate .Nregex_candidate
 .text
 
 // Resolve a buffer argument to its first element and its length.
@@ -64,245 +64,245 @@
 // walk(data, from, map, table, first, home, early) -> last, place
 // x9 data, x10 its end, x16 the latest match.
 .p2align 4
-.Rx_walk_slow:
-    b .Rx_walk_body
+.Nregex_walk_slow:
+    b .Nregex_walk_body
 .p2align 4
-.Rx_walk:
+.Nregex_walk:
     rx_data x9, x10, x0
     cmp x1, x10
-    b.hi .Rx_walk_slow
+    b.hi .Nregex_walk_slow
     rx_data x11, x12, x2
     cmp x12, #256
-    b.lo .Rx_walk_slow
+    b.lo .Nregex_walk_slow
     rx_data x12, x13, x3
     cmp x13, #4095, lsl #12
-    b.hi .Rx_walk_slow
+    b.hi .Nregex_walk_slow
     cmp x4, x13
-    b.hs .Rx_walk_slow
+    b.hs .Nregex_walk_slow
     add x14, x9, x1
     add x10, x9, x10
     mov x15, x4
     mov x16, #-1
     cmp x5, x13
-    b.lo .Rx_walk_home
+    b.lo .Nregex_walk_home
 .p2align 4
-.Rx_walk_loop:
+.Nregex_walk_loop:
     sub x8, x10, x14
     cmp x8, #8
-    b.lo .Rx_walk_tail
-    rx_step 0, .Rx_walk_0
-    rx_step 1, .Rx_walk_1
-    rx_step 2, .Rx_walk_2
-    rx_step 3, .Rx_walk_3
-    rx_step 4, .Rx_walk_4
-    rx_step 5, .Rx_walk_5
-    rx_step 6, .Rx_walk_6
-    rx_step 7, .Rx_walk_7
+    b.lo .Nregex_walk_tail
+    rx_step 0, .Nregex_walk_0
+    rx_step 1, .Nregex_walk_1
+    rx_step 2, .Nregex_walk_2
+    rx_step 3, .Nregex_walk_3
+    rx_step 4, .Nregex_walk_4
+    rx_step 5, .Nregex_walk_5
+    rx_step 6, .Nregex_walk_6
+    rx_step 7, .Nregex_walk_7
     add x14, x14, #8
-    b .Rx_walk_loop
-.Rx_walk_tail:
+    b .Nregex_walk_loop
+.Nregex_walk_tail:
     cmp x14, x10
-    b.hs .Rx_walk_edge
-    rx_step 0, .Rx_walk_0
+    b.hs .Nregex_walk_edge
+    rx_step 0, .Nregex_walk_0
     add x14, x14, #1
-    b .Rx_walk_tail
-.Rx_walk_7:
+    b .Nregex_walk_tail
+.Nregex_walk_7:
     add x14, x14, #1
-.Rx_walk_6:
+.Nregex_walk_6:
     add x14, x14, #1
-.Rx_walk_5:
+.Nregex_walk_5:
     add x14, x14, #1
-.Rx_walk_4:
+.Nregex_walk_4:
     add x14, x14, #1
-.Rx_walk_3:
+.Nregex_walk_3:
     add x14, x14, #1
-.Rx_walk_2:
+.Nregex_walk_2:
     add x14, x14, #1
-.Rx_walk_1:
+.Nregex_walk_1:
     add x14, x14, #1
 // x15 came from the byte behind x14. Without a flag it is a bad row.
-.Rx_walk_0:
+.Nregex_walk_0:
     lsr w8, w15, #29
-    cbz w8, .Rx_walk_slow
+    cbz w8, .Nregex_walk_slow
     tbz w15, #30, 1f
     sub x16, x14, x9
     sub x16, x16, #1
-    cbnz x6, .Rx_walk_done
-1:  tbnz w15, #29, .Rx_walk_unknown
-    tbnz w15, #31, .Rx_walk_done
+    cbnz x6, .Nregex_walk_done
+1:  tbnz w15, #29, .Nregex_walk_unknown
+    tbnz w15, #31, .Nregex_walk_done
     and w15, w15, #0xffffff
     cmp x15, x5
-    b.eq .Rx_walk_place
+    b.eq .Nregex_walk_place
     cmp x5, x13
-    b.lo .Rx_walk_home
+    b.lo .Nregex_walk_home
     // A run of matches raises an event for each byte. Stay here for it.
     cmp x14, x10
-    b.hs .Rx_walk_edge
-    rx_step 0, .Rx_walk_slow
+    b.hs .Nregex_walk_edge
+    rx_step 0, .Nregex_walk_slow
     add x14, x14, #1
-    tbnz w15, #30, .Rx_walk_0
-    b .Rx_walk_loop
-.Rx_walk_unknown:
+    tbnz w15, #30, .Nregex_walk_0
+    b .Nregex_walk_loop
+.Nregex_walk_unknown:
     and w15, w15, #0xffffff
     sub x14, x14, #1
-.Rx_walk_place:
+.Nregex_walk_place:
     sub x1, x14, x9
     orr x1, x15, x1, lsl #24
     mov x0, x16
     ret
-.Rx_walk_done:
+.Nregex_walk_done:
     mov x0, x16
     mov x1, #-1
     ret
 // The last entry may still hold an event. Then read column 0.
-.Rx_walk_edge:
+.Nregex_walk_edge:
     cmp x15, x13
-    b.hs .Rx_walk_0
+    b.hs .Nregex_walk_0
     ldr w15, [x12, x15, lsl #2]
     tbz w15, #30, 1f
     sub x16, x14, x9
-    cbnz x6, .Rx_walk_done
-1:  tbz w15, #29, .Rx_walk_done
+    cbnz x6, .Nregex_walk_done
+1:  tbz w15, #29, .Nregex_walk_done
     and w15, w15, #0xffffff
-    b .Rx_walk_place
+    b .Nregex_walk_place
 
 // The same loop, but it stops when the search is back at home.
 .p2align 4
-.Rx_walk_home:
+.Nregex_walk_home:
     cmp x14, x10
-    b.hs .Rx_walk_edge
-    rx_step 0, .Rx_walk_0
+    b.hs .Nregex_walk_edge
+    rx_step 0, .Nregex_walk_0
     add x14, x14, #1
     cmp x15, x5
-    b.ne .Rx_walk_home
-    b .Rx_walk_place
+    b.ne .Nregex_walk_home
+    b .Nregex_walk_place
 
 // walkBack(data, from, floor, map, table, first) -> last, place
 .p2align 4
-.Rx_back_slow:
-    b .Rx_back_body
+.Nregex_back_slow:
+    b .Nregex_back_body
 .p2align 4
-.Rx_back:
+.Nregex_back:
     rx_data x9, x10, x0
     cmp x1, x10
-    b.hi .Rx_back_slow
+    b.hi .Nregex_back_slow
     cmp x2, x1
-    b.hi .Rx_back_slow
+    b.hi .Nregex_back_slow
     rx_data x11, x12, x3
     cmp x12, #256
-    b.lo .Rx_back_slow
+    b.lo .Nregex_back_slow
     rx_data x12, x13, x4
     cmp x13, #4095, lsl #12
-    b.hi .Rx_back_slow
+    b.hi .Nregex_back_slow
     cmp x5, x13
-    b.hs .Rx_back_slow
+    b.hs .Nregex_back_slow
     add x14, x9, x1
     add x10, x9, x2
     mov x15, x5
     mov x16, #-1
-.Rx_back_loop:
+.Nregex_back_loop:
     cmp x14, x10
-    b.ls .Rx_back_floor
-    rx_step -1, .Rx_back_event
+    b.ls .Nregex_back_floor
+    rx_step -1, .Nregex_back_event
     sub x14, x14, #1
-    b .Rx_back_loop
+    b .Nregex_back_loop
 // x15 came from the byte at x14.
-.Rx_back_event:
+.Nregex_back_event:
     lsr w8, w15, #29
-    cbz w8, .Rx_back_slow
+    cbz w8, .Nregex_back_slow
     tbz w15, #30, 1f
     sub x16, x14, x9
     add x16, x16, #1
-1:  tbnz w15, #29, .Rx_back_unknown
-    tbnz w15, #31, .Rx_walk_done
+1:  tbnz w15, #29, .Nregex_back_unknown
+    tbnz w15, #31, .Nregex_walk_done
     and w15, w15, #0xffffff
-    b .Rx_back_loop
-.Rx_back_unknown:
+    b .Nregex_back_loop
+.Nregex_back_unknown:
     add x14, x14, #1
-.Rx_back_place:
+.Nregex_back_place:
     and w15, w15, #0xffffff
-    b .Rx_walk_place
+    b .Nregex_walk_place
 // The byte behind the floor only gives context.
-.Rx_back_floor:
+.Nregex_back_floor:
     cmp x15, x13
-    b.hs .Rx_back_event
+    b.hs .Nregex_back_event
     mov x8, #0
     cbz x2, 1f
     ldurb w8, [x14, #-1]
     ldr w8, [x11, x8, lsl #2]
 1:  add x8, x8, x15
     cmp x8, x13
-    b.hs .Rx_back_slow
+    b.hs .Nregex_back_slow
     ldr w15, [x12, x8, lsl #2]
     tbz w15, #30, 2f
     sub x16, x14, x9
-2:  tbnz w15, #29, .Rx_back_place
-    b .Rx_walk_done
+2:  tbnz w15, #29, .Nregex_back_place
+    b .Nregex_walk_done
 
 // walkLines(data, from, stop, map, table, first) -> last, place
 .p2align 4
-.Rx_lines_slow:
-    b .Rx_lines_body
+.Nregex_lines_slow:
+    b .Nregex_lines_body
 .p2align 4
-.Rx_lines:
+.Nregex_lines:
     rx_data x9, x10, x0
     cmp x2, x10
-    b.hi .Rx_lines_slow
+    b.hi .Nregex_lines_slow
     cmp x1, x2
-    b.hi .Rx_lines_slow
+    b.hi .Nregex_lines_slow
     rx_data x11, x12, x3
     cmp x12, #512
-    b.lo .Rx_lines_slow
+    b.lo .Nregex_lines_slow
     add x11, x11, #1024
     rx_data x12, x13, x4
     cmp x13, #4095, lsl #12
-    b.hi .Rx_lines_slow
+    b.hi .Nregex_lines_slow
     cmp x5, x13
-    b.hs .Rx_lines_slow
+    b.hs .Nregex_lines_slow
     add x14, x9, x1
     add x10, x9, x2
     mov x15, x5
 .p2align 4
-.Rx_lines_loop:
+.Nregex_lines_loop:
     sub x8, x10, x14
     cmp x8, #8
-    b.lo .Rx_lines_tail
-    rx_step 0, .Rx_lines_0
-    rx_step 1, .Rx_lines_1
-    rx_step 2, .Rx_lines_2
-    rx_step 3, .Rx_lines_3
-    rx_step 4, .Rx_lines_4
-    rx_step 5, .Rx_lines_5
-    rx_step 6, .Rx_lines_6
-    rx_step 7, .Rx_lines_7
+    b.lo .Nregex_lines_tail
+    rx_step 0, .Nregex_lines_0
+    rx_step 1, .Nregex_lines_1
+    rx_step 2, .Nregex_lines_2
+    rx_step 3, .Nregex_lines_3
+    rx_step 4, .Nregex_lines_4
+    rx_step 5, .Nregex_lines_5
+    rx_step 6, .Nregex_lines_6
+    rx_step 7, .Nregex_lines_7
     add x14, x14, #8
-    b .Rx_lines_loop
-.Rx_lines_tail:
+    b .Nregex_lines_loop
+.Nregex_lines_tail:
     cmp x14, x10
-    b.hs .Rx_lines_edge
-    rx_step 0, .Rx_lines_0
+    b.hs .Nregex_lines_edge
+    rx_step 0, .Nregex_lines_0
     add x14, x14, #1
-    b .Rx_lines_tail
-.Rx_lines_7:
+    b .Nregex_lines_tail
+.Nregex_lines_7:
     add x14, x14, #1
-.Rx_lines_6:
+.Nregex_lines_6:
     add x14, x14, #1
-.Rx_lines_5:
+.Nregex_lines_5:
     add x14, x14, #1
-.Rx_lines_4:
+.Nregex_lines_4:
     add x14, x14, #1
-.Rx_lines_3:
+.Nregex_lines_3:
     add x14, x14, #1
-.Rx_lines_2:
+.Nregex_lines_2:
     add x14, x14, #1
-.Rx_lines_1:
+.Nregex_lines_1:
     add x14, x14, #1
-.Rx_lines_0:
+.Nregex_lines_0:
     lsr w8, w15, #29
-    cbz w8, .Rx_lines_slow
+    cbz w8, .Nregex_lines_slow
     sub x14, x14, #1
     sub x0, x14, x9
-    tbnz w15, #30, .Rx_lines_found
+    tbnz w15, #30, .Nregex_lines_found
     orr x1, x15, #0xffffff          // a dead row
     tbz w15, #29, 1f
     mov x1, x15
@@ -310,43 +310,43 @@
     orr x1, x1, x0, lsl #24
     mov x0, #-1
     ret
-.Rx_lines_found:
+.Nregex_lines_found:
     mov x1, #-1
     ret
 // A last line without LF is still open.
-.Rx_lines_edge:
+.Nregex_lines_edge:
     cmp x15, x13
-    b.hs .Rx_lines_0
+    b.hs .Nregex_lines_0
     sub x0, x14, x9
-    cbz x0, .Rx_lines_none
+    cbz x0, .Nregex_lines_none
     ldurb w8, [x14, #-1]
     cmp w8, #10
-    b.eq .Rx_lines_none
+    b.eq .Nregex_lines_none
     ldr w15, [x12, x15, lsl #2]
     tbnz w15, #30, 2f
-    tbz w15, #29, .Rx_lines_none
+    tbz w15, #29, .Nregex_lines_none
     and x1, x15, #0xffffff
     orr x1, x1, x0, lsl #24
     mov x0, #-1
     ret
 2:  sub x0, x0, #1
-    b .Rx_lines_found
-.Rx_lines_none:
+    b .Nregex_lines_found
+.Nregex_lines_none:
     mov x0, #-1
     mov x1, #-1
     ret
 
 // newline(data, from, stop) -> offset
 .p2align 4
-.Rx_newline_slow:
-    b .Rx_newline_body
+.Nregex_newline_slow:
+    b .Nregex_newline_body
 .p2align 4
-.Rx_newline:
+.Nregex_newline:
     rx_data x9, x10, x0
     cmp x2, x10
-    b.hi .Rx_newline_slow
+    b.hi .Nregex_newline_slow
     cmp x1, x2
-    b.hs .Rx_newline_slow
+    b.hs .Nregex_newline_slow
     add x11, x9, x1
     add x12, x9, x2
     movi v1.16b, #10
@@ -377,15 +377,15 @@
 
 // lineStart(data, from, floor) -> offset
 .p2align 4
-.Rx_start_slow:
-    b .Rx_start_body
+.Nregex_start_slow:
+    b .Nregex_start_body
 .p2align 4
-.Rx_start:
+.Nregex_start:
     rx_data x9, x10, x0
     cmp x1, x10
-    b.hi .Rx_start_slow
+    b.hi .Nregex_start_slow
     cmp x1, x2
-    b.ls .Rx_start_slow
+    b.ls .Nregex_start_slow
     add x11, x9, x1
     add x12, x9, x2
     movi v1.16b, #10
@@ -414,18 +414,18 @@
 
 // nextBit(bits, from, stop) -> index
 .p2align 4
-.Rx_next_slow:
-    b .Rx_next_body
+.Nregex_next_slow:
+    b .Nregex_next_body
 .p2align 4
-.Rx_next:
+.Nregex_next:
     rx_data x9, x10, x0
     cmp x1, x2
-    b.hs .Rx_next_none
+    b.hs .Nregex_next_none
     lsr x11, x2, #6
     tst x2, #63
     cinc x11, x11, ne
     cmp x11, x10
-    b.hi .Rx_next_slow
+    b.hi .Nregex_next_slow
     lsr x12, x1, #6
     ldr x13, [x9, x12, lsl #3]
     lsr x13, x13, x1
@@ -433,7 +433,7 @@
 1:  cbnz x13, 2f
     add x12, x12, #1
     cmp x12, x11
-    b.hs .Rx_next_none
+    b.hs .Nregex_next_none
     ldr x13, [x9, x12, lsl #3]
     b 1b
 2:  rbit x13, x13
@@ -442,28 +442,28 @@
     cmp x13, x2
     csel x0, x13, x2, lo
     ret
-.Rx_next_none:
+.Nregex_next_none:
     mov x0, x2
     ret
 
 // candidate(data, from, stop, filters, slot, offsets) -> offset
 // x9 to x11 follow the three chosen bytes. x14 is the last start allowed.
 .p2align 4
-.Rx_candidate_slow:
-    b .Rx_candidate_body
+.Nregex_candidate_slow:
+    b .Nregex_candidate_body
 .p2align 4
-.Rx_candidate:
+.Nregex_candidate:
     rx_data x9, x10, x0
     cmp x2, x10
-    b.hi .Rx_candidate_slow
+    b.hi .Nregex_candidate_slow
     rx_data x12, x13, x3
     cmp x4, x13
-    b.hs .Rx_candidate_slow
+    b.hs .Nregex_candidate_slow
     mov w8, #96
     mul x14, x4, x8
     add x15, x14, #96
     cmp x15, x13
-    b.hi .Rx_candidate_slow
+    b.hi .Nregex_candidate_slow
     add x12, x12, x14
     and x10, x5, #255
     ubfx x11, x5, #8, #8
@@ -473,9 +473,9 @@
     cmp x14, x13
     csel x14, x14, x13, hi
     subs x15, x2, x14               // one past the last start
-    b.ls .Rx_candidate_none
+    b.ls .Nregex_candidate_none
     cmp x1, x15
-    b.hs .Rx_candidate_none
+    b.hs .Nregex_candidate_none
     add x14, x9, x15
     add x15, x9, x1                 // the candidate
     ldp q16, q17, [x12]
@@ -523,7 +523,7 @@
     ret
 // Fewer than 32 starts are left. Look at one at a time.
 4:  cmp x15, x14
-    b.hs .Rx_candidate_none
+    b.hs .Nregex_candidate_none
     ldrb w8, [x15, x10]
     rx_bits w8, w16, 0
     mov w1, w8
@@ -538,7 +538,7 @@
     b 4b
 5:  sub x0, x15, x9
     ret
-.Rx_candidate_none:
+.Nregex_candidate_none:
     mov x0, x2
     ret
 
@@ -566,26 +566,26 @@
 // saved registers.
 // x25 data, x26 bits, x27 the first line, x28 the end, v16 LF.
 .macro rx_lane_step lane, k, cursor, row, word
-.Rx_m_\lane\()_\k:
+.Nregex_m_\lane\()_\k:
     ubfx x8, \word, #8 * \k, #8
     ldr w8, [x11, x8, lsl #2]
     add x17, x12, x8, lsl #2
     add x8, x8, x\row
     cmp x8, x13
-    b.hs .Rx_e_\lane\()_\k
+    b.hs .Nregex_e_\lane\()_\k
     ldr w\row, [x17, x\row, lsl #2]
 .endm
 .macro rx_lane_event lane, k, cursor, row, word
-.Rx_e_\lane\()_\k:
+.Nregex_e_\lane\()_\k:
     add x8, \cursor, #\k
     mov x17, x\row
     mov x16, #\lane + 256 * \k
-    bl .Rx_mark_turn
-    cbz x8, .Rx_mark_last
+    bl .Nregex_mark_turn
+    cbz x8, .Nregex_mark_last
     sub \cursor, x8, #\k
     mov x\row, x17
     ldr \word, [\cursor]
-    b .Rx_m_\lane\()_\k
+    b .Nregex_m_\lane\()_\k
 .endm
 .macro rx_lanes action, k
     \action 0, \k, x0, 1, x2
@@ -600,21 +600,21 @@
     ldr x8, [sp, #8 * \lane]
     add x17, \cursor, #8
     cmp x17, x8
-    b.hi .Rx_f_\lane
+    b.hi .Nregex_f_\lane
     ldr \word, [\cursor]
-.Rx_l_\lane:
+.Nregex_l_\lane:
 .endm
 .macro rx_lane_refill lane, k, cursor, row, word
-.Rx_f_\lane:
+.Nregex_f_\lane:
     mov x8, \cursor
     mov x17, x\row
     mov x16, #\lane + 4096
-    bl .Rx_mark_turn
-    cbz x8, .Rx_mark_last
+    bl .Nregex_mark_turn
+    cbz x8, .Nregex_mark_last
     mov \cursor, x8
     mov x\row, x17
     ldr \word, [\cursor]
-    b .Rx_l_\lane
+    b .Nregex_l_\lane
 .endm
 .macro rx_lane_begin lane, k, cursor, row, word
     add \cursor, x28, #1            // done with an empty group
@@ -628,30 +628,30 @@
 .endm
 
 .p2align 4
-.Rx_mark_slow:
-    b .Rx_mark_body
+.Nregex_mark_slow:
+    b .Nregex_mark_body
 .p2align 4
-.Rx_mark:
+.Nregex_mark:
     cmp x1, x2
-    b.hs .Rx_mark_slow
-    tbnz x5, #63, .Rx_mark_slow
+    b.hs .Nregex_mark_slow
+    tbnz x5, #63, .Nregex_mark_slow
     rx_data x9, x10, x0
     cmp x2, x10
-    b.hi .Rx_mark_slow
+    b.hi .Nregex_mark_slow
     rx_data x11, x12, x3
     cmp x12, #512
-    b.lo .Rx_mark_slow
+    b.lo .Nregex_mark_slow
     add x11, x11, #1024
     rx_data x12, x13, x4
     cmp x13, #4095, lsl #12
-    b.hi .Rx_mark_slow
-    cbz x13, .Rx_mark_slow
+    b.hi .Nregex_mark_slow
+    cbz x13, .Nregex_mark_slow
     sub x8, x2, x1
     sub x8, x8, #1
     lsr x8, x8, #6                  // the last word of bits
     ldur x10, [x5, #-8]
     cmp x8, x10
-    b.hs .Rx_mark_slow
+    b.hs .Nregex_mark_slow
     sub sp, sp, #384
     stp x0, x1, [sp, #64]
     stp x2, x3, [sp, #80]
@@ -678,14 +678,14 @@
     rx_lanes rx_lane_begin, 0
     sub x8, x28, x27
     cmp x8, #2048
-    b.hs .Rx_mark_loop
+    b.hs .Nregex_mark_loop
     // Short ranges are not worth splitting.
     str x28, [sp, #48]
     mov x0, x27
     mov x16, #6 + 4096
-    b .Rx_mark_last
+    b .Nregex_mark_last
 .p2align 4
-.Rx_mark_loop:
+.Nregex_mark_loop:
     rx_lanes rx_lane_load, 0
     rx_lanes rx_lane_step, 0
     rx_lanes rx_lane_step, 1
@@ -696,7 +696,7 @@
     rx_lanes rx_lane_step, 6
     rx_lanes rx_lane_step, 7
     rx_lanes rx_lane_next, 0
-    b .Rx_mark_loop
+    b .Nregex_mark_loop
     rx_lanes rx_lane_refill, 0
     rx_lanes rx_lane_event, 0
     rx_lanes rx_lane_event, 1
@@ -710,10 +710,10 @@
 // No lines are left to hand out. x16 is the lane that noticed, the byte
 // of its group of eight and a bit if the group was still unread. Lanes
 // before it have already read that byte.
-.Rx_mark_last:
+.Nregex_mark_last:
     rx_lanes rx_lane_save, 0
     and x19, x16, #7
-    ubfx x20, x16, #8, #8
+    ubfx x20, x16, #8, #3
     add x21, x20, #1
     tst x16, #4096
     csel x21, xzr, x21, ne
@@ -727,7 +727,7 @@
     add x8, x8, x10
     mov x0, x22
     mov x1, #-0x10000000000         // never return to the lanes
-    bl .Rx_mark_drain
+    bl .Nregex_mark_drain
 2:  add x22, x22, #1
     cmp x22, #6
     b.lo 1b
@@ -740,7 +740,7 @@
     ldp x29, x30, [sp, #368]
     add sp, sp, #384
     ret
-.Rx_mark_bad:
+.Nregex_mark_bad:
     ldp x0, x1, [sp, #64]
     ldp x2, x3, [sp, #80]
     ldp x4, x5, [sp, #96]
@@ -751,46 +751,46 @@
     ldp x27, x28, [sp, #352]
     ldp x29, x30, [sp, #368]
     add sp, sp, #384
-    b .Rx_mark_slow
+    b .Nregex_mark_slow
 
 // Bring a lane to a place where it can read eight bytes again, of which
 // the first k are behind it. x8 is the next byte, x17 the entry that led
 // there and x16 the lane and k. Returns x8 and the row in x17, or zero if
 // there is nothing left. Every other lane register is preserved.
-.Rx_mark_turn:
+.Nregex_mark_turn:
     stp x0, x1, [sp, #128]
     stp x2, x3, [sp, #144]
     stp x4, x5, [sp, #160]
     and x0, x16, #7
-    ubfx x1, x16, #8, #8
+    ubfx x1, x16, #8, #3
     stp x0, x30, [sp, #112]
-    bl .Rx_mark_drain
+    bl .Nregex_mark_drain
     ldr x30, [sp, #120]
     ldp x0, x1, [sp, #128]
     ldp x2, x3, [sp, #144]
     ldp x4, x5, [sp, #160]
     ret
 // x0 is the lane and x1 is k. Uses x2 to x5.
-.Rx_mark_drain:
+.Nregex_mark_drain:
     ldr x2, [sp, x0, lsl #3]
 1:  lsr w3, w17, #29
-    cbnz w3, .Rx_mark_event
+    cbnz w3, .Nregex_mark_event
 2:  sub x3, x8, x1
     add x3, x3, #8
     cmp x3, x2
     b.gt 3f
     ret
 3:  cmp x8, x2
-    b.hs .Rx_mark_end
+    b.hs .Nregex_mark_end
     ldrb w3, [x8], #1
     ldr w3, [x11, x3, lsl #2]
     add x3, x3, x17
     cmp x3, x13
-    b.hs .Rx_mark_bad
+    b.hs .Nregex_mark_bad
     ldr w17, [x12, x3, lsl #2]
     b 1b
-.Rx_mark_event:
-    tbnz w17, #29, .Rx_mark_bad
+.Nregex_mark_event:
+    tbnz w17, #29, .Nregex_mark_bad
     sub x8, x8, #1
     tbz w17, #30, 1f
     sub x3, x8, x27
@@ -810,28 +810,31 @@
     clz x3, x3
     add x8, x8, x3, lsr #2
     add x8, x8, #1
-    b .Rx_mark_drain
+    b .Nregex_mark_drain
 4:  cmp x8, x2
-    b.hs .Rx_mark_fetch
+    b.hs .Nregex_mark_fetch
     ldrb w3, [x8], #1
     cmp w3, #10
     b.ne 4b
-    b .Rx_mark_drain
+    b .Nregex_mark_drain
 // The end of a group. A last line without LF is still open.
-.Rx_mark_end:
-    b.hi .Rx_mark_fetch
+.Nregex_mark_end:
+    b.hi .Nregex_mark_fetch
     ldurb w3, [x2, #-1]
     cmp w3, #10
-    b.eq .Rx_mark_fetch
-    cmp x17, x13
-    b.hs .Rx_mark_bad
+    b.ne 1f
+    // The next group starts at row 0, so its LF has to lead there too.
+    cbnz x17, .Nregex_mark_bad
+    b .Nregex_mark_fetch
+1:  cmp x17, x13
+    b.hs .Nregex_mark_bad
     ldr w3, [x12, x17, lsl #2]
-    tbz w3, #30, .Rx_mark_fetch
+    tbz w3, #30, .Nregex_mark_fetch
     sub x3, x2, x27
     sub x3, x3, #1
     rx_mark_bit
 // Hand out an eighth of the remaining lines, at least 1 KiB.
-.Rx_mark_fetch:
+.Nregex_mark_fetch:
     ldr x8, [sp, #48]
     mov x17, #0
     subs x3, x28, x8
@@ -861,6 +864,6 @@
     add x2, x3, #1
 3:  str x2, [sp, x0, lsl #3]
     str x2, [sp, #48]
-    b .Rx_mark_drain
+    b .Nregex_mark_drain
 4:  mov x8, #0
     ret

@@ -38,9 +38,92 @@ fn regexAnswer(pattern: string, data: u8[], starts: u8[], room: u64) -> string {
     if one.found { push(mut out, "extra line") }
     return joinText(out, " ")
 }
+
+// Scan random text with a random table. Odd seeds also damage it, and then
+// every kernel has to notice the same trap.
+fn regexDamaged(seed: u64) {
+    r = array(1)
+    r[0] = seed * 0x9e3779b97f4a7c15 + 1
+    size = draw(mut r, 200) + draw(mut r, 2) * draw(mut r, 9000)
+    data = heap(size)
+    for i in 0..size {
+        data[i] = 'a' + draw(mut r, 4)
+        if draw(mut r, 40) == 0 { data[i] = 10 }
+    }
+    columns = 7
+    rows = 1 + draw(mut r, 5)
+    map = u32s(512)
+    for i in 0..512 { map[i] = u32(1 + (i % 256) % 5) }
+    map[266] = u32(6)
+    table = u32s(rows * columns)
+    for i in 0..table.len {
+        entry = draw(mut r, rows) * columns
+        kind = draw(mut r, 60)
+        if kind < 4 { entry = entry | 0x40000000 }
+        if kind == 4 || kind == 5 { entry = 0x80000000 | (draw(mut r, 2) << 30) }
+        if kind == 6 && seed % 8 < 4 { entry = 0x20000000 | (i / columns * columns) }
+        if kind > 6 && kind < 10 && seed % 2 == 1 { entry = (1 + draw(mut r, 1000)) << draw(mut r, 29) }
+        // An LF leads back to the first row in most tables.
+        if i % columns == 6 && seed % 10 > 1 { entry = entry & 0xc0000000 }
+        table[i] = u32(entry & 0xffffffff)
+    }
+    spot = draw(mut r, 512)
+    if seed % 14 == 1 { map[spot] = u32(draw(mut r, 1000) << 20) }
+    bits = array((size + 63) / 64 + 1)
+    for turn in 0..12 {
+        from = draw(mut r, size + 1)
+        stop = from + draw(mut r, size + 1 - from)
+        row = draw(mut r, rows) * columns
+        home = draw(mut r, rows + 2) * columns
+        a = regex.walk(data, from, map, table, row, home, turn % 3 == 0)
+        print(text(a.last) + " " + text(a.place))
+        b = regex.walkBack(data, stop, from, map, table, row)
+        print(text(b.last) + " " + text(b.place))
+        c = regex.walkLines(view(data, from, size - from), 0, stop - from, map, table, row)
+        print(text(c.last) + " " + text(c.place))
+        print(regex.mark(data, from, stop, map, table, mut bits))
+        sum = 0
+        for word in bits { sum = sum * 31 + word }
+        print(sum)
+        print(regex.nextBit(bits, from, stop))
+        print(regex.lineStart(data, stop, from) + regex.newline(data, from, stop))
+    }
+}
 // END ENGINE
 
+fn regexReason(pattern: string) -> string {
+    r = regex.compile(pattern)
+    if r.ok { return "valid" }
+    return r.error
+}
+
+// A number below a limit.
+fn draw(mut state: u64[], limit: u64) -> u64 {
+    x = state[0]
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    state[0] = x
+    return (x >> 20) % limit
+}
+
 fn main() {
+    if arg(1) == "damaged-regex" || arg(1) == "damaged-reference" {
+        // An odd seed on its own or a range of even ones.
+        first = scan.integer(arg(2), 0)
+        last = scan.integer(arg(3), 0)
+        seed = u64(first.value)
+        while seed <= u64(last.value) {
+            if arg(1) == "damaged-regex" { regexDamaged(seed) }
+            else { referenceDamaged(seed) }
+            seed = seed + 2
+        }
+        return
+    }
+    if arg(1) == "error" {
+        print(regexReason(arg(2)))
+        return
+    }
     data = readBlob(arg(1))?
     at = 0
     answers = stringVector()

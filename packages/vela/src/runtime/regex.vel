@@ -2044,7 +2044,7 @@ fn visitTable(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut sp
     }
     bits = array(blockBytes / 64)
     block = blockBytes
-    if limit == 1 { block = 4096 }
+    if limit == 1 { block = blockBytes / 16 }
     while at < data.len && total < limit {
         stretch = data.len
         if stretch - at > stretchBytes { stretch = at + stretchBytes }

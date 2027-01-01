@@ -4,6 +4,7 @@ Four builds of the engine answer each case: the module with its native
 kernels, the same with every table built during the search, a copy that only
 runs the Vela code, and a copy with tiny tables and blocks. The full answer
 covers counts, bounds from several offsets and matching lines."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import random
@@ -64,7 +65,7 @@ def encode(cases):
 def ask(tool, cases, name):
     path = WORK / f"{name}-{os.getpid()}.bin"
     path.write_bytes(encode(cases))
-    proc = subprocess.run([tool, path], capture_output=True, timeout=280)
+    proc = subprocess.run([tool, path], capture_output=True, timeout=600)
     path.unlink()
     if proc.returncode:
         raise AssertionError(f"{tool} exited with {proc.returncode}: {proc.stderr.decode()}")
@@ -107,7 +108,7 @@ signal.signal(signal.SIGALRM, expire)
 
 class Generator:
     def __init__(self, seed, letters):
-        self.r, self.letters, self.nullable = random.Random(seed), letters, False
+        self.r, self.letters, self.skipped = random.Random(seed), letters, set()
 
     def atom(self, depth):
         r, c = self.r, self.r.random()
@@ -123,11 +124,21 @@ class Generator:
             return r.choice(["^", "$", r"\b", r"\B", r"\A", r"\z"])
         return r.choice(["(", "(?:"]) + self.choice(depth - 1) + ")"
 
+    @staticmethod
+    def maybe_empty(atom):
+        try:
+            return bool(re.search(r"[$^]|\\[bBAz]", atom) or re.fullmatch(atom.encode(), b""))
+        except re.error:
+            return True
+
     def chain(self, depth):
         out = []
         for _ in range(self.r.choice([0, 1, 1, 2, 2, 3, 4])):
             atom = self.atom(depth)
             if self.r.random() < .35 and atom[0] not in "^$" and atom not in (r"\b", r"\B", r"\A", r"\z"):
+                # re has its own rules for repeating something empty.
+                if atom[0] == "(" and self.maybe_empty(atom):
+                    self.nullable = True
                 low = self.r.randint(0, 3)
                 atom += self.r.choice(["*", "+", "?", "{%d}" % low, "{%d,}" % low,
                                        "{%d,%d}" % (low, low + self.r.randint(0, 3))])
@@ -143,7 +154,10 @@ class Generator:
         return "".join(self.r.choice(pool) for _ in range(size)).encode()
 
     def case(self, size=40):
+        self.nullable = False
         pattern = self.r.choice(["", "", "", "(?m)", "(?i)", "(?s)"]) + self.choice(3)
+        if self.nullable:
+            self.skipped.add(pattern)
         text = self.text(self.r.randint(0, size))
         starts = [0] + [self.r.randint(0, len(text) + 1) for _ in range(2)]
         return pattern, text, [s for s in starts if s <= len(text)]
@@ -170,6 +184,10 @@ class Regex(unittest.TestCase):
         valid = python = 0
         for case, answer in zip(cases, mine):
             valid += answer != "invalid"
+            # re repeats the last byte of a character, not the whole of it, and
+            # never matches \\B in an empty text.
+            if answer == "invalid" or case[0] in g.skipped or re.search(r"é\)*[*+?{]|\[[^\]]*é", case[0]) or r"\B" in case[0]:
+                continue
             try:
                 # re can take exponential time, so give up on those cases.
                 signal.setitimer(signal.ITIMER_REAL, .05)
@@ -179,21 +197,94 @@ class Regex(unittest.TestCase):
             finally:
                 signal.setitimer(signal.ITIMER_REAL, 0)
             python += 1
-            if expected != answer:
-                self.odd.append((case, answer, expected))
+            self.assertEqual(answer, expected, case)
         self.assertGreater(valid, count * .7)
-        self.assertGreater(python, count * .5)
-
-    def setUp(self):
-        self.odd = []
+        self.assertGreater(python, count * .3)
 
     def test_small_alphabet(self):
         self.fuzz("small", 1, ["a", "b"])
-        self.odd=[o for o in self.odd if o[1]!="invalid"]; print(len(self.odd), self.odd[:3])
 
     def test_words(self):
         self.fuzz("words", 2, ["a", "b", "c", "foo", "bar", "é", "_", "-", " "], 120)
-        self.odd=[o for o in self.odd if o[1]!="invalid"]; print(len(self.odd), self.odd[:3])
+
+    def test_long_texts(self):
+        """Blocks, lanes, filters and samples all need more than 2 KiB."""
+        r = random.Random(f"{SEED}-3")
+        words = ["alpha", "beta", "error", "svc-12", "ms=801", "", "x" * 300, "é", "trace=0badcafe", "q" * 5000]
+        weights = [9, 9, 3, 5, 5, 3, 1, 1, 5, .05]
+        patterns = [r"svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}", "error|cafe", "^alpha.*beta$", r"[a-f]{4}$", "^$", "x{299}",
+                    r"\bbeta\b.*\d{3}", "(?i)ERROR .*ALPHA", "zzz", "[^a-z]{7}", "(?m)^é", r"\w+ \w+ svc", "q{1000}", "a|e",
+                    r"=[^ ]*a[^ ]{6}( |$)", r"alpha\n", r"(?s)error.{1,40}é", "x+$", r"a.*b.*c.*d.*e.*f"]
+        cases = []
+        for size in (2040, 5000, 20000, 66000, 150000):
+            text = "".join("".join(w + " " for w in r.choices(words, weights, k=r.randint(0, 12)))[:-1] + "\n"
+                           for _ in range(size // 30)).encode()[:size]
+            for pattern in patterns:
+                cut = text[:size - r.randint(0, 70)]
+                cases.append((pattern, cut, [0, r.randint(0, len(cut))]))
+        self.compare(cases, "long")
+
+    def test_pathological(self):
+        """Work stays proportional to the input. Backtracking would not finish."""
+        n = 30
+        cases = [("(a*)*b", b"a" * 50000, [0]), ("(a|a)*b", b"a" * 50000, [0]), ("(a|aa)+$", b"a" * 50000 + b"b", [0]),
+                 ("(x+x+)+y", b"x" * 50000, [0]), ("a?" * n + "a" * n, b"a" * n, [0]),
+                 ("(a?){30}a{30}", b"a" * 30, [0]), ("[ab]*a[ab]{14}c", b"abbab" * 8000, [0]),
+                 ("(.*)(.*)(.*)(.*)(.*)x", b"y" * 20000, [0]), ("[ab]{1,200}c", b"ab" * 4000, [0]),
+                 ("a.*b.*c.*d", b"abc" * 9000, [0])]
+        self.compare(cases, "pathological")
+
+    def test_syntax(self):
+        for pattern, reason in {
+            "(": "missing ) at byte 0", "a)": "unmatched ) at byte 1", "[a": "missing ] at byte 0", "[]": "missing ]",
+            "*a": "nothing to repeat at byte 0", "a**": "repeat follows another repeat", "a{2": "expected a count",
+            "a{3,2}": "runs backwards", "a{1001}": "over 1000", "{": "write \\{ for a brace", "[z-a]": "runs backwards",
+            "\\": "ends after a backslash", r"\q": "unknown escape at byte 0", r"\1": "backreferences", "(?=a)": "unsupported group",
+            "(?<n>a)": "unsupported group", r"\xg0": "two hex digits", "[é]": "brackets hold single bytes",
+            "[[:nope:]]": "unknown class name", r"[a-\d]": "invalid range", "(?i": "missing )", "(?)": "empty flags",
+            "((a{1000}){1000}){1000}": "too large", "(" * 200 + ")" * 200: "nested too deeply", "a" * 20000: "longer than",
+            "".join(f"[{chr(97 + i % 26)}{chr(65 + i // 26 % 26)}{chr(33 + i // 676 % 14)}]" for i in range(1100)): "too many different",
+        }.items():
+            with self.subTest(pattern[:30]):
+                proc = subprocess.run([TOOL, "error", pattern], capture_output=True, text=True)
+                self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+                self.assertIn(reason, proc.stdout)
+        valid = ["(){1000}", "((((){1000}){1000}){1000}){1000}", "^*", "a{0}", "[]a]", "[^]a]", "[a-]", "}", "]",
+                 r"\x{41}\x41", r"[\x00-\xff]", "|", "a||b", "(|a)+", "", "(?i:A)b", "(?i-s)a", r"[\]\\]", "(?-s).", "[[:alpha:]_]"]
+        self.compare([(p, b"aAbB]}\\_\n\x00\xff", [0, 3]) for p in valid], "valid")
+        same = ask(TOOL, [(p, b"aaaa b", [0, 2]) for p in ("a{,3}", "a{0,3}")], "same")
+        self.assertEqual(same[0], same[1])
+
+
+    def test_damaged_tables(self):
+        """Any program can pass its own tables to the helpers. Both builds
+        must print the same or trap the same."""
+        def run(engine, job):
+            proc = subprocess.run([TOOL, "damaged-" + engine, *map(str, job)], capture_output=True, text=True)
+            return proc.returncode, proc.stdout, proc.stderr
+        base = SEED * 10000
+        jobs = [(n, n + 98) for n in range(base, base + 1000, 100)] + [(n, n) for n in range(base + 1, base + 241, 2)]
+        with ThreadPoolExecutor(4) as pool:
+            mine = list(pool.map(lambda job: run("regex", job), jobs))
+            reference = list(pool.map(lambda job: run("reference", job), jobs))
+        for job, a, b in zip(jobs, mine, reference):
+            self.assertEqual(a, b, job)
+        self.assertEqual({a[0] for a in mine[:10]}, {0})
+        self.assertGreater(sum(a[0] == 70 for a in mine), 20)
+
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.uname().machine == "arm64", "needs Apple silicon")
+    def test_kernels_next_to_unmapped_pages(self):
+        kernels = (ROOT / "tools/darwin/native/regex.s").read_text()
+        names = re.findall(r"^// hook \S+ \.Nregex_(\w+)$", kernels, re.M)
+        self.assertEqual(len(names), 8)
+        for name in names:
+            # No body may run here, so each one traps.
+            kernels += f"\n.globl _kernel_{name}\n_kernel_{name}:\n    b .Nregex_{name}\n.Nregex_{name}_body:\n    brk #1\n"
+        (WORK / "kernels.s").write_text(kernels)
+        subprocess.run(["clang", "-O1", "-o", WORK / "guard", HERE / "guard.c", WORK / "kernels.s"], check=True)
+        proc = subprocess.run([WORK / "guard"], capture_output=True, text=True)
+        self.assertEqual((proc.returncode, proc.stdout), (0, "ok\n"))
 
 
 if __name__ == "__main__":
