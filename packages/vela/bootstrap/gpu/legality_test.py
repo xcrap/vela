@@ -91,6 +91,13 @@ fn nested(mut a: u32[], mut c: u32[], step: u64) {
     announce(mut a, step, 90)
 }
 
+fn table(mut a: u32[], b: u32[], rows: u64, columns: u64, k: u32) {
+    for y in 0..rows {
+        t = b[y * 100] + k
+        for x in 0..columns { a[y * columns + x] = a[y * columns + x] + t * k }
+    }
+}
+
 fn divided(mut a: u32[], d: u32[]) { for i in 0..d.len { a[i] = a[i] / d[i] + u32(70000) } }
 """
 PARAMETERS = ("n: u64, k: u64, s: i64, q: u32, x: f32, on: bool, r: Gain, a: u32[], w: u64[], "
@@ -702,6 +709,160 @@ for round in 0..3 {
 }""", [Run(n=5, device=True)]),
 }
 
+# The statements between two headers run once for each row, also if the row has
+# no columns. A batch once took such a loop for empty and lost the trap in it.
+HEADERS = {
+    "no columns": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = a[y * 100] + q
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 1, 9, n=3, device=False)),
+    "no columns and no trap": ("""
+for step in 0..n {
+    STEP
+    for y in 0..4 {
+        t = a[y * 100] + q
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 9, n=3)),
+    "no columns and later more rows": ("""
+for step in 0..n {
+    STEP
+    for y in 0..3 + step {
+        t = a[y * 100] + q
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 2, n=2) + runs(0, 2, n=3, device=False)),
+    "no columns from some step on": ("""
+for step in 0..n {
+    STEP
+    columns = 2 - step
+    for y in 0..3 + step {
+        t = a[y * 100] + q
+        for z in 0..columns { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", [Run(n=2, device=True), Run(n=3)]),
+    "some rows only": ("""
+for step in 0..n {
+    STEP
+    for y in k..5 {
+        t = a[y * 100] + q
+        for z in k..0 { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 4, n=3, device=False) + runs(5, 2**64 - 1, n=3)),
+    "columns start after their end": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = a[y * 100] + q
+        for z in 5..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 4, 5, 7, n=3, device=False)),
+    "columns start late": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = a[y * 100] + q
+        for z in k..3 { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(2, 3, 4, 2**64 - 1, n=3, device=False)),
+    "end that traps": ("""
+for step in 0..n {
+    STEP
+    for y in k..4 {
+        t = a[y * 100] + q
+        for z in 0..9 / (2 - step) { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 4, n=2, device=False) + runs(0, 4, n=3, device=False)),
+    "end that loads": ("""
+for step in 0..n {
+    STEP
+    for y in 0..4 {
+        t = a[y * 100] + q
+        for z in 400..w[k] { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 400, n=3, device=False)),
+    "division between headers": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = u32(100 / (4 - y)) + q
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 3, n=3, device=False)),
+    "conversion between headers": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = u32(y << 30) + q
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 3, n=3, device=False)),
+    "function between headers": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = quotient(q, 4 - y)
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 3, n=3, device=False)),
+    "unused value between headers": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = a[y * 100]
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] * q }
+    }
+}""", runs(0, 3, n=3, device=False)),
+    "loop under both headers": ("""
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = a[y * 100] + q
+        for z in 0..k {
+            for j in 0..2 { out[y * 9 + z] = out[y * 9 + z] + t * u32(j) }
+        }
+    }
+}""", runs(0, 3, n=3, device=False)),
+    "empty array under a header": ("""
+c = u32s(k)
+for step in 0..n {
+    STEP
+    for y in 0..5 {
+        t = a[y * 100]
+        for z in 0..c.len { out[y * 9 + z] = t + c[z] }
+    }
+}""", runs(0, 3, n=3, device=False)),
+    "no columns in a call": ("for step in 0..n { STEP\n table(mut out, a, 3 + step, k, q) }",
+                             runs(0, 3, n=2) + runs(0, 3, n=3, device=False)),
+    "only calls": ("""
+for step in 0..n {
+    table(mut out, a, 4, 9, q)
+    table(mut out, a, 5, k, q)
+}""", runs(0, 3, n=3, device=False)),
+    "no columns after a break": ("""
+for step in 0..n {
+    STEP
+    if step == 2 { break }
+    for y in 0..3 + step {
+        t = a[y * 100] + q
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 3, n=4)),
+    "two traps": ("""
+for step in 0..n {
+    STEP
+    for i in 0..n * 100 { big[i] = big[i] / (2 - step) }
+    for y in 0..3 + step {
+        t = a[y * 100] + q
+        for z in 0..k { out[y * 9 + z] = out[y * 9 + z] + t * q }
+    }
+}""", runs(0, 3, n=3, device=False)),
+}
+
 # Values that leave the loop. Only an operation that gives one result in any
 # order of the iterations may run on the device.
 LAST = "\n print(t)"
@@ -804,7 +965,7 @@ print(t)""", CPU),
 }
 
 GROUPS = {"indices": INDICES, "ends": ENDS, "ranges": RANGES, "traps": TRAPS, "meaning": MEANING, "steps": STEPS,
-          "totals": TOTALS}
+          "headers": HEADERS, "totals": TOTALS}
 
 
 def program():
@@ -856,6 +1017,31 @@ fn main() {{
 """)
     return "".join(text), calls
 
+# In the default mode only long loops leave the CPU, and not before the kernels
+# are compiled. So complete batches come first, and then the one with a trap.
+DEFAULT = """
+fn steps(mut out: u32[], a: u32[], rows: u64, columns: u64) {
+    for step in 0..40 {
+        for i in 0..out.len { out[i] = out[i] * u32(3) + u32(step) }
+        for y in 0..rows {
+            t = a[y] + u32(1)
+            for x in 0..columns { out[y * columns + x] = t * u32(3) }
+        }
+    }
+}
+fn main() {
+    rounds = 0
+    name = arg(1)
+    for c in name { rounds = rounds * 10 + c - '0' }
+    a = u32s(4)
+    out = u32s(8000000)
+    for round in 0..rounds { steps(mut out, a, 4, 300) }
+    print(u64(out[9]))
+    steps(mut out, a, 5, u64(a[0]))
+    print(u64(out[9]))
+}
+"""
+
 
 def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
@@ -870,13 +1056,17 @@ class Hard(unittest.TestCase):
         text, cls.calls = program()
         source.write_text(text)
         cls.cpu, cls.gpu = (Path(directory.name) / name for name in ("cpu", "gpu"))
-        for output, options in ((cls.cpu, ()), (cls.gpu, ("--with-gpu",))):
+        cls.build(source, cls.cpu, cls.gpu)
+        if "reason=device" in cls.start(cls.gpu, 0, VELA_GPU="force", VELA_GPU_TRACE="1").stderr:
+            raise unittest.SkipTest("no Metal device")
+
+    @staticmethod
+    def build(source, cpu, gpu):
+        for output, options in ((cpu, ()), (gpu, ("--with-gpu",))):
             made = subprocess.run([ROOT / "vela", "build", source, *options, "-o", output], cwd=ROOT, env=clean(),
                                   capture_output=True, text=True, timeout=240)
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
-        if "reason=device" in cls.start(cls.gpu, 0, VELA_GPU="force", VELA_GPU_TRACE="1").stderr:
-            raise unittest.SkipTest("no Metal device")
 
     @staticmethod
     def start(program, call, **variables):
@@ -917,8 +1107,29 @@ class Hard(unittest.TestCase):
     def test_steps(self):
         self.group("steps")
 
+    def test_headers(self):
+        self.group("headers")
+
     def test_totals(self):
         self.group("totals")
+
+    def test_lost_trap_in_the_default_mode(self):
+        source, cpu, gpu = (self.cpu.with_name(name) for name in ("default.vel", "default-cpu", "default-gpu"))
+        source.write_text(DEFAULT)
+        self.build(source, cpu, gpu)
+        for rounds in (4, 12, 36):
+            want = self.start(cpu, rounds)
+            got = self.start(gpu, rounds, VELA_GPU_TRACE="1")
+            self.assertEqual((want.returncode, want.stderr), (70, "index 4, length 4\n"))
+            ordinary = RUNTIME.sub("", got.stderr)
+            self.assertEqual((got.returncode, got.stdout, ordinary), (70, want.stdout, want.stderr), got.stderr)
+            # A busy Mac may need more rounds until the kernels are compiled.
+            lines = [line for line in got.stderr.splitlines() if "fallback kernel=batch" in line or "vela-gpu: batch " in line]
+            if len(lines) > 1 and "vela-gpu: batch " in lines[-2]:
+                break
+        # The batch before the trap was complete, and the one with it was given up.
+        self.assertRegex(lines[-2], "vela-gpu: batch place=steps steps=40 dispatches=80 ")
+        self.assertRegex(lines[-1], "fallback kernel=batch place=steps reason=(abandoned|fault) ")
 
 
 if __name__ == "__main__":
