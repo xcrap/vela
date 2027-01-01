@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-scans")
+CURRENT = REPORTS.with_name("v0.9-linux-buffers")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
