@@ -537,6 +537,11 @@ for i in 0..n {
     d = -1
     big[i] = u64(v / d) ^ u64(v % d) ^ u64(v / -3)
 }""", device()),
+    "signed division by minus one": ("""
+for i in 0..n {
+    v = i64(1) << (63 - i % 2)
+    big[i] = u64(v / -1) * 3 + u64(v % -1)
+}""", device()),
     "shift counts": ("""
 for i in 0..n {
     big[i] = (big[i] << i) ^ (big[i] >> (i * k))
