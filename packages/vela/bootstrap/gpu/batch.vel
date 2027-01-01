@@ -540,12 +540,15 @@ fn finish(mut plans: u64[], count: u64, mut sites: u64[]) {
     plans[0] = plans[0] + 1
 }
 
-// Change the line of a loop that plan.vel has already reported.
+// Change the line of a loop that plan.vel has already reported. If only the
+// bound kept it from the device, that advice helps more than the later reason.
 fn report(mut lines: stringVector, pos: u64, decision: string, reason: string) {
     key = text(pos) + " "
+    advice = "Assign it to a local before the loop"
     for i in 0..lines.len {
         line = lines[i]
         if line.len < key.len || program.part(line, 0, key.len) != key { continue }
+        if decision == "refused -" && line.len > advice.len && program.part(line, line.len - advice.len, line.len) == advice { return }
         from = key.len
         for spaces in 0..2 {
             while line[from] != ' ' { from = from + 1 }

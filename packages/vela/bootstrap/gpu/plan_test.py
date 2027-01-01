@@ -712,6 +712,20 @@ fn plain(mut x: f32[]) { x[0] = f32(1.0) }
         text = plan.rewritten.decode()
         return re.findall(rf"^fn ({name}\d+)(\(.*?)^}}$", text, re.M | re.S)
 
+    def test_bound_that_may_trap(self):
+        # The grid runs at once with the number of rows in a local.
+        for before, loop, after in (
+            ("", "for y in 0..a.len / k { for x in 0..k { out[y * k + x] = a[y * k + x] * u32(3) } }", ""),
+            ("t = k", "for y in 0..a.len / k { for x in 0..k { t = t + u64(a[y * k + x]) * 3 } }", "print(t)"),
+        ):
+            with self.subTest(loop):
+                plan = self.body(loop + "\n" + after, parameters="a: u32[], k: u64, mut out: u32[]", before=before)
+                self.assertEqual([loop[1:] for loop in plan.loops], [
+                    ("refused", "has a bound that may trap or have an effect. Assign it to a local before the loop"), ("accepted", "one dimension")])
+                plan = self.body(loop.replace("a.len / k", "rows") + "\n" + after, parameters="a: u32[], k: u64, mut out: u32[]",
+                                 before=before + "\nrows = a.len / k")
+                self.assertEqual(plan.loops[0][1:], ("accepted", "two dimensions"))
+
     def test_accepted(self):
         for body in {
             self.LOOP: "inline",
