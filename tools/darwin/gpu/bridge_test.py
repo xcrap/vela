@@ -238,6 +238,10 @@ class Bridge(unittest.TestCase):
         for n, pieces in ((4096, None), (4097, "2"), (8191, "2")):
             self.run_case("long", n, mode="require")
             self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
+        # That holds for the first pieces as well, before any is measured. The
+        # limit is so low that no piece grows.
+        self.run_case("long", 1 << 20, mode="require", program="failing", VELA_GPU_PIECE_NS="1")
+        self.assertEqual(self.of("dispatch")[0]["pieces"], "256")
 
     def test_a_long_iteration_breaks_a_batch(self):
         self.run_case("heavy", 1000)

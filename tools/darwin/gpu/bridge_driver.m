@@ -115,8 +115,9 @@ static void check(const char *what, uint64_t n, const void *got, const void *wan
 }
 #define ADDRESS(p) ((uint64_t)(p))
 // Enough to wait five seconds for a shader, even on a very busy machine. More
-// would make the iterations of a loop with 1,000 of them too long.
+// would make the iterations too long for a loop with as few of them as SOME.
 #define HUGE_WORK UINT64_C(20000000000)
+#define SOME 5003
 
 static uint32_t noise(void) {
     static uint32_t seed = 1;
@@ -265,12 +266,12 @@ static void repeat(uint64_t times) {
 }
 
 static void spawn(uint64_t work) {
-    run_scale(1025, 0, work);
+    run_scale(SOME, 0, work);
     fflush(stdout);
     pid_t child = fork();
     if (!child) {
-        run_scale(1025, 0, work);
-        run_trap(1025, 7, 2);
+        run_scale(SOME, 0, work);
+        run_trap(SOME, 7, 2);
         puts("child done");
         fflush(stdout);
         vela_gpu_exit(); // as abi.s does
@@ -278,7 +279,7 @@ static void spawn(uint64_t work) {
     }
     int status = 0;
     waitpid(child, &status, 0);
-    run_scale(1025, 0, work);
+    run_scale(SOME, 0, work);
     printf("child status %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
 }
 
@@ -341,17 +342,18 @@ int main(int argc, char **argv) {
         run_scale(value, 0, value * 30000000);
     } else if (!strcmp(what, "holds")) {
         // Both sides of each limit, first as single loops and then in batches
-        // of one step: iterations, million operations for each, taken or not.
+        // of one step: iterations, operations for each, taken or not.
         static const uint64_t sides[][3] = {
-            { 100, 19, 1 }, { 101, 21, 0 }, { 199, 21, 0 }, { 201, 21, 1 }, { 300, 99, 1 }, { 299, 101, 0 } };
+            { 100, 830000, 1 }, { 101, 840000, 0 }, { 199, 840000, 0 }, { 201, 840000, 1 },
+            { 300, 4160000, 1 }, { 299, 4170000, 0 } };
         run_scale(1 << 20, 0, HUGE_WORK);
-        for (int i = 0; i < 6; i++) run_scale(sides[i][0], 0, sides[i][0] * sides[i][1] * 1000000);
+        for (int i = 0; i < 6; i++) run_scale(sides[i][0], 0, sides[i][0] * sides[i][1]);
         uint32_t *a = array(300, 4), *b = array(300, 4);
         uint64_t *c = array(300, 8);
         for (int i = 0; i < 6; i++) {
             // A batch that broke makes the bridge skip some.
             while (!OFFER(BEGIN, HUGE_WORK * 10, 0, 1, ADDRESS(a), ADDRESS(b), ADDRESS(c))) { }
-            uint64_t n = sides[i][0], took = OFFER(SCALE, n * sides[i][1] * 1000000, 0, n, 3, ADDRESS(a), ADDRESS(b));
+            uint64_t n = sides[i][0], took = OFFER(SCALE, n * sides[i][1], 0, n, 3, ADDRESS(a), ADDRESS(b));
             if (took != sides[i][2] || OFFER(END, 0, 0, 1) != took) return printf("batch of %llu\n", n), 1;
         }
         release(a, 4); release(b, 4); release(c, 8);
@@ -372,7 +374,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(what, "commands")) {
         // Other ways to start a process, during setup and after it.
         for (int i = 0; i < 40; i++) {
-            run_scale(1025, 0, i < 20 ? 5000000 : HUGE_WORK);
+            run_scale(SOME, 0, i < 20 ? 5000000 : HUGE_WORK);
             char text[16] = "";
             FILE *pipe = popen("echo heard", "r");
             if (!pipe || !fgets(text, sizeof text, pipe) || strcmp(text, "heard\n")) return puts("popen failed"), 1;
@@ -397,15 +399,15 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 4; i++)
             if (OFFER(SCALE, HUGE_WORK, bad[i][0], bad[i][1], 1, ADDRESS(slot + 1), ADDRESS(slot + 1)))
                 return puts("ran a bad range"), 1;
-    } else if (!strcmp(what, "scale")) run_scale(1025, 0, value);
+    } else if (!strcmp(what, "scale")) run_scale(SOME, 0, value);
     else if (!strcmp(what, "small")) for (int i = 0; i < 1000; i++) run_scale(8, 0, 100);
     else if (!strcmp(what, "warming")) {
         // Enough work for a warm device and too little to wait for a cold one.
-        for (int i = 0; i < 400; i++) { run_scale(1025, 0, 5000000); usleep(10000); }
-    } else if (!strcmp(what, "trap")) run_trap(1025, UINT64_MAX, 1);
+        for (int i = 0; i < 400; i++) { run_scale(SOME, 0, 5000000); usleep(10000); }
+    } else if (!strcmp(what, "trap")) run_trap(SOME, UINT64_MAX, 1);
     else if (!strcmp(what, "subnormal")) {
         // Forty loops that fault, then forty that do not.
-        for (int i = 0; i < 80; i++) run_trap(1025, i < 40 ? 1 : UINT64_MAX, 4);
+        for (int i = 0; i < 80; i++) run_trap(SOME, i < 40 ? 1 : UINT64_MAX, 4);
     }
     else if (!strcmp(what, "absent")) {
         uint64_t data[3] = { 1, 7, 7 };
@@ -417,13 +419,13 @@ int main(int argc, char **argv) {
         // Workers that start before, during and after setup, and right after
         // a dispatch, as a server would start them.
         for (uint64_t i = 0; i < 12; i++) {
-            if (i == value) run_scale(1025, 0, 5000000);
+            if (i == value) run_scale(SOME, 0, 5000000);
             pid_t child = fork();
-            if (!child) { run_trap(1025, 7, 2); vela_gpu_exit(); _exit(3); }
+            if (!child) { run_trap(SOME, 7, 2); vela_gpu_exit(); _exit(3); }
             int status = 0;
             waitpid(child, &status, 0);
             if (!WIFEXITED(status) || WEXITSTATUS(status) != 3) return printf("worker %llu ended with %x\n", i, status), 1;
-            if (i > value) run_scale(1025, 0, HUGE_WORK);
+            if (i > value) run_scale(SOME, 0, HUGE_WORK);
         }
     }
     else return fputs("unknown case\n", stderr), 2;

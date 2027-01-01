@@ -104,6 +104,8 @@ struct vela_gpu_refusal vela_gpu_command_failure(id<MTLCommandBuffer> commands);
 // The least device time of a loop, however many threads share it, because
 // each thread has to finish its own iteration. In nanoseconds.
 double vela_gpu_thread_ns(uint64_t work, MTLSize grid);
+// The same if the loop consists of the slowest operations.
+double vela_gpu_hold_ns(uint64_t work, MTLSize grid);
 // Open a stream, add loops to it, then close it and learn whether the device
 // completed all of them. The caller binds the arrays before and publishes or
 // restores them after.

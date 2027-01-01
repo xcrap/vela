@@ -14,11 +14,14 @@ double vela_gpu_cpu_ns(uint64_t work) { return work / 4.0; }
 // hitch, which only a loop that gains a lot is worth.
 static const double SHORT_HOLD_NS = 100e6, LONG_HOLD_NS = 500e6, GAIN = 10;
 
-// The device needs at least the time of one iteration. More of them than run
-// at once take longer, but the CPU loses even more on those.
+// The gain compares both sides at the usual speed, because an operation that is
+// slow on the device is slow on the CPU as well. The device needs at least the
+// time of one iteration. More of them than run at once take longer, but the CPU
+// loses even more on those.
 bool vela_gpu_holds_too_long(uint64_t work, MTLSize grid) {
-    double thread = vela_gpu_thread_ns(work, grid);
-    return thread > LONG_HOLD_NS || (thread > SHORT_HOLD_NS && vela_gpu_cpu_ns(work) < GAIN * thread);
+    double hold = vela_gpu_hold_ns(work, grid);
+    return hold > LONG_HOLD_NS ||
+        (hold > SHORT_HOLD_NS && vela_gpu_cpu_ns(work) < GAIN * vela_gpu_thread_ns(work, grid));
 }
 
 // Is a loop with this many scalar operations worth a dispatch of about
