@@ -221,7 +221,8 @@ class Particles(unittest.TestCase):
         printed = []
         for command in commands[first:last]:
             with self.subTest(command=command):
-                result = subprocess.run(command, shell=True, cwd=ROOT, capture_output=True, text=True, timeout=300)
+                result = subprocess.run(command, shell=True, cwd=ROOT, env=environment(),
+                                        capture_output=True, text=True, timeout=300)
                 self.assertEqual(result.returncode, 0, result.stderr[-2000:])
                 printed.append(result.stdout)
         return printed

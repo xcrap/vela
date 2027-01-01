@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -147,7 +147,8 @@ class Semantics(unittest.TestCase):
         path = Path(directory.name) / "semantics.vel"
         cls.program = path.with_suffix("")
         path.write_text(source)
-        built = subprocess.run([ROOT / "vela", "build", path, "-o", cls.program], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        built = subprocess.run([ROOT / "vela", "build", path, "-o", cls.program], cwd=ROOT, env=environment(),
+                               capture_output=True, text=True, timeout=120)
         if built.returncode:
             raise AssertionError(built.stdout + built.stderr)
 
@@ -207,7 +208,7 @@ class Metal(unittest.TestCase):
         printer = self.directory / "helpers.vel"
         printer.write_text("import prelude\nfn main() {\n    print(prelude.header())\n"
                            "    for id in 0..prelude.count() { print(prelude.code(id)) }\n}\n")
-        made = subprocess.run([ROOT / "vela", "run", printer], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        made = subprocess.run([ROOT / "vela", "run", printer], cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=120)
         self.assertEqual(made.returncode, 0, made.stderr)
         for group in ("unary", "binary", "shape", "convert", "integer"):
             with self.subTest(group):

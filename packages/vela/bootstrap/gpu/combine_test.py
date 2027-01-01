@@ -6,14 +6,13 @@ plan_test.py checks which of these loops the planner accepts. Here a thread
 with a fault must never add to a result, and a failed dispatch must leave the
 variables as they were, whatever other threads have already combined.
 """
-import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 import plan_test
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -116,10 +115,6 @@ def forms():
     text.append("fn one(n: u64) {\na = u32s(n)\nw = array(n)\nf = f32s(n)\nout = u32s(n + 1)\nfill(mut a, mut w)\n"
                 + "\n".join(calls) + f"\n}}\nfn main() {{\n{sizes}\n}}\n")
     return "\n".join(text)
-
-
-def environment(**more):
-    return {**{k: v for k, v in os.environ.items() if not k.startswith("VELA_")}, **more}
 
 
 @needs_device()

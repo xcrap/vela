@@ -53,7 +53,7 @@ class Program:
             tool.mkdir()
             for name in MODULES:
                 shutil.copy(GPU.parent / f"{name}.vel", tool)
-            run([ROOT / "vela", "build", tool / "fixture.vel", "-o", tool / "fixture"])
+            run([ROOT / "vela", "build", tool / "fixture.vel", "-o", tool / "fixture"], env=environment())
             cls.fixture = tool / "fixture"
 
     def __init__(self, source):
@@ -69,7 +69,7 @@ class Program:
         self.cpu = self.root / "cpu"
         self.metal = self.root / "program.metal"
         table = self.root / "table.s"
-        run([ROOT / "vela", "build", program, "-o", self.cpu])
+        run([ROOT / "vela", "build", program, "-o", self.cpu], env=environment())
         run([self.fixture, program, self.metal, table])
         run(["/usr/bin/as", table, "-o", self.root / "table.o"])
         self.device = self.root / "device"

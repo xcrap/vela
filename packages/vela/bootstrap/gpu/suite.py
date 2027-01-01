@@ -76,9 +76,24 @@ def marked(tests):
             yield test
 
 
+def watch_vela():
+    """Fail a test that starts ./vela without metal.environment(). Started
+    directly, it would rebuild the compiler's tools and hide a failed planner."""
+    start = subprocess.Popen.__init__
+
+    def checked(self, args, *rest, **options):
+        # A command for the shell is one string.
+        program = args.split()[0] if isinstance(args, str) else args[0] if isinstance(args, (list, tuple)) else args
+        if Path(program).name == "vela" and "VELA_GPU_PLANNER" not in (options.get("env") or {}):
+            raise AssertionError(f"start ./vela with env=environment() from metal.py: {args}")
+        start(self, args, *rest, **options)
+    subprocess.Popen.__init__ = checked
+
+
 def run_one(file, report):
     """Run one file in this process and write how many of its tests ran."""
     path = ROOT / file
+    watch_vela()
     sys.path.insert(0, str(path.parent))
     sys.argv = [str(path)]
     spec = importlib.util.spec_from_file_location(path.stem, path)
