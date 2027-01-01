@@ -39,6 +39,8 @@ inline uint atomic_fetch_and_explicit(atomic_uint *to, uint x, std::memory_order
 inline uint atomic_fetch_min_explicit(atomic_uint *to, uint x, std::memory_order) { uint old = *to; if (x < old) *to = x; return old; }
 inline uint atomic_fetch_max_explicit(atomic_uint *to, uint x, std::memory_order) { uint old = *to; if (x > old) *to = x; return old; }
 // Each SIMD group has one thread here.
+inline ulong popcount(ulong x) { return __builtin_popcountl(x); }
+inline uint popcount(uint x) { return __builtin_popcount(x); }
 inline uint simd_sum(uint x) { return x; }
 inline uint simd_or(uint x) { return x; }
 inline uint simd_xor(uint x) { return x; }
@@ -61,7 +63,7 @@ static ulong below(ulong n) { return any() % n; }
 static ulong turns;
 static void tick() { if (++turns > 20000) throw 0; }
 static bool wild, checked_only;
-static ulong extent;
+static ulong extent, quick;
 static ulong number(int width) {
     if (!wild || below(2)) return below(2) ? below(4) : extent + below(3) - (extent != 0);
     const ulong near = (1ul << below(width)) + below(3) - 1;
@@ -125,15 +127,10 @@ def split(text):
     raise AssertionError(f"no end of the call in {text[:80]}")
 
 
-def limits_of(vela, number, place, grid):
-    """What the program passes as the limits of a kernel, in two or four texts.
-    vela is the rewritten program, or one whose loops a fixture sent unchanged."""
+def limits_of(vela, number, grid):
+    """What the program passes as the limits of a kernel, in two or four texts."""
     call = re.search(rf"\bvx_gpu_{number}\((?!a0: )", vela)
-    if call:
-        return split(vela[call.end():])[1:5 if grid else 3]
-    text = re.search(rf"^fn {place}\(.*?^\}}", vela, re.M | re.S)[0]
-    loops = re.findall(r"\bfor (?:mut )?\w+ in (.+?) \{", text)[:2 if grid else 1]
-    return [limit for loop in loops for limit in (loop.split("..") if ".." in loop else ("0", f"{loop}.len"))]
+    return split(vela[call.end():])[1:5 if grid else 3]
 
 
 def driver(kernel, vela):
@@ -141,22 +138,31 @@ def driver(kernel, vela):
     place, name, number, head, body = kernel.groups()
     grid = "uint2 at" in head
     arrays = [(metal, v, not const) for const, metal, v in ARRAY.findall(head)]
-    # A kernel may rely on a limit that is the length of an array, and on nothing else.
-    limits = dict(enumerate(limits_of(vela, number, place, grid), 1))
+    # A kernel may rely on a limit that is the length of an array, and on
+    # nothing else. testing/fixture.vel has no such calls. It trusts the ranges
+    # of each function k_, and only a loop over an array itself in the others.
+    fixture = "vx_gpu_" not in vela
+    fitting = fixture and place.startswith("k_")
+    if fixture:
+        each = re.search(rf"^fn {place}\([^\n]*\n    for (?:mut )?\w+ in (\w+) \{{", vela, re.M)
+        limits = ["0", f"{each[1]}.len"] if each else ["0", "?"] * (1 + grid)
+    else:
+        limits = limits_of(vela, number, grid)
+    limits = dict(enumerate(limits, 1))
     text = [f"static int run_{name}() {{", "    ulong args[40] = {};"]
     for n in sorted({int(n) for n in re.findall(r"args\[(\d+)\]", body)} - set(limits)):
         if not re.search(rf"len_\w+ = args\[{n}\]", body):
             text.append(f"    args[{n}] = {scalar(body, n)};")
     for metal, v, _ in arrays:
         # The program makes one slot for each total, and the kernel relies on it.
-        text.append(f"    Array<{metal}> {v}({'8' if 'gpuTotals' in v else 'size()'});")
+        text.append(f"    Array<{metal}> {v}({'8' if 'gpuTotals' in v else 'extent' if fitting else 'size()'});")
         found = re.search(rf"len_{v[2:]} = args\[(\d+)\]", body)
         if found:
             text.append(f"    args[{found[1]}] = {v}.count;")
     for low in sorted(limits)[::2]:
         named = re.fullmatch(r"(\w+)\.len", limits[low + 1])
         known = named and f"v_{named[1]}" in [v for _, v, _ in arrays]
-        text += [f"    args[{low + 1}] = {f'v_{named[1]}.count' if known else 'limit()'};",
+        text += [f"    args[{low + 1}] = {f'v_{named[1]}.count' if known else 'extent' if fitting else 'limit()'};",
                  f"    args[{low}] = {'0' if limits[low] == '0' else 'below(3) ? 0 : below(extent + 1)'};",
                  f"    if (args[{low}] >= args[{low + 1}]) return 0;"]
     call = f"{name}(args, &fault, {''.join(v + '.data, ' for _, v, _ in arrays)}{'uint2(x, y)' if grid else 'x'});"
@@ -176,17 +182,17 @@ def program(source, vela):
     """The C++ for all kernels of one Metal text, and their names."""
     kernels = list(KERNEL.finditer(source))
     text = re.sub(r"(?m)^( *(?:while|for) \(.*\{|do \{)$", r"\1 tick();", source)
-    text = re.sub(r"if \((quick_k\d+)\(", r"if (!checked_only && \1(", text)
+    text = re.sub(r"if \((quick_k\d+\(.*\))\) return;", r"if (!checked_only && \1) { quick++; return; }", text)
     text = re.sub(r" \[\[\w+(\(\d+\))?\]\]", "", text).replace("kernel void", "static void")
     # The frame comes after the library and before the first kernel.
     at = text.index("using namespace metal;\n") + len("using namespace metal;\n")
     main = ["int main() {"]
     for kernel in kernels:
         name = kernel[2]
-        main += ["    {", "        int found[4] = {};", f"        for (int i = 0; i < {MANY}; i++) {{",
+        main += ["    {", "        int found[4] = {};", "        quick = 0;", f"        for (int i = 0; i < {MANY}; i++) {{",
                  "            wild = i & 1;", "            extent = i % 7 ? below(12) : below(70);", f"            const int got = run_{name}();",
                  f'            if (got < 0) {{ printf("{name} quick version differs in run %d\\n", i); return 1; }}', "            found[got]++;", "        }",
-                 f'        printf("{name} %d %d %d\\n", found[1], found[2], found[3]);', "    }"]
+                 f'        printf("{name} %d %d %d %lu\\n", found[1], found[2], found[3], quick);', "    }"]
     return text[:at] + FRAME + text[at:] + "\n".join(driver(kernel, vela) for kernel in kernels) + "\n".join([*main, "}\n"]), [kernel[2] for kernel in kernels]
 
 
@@ -235,6 +241,10 @@ class Kernels(order_test.Generated):
         os.environ.setdefault("ORDER_SEEDS", "1-12")
 
     def read(self, name, source):
+        # Thousands of single operations take minutes to compile, and
+        # undefined_test.py and operand_test.py look at each one.
+        if not source or str(name).startswith("operands"):
+            return 0
         _, kernels = program(source, self.programs[source])
         with self.subTest(name):
             done = execute(self.work, source, self.programs[source])
@@ -242,8 +252,9 @@ class Kernels(order_test.Generated):
             lines = [line.split() for line in done.stdout.splitlines()]
             self.assertEqual([line[0] for line in lines], kernels)
             self.seen["kernels"] += len(kernels)
-            for column, kind in enumerate(("runs that took too long", "runs with a fault", "complete runs"), 1):
+            for column, kind in enumerate(("runs that took too long", "runs with a fault", "complete runs", "threads that a quick version finished"), 1):
                 self.seen[kind] += sum(int(line[column]) for line in lines)
+            self.assertTrue(any(line[3] != "0" for line in lines))
             self.seen["kernels that never completed"] += sum(line[3] == "0" for line in lines)
         return len(kernels)
 
@@ -255,7 +266,7 @@ class Kernels(order_test.Generated):
         whole = execute(self.work, source, vela)
         self.assertEqual((whole.returncode, whole.stderr), (0, ""))
         self.assertEqual(len(whole.stdout.splitlines()), GUARDED.count(" for i ") + GUARDED.count(" for y "))
-        self.assertNotRegex(whole.stdout, r"(?m) 0$")
+        self.assertNotRegex(whole.stdout, r"(?m) 0 \d+$")
         for name, (check, without, report) in REMOVED.items():
             with self.subTest(name):
                 changed = re.sub(check, without, source)
