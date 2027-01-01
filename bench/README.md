@@ -18,7 +18,7 @@ The [comparison board](https://xcrap.github.io/vela/benchmarks/) covers [all 21 
 
 To reproduce the published charts from the raw reports, run `python3 -B tools/home_comparisons.py --check` for the seven categories and `python3 -B tools/home_benchmarks.py --check` for the three homepage suites. Omit `--check` to regenerate the files.
 
-The [latest standalone report](results/v0.9-linux-hex-blocks/README.md) covers all nine native suites. Vela beat both Rust and Blood on 12 of 27 strict CPU workloads and had lower elapsed medians than both on 14 of 41 workloads. The strict gate failed. The [one-CPU repeat](results/v0.9-linux-hex-blocks/README.md#repeat-on-one-logical-cpu) uses the same three binaries in all six orders twice.
+The [latest standalone report](results/v0.9-linux-quad/README.md) covers all nine native suites. Vela beat both Rust and Blood on 11 of 27 strict CPU workloads and had lower elapsed medians than both on 19 of 41 workloads. The strict gate failed. The [one-CPU repeat](results/v0.9-linux-quad/README.md#repeat-on-one-logical-cpu) uses the same three binaries in all six orders twice.
 
 Count a strict win only against both optimized rivals on the same workload. Report inconclusive results and losses alongside wins. Use elapsed medians to describe observed times. Comparisons between Vela revisions can diagnose regressions and never count as wins.
 
