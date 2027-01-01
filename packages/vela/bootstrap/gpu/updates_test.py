@@ -12,7 +12,6 @@ import unittest
 
 import combine_test
 from metal import needs_device
-from plan_test import UPDATED
 
 # The loop and what it may use: a and w hold random values, n is their length
 # and m the number of elements that the updates can reach.
@@ -143,7 +142,6 @@ TRAPS = (
 )
 
 
-@unittest.skipUnless(UPDATED, "the planner does not select such loops yet")
 @needs_device()
 class Updated(combine_test.Programs):
     def test_every_form(self):
@@ -167,6 +165,15 @@ class Updated(combine_test.Programs):
                     trace = self.same(programs, at, count)
                     self.assertEqual(len(re.findall(r"^vela-gpu: dispatch .* place=work ", trace, re.M)), 3, trace)
                     self.assertEqual(len(re.findall(r"^vela-gpu: fallback .* place=work reason=fault code=4", trace, re.M)), 3, trace)
+
+    def test_spent_budget_undoes_every_update(self):
+        # One thread turns six million times and changes elements on the way.
+        programs = self.spoiled("spent", "k = far[i]\n while k >= bins.len {\n if k % 1000003 == 7 { bins[3] = bins[3] + u32(1) }\n k = k - 1 }\n"
+                                "bins[k % bins.len] = bins[k % bins.len] + u32(1)", "far[at] = 6000000")
+        for at, count in itertools.product((0, 150000, 300006), BINS):
+            with self.subTest(at=at, count=count):
+                trace = self.same(programs, at, count)
+                self.assertEqual(len(re.findall(r"^vela-gpu: fallback .* place=work reason=fault code=5", trace, re.M)), 3, trace)
 
     def test_trap_ends_the_program_like_the_cpu(self):
         for name, loop, spoil in TRAPS:

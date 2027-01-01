@@ -84,7 +84,7 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 
 ## Updates of shared elements
 
-Several iterations may change the same element of an array, as in `bins[v] = bins[v] + 1`, if the loop does nothing else with that array. The planner does not select such loops yet. Both sides follow this form.
+Several iterations may change the same element of an array, as in `bins[v] = bins[v] + 1`, if the loop does nothing else with that array. Both sides follow this form.
 
 - The statement is `a[j] = a[j] op x`, with the same index on both sides and any chain of operations that belong together: `+` with `-`, or one of `&`, `|` and `^`. `a[j]` may not stand on the right of a `-`. `a` is a `u32[]`, or a `u64[]` for the bitwise operations.
 - Inside the loop `a` may appear only in such statements and as `a.len`, and all of them use the same kind of operation. So no iteration can see what another one did, and the order of the updates cannot change the result.

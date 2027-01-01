@@ -1144,10 +1144,6 @@ class Rounding(Case):
                 self.assertIn("calculates with f64", reason)
 
 
-UPDATED = "fn ready() -> bool { return true }" in (Path(__file__).resolve().parent / "updates.vel").read_text()
-
-
-@unittest.skipUnless(UPDATED, "the planner does not select such loops yet")
 class Updates(Case):
     """Stores that combine a value with an element that iterations may share."""
 

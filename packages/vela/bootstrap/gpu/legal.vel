@@ -501,7 +501,6 @@ fn stores(
             for i in 0..needed.len { indices.guard(mut guards, needed[i]) }
             continue
         }
-        if !updates.ready() { return problem }
         problem = updates.shared(nodes, mut kinds, links, b, c, g, name, problem)
         if problem != "" { return problem }
         if c[51] == 0 { c[51] = g }

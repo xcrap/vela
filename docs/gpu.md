@@ -73,6 +73,7 @@ The planner looks at counted `for i in a..b` loops, alone or as two nested ones,
 - The arrays are `u8[]`, `u32[]`, `f32[]` or `u64[]`. A loop can also read the bytes and the length of a `string`, for example to count the lines of a text. In a [group of steps](#loops-over-time-steps) only its length is available, through a local variable.
 - Every iteration stores to its own elements, and no iteration reads an element that another one stores. The planner must be able to prove this from the indices.
 - An iteration may combine a value into an integer variable from outside the loop, as in `total = total + a[i]` or `if x > best { best = x }`, if the loop names that variable nowhere else. This works for sums and differences, for `&`, `|` and `^`, and for the smallest or largest `u32`. A `u64` minimum or maximum needs values that are certain to be below 2^32, such as `w[i] >> 40`. A sum of `f32` values stays on the CPU, because its rounding depends on the order.
+- Iterations may change the same element of a `u32[]`, as a histogram does with `bins[v] = bins[v] + u32(1)`, if the loop uses that array for nothing else. The index has to be the same on both sides, and all such statements of a loop use either `+` and `-` or the same one of `&`, `|` and `^`. In a `u64[]` only the last three work. Such a loop first saves a copy of the whole array, and it is slowest if most iterations hit the same few elements.
 - An iteration may contain further loops, conditions and calls to small functions. It may not use `break` or `return` to leave the offered loop.
 - An iteration creates no array or text and uses no files, callbacks or enums. It can read a number from a record.
 - There is no `f64` arithmetic, which Apple GPUs do not have. Converting an integer with `f32(f64(i))` is allowed.
@@ -199,8 +200,8 @@ A size is rejected if any program returns a different checksum or if a device ru
 ## Limits
 
 - Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.
-- No sum of `f32` values over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
-- No value combined from all iterations inside a [group of steps](#loops-over-time-steps), because the next step may need it. The CPU then waits after each step.
+- No sum of `f32` values over the offered loop or in elements that iterations share, and no loop where one iteration depends on another. A sum inside one iteration is fine.
+- No value combined from all iterations and no elements that iterations share inside a [group of steps](#loops-over-time-steps), because the next step may need it. The CPU then waits after each step.
 - Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
 - A loop with fewer than about 20 iterations, or with more than about 4 million operations in each, stays on the CPU by default. `VELA_GPU=force` and `VELA_GPU=require` run it on the device anyway, where it can [freeze the screen](#controls-and-evidence) until it ends.
 - A loop with at least 200 iterations of about 800,000 to 4 million operations each can run on the device by default and make the screen [stand still for a moment](#controls-and-evidence), for up to about 0.7 seconds on an M4 Pro, and several times in a row if the loop is long.

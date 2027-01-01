@@ -20,9 +20,6 @@ import reduce
 import tree
 import typing
 
-// Off until the fuzz run has compared such kernels with the CPU.
-fn ready() -> bool { return false }
-
 // The operation in the kinds of a store or an element, numbered as in
 // reduce.vel, or zero.
 fn mark(op: u64) -> u64 { return op << 27 }

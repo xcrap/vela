@@ -272,7 +272,6 @@ class Generated(unittest.TestCase):
         self.assertEqual(source.count("kernel void "), len(loops))
         self.read("bytes of strings", source)
 
-    @unittest.skipUnless(plan_test.UPDATED, "the planner does not select such loops yet")
     def test_updates(self):
         loops = [loop for _, loop in updates_test.FAULTS] + [loop for _, loop, _ in updates_test.TRAPS]
         path = self.work / "updates.vel"
