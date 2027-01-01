@@ -507,6 +507,23 @@ class Walk(Base):
                 (self.tree / "a").chmod(0o700)
                 (self.tree / "b").chmod(0o600)
 
+    def test_short_reads(self):
+        """Only APFS and HFS+ may end a file at a short read."""
+        exe = build(self.base / "settled.vel", "import fs\nfn main() {\n" + "".join(
+            f"    print(fs.walkSettled({fd}))\n" for fd in ("0", "99", "0x7fffffff", "0x80000000", "0xffffffff", "1 << 63", "~0")) + "}\n")
+        (self.tree / "a").write_text("x")
+        for source, expected in ((self.tree / "a", sys.platform == "darwin"), ("/dev/null", False)):
+            with open(source) as given:
+                run = subprocess.run([exe], stdin=given, capture_output=True, text=True)
+            self.assertEqual((run.returncode, run.stdout.split()), (0, [str(expected).lower()] + ["false"] * 6))
+        read, write = os.pipe()
+        try:
+            run = subprocess.run([exe], stdin=read, capture_output=True, text=True)
+            self.assertEqual(run.stdout.split(), ["false"] * 7, run.stderr)
+        finally:
+            os.close(read)
+            os.close(write)
+
     def test_compressed_files(self):
         """macOS stores these system files compressed. A short read must still be the end."""
         tested = 0
