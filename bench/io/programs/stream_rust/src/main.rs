@@ -138,6 +138,19 @@ fn main() {
             println!("{total}");
         }
         "copy" => println!("{}", std::fs::copy(&a[3], &a[4]).unwrap()),
+        "cat" if tuned => {
+            let (mut input, mut out) = (open(&a[3]), io::stdout().lock());
+            let mut buffer = vec![0u8; 1 << 20];
+            loop {
+                let got = input.read(&mut buffer).unwrap();
+                if got == 0 { break; }
+                // The descriptor itself. Stdout would look for line ends.
+                let mut raw = std::mem::ManuallyDrop::new(unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(1) });
+                raw.write_all(&buffer[..got]).unwrap();
+            }
+            out.flush().unwrap();
+        }
+        "cat" => { io::copy(&mut open(&a[3]), &mut io::stdout().lock()).unwrap(); }
         "emit" if tuned => {
             let mut out = BufWriter::with_capacity(SIZE, io::stdout().lock());
             for i in 0..a[3].parse::<u64>().unwrap() {

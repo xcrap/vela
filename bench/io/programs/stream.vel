@@ -111,6 +111,7 @@ fn main() {
     } else if mode == "filter" { print(filter(arg(2), arg(3), arg(4))?) }
     else if mode == "filterBlocks" { print(filterBlocks(arg(2), arg(3), arg(4))?) }
     else if mode == "copy" { print(fs.copy(arg(2), arg(3))?) }
+    else if mode == "cat" { fs.copy(arg(2), "/dev/stdout")? }
     else if mode == "emit" { emit(whole(arg(2)))? }
     else if mode == "print" {
         for i in 0..whole(arg(2)) { print(i) }

@@ -120,11 +120,16 @@ def cases(ctx):
         "BSD grep -F": ["/usr/bin/grep", "-F", NEEDLE, path],
     }, Written(b"%d\n" % kept.count(b"\n"), kept, out), size, native, env={"LC_ALL": "C"}))
     body = log * copies
+    # On APFS fs.copy, fs::copy and Blood's copy share storage. The tuned loop
+    # and everything that writes to standard output move the bytes.
     found.append(Case("copy file", {
-        "vela": [vela, "copy", path, out], "rust fs::copy": [rust, "std", "copy", path, out],
+        "vela": [vela, "copy", path, out], "rust std": [rust, "std", "copy", path, out],
         "rust tuned": [rust, "tuned", "copy", path, out], "blood std": [blood, "std", "copy", path, out],
-        "cat": ["/bin/cat", path],
-    }, Written(b"%d\n" % size, body, out), size, native + ("rust fs::copy",)))
+    }, Written(b"%d\n" % size, body, out), size, native))
+    found.append(Case("copy to stdout", {
+        "vela": [vela, "cat", path], "rust std": [rust, "std", "cat", path],
+        "rust tuned": [rust, "tuned", "cat", path], "cat": ["/bin/cat", path],
+    }, Written(b"", body, out), size, native))
     lines = 5_000_000 if full else 50_000
     answer = b"".join(b"%d\n" % i for i in range(lines))
     found.append(Case("emit short lines", {
