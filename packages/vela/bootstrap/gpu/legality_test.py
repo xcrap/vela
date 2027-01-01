@@ -508,6 +508,8 @@ for i in 0..n {
     out[i] = out[i] + t
 }""", [Run(n=299, device=True), Run()]),
     "trap in a function": ("for i in 0..n { out[i] = quotient(a[i], 299 - i) * q }", [Run(n=299, device=True), Run()]),
+    "trap in a function before the store": ("for i in 0..out.len { out[i] = quotient(q, i + k) }",
+                                            runs(1) + runs(0, 2**64 - 399, device=False)),
     "trap in an argument": ("for i in 0..n { big[i] = halved(w[i + 101]) + 1 }", [Run(n=299, device=True), Run()]),
     "trap in an unused call": ("""
 for i in 0..n {
@@ -629,6 +631,9 @@ for i in 0..n {
     "product too small in place": ("""
 f[390] = f32FromBits(u32(0x10000000))
 for mut e in f { e = e * e }""", CPU),
+    "only one check in place": ("""
+f[390] = f32FromBits(u32(1))
+for mut e in f { if e < f32(10.0) { e = -e } }""", CPU),
     "sign of zero": ("for i in 0..n { y = f[i] * f32(0.0)\n f[i] = -y\n big[i] = u64(f32Bits(y)) + 1 }", device()),
 }
 
