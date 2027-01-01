@@ -46,8 +46,9 @@ void vela_gpu_memory_open(id<MTLDevice> device);
 bool vela_gpu_memory_bind(const struct vela_gpu_array *arrays, size_t count,
                           struct vela_gpu_slot *slots, struct vela_gpu_use *use);
 
-// Encode the snapshots this call needs. Call between encoders, before the
-// kernel's own encoder. It may encode nothing.
+// Save the arrays that the kernel both reads and writes. Call before the
+// kernel's own encoder. Large ones are saved by another command buffer on the
+// same queue, so every call must end with commit or rollback.
 void vela_gpu_memory_encode(id<MTLCommandBuffer> commands);
 
 // The kernel completed without a fault. Publish its results.
