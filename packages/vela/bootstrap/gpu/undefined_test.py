@@ -332,7 +332,8 @@ class Helpers(unittest.TestCase):
 
     def test_results(self):
         done = self.run_helpers(self.text)
-        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(done.stderr, "")
+        self.assertEqual(done.returncode, 0)
         lines = [line.split() for line in done.stdout.splitlines()]
         self.assertEqual(len(lines), 3 * len(self.factors)**2 + len(self.words) + len(self.floats) + 16)
 

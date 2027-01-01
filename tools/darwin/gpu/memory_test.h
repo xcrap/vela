@@ -39,7 +39,7 @@ enum { ARENA = 224 << 20, HEADER = 16, EXTENT = 64 << 10 };
 static struct { uint64_t before; uint8_t bytes[ARENA]; } arena;
 static size_t arena_used;
 
-static void *arena_array(size_t count, unsigned shift) {
+static inline void *arena_array(size_t count, unsigned shift) {
     size_t size = ((count << shift) + HEADER + 16) / 16 * 16;
     CHECK(arena_used + size <= ARENA);
     uint64_t *block = (uint64_t *)(arena.bytes + arena_used);
@@ -62,7 +62,7 @@ static void *mapped_at(void *where, size_t count, unsigned shift) {
 
 static void *mapped(size_t count, unsigned shift) { return mapped_at(NULL, count, shift); }
 
-static void unmap(void *array, size_t bytes, bool announce) {
+static inline void unmap(void *array, size_t bytes, bool announce) {
     uint8_t *block = (uint8_t *)array - HEADER;
     if (announce) vela_gpu_memory_unmap((uint64_t)block, mapped_size(bytes));
     CHECK(!munmap(block, mapped_size(bytes)));
