@@ -150,7 +150,8 @@ class ImageTest(unittest.TestCase):
 
     def test_device(self):
         # Once the planner exists, a flagged build that fails is a failure.
-        if not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
+        planner = ROOT / "packages/vela/bootstrap/gpu"
+        if not all((planner / f"{name}.vel").exists() for name in ("main", "shader", "table")):
             self.skipTest("the GPU planner is not in this checkout")
         probe = self.build("image_probe.vel", "gpu-probe", "--with-gpu")
         example = self.build("main.vel", "gpu-example", "--with-gpu")
