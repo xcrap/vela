@@ -142,14 +142,12 @@ class Batches(unittest.TestCase):
         self.run_all([(name, SHARED, WRONG_STEPS, 3) for name in WRONG], self.went_wrong)
 
     def test_finished_steps_are_not_applied_twice(self):
-        # Without these ends, the scenarios could not tell the two cases apart.
-        # The divisor is 2 after the finished steps, so two more steps trap.
+        # The comparison with the ordinary program is in the tests above. This
+        # one shows that it can fail: the same steps applied twice end elsewhere.
         for name in SEPARATING:
-            at = 3
             with self.subTest(scenario=name):
-                self.assertEqual(self.start(self.cpu, name, COPIED, 8, at).returncode, FAIL)
-        twice = self.start(self.cpu, "trapInline", COPIED, 8, 1)
-        self.assertEqual(twice.returncode, TRAP, "a divisor of 2 must survive one step only")
+                self.assertEqual(self.start(self.cpu, name, COPIED, WRONG_STEPS, 3).returncode, FAIL)
+                self.assertEqual(self.start(self.cpu, name + "Repeated", COPIED, WRONG_STEPS, 3).returncode, TRAP)
 
     def test_batches_are_used_where_allowed(self):
         steps = 20

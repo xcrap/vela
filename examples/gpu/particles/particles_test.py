@@ -259,6 +259,22 @@ class Particles(unittest.TestCase):
                 self.assertEqual(len(re.findall(r"^vela-gpu: fallback .*place=particles_drift .*reason=fault code=4",
                                                 trace, re.M)), 8, trace[-1500:])
 
+    def test_step_loops_on_the_device(self):
+        # main.vel reads nothing between steps, so these dispatches may be
+        # grouped. `tumble` holds its step loop, the others call one loop per step.
+        if not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
+            self.skipTest("this checkout has no GPU planner yet")
+        binary = self.build("main", "--with-gpu", suffix="-gpu")
+        for work, count in (("drift", 3001), ("bodies", 257), ("tumble", 3001)):
+            for steps in (0, 1, 2, 3, 100):
+                with self.subTest(work=work, steps=steps):
+                    _, sum_, _ = self.oracle(work, count, steps)
+                    result = subprocess.run([binary, work, str(count), str(steps)], capture_output=True, text=True,
+                                            env={**os.environ, "VELA_GPU": "require", "VELA_GPU_TRACE": "1"})
+                    self.assertEqual(result.stdout, f"{work} {count} particles {steps} steps checksum {sum_}\n",
+                                     result.stderr[-1500:])
+                    self.assertNotIn("vela-gpu: fallback", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

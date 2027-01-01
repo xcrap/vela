@@ -386,7 +386,7 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
     if name == "trapInline" || name == "trapCall" || name == "trapStopInline" || name == "trapStopCall" {
         w[n - 1] = u32(at + 1)
     }
-    if name == "stopInline" || name == "stopCall" || name == "splitCheck" {
+    if name == "stopInline" || name == "stopCall" || name == "splitCheck" || contains(name, "Repeated") {
         // Enough for the steps before the check, too little for twice as many.
         w[n - 1] = u32(at + 2)
     }
@@ -397,6 +397,20 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
     if name == "stopInline" { inlineDivide(mut w, mut q, steps, at) }
     if name == "stopCall" { callDivide(mut w, mut q, steps, at) }
     if name == "splitCheck" { splitCheck(mut w, mut q, steps, at) }
+    // What a batch would do that kept its finished steps and then started over.
+    if name == "stopInlineRepeated" {
+        inlineDivide(mut w, mut q, at, never)
+        inlineDivide(mut w, mut q, steps, at)
+    }
+    if name == "stopCallRepeated" {
+        callDivide(mut w, mut q, at, never)
+        callDivide(mut w, mut q, steps, at)
+    }
+    if name == "splitCheckRepeated" {
+        splitCheck(mut w, mut q, at, never)
+        for i in 0..n { w[i] = w[i] - u32(1) }
+        splitCheck(mut w, mut q, steps, at)
+    }
     if name == "reach" {
         a = u32s(n + at - 1)
         fillWords(mut a, 13, 5)

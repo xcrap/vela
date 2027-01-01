@@ -10,8 +10,9 @@
 // would.
 //
 // OUT receives the complete state after every step, little endian. Standard
-// output reports the FNV checksum of the last state, how many intermediate or
-// stored values were subnormal and the smallest nonzero magnitude.
+// output reports the FNV checksum of the last state, which is the start if there
+// are no steps, how many intermediate or stored values were subnormal and the
+// smallest nonzero magnitude.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -119,7 +120,7 @@ static void roll(struct disc *d) {
 static FILE *out;
 static uint64_t hash;
 static void word(uint32_t w) {
-    fwrite(&w, 4, 1, out);
+    if (out) fwrite(&w, 4, 1, out);
     hash = (hash ^ w) * 0x100000001b3u;
 }
 static void real(float x) {
@@ -156,11 +157,12 @@ int main(int argc, char **argv) {
             d[i].speed[k] = (int64_t)(noise(i, k + 2) >> 4) - 524288;
         }
     }
-    hash = 0xcbf29ce484222325u;
-    for (uint64_t s = 0; s < steps; s++) {
+    if (!steps && fclose(out)) return 2;
+    if (!steps) out = 0;
+    for (uint64_t s = 0; s < (steps ? steps : 1); s++) {
         hash = 0xcbf29ce484222325u;
-        if (bodies) gravitate(b, count);
-        for (uint64_t i = 0; i < count && !bodies; i++) {
+        if (bodies && steps) gravitate(b, count);
+        for (uint64_t i = 0; i < count && !bodies && steps; i++) {
             if (tumble) roll(d + i); else gust(b + i, wind);
         }
         for (int lane = 0; lane < (tumble ? 4 : 6); lane++)
@@ -169,6 +171,6 @@ int main(int argc, char **argv) {
                 else real(lane < 3 ? b[i].at[lane] : b[i].speed[lane - 3]);
             }
     }
-    if (fclose(out)) return 2;
+    if (out && fclose(out)) return 2;
     printf("%llu %llu %.3g\n", (unsigned long long)hash, (unsigned long long)tiny, least);
 }
