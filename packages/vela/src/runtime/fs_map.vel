@@ -1,1 +1,22 @@
-// Mapped files.
+// Public: map mapSparse
+// Mapped files. On a Mac native/map.s maps files of 1 MiB or more without
+// copying them. These bodies read the same bytes everywhere else.
+import linuxsys
+
+// The bytes of a regular file as a Blob. Anything else is an error, and
+// opening it never waits. This body cannot look through a symbolic link,
+// so it leaves the target of one to readBlob.
+fn map(path: string) -> Result<Blob> {
+    if path.len != 0 {
+        fd = linuxsys.osOpen(path, 0)
+        if fd <= 0x7fffffff { linuxsys.osClose(fd) }
+        else if fd == 0 - 22 { return failure(path + ": Not a regular file") }
+    }
+    return readBlob(path)
+}
+
+// The same bytes without reading ahead, for a program that looks at a
+// small part of a large file.
+fn mapSparse(path: string) -> Result<Blob> {
+    return map(path)
+}

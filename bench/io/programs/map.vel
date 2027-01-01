@@ -1,0 +1,35 @@
+// map.vel METHOD WORK REPEAT PATH: open a file again and again. "touch"
+// looks at one byte in every 4 KiB, "sum" at all of them, "head" at one.
+import fs
+
+fn open(method: string, path: string) -> Result<Blob> {
+    if method == "map" { return fs.map(path) }
+    if method == "sparse" { return fs.mapSparse(path) }
+    return readBlob(path)
+}
+
+fn work(kind: string, data: u8[]) -> u64 {
+    sum = data.len
+    if kind == "sum" {
+        for b in data { sum = sum + b }
+    } else if kind == "touch" {
+        for i in 0..(data.len + 4095) / 4096 { sum = sum + data[i * 4096] }
+    } else if data.len != 0 { sum = sum + data[data.len / 2] }
+    return sum
+}
+
+fn main() {
+    repeat = scanCount(arg(3))
+    sum = 0
+    for i in 0..repeat {
+        data = open(arg(1), arg(4))?
+        sum = sum + work(arg(2), data)
+    }
+    print(sum)
+}
+
+fn scanCount(digits: string) -> u64 {
+    n = 0
+    for c in digits { n = n * 10 + c - '0' }
+    return n
+}
