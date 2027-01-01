@@ -14,7 +14,7 @@
 // - A local. It can only hold the result of a constructor or of a call,
 //   never another name. A function cannot return a parameter. `b = move a`
 //   ends the use of a. Reading an array from a record copies it, and so do
-//   building the record, freeze and thaw.
+//   building the record, assigning a field, freeze and thaw.
 // - A closure. It captures scalars and strings, never arrays. plan.vel does
 //   not enter closures at all.
 // - A loop over an array. `for mut x in data` names one element, and the

@@ -201,8 +201,7 @@ for i in 0..n {
 }""")
 
     def test_store_then_load_at_the_same_index(self):
-        self.accepted("for i in 0..n {\n out[i] = out[i] + a[i]\n at = i\n if out[at] > u32(5) { out[i] = out[i + 0 * 1 - 0] }\n}"
-                      .replace("out[i + 0 * 1 - 0]", "u32(5)"))
+        self.accepted("for i in 0..n {\n out[i] = out[i] + a[i]\n at = i\n if out[at] > u32(5) { out[i] = u32(5) }\n}")
 
     def test_many_arrays(self):
         call, _ = self.accepted(
@@ -222,8 +221,7 @@ for i in 0..n {
     def test_every_element_type(self):
         _, plan = self.accepted(
             "for i in 0..n { bytes8[i] = words[i] & 255\n words[i] = bytes8[i] + u64(small[i])\n"
-            " small[i] = u32(i64(3) * s & 7 == 1 && flag || on)\n f[i] = f[i] * f32(f64(i)) + g }"
-            .replace("u32(i64(3) * s & 7 == 1 && flag || on)", "u32(u64(s + 1) & 7)"),
+            " small[i] = u32(u64(s + 1) & 7)\n f[i] = f[i] * f32(f64(i)) + g }",
             parameters="mut bytes8: u8[], mut words: u64[], mut small: u32[], mut f: f32[], n: u64, s: i64, g: f32")
         self.assertIn("mut a3: u64[], mut a4: u8[], mut a5: u32[], a6: i64, mut a7: f32[], a8: f32) -> bool", plan.rewritten.decode())
 
@@ -238,6 +236,15 @@ fn mix(x: u32, y: u64) -> u32 {
     for i in 0..3 { value = value * u32(31) + u32(clamp(y, 255)) }
     return value
 }""")
+
+    def test_builtins_flags_and_continue(self):
+        call, _ = self.accepted("""
+for i in 0..a.len {
+    if a[i] == u32(5) { continue }
+    if on { a[i] = u32(popcount(u64(a[i]))) + f32Bits(f32FromBits(a[i]) * f[i]) }
+    w[i] = u64(f64(f[i])) + u64(i64(f64(f[i])))
+}""", parameters="mut a: u32[], f: f32[], on: bool, mut w: u64[]")
+        self.assertIn("mut a, on, f, mut w)", call)
 
     def test_record_fields_and_constants(self):
         call, _ = self.accepted("for i in 0..box.size { out[i] = a[i] * box.gain + u32(bias) }",
@@ -470,6 +477,9 @@ fn table(w: u64, h: u64, mut out: u32[]) {
 fn spread(n: u64, step: u64, mut out: u32[]) {
     for i in 0..n { out[i * step] = out[i * step] + u32(i & 7) + u32(1) }
 }
+fn overlap(w: u64, h: u64, stride: u64, mut out: u32[]) {
+    for y in 0..h { for x in 0..w { out[y * stride + x] = out[y * stride + x] * u32(3) + u32(x + y & 15) } }
+}
 fn show(a: u32[]) {
     sum = 0
     for i in 0..a.len { sum = sum * 31 + u64(a[i]) }
@@ -483,14 +493,17 @@ fn main() {
     show(out)
     table(200, 350, mut out)
     show(out)
-    // A range wider than the stride and a stride of zero store more than
-    // once to an element. Both have to stay on the CPU.
     spread(10000, 7, mut out)
+    overlap(200, 300, 210, mut out)
+    show(out)
+    // A stride of zero and rows longer than their stride store more than
+    // once to an element. All of these have to stay on the CPU.
     spread(100, 0, mut out)
-    spread(3, 1 << 63 | 1 << 62, mut a)
+    overlap(200, 300, 199, mut out)
+    overlap(200, 300, 0, mut out)
     show(out)
 }
-""".replace("    spread(3, 1 << 63 | 1 << 62, mut a)\n", ""))
+""")
         flagged = self.work / "flagged"
         ordinary = subprocess.run([ROOT / "vela", "run", source], capture_output=True, text=True, env=environment())
         self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
@@ -498,8 +511,8 @@ fn main() {
         for mode in ("off", "force"):
             done = subprocess.run([flagged], capture_output=True, text=True, env={**environment(), "VELA_GPU": mode, "VELA_GPU_TRACE": "1"})
             self.assertEqual((done.returncode, done.stdout), (0, ordinary.stdout), done.stderr)
-        # Five of the six calls may run on the device.
-        self.assertEqual(done.stderr.count("dispatch kernel"), 4, done.stderr)
+        places = re.findall(r"dispatch kernel=\w+ place=(\w+)", done.stderr)
+        self.assertEqual(places, ["main", "scale", "table", "spread", "overlap"], done.stderr)
 
 
 if __name__ == "__main__":
