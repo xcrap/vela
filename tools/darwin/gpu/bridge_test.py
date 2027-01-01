@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "batch.m", "memory.m", "buffers.m")
+SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "stream.m", "batch.m", "memory.m", "buffers.m")
 LINE = re.compile(r"vela-gpu: (dispatch|batch|fallback|summary)((?: [a-z_]+=\S+)+)")
 
 
@@ -145,6 +145,33 @@ class Bridge(unittest.TestCase):
                 self.run_case("batch", mode="force", program="failing", VELA_GPU_FAIL=point)
                 self.assertEqual([f["reason"] for f in self.of("fallback")], [reason])
 
+    def test_a_long_loop_runs_in_pieces(self):
+        # The limit is so low that every loop with enough threads is split.
+        for case in ("spin", "lengths", "planes", "batches"):
+            with self.subTest(case=case):
+                self.run_case(case, mode="require", program="failing", VELA_GPU_PIECE_NS="1000")
+                pieces = [int(f["pieces"]) for f in self.of("dispatch") if "pieces" in f]
+                if case != "batches":
+                    self.assertGreater(max(pieces), 4)
+                    # Each loop counts once.
+                    self.assertEqual(int(self.of("summary")[0]["dispatches"]), len(self.of("dispatch")))
+        # A wrong rate shows only while the device is fast, so on some runs.
+        for _ in range(3):
+            self.run_case("grows", mode="require", program="failing", VELA_GPU_PIECE_NS="100")
+            self.assertGreater(int(self.of("dispatch")[-1].get("pieces", 1)), 4)
+        # An ordinary loop stays whole once its rate is known.
+        self.run_case("spin", mode="require")
+        self.assertNotIn("pieces", self.of("dispatch")[-1])
+
+    def test_a_failure_in_a_later_piece_restores_everything(self):
+        few = {"mode": "force", "program": "failing", "VELA_GPU_PIECE_NS": "1000"}
+        self.run_case("late", **few)
+        self.assertEqual([(f["reason"], f["code"]) for f in self.of("fallback")], [("fault", code) for code in "1234"])
+        self.assertGreater(int(self.of("dispatch")[0]["pieces"]), 4)
+        for point in ("command:3", "encoder:3"):
+            self.run_case("spin", VELA_GPU_FAIL=point, **few)
+            self.one_fallback("command")
+
     def test_ranges_that_no_grid_can_number(self):
         self.run_case("ranges", mode="force")
         self.assertEqual(self.one_fallback("range")["kernel"], "scale")
@@ -195,8 +222,19 @@ class Bridge(unittest.TestCase):
                 self.one_fallback(reason)
                 self.run_case("trap", mode="require", program="failing", status=70, VELA_GPU_FAIL=point)
                 self.assertIn("VELA_GPU=require, but the loop in trapped (trap)", self.errors)
+        for point, detail in (("device", "no_Metal_device"),
+                              ("family", r"unsupported_device_Apple_\w+,_which_lacks_Apple7")):
+            self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL=point)
+            self.assertRegex(self.one_fallback("device")["detail"], f"^{detail}$")
         # An ordinary build has no such switch.
         self.run_case("trap", mode="require", VELA_GPU_FAIL="device")
+
+    def test_a_crashed_compiler_loses_only_the_kernel_at_fault(self):
+        for nth in range(1, 5):
+            self.run_case("lengths", mode="require", program="failing", VELA_GPU_FAIL=f"compiler:{nth}")
+            self.assertEqual(self.of("fallback"), [])
+        self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL="compiler:0")
+        self.assertEqual(self.one_fallback("pipeline")["detail"], "crashed")
 
     def test_a_failed_command_retires_only_its_kernel(self):
         self.run_case("lengths", mode="force", program="failing", VELA_GPU_FAIL="command:3")
@@ -219,6 +257,14 @@ class Bridge(unittest.TestCase):
         for first in range(8):
             self.run_case("storm", first)
             self.assertLessEqual({f["reason"] for f in self.of("fallback")}, {"compiling", "fork"})
+
+    def test_shell_commands_run_as_usual(self):
+        for mode in (None, "off"):
+            self.run_case("commands", mode=mode)
+            self.assertEqual(len(self.of("dispatch")) >= 20, mode is None)
+            self.assertEqual(len(self.of("summary")), 1)
+        names = subprocess.run(["/usr/bin/nm", "-m", self.work / "driver"], text=True, capture_output=True, check=True).stdout
+        self.assertRegex(names, r"non-external \(was a private external\) _fork\n")
 
     def test_repeated_dispatches_keep_memory_flat(self):
         out = self.run_case("repeat", 5000, mode="require", trace=False)

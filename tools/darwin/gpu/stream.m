@@ -1,0 +1,193 @@
+// The command buffers of one loop or one batch, in order. Each is kept to
+// some tens of milliseconds, so that the screen stays responsive and macOS
+// never takes a long loop for a hang. A longer loop runs in pieces of its
+// outer range, sized by what the device needed for the pieces before.
+#import "bridge.h"
+#include <stdlib.h>
+
+// A command buffer ends after this many loops. The first ones are short, to
+// give the device something to do while the program records the rest.
+enum { FIRST = 4, LONGEST = 128, IN_FLIGHT = 4 };
+static const double TARGET_NS = 40e6;
+// Loops that need no more than this many times the target stay whole.
+static const double PATIENCE = 2.5;
+// Fewer threads than this leave cores idle and would not end much sooner.
+static const double THREADS = 16384;
+// Device time for one estimated operation before any was measured. The
+// examples need between a third and all of this.
+static const double USUAL_RATE = 0.01;
+
+struct flight {
+    id<MTLCommandBuffer> commands;
+    double work, expected_ns;
+    uint64_t kernel; // if it holds one loop or a piece of one, otherwise NONE
+    bool piece;
+};
+static const uint64_t NONE = UINT64_MAX;
+
+static struct flight flights[IN_FLIGHT];
+static id<MTLCommandBuffer> current;
+static id<MTLComputeCommandEncoder> encoder;
+static double *rates; // measured for whole loops, 0 if unknown
+
+static struct {
+    uint32_t oldest, flying, recorded, limit;
+    uint64_t kernel;
+    double work, expected_ns; // in the current command buffer, without scale
+    double scale;             // how far this batch is from its estimates
+    double piece_ns, piece_work, pace; // of the loop now in pieces
+    struct vela_gpu_progress done;
+    struct vela_gpu_refusal broken;
+} stream;
+
+static double target_ns(void) {
+#ifdef VELA_GPU_TEST
+    const char *wanted = getenv("VELA_GPU_PIECE_NS");
+    if (wanted) return strtod(wanted, NULL);
+#endif
+    return TARGET_NS;
+}
+
+static bool refuse(struct vela_gpu_refusal refusal) {
+    if (!stream.broken.reason) stream.broken = refusal;
+    return false;
+}
+
+static void finish_oldest(void) {
+    struct flight *flight = &flights[stream.oldest];
+    id<MTLCommandBuffer> commands = flight->commands;
+    flight->commands = nil;
+    stream.oldest = (stream.oldest + 1) % IN_FLIGHT;
+    stream.flying--;
+    [commands waitUntilCompleted];
+    if (commands.status != MTLCommandBufferStatusCompleted || vela_gpu_fails("command"))
+        refuse(vela_gpu_command_failure(commands));
+    uint32_t code = *vela_gpu_fault_word();
+    if (code) refuse((struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = code });
+    double ns = MAX((commands.GPUEndTime - commands.GPUStartTime) * 1e9, 1);
+    stream.done.gpu_ns += (uint64_t)ns;
+    if (stream.broken.reason) return;
+    // Even an empty command buffer takes some microseconds. Without a
+    // correction, a small loop makes a large one look too slow. That costs an
+    // extra piece. Too fast would be worse, since it could then run whole.
+    if (flight->kernel == NONE) stream.scale = ns / flight->expected_ns;
+    else rates[flight->kernel] = ns / flight->work;
+    if (!flight->piece) return;
+    stream.pace = ns / flight->work;
+    stream.piece_ns += ns;
+    stream.piece_work += flight->work;
+    rates[flight->kernel] = stream.piece_ns / stream.piece_work;
+}
+
+static void submit(bool piece) {
+    if (stream.flying == IN_FLIGHT) finish_oldest();
+    [encoder endEncoding];
+    [current commit];
+    flights[(stream.oldest + stream.flying++) % IN_FLIGHT] =
+        (struct flight){ current, stream.work, stream.expected_ns, stream.kernel, piece };
+    encoder = nil;
+    current = nil;
+    stream.recorded = 0;
+    stream.work = stream.expected_ns = 0;
+    stream.limit = MIN(stream.limit * 2, LONGEST);
+}
+
+static bool record(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipeline,
+                   const struct vela_gpu_call *call, double work) {
+    if (!current) current = vela_gpu_open_commands(&encoder);
+    if (!current) return refuse((struct vela_gpu_refusal){ .reason = VELA_GPU_COMMAND });
+    // The encoder runs its loops in order, each after the writes of the one
+    // before. So do tracked buffers from one command buffer to the next.
+    vela_gpu_encode(encoder, index, grid, pipeline, call);
+    stream.kernel = stream.recorded++ ? NONE : index;
+    stream.work += work;
+    stream.expected_ns += work * (rates[index] > 0 ? rates[index] : USUAL_RATE);
+    return true;
+}
+
+// One piece runs while the next one waits behind it, so the device is never
+// idle. The size of a piece follows the measured time of the one before the
+// last. Rows can differ a lot, so it grows slowly and shrinks at once, but
+// not below the number of threads that fills the device. A loop that runs for
+// the first time has no measured rate. The estimate may be far off, as for an
+// inner while loop, so it starts small and takes an eighth at most at a time.
+//
+// The cores run dry at the end of each piece, which costs about the time of
+// half the threads that fill them. Where that would be over some 3%, because
+// few threads do much work each, pieces may be longer.
+static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipeline,
+                  struct vela_gpu_call *call, double work, double rate, bool guess) {
+    bool two = vela_gpu_kernels[index].dims == 2;
+    uint64_t rows = two ? grid.height : grid.width, start = call->words[1];
+    double row = work / rows, target = target_ns(), average = rates[index] > 0 ? rate : 0;
+    double least = THREADS / (two ? grid.width : 1), most = guess ? work / 64 : target / 2 / rate;
+    double largest = guess ? work / 8 : work;
+    if (current) submit(false);
+    stream.piece_ns = stream.piece_work = stream.pace = 0;
+    for (uint64_t at = 0; at < rows && !stream.broken.reason;) {
+        uint64_t count = MIN((uint64_t)MAX(MAX(most / row, least), 1), rows - at);
+        MTLSize piece = two ? MTLSizeMake(grid.width, count, 1) : MTLSizeMake(count, 1, 1);
+        call->words[1] = start + at;
+        if (!record(index, piece, pipeline, call, count * row)) return;
+        submit(true);
+        stream.done.pieces++;
+        at += count;
+        while (stream.flying > (!guess || stream.pace > 0)) finish_oldest();
+        if (!(stream.pace > 0)) continue;
+        // The rows ahead may need more than the last ones. Assume at least
+        // the average of earlier runs, and grow in steps without one.
+        double grown = most * (most * stream.pace < target / 8 ? 4 : 2);
+        double slowest = MAX(stream.pace, average), efficient = 16 * least * row * slowest;
+        double longest = MIN(MAX(target, efficient), PATIENCE * target);
+        most = MIN(MIN(grown, largest), longest / slowest);
+        // A piece that stays short even if its rows are a thousand times
+        // slower than the last ones needs no such care.
+        most = MAX(most, PATIENCE * target / 1000 / slowest);
+    }
+}
+
+void vela_gpu_stream_open(void) {
+    if (!rates) rates = calloc(vela_gpu_kernel_count, sizeof *rates);
+    if (!rates) vela_gpu_stop("out of memory");
+    *vela_gpu_fault_word() = 0;
+    memset(&stream, 0, offsetof(typeof(stream), broken));
+    stream.broken = (struct vela_gpu_refusal){ .reason = VELA_GPU_ACCEPTED };
+    stream.limit = FIRST;
+    stream.scale = 1;
+}
+
+bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
+                         id<MTLComputePipelineState> pipeline, struct vela_gpu_call *call) {
+    if (stream.broken.reason) return false;
+    uint64_t dims = vela_gpu_kernels[index].dims;
+    double rate = (rates[index] > 0 ? rates[index] : USUAL_RATE) * stream.scale;
+    double expected = MAX(work, 1) * rate, target = target_ns();
+    bool guess = !(rates[index] > 0);
+    bool small = grid.width * (double)grid.height < 2 * THREADS || (dims == 2 && grid.height == 1);
+    bool whole = small || (!guess && expected <= PATIENCE * target);
+    @autoreleasepool {
+        stream.done.loops++;
+        if (!whole) split(index, grid, pipeline, call, MAX(work, 1), rate, guess);
+        else if (record(index, grid, pipeline, call, MAX(work, 1))) {
+            stream.done.pieces++;
+            if (stream.recorded >= stream.limit || stream.expected_ns * stream.scale >= target) submit(false);
+        }
+    }
+    return !stream.broken.reason;
+}
+
+void vela_gpu_stream_break(struct vela_gpu_refusal refusal) { refuse(refusal); }
+
+struct vela_gpu_refusal vela_gpu_stream_close(struct vela_gpu_progress *done) {
+    @autoreleasepool {
+        if (current && !stream.broken.reason) submit(false);
+        [encoder endEncoding];
+        encoder = nil;
+        current = nil;
+        while (stream.flying) finish_oldest();
+    }
+    if (vela_gpu_fails("fault"))
+        refuse((struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = VELA_GPU_FAULT_FLOAT });
+    *done = stream.done;
+    return stream.broken;
+}

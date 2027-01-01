@@ -61,8 +61,9 @@ static void child(void) {
 // The linker prefers this to the fork in libSystem. A child dies at once if
 // another thread was initializing a system library, as Metal setup does, so
 // let setup finish first. A pthread_atfork handler cannot wait for it: setup
-// registers handlers of its own, and fork holds their lock by then.
-pid_t fork(void) {
+// registers handlers of its own, and fork holds their lock by then. Only the
+// objects of this program see it. System libraries keep their own.
+__attribute__((visibility("hidden"))) pid_t fork(void) {
     static pid_t (*real)(void);
     if (!real) real = (pid_t (*)(void))dlsym(RTLD_NEXT, "fork");
     vela_gpu_finish_setup();
@@ -86,24 +87,26 @@ __attribute__((constructor)) static void start(void) {
     atexit(vela_gpu_exit);
 }
 
-void vela_gpu_dispatched(uint64_t index, uint64_t n, struct vela_gpu_times times,
-                         const struct vela_gpu_use *use) {
+void vela_gpu_dispatched(uint64_t index, uint64_t n, struct vela_gpu_progress done,
+                         uint64_t wall_ns, const struct vela_gpu_use *use) {
     dispatches++;
     if (!tracing) return;
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
+    char pieces[32] = "";
+    if (done.pieces > 1) snprintf(pieces, sizeof pieces, " pieces=%llu", done.pieces);
     say("vela-gpu: dispatch kernel=%s place=%s n=%llu gpu_ns=%llu wall_ns=%llu "
-        "zero_copy=%u copied_bytes=%llu",
-        kernel->name, kernel->place, n, times.gpu_ns, times.wall_ns,
-        use->zero_copy, use->copied_bytes);
+        "zero_copy=%u copied_bytes=%llu%s",
+        kernel->name, kernel->place, n, done.gpu_ns, wall_ns,
+        use->zero_copy, use->copied_bytes, pieces);
 }
 
-void vela_gpu_batched(uint64_t index, uint64_t steps, uint64_t count,
-                      struct vela_gpu_times times, const struct vela_gpu_use *use) {
-    dispatches += count;
+void vela_gpu_batched(uint64_t index, uint64_t steps, struct vela_gpu_progress done,
+                      uint64_t wall_ns, const struct vela_gpu_use *use) {
+    dispatches += done.loops;
     if (!tracing) return;
     say("vela-gpu: batch place=%s steps=%llu dispatches=%llu gpu_ns=%llu wall_ns=%llu "
         "zero_copy=%u copied_bytes=%llu",
-        vela_gpu_kernels[index].place, steps, count, times.gpu_ns, times.wall_ns,
+        vela_gpu_kernels[index].place, steps, done.loops, done.gpu_ns, wall_ns,
         use->zero_copy, use->copied_bytes);
 }
 

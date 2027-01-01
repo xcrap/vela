@@ -31,7 +31,7 @@ MAIN = (
 # Compiled only for --with-gpu on Apple Silicon. Name each file, because the
 # tests and their drivers live in the same two directories.
 BRIDGE = tuple("tools/darwin/gpu/" + name for name in (
-    "bridge.m batch.m encode.m device.m trace.m memory.m buffers.m bridge.h buffers.h memory.h vela_gpu.h").split())
+    "bridge.m batch.m stream.m encode.m device.m trace.m memory.m buffers.m bridge.h buffers.h memory.h vela_gpu.h").split())
 GPU = [*BRIDGE, ":(glob)packages/vela/bootstrap/gpu/*.vel"]
 # Only an explicitly requested C example needs the C ABI header.
 NATIVE = (

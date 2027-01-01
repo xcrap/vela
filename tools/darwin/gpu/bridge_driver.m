@@ -34,6 +34,8 @@ kernel void fuse(CALL, device const float *a [[buffer(2)]], device const float *
 }
 // work, start, end, trap at, code, values
 kernel void trap(CALL, device ulong *values [[buffer(2)]], uint at [[thread_position_in_grid]]) {
+    // Generated kernels do the same if they might run for long after a fault.
+    if (*(device const uint *)fault) return;
     ulong i = args[1] + at;
     values[i] = values[i] + 1;
     if (i == args[3]) FAIL(uint(args[4]))
@@ -43,6 +45,14 @@ kernel void plane(CALL, device const uchar *in [[buffer(2)]], device uint *out [
                   uint2 at [[thread_position_in_grid]]) {
     ulong row = args[1] + at.y; ulong column = args[3] + at.x;
     out[row * args[5] + column] = uint(in[row * args[5] + column]) + uint(row * 1000 + column);
+}
+// work, start, end, most, out. The cost of an iteration rises in the middle.
+kernel void spin(CALL, device uint *out [[buffer(2)]], uint at [[thread_position_in_grid]]) {
+    ulong i = args[1] + at; ulong half_way = args[4] / 2;
+    ulong turns = args[3] * (i < half_way ? i : args[4] - i) / half_way;
+    uint x = uint(i);
+    for (ulong k = 0; k < turns * turns / args[3]; k++) x = x * 1664525u + 1013904223u;
+    out[i] = x;
 }
 );
 #endif
@@ -56,7 +66,8 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 // work, first step, last step, a, b, c and then 0, 0, verdict
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, ABSENT };
+static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
@@ -64,9 +75,10 @@ const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0 },
     { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN },
     { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END },
+    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0 },
     { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
 };
-const uint64_t vela_gpu_kernel_count = 7;
+const uint64_t vela_gpu_kernel_count = 8;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -164,6 +176,19 @@ static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
     release(in, 1); release(out, 4); release(want, 4);
 }
 
+// Work that the estimate does not show, as in a loop without a known end.
+static void run_spin(uint64_t n, uint64_t most, uint64_t work) {
+    uint32_t *out = array(n, 4), *want = array(n, 4);
+    for (uint64_t i = 0; i < n; i++) {
+        uint64_t turns = most * (i < n / 2 ? i : n - i) / (n / 2);
+        want[i] = (uint32_t)i;
+        for (uint64_t k = 0; k < turns * turns / most; k++) want[i] = want[i] * 1664525u + 1013904223u;
+    }
+    if (!OFFER(SPIN, work, 0, n, most, ADDRESS(out))) memcpy(out, want, n * 4);
+    check("spin", n, out, want, n * 4);
+    release(out, 4); release(want, 4);
+}
+
 // A step loop. Each step reads what the previous one wrote, through both
 // arrays. In the bad step the device faults or the program gives up.
 enum { FINE, FAULT, GIVE_UP };
@@ -179,10 +204,11 @@ static void run_batch(uint64_t n, uint64_t steps, uint64_t bad, int how) {
     uint64_t ok = OFFER(BEGIN, HUGE_WORK, 0, steps, ADDRESS(a), ADDRESS(b), ADDRESS(c));
     if (ok) {
         for (uint64_t s = 0; ok && s < steps; s++) {
-            uint64_t at = how == FAULT && s == bad ? n - 1 : UINT64_MAX;
+            // Later loops would fault differently, but must not run any more.
+            uint64_t at = how == FAULT && s >= bad ? n - 1 : UINT64_MAX, code = s == bad ? 4 : 5;
             ok = !(how == GIVE_UP && s == bad) && OFFER(SCALE, n * 3, 0, n, s + 3, ADDRESS(a), ADDRESS(b)) &&
                 OFFER(SCALE, n * 2, n / 3, n, s, ADDRESS(b), ADDRESS(a)) &&
-                OFFER(TRAP, n * 2, 0, n, at, 4, ADDRESS(c));
+                OFFER(TRAP, n * 2, 0, n, at, code, ADDRESS(c));
         }
         ok = OFFER(END, 0, 0, ok);
         if (ok && how != FINE && bad < steps) { puts("a failed batch was published"); exit(1); }
@@ -284,9 +310,29 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 4; k++) { run_batch(1000, 100, bad[k], how); run_batch(300000, 100, bad[k], how); }
         run_batch(1000, 100, 0, FINE);
     } else if (!strcmp(what, "batch")) { run_batch(5000, 300, 0, FINE); run_batch(5000, 300, 0, FINE);
+    } else if (!strcmp(what, "spin")) {
+        for (int i = 0; i < 3; i++) run_spin(200000, 500, 200000 * 16);
+    } else if (!strcmp(what, "grows")) {
+        // The first loops end almost at once. That must not count as no time
+        // at all, or the last one would seem to need none either.
+        for (int i = 0; i < 20; i++) run_trap(3, UINT64_MAX, 1);
+        run_trap(400000, UINT64_MAX, 1);
+    } else if (!strcmp(what, "late")) {
+        // The last of several pieces fails after the others have stored.
+        for (uint64_t code = 1; code <= 4; code++) run_trap(400000, 399999, code);
+        run_trap(400000, UINT64_MAX, 1);
     } else if (!strcmp(what, "hollow")) {
         run_hollow(1000, value / 3, value % 3, argc > 3 ? strtoull(argv[3], NULL, 10) : HUGE_WORK);
         run_hollow(300000, value / 3, value % 3, HUGE_WORK);
+    } else if (!strcmp(what, "commands")) {
+        // Other ways to start a process, during setup and after it.
+        for (int i = 0; i < 40; i++) {
+            run_scale(1025, 0, i < 20 ? 5000000 : HUGE_WORK);
+            char text[16] = "";
+            FILE *pipe = popen("echo heard", "r");
+            if (!pipe || !fgets(text, sizeof text, pipe) || strcmp(text, "heard\n")) return puts("popen failed"), 1;
+            if (pclose(pipe) || system("exit 3") >> 8 != 3) return puts("a command failed"), 1;
+        }
     } else if (!strcmp(what, "leave")) {
         // Unmap a stranger and then one of the arrays, and exit without END.
         uint64_t n = 300000;

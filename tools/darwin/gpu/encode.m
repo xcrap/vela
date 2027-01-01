@@ -35,8 +35,11 @@ static id<MTLBuffer> fault_buffer(void) {
 
 volatile uint32_t *vela_gpu_fault_word(void) { return fault_buffer().contents; }
 
+// Larger groups are no faster, and if the threads differ in their work, the
+// last large group keeps one core busy while the others wait.
 static MTLSize group(id<MTLComputePipelineState> pipeline, uint64_t dims, MTLSize grid) {
     NSUInteger most = pipeline.maxTotalThreadsPerThreadgroup;
+    if (dims == 1) most = MIN(most, 256);
     NSUInteger width = dims == 2 ? pipeline.threadExecutionWidth : most;
     return MTLSizeMake(MIN(width, grid.width), MIN(most / width, grid.height), 1);
 }
@@ -62,10 +65,6 @@ void vela_gpu_encode(id<MTLComputeCommandEncoder> encoder, uint64_t index, MTLSi
     for (size_t i = 0; i < call->count; i++)
         [encoder setBuffer:call->slots[i].buffer offset:call->slots[i].offset atIndex:2 + i];
     [encoder dispatchThreads:grid threadsPerThreadgroup:group(pipeline, kernel->dims, grid)];
-}
-
-uint64_t vela_gpu_device_ns(id<MTLCommandBuffer> commands) {
-    return (uint64_t)((commands.GPUEndTime - commands.GPUStartTime) * 1e9);
 }
 
 struct vela_gpu_refusal vela_gpu_command_failure(id<MTLCommandBuffer> commands) {
