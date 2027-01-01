@@ -17,19 +17,21 @@ static const double THREADS = 16384;
 // And with fewer than this it would not even end sooner. An M4 Pro takes as
 // long for one thread as for 4,096.
 static const double FULL = 4096;
-// An operation of a single thread took 3.4 ns at full clock and 16 ns at the
-// lowest. Dispatches of 20 ms and more stayed below 6, as the clock rises.
+// An operation of a single thread took 3.4 ns at the full clock of 1,578 MHz
+// and 16 ns at the lowest, 338 MHz. Dispatches of 20 ms and more stayed below
+// 6, as the clock rises meanwhile.
 static const double THREAD_NS = 5;
 // A grid with fewer rows than this is cut across its columns.
 enum { FEW_ROWS = 64 };
 // Device time for one estimated operation before any was measured. The
 // examples need between a third and all of this.
 static const double USUAL_RATE = 0.01;
-// About the most that one estimated operation needs. In a first run, which
-// often meets the device at a low clock, chains of 64-bit divisions took up to
-// 0.57 ns on an M4 Pro and loads from 64 MB up to 0.14. 200 million operations
-// of the former took 50 ms, as the clock rises meanwhile. The assumption for a
-// base M1, which nobody has measured, is three to four times as long.
+// More than an estimated operation of a bounded loop should need. A first run
+// often meets the device at its lowest clock. There, loads from 64 MB took up
+// to 0.05 ns on an M4 Pro, a remainder by a constant 0.04 and sqrt 0.01. Only
+// 64-bit divisions by a variable took more, up to 0.57, and the planner does
+// not vouch for loops with those. A base M1 is assumed to need three to four
+// times as long. Nobody has measured one.
 static const double SLOWEST_RATE = 0.5;
 
 struct flight {
