@@ -22,6 +22,9 @@ fn findBytes(a: u8[], offset: u64, b: string) -> u64 { return scan.find(a, offse
 fn bytesEqual(a: u8[], b: u8[]) -> bool { return scan.equal(a, b) }
 fn stringsEqual(a: string, b: string) -> bool { return a == b }
 fn smaller(a: string, b: string) -> bool { return a < b }
+fn transfer(mut a: u8[], to: u64, b: u8[], start: u64, n: u64) -> bool {
+    return copyBytes(mut a, to, b, start, n)
+}
 
 fn probe(data: u8[], expected: bool, at: u64) {
     if scan.utf8(data, 0, data.len) != expected { fail("view at " + text(at)) }
@@ -65,6 +68,8 @@ extern uint64_t find_bytes(uint8_t *, uint64_t, uint8_t *) __asm__("vx_user.find
 extern uint64_t bytes_equal(uint8_t *, uint8_t *) __asm__("vx_user.bytesEqual");
 extern uint64_t strings_equal(uint8_t *, uint8_t *) __asm__("vx_user.stringsEqual");
 extern uint64_t smaller(uint8_t *, uint8_t *) __asm__("vx_user.smaller");
+extern uint64_t transfer(uint8_t *, uint64_t, uint8_t *, uint64_t, uint64_t)
+    __asm__("vx_user.transfer");
 int main(void) {
     size_t page = sysconf(_SC_PAGESIZE);
     uint8_t *base = mmap(0, page * 3, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -109,6 +114,24 @@ int main(void) {
         uint64_t next = n + 1;
         memcpy(b - 8, &next, 8);
         assert(smaller(a, b) && !smaller(b, a));
+    }
+    // Check both directions of overlap, including exact fits next to
+    // an inaccessible page, and ensure failures preserve every byte.
+    uint64_t len = 34;
+    uint8_t *p = start + page - len, expected[34];
+    memcpy(p - 8, &len, 8);
+    uint64_t offsets[] = {0, 1, 16, 17, 18, 19, 33, 34, 35, UINT64_MAX};
+    for (size_t i = 0; i < sizeof(offsets)/sizeof(*offsets); i++) {
+        for (size_t j = 0; j < sizeof(offsets)/sizeof(*offsets); j++) {
+            for (uint64_t n = 0; n <= 17; n++) {
+                uint64_t to = offsets[i], from = offsets[j];
+                for (uint64_t k = 0; k < len; k++) expected[k] = p[k] = k + 1;
+                int fits = to <= len - n && from <= len - n;
+                if (fits) memmove(expected + to, expected + from, n);
+                assert(transfer(p, to, p, from, n) == (uint64_t)fits);
+                assert(!memcmp(p, expected, len));
+            }
+        }
     }
     // Place the last legal candidate at the page boundary. All other
     // starts match the endpoints but fail at an interior byte.
@@ -468,7 +491,7 @@ fn main() {
         data = bytearray()
         rng = random.Random(487)
         values = [0, 1, (1 << 64) - 1]
-        for bits in range(7, 64, 7):
+        for bits in range(1, 64):
             values.extend(((1 << bits) - 1, 1 << bits, (1 << bits) + 1))
         values.extend(rng.getrandbits(rng.randrange(1, 65)) for _ in range(500))
         for value in values:
@@ -480,6 +503,22 @@ fn main() {
         self.compare("""
 import scan
 
+fn writePair(mut data: u8[], start: u64, x: u64, y: u64) -> u64 {
+    at = scan.putVarint(mut data, start, x)
+    if at == 0 { return 0 }
+    at = scan.putVarint(mut data, at, y)
+    if at == 0 { return 0 }
+    return at
+}
+fn readPair(data: u8[], start: u64, stop: u64, x: u64, y: u64) -> u64 {
+    first = scan.varint(data, start, stop)
+    if first.end == 0 { return 0 }
+    second = scan.varint(data, first.end, stop)
+    if second.end == 0 { return 0 }
+    if first.value != x || second.value != y { fail("pair values") }
+    return second.end
+}
+
 fn main() {
     input = readBlob(arg(1))?
     data = thaw(input)
@@ -490,6 +529,17 @@ fn main() {
         start = i + 9
         pair = scan.varint(view(data, start, n), 0, n)
         if pair.end != n || pair.value != value { fail("round trip") }
+        wide = scan.varint(data, start, data.len)
+        if wide.end != start + n || wide.value != value { fail("lookahead") }
+        dstPair = heap(40)
+        off = i & 15
+        endPair = writePair(mut dstPair, off, value, 300)
+        if endPair != off + n + 2 { fail("pair length") }
+        if readPair(dstPair, off, dstPair.len, value, 300) != endPair { fail("pair end") }
+        if readPair(dstPair, off, endPair-1, value, 300) != 0 { fail("second truncated") }
+        if readPair(dstPair, off, off+n-1, value, 300) != 0 { fail("first truncated") }
+        if writePair(mut dstPair, 39, 1, value) != 0 { fail("second short write") }
+        if writePair(mut dstPair, ~0, value, 1) != 0 { fail("first short write") }
         for space in 0..12 {
             dst = heap(space + 1)
             for mut x in dst { x = 85 }
@@ -516,9 +566,21 @@ fn main() {
     padded = scan.varint(bad, 0, bad.len)
     if padded.end != 10 || padded.value != 0 { fail("padded zero") }
     if scan.putVarint(mut bad, ~0, 17) != 0 { fail("offset overflow") }
+    for k in 0..10 {
+        invalid = scan.varint(data, k, data.len + 1)
+        if invalid.end != 0 || invalid.value != 0 { fail("invalid stop") }
+        reversed = scan.varint(data, ~k, k)
+        if reversed.end != 0 || reversed.value != 0 { fail("invalid start") }
+    }
     print(i)
 }
-""", data, (), ())
+""", data, (
+            "49 89 5e f0 49 89 76 e0",  # forward the previous end to a second call
+            "c4 c2 fa f5 da",  # pext rbx,rax,r10
+            "c4 e2 c3 f5 c2",  # pdep rax,rdi,rdx
+            "62 f1 7f 09 7f 04 33",  # masked store
+        ), (("bmi2", "81 e3 00 00 01 c0", 3), ("no-bmi1", "f7 c3 08 00 00 00", 3),
+            ("scalar", "f7 c3 00 01 00 00", 3)))
 
     def test_hex_mapped_decode(self):
         # Recycle dirty output between successful calls, odd lengths,
@@ -703,7 +765,8 @@ fn main() {
             subprocess.run([sys.executable, "-B", ROOT / "tools/linux/bridge.py",
                             app, obj, "--export", "scan_utf8:uuu", "--export", "parseNumber:u",
                             "--export", "bytesEqual:uu", "--export", "findBytes:uuu",
-                            "--export", "stringsEqual:uu", "--export", "smaller:uu"], check=True, timeout=30)
+                            "--export", "stringsEqual:uu", "--export", "smaller:uu",
+                            "--export", "transfer:uuuuu"], check=True, timeout=30)
             subprocess.run(["cc", "-O2", obj, "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld",
                             "-x", "c", "-", "-o", host], input=GUARD, text=True, timeout=30, check=True)
             code = host.read_bytes()

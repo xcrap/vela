@@ -55,6 +55,41 @@ fn split(doc: string, original: string, mut spans: u64[], base: u64, mut table: 
     }
 }
 
+// Each nonzero ID is the offset of its first occurrence on the left,
+// plus one. If both ID sequences strictly increase (ignoring lines
+// absent from the left), every possible match is unique and ordered.
+// All shortest edit paths must use every such match. Repeats and moves
+// go through the full Myers trace to preserve its deletion tie break.
+fn ordered(spans: u64[], base: u64, count: u64) -> bool {
+    last = 0
+    for i in base..base + count {
+        id = spans[i] >> 32
+        if id != 0 {
+            if id <= last { return false }
+            last = id
+        }
+    }
+    return true
+}
+
+fn markGaps(spans: u64[], base: u64, mut marks: u8[]) {
+    n = spans[0]
+    x = 0
+    for y in 0..spans[1] {
+        line = spans[base + y]
+        if (line >> 32) == 0 {
+            marks[n + y] = 1
+        } else {
+            while spans[2 + x] != line {
+                marks[x] = 1
+                x = x + 1
+            }
+            x = x + 1
+        }
+    }
+    for i in x..n { marks[i] = 1 }
+}
+
 fn larger(x: u64, y: u64) -> u64 {
     if x > y { return x }
     return y
@@ -149,9 +184,13 @@ fn edits(a: string, b: string, n: u64, m: u64, mut spans: u64[], mut marks: u8[]
     stride = 2 * n + m + 1
     split(a, a, mut spans, 2, mut table)
     split(b, a, mut spans, 2 + stride, mut table)
-    for i in n..stride { spans[i + 2] = 0xffffffffffffffff }
     spans[0] = n
     spans[1] = m
+    if ordered(spans, 2, n) && ordered(spans, 2 + stride, m) {
+        markGaps(spans, 2 + stride, mut marks)
+        return
+    }
+    for i in n..stride { spans[i + 2] = 0xffffffffffffffff }
     v = array(n + m + 2)
     head = myers(spans, mut v, mut marks)
     if head.x != 0 || head.y != 0 { fail("invalid edit path") }

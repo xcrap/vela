@@ -31,6 +31,55 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             return exe.read_bytes()
 
+    def test_grouped_stack_pairs(self):
+        # The alternate path skips the first save and last restore. A
+        # branch into the middle of either group must use its incoming SP.
+        body = """
+    mov x19, #5
+    mov x20, #6
+    mov x22, #7
+    mov x27, #8
+    mov x10, sp
+    cmp x19, #5
+    mov x11, #{skip}
+    cbnz x11, .Lsecond
+    stp x29, x30, [sp, #-16]!
+.Lsecond:
+    stp x19, x20, [sp, #-16]!
+    stp x22, x27, [sp, #-16]!
+    mov x19, #0
+    mov x20, #0
+    mov x22, #0
+    mov x27, #0
+    cbnz x11, .Lpop
+    stp xzr, xzr, [sp, #-16]!
+    ldp xzr, xzr, [sp], #16
+.Lpop:
+    ldp x22, x27, [sp], #16
+    ldp x19, x20, [sp], #16
+    cbnz x11, .Lcheck
+    ldp x29, x30, [sp], #16
+.Lcheck:
+    b.ne vc_trap
+    mov x12, sp
+    cmp x10, x12
+    b.ne vc_trap
+    cmp x19, #5
+    b.ne vc_trap
+    cmp x20, #6
+    b.ne vc_trap
+    cmp x22, #7
+    b.ne vc_trap
+    cmp x27, #8
+    b.ne vc_trap
+"""
+        for skip in (0, 1):
+            code = self.execute(body.format(skip=skip))
+            # X19 and X20 followed immediately by X22 and the banked
+            # X27. No intermediate LEA for the second save.
+            self.assertIn(bytes.fromhex("4d 89 4e e0 4d 89 66 e8 66 4d 0f 7e 5e d0"), code)
+            self.assertIn(bytes.fromhex("4d 8b 4e 20 4d 8b 66 28 4d 8d 76 30"), code)
+
     def test_text_copy_layout_guards(self):
         # Custom kernels with identical labels but changed instructions
         # must retain their own copy, append and join implementations.

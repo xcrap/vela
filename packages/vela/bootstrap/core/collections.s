@@ -108,6 +108,46 @@ vc_value_at:
     ldr x0, [x0, x2]
     ret
 
+// x0 = source, x1 = insertion index to check, x2 = destination,
+// x3 = value or increment. Preserve the original key across growth,
+// including when the same map is both source and destination.
+// Native string probes in x86bytes.vel reuse the source entry hash.
+vc_index_intern:
+    mov x4, #2
+    b .Kindex_update
+vc_index_add:
+    mov x4, #1
+    b .Kindex_update
+vc_index_set:
+    mov x4, #0
+.Kindex_update:
+    stp x2, x3, [sp, #-32]!
+    stp x4, x30, [sp, #16]
+    bl vc_key_at
+    mov x1, x0
+    ldr x0, [sp]
+    ldr x4, [sp, #16]
+    str x1, [sp, #16]
+    tbnz x4, #1, .Kindex_intern
+    cbz x4, .Kindex_set
+    bl vc_get
+    ldp x9, x2, [sp]
+    add x2, x2, x0
+    mov x0, x9
+    ldr x1, [sp, #16]
+    b .Kindex_write
+.Kindex_set:
+    ldr x2, [sp, #8]
+.Kindex_write:
+    bl vc_set
+    b .Kindex_done
+.Kindex_intern:
+    bl vc_intern
+.Kindex_done:
+    ldp x1, x30, [sp, #16]
+    add sp, sp, #32
+    ret
+
 vc_get:
     ldur x12, [x0, #-8]
     tbnz x12, #0, .Kword_get

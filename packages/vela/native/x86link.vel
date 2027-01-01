@@ -11,6 +11,7 @@ import x86float
 import x86fixed
 import x86linux
 import x86scan
+import x86varint
 import x86hex
 import x86text
 import x86row
@@ -354,6 +355,11 @@ fn managedCalls(src: u8[], symbols: dict, mut scans: u64[]) {
         w = instruction(src, i)
         if (w & 0xfc000000) != 0x94000000 || scans[i] != 0 { continue }
         target = (i + x86control.signedBits(w, 26)) * 4
+        if target >= 320 && target/4 < scans.len-1 &&
+           x86varint.checked(src, i, scans[target/4], scans) {
+            scans[i] = (68 << 32) | scans[target/4]
+            continue
+        }
         if skip != 0 && target == skip {
             scans[i] = 53 << 32
             continue
@@ -1096,7 +1102,41 @@ fn fixedRows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scr
     }
 }
 
+// Consecutive 64-bit STP pre-decrements or LDP post-increments on
+// SP have independent addresses. Preserve the order of every access,
+// including XZR and repeated registers. Stop before any tagged operation.
+fn stackPairs(src: u8[], i: u64, scans: u64[]) -> u64 {
+    form = instruction(src, i) & 0xffff83e0
+    if form != 0xa9bf03e0 && form != 0xa8c103e0 { return 0 }
+    n = 1
+    while n < 7 && i+n+1 < scans.len && scans[i+n] == 0 &&
+          (instruction(src, i+n) & 0xffff83e0) == form {
+        n = n+1
+    }
+    if n < 2 { return 0 }
+    return n
+}
+
+// Use offsets from the incoming stack pointer and write it once.
+// Seven pairs fit in signed byte displacements in both directions.
+fn stackGroup(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
+    read = (instruction(src, i) & 0x400000) != 0
+    delta = 0
+    p = at
+    for j in i..i+n {
+        w = instruction(src, j)
+        if !read { delta = delta-16 }
+        p = x86memory.directTransfer(mut out, p, 14, w & 31, delta, read)
+        p = x86memory.directTransfer(mut out, p, 14, (w >> 10) & 31, delta+8, read)
+        if read { delta = delta+16 }
+    }
+    p = x86.op(mut out, p, 0x4d8d76) // lea r14,[r14+disp8]
+    return x86.put(mut out, p, 1, delta)
+}
+
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 68 { return x86varint.direct(src, i, tag & 255, offsets, mut out, at) }
+    if tag >> 32 == 63 { return stackGroup(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 62 { return x86reuse.smallJoin(symbols, bss, offsets[i+1], mut out, at) }
     if tag >> 32 == 58 { return x86loop.bytePrefix(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 57 { return booleanBranch(src, i, offsets, mut out, at) }
@@ -1277,6 +1317,10 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
                 if span != 0 { scans[i] = (30 << 32) | span }
             }
         }
+        if scans[i] == 0 {
+            span = stackPairs(src, i, scans)
+            if span != 0 { scans[i] = (63 << 32) | span }
+        }
         if scans[i] == 0 && i+3 < scans.len && scans[i+2] == 0 &&
            (instruction(src, i+1) & 0xffff0fff) == 0x9a9f07e0 &&
            (instruction(src, i+2) & 0xfe00001f) == 0xb4000000 && paired(src, i, scans) {
@@ -1337,7 +1381,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         kind = scans[i] >> 32
         if kind == 29 {
             if at != offsets[i+2] { fail("unstable row transfer size") }
-        } else if kind == 57 || kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
+        } else if kind == 63 || kind == 57 || kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
             length = scans[i] & 0xffffffff
             if kind == 26 || kind == 27 || kind == 28 { length = length & 255 }
             if at != offsets[i+length] { fail("unstable native group size") }

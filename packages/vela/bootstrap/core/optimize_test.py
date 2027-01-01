@@ -39,6 +39,122 @@ class Optimizer(unittest.TestCase):
         self.assertEqual(*results)
         return base.read_text(), final.read_text(), results[0][1].decode()
 
+    def test_indexed_dictionary_updates(self):
+        _, asm, output = self.verify("""
+fn main() {
+    keys = dict()
+    ids = dict(128)
+    copies = dict(128)
+    counts = dict()
+    for i in 0..103 { keys["item" + text(i)] = i }
+    // A previous equal key has a different address and insertion index.
+    ids["item" + text(7)] = 77
+    total = 0
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        total = total + internKey(mut ids, key)
+    }
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        copies[key] = i
+    }
+    counts["item7"] = ~0
+    for i in 0..206 {
+        key = keyAt(keys, i % 103)
+        counts[key] = counts[key] + 1
+        if key != keyAt(keys, i % 103) { fail("lost key") }
+    }
+    print(total)
+    print(ids["item7"])
+    print(copies["item102"])
+    print(counts["item7"])
+    print(counts["item0"])
+}
+""")
+        self.assertEqual(output, "5253\n77\n102\n1\n2\n")
+        for op in ("add", "intern", "set"):
+            self.assertIn(f"bl vc_index_{op}\n", asm)
+
+    def test_indexed_word_map_and_distinct_read(self):
+        # The key local remains usable after the update. A read from
+        # another map must stay independent of the destination.
+        _, asm, output = self.verify("""
+fn main() {
+    keys = wordMap()
+    counts = wordMap()
+    keys[~0] = 17
+    keys[0] = 29
+    counts[~0] = ~0
+    for i in 0..2 {
+        key = keyAt(keys, i)
+        counts[key] = counts[key] + 3
+        print(key)
+    }
+    for i in 0..2 {
+        key = keyAt(keys, i)
+        keys[key] = keys[key] + 2
+    }
+    print(counts[~0])
+    print(counts[0])
+    for i in 0..2 {
+        key = keyAt(keys, i)
+        counts[key] = keys[key] + 3
+    }
+    print(counts[~0])
+    print(counts[0])
+}
+""")
+        self.assertEqual(output, "18446744073709551615\n0\n2\n3\n22\n34\n")
+        self.assertEqual(asm.count("bl vc_index_add\n"), 2)
+        self.assertIn("bl vc_get\nadd x0, x0, #3", asm)
+
+    def test_indexed_collision_and_portable_fallback(self):
+        # Distinct keys with the same full FNV-1a hash. Both probes
+        # must compare the complete key and preserve insertion order.
+        program = """
+fn main() {
+    keys = dict()
+    counts = dict()
+    keys["abcda03fd209"] = 0
+    keys["abcd5d18a202"] = 0
+    for i in 0..2 {
+        key = keyAt(keys, i)
+        counts[key] = i
+    }
+    for i in 0..2 {
+        key = keyAt(keys, i)
+        counts[key] = counts[key] + 3
+    }
+    for i in 0..2 {
+        key = keyAt(keys, i)
+        print(internKey(mut counts, key))
+        print(counts[key])
+    }
+}
+"""
+        for native in (True, False):
+            if not native:
+                kernel = self.runtime.read_text()
+                self.runtime.write_text(kernel.replace(".Kentry_batches_v1:", ""))
+            _, asm, output = self.verify(program)
+            self.assertEqual(output, "0\n3\n1\n4\n")
+            for op in ("add", "intern", "set"):
+                self.assertIn(f"bl vc_index_{op}\n", asm)
+
+    def test_indexed_key_at_bounds(self):
+        _, asm, _ = self.verify("""
+fn main() {
+    keys = dict()
+    target = dict()
+    keys["ok"] = 1
+    for i in 0..2 {
+        key = keyAt(keys, i)
+        target[key] = i
+    }
+}
+""", failure=True)
+        self.assertIn("bl vc_index_set\n", asm)
+
     def test_wrapping_recurrences_and_tails(self):
         _, asm, output = self.verify("""
 fn run(start: u64, end: u64, seed: u64) {

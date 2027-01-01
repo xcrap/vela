@@ -1,0 +1,241 @@
+// Public: index emit checked direct
+// Specialize the managed, pair-returning unsigned base-128 codec.
+import x86
+import x86control
+import x86row
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
+    for i in 0..3 {
+        label = "user_9600_scan_varint"
+        if i == 1 { label = "user_9600_scan_putVarint" }
+        if i == 2 {
+            label = "vc_copy_bytes"
+            if symbols[label] != symbols[".Vcopy_bytes_v1"] { continue }
+        }
+        pos = symbols[label]
+        if pos >= 320 && pos/4 < scans.len-1 && (pos & 3) == 0 { scans[pos/4] = 138+i }
+    }
+}
+
+// Byte 537 in the zeroed register bank follows scanWidth. Cache 1 for
+// scalar, 2 for BMI1+2 and 3 for BMI1+2 plus AVX512F/BW/VL and OS state.
+// CPUID changes RBX, the first argument. Preserve it even on failure.
+fn probe(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x5341ba01000000) // push rbx / r10d = 1
+    leaf = x86.op(mut out, p, 0x31c00fa283f80772)
+    p = x86.op(mut out, leaf+1, 0xb80700000031c9) // CPUID 7,0
+    p = x86.op(mut out, p, 0x0fa2f7c300010000)
+    bmi = x86.op(mut out, p, 0x74)
+    bmi1 = x86.op(mut out, bmi+1, 0xf7c30800000074)
+    p = x86.op(mut out, bmi1+1, 0x41ffc2) // BMI1 and BMI2
+    p = x86.op(mut out, p, 0x81e3000001c0)
+    narrow = x86.op(mut out, p, 0x81fb000001c075)
+    p = x86.op(mut out, narrow+1, 0xb8010000000fa2)
+    p = x86.op(mut out, p, 0xf7d1f7c100000018)
+    os = x86.op(mut out, p, 0x75) // AVX and OSXSAVE
+    p = x86.op(mut out, os+1, 0x31c90f01d0) // XGETBV
+    p = x86.op(mut out, p, 0x25e6000000)
+    state = x86.op(mut out, p, 0x3de600000075)
+    p = x86.op(mut out, state+1, 0x41ffc2)
+    out[leaf] = p-leaf-1
+    out[bmi] = p-bmi-1
+    out[bmi1] = p-bmi1-1
+    out[narrow] = p-narrow-1
+    out[os] = p-os-1
+    out[state] = p-state-1
+    return x86.op(mut out, p, 0x458897190200005b)
+}
+
+// RBX = input, RSI = offset, RDI = exclusive stop. The lowest clear
+// continuation bit selects the end. Compute the cursor independently
+// while PEXT gathers only the payload lanes through that byte.
+fn read(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x483b7bf80f87) // stop > len
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4889f84829f00f82) // stop - offset
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4883f8080f82) // short tail
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x488b043348ba)
+    p = x86.put(mut out, p, 8, 0x8080808080808080)
+    p = x86.op(mut out, p, 0xc4e2f8f2ca0f84) // andn rcx,rax,rdx / no terminator
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0xc4e2a8f3d1) // blsmsk r10,rcx
+    p = x86.op(mut out, p, 0xc442e8f2d2) // andn r10,rdx,r10
+    p = x86.op(mut out, p, 0xc4c2faf5da) // pext rbx,rax,r10
+    p = x86.op(mut out, p, 0xf34c0fbcd1) // tzcnt r10,rcx
+    p = x86.op(mut out, p, 0x41c1ea03)
+    return x86.op(mut out, p, 0x4a8d741601) // end = offset + byte index + 1
+}
+
+// RBX = destination, RSI = offset, RDI = value. Deposit payload and
+// continuation bits into disjoint lanes. Only the exact span is stored.
+fn write(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x488b43f84829f0) // len - offset
+    p = x86.op(mut out, p, 0x0f82)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4883f8080f82)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4889f848c1e838) // value >= 2^56
+    p = x86.op(mut out, p, 0x0f85)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x48ba)
+    p = x86.put(mut out, p, 8, 0x7f7f7f7f7f7f7f7f)
+    p = x86.op(mut out, p, 0xc4e2c3f5c2) // pdep rax,rdi,rdx
+    p = x86.op(mut out, p, 0x4889f94883c901)
+    p = x86.op(mut out, p, 0x480fbdc9) // bsr rcx,value|1
+    // floor(37*i/256) equals floor(i/7) for 0 <= i <= 55.
+    p = x86.op(mut out, p, 0x6bc925c1e908)
+    p = x86.op(mut out, p, 0x41bbffffffff)
+    p = x86.op(mut out, p, 0xc44270f5d3) // r10d = (1 << byte index) - 1
+    p = x86.op(mut out, p, 0x48f7d2)
+    p = x86.op(mut out, p, 0xc4e2abf5d2) // pdep rdx,r10,rdx
+    p = x86.op(mut out, p, 0x4809d0)
+    p = x86.op(mut out, p, 0x438d541201) // store mask includes last byte
+    p = x86.op(mut out, p, 0xc5f892ca)
+    p = x86.op(mut out, p, 0xc4e1f96ec0)
+    p = x86.op(mut out, p, 0x62f17f097f0433)
+    return x86.op(mut out, p, 0x488d5c0e01)
+}
+
+// Check both ranges before the first transfer. Loading the entire
+// selected range before storing preserves memmove semantics on overlap.
+fn copy(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4885ff0f88) // tagged source
+    push(mut bail, p)
+    p = x86.load(mut out, p+4, 1, 4) // count
+    p = x86.op(mut out, p, 0x4883f9100f87)
+    push(mut bail, p)
+    p = x86.load(mut out, p+4, 2, 3) // source offset
+    p = x86.op(mut out, p, 0x488b43f84829f0)
+    p = x86.op(mut out, p, 0x0f82)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4839c80f82)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x488b47f84829d0)
+    p = x86.op(mut out, p, 0x0f82)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4839c80f82)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0xb8ffffffff)
+    p = x86.op(mut out, p, 0xc4e270f5c0) // bzhi eax,eax,ecx
+    p = x86.op(mut out, p, 0xc5f892c8) // kmovw k1,eax
+    p = x86.op(mut out, p, 0x62f17f896f0417)
+    p = x86.op(mut out, p, 0x62f17f097f0433)
+    return x86.op(mut out, p, 0xbb01000000)
+}
+
+fn fast(kind: u64, mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    level = 3
+    if kind == 138 { level = 2 }
+    p = x86.op(mut out, at, 0x4180bf1902000000 | level)
+    p = x86.op(mut out, p, 0x0f82)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4885db0f88) // tagged descriptor
+    push(mut bail, p)
+    if kind == 138 { p = read(mut out, p+4, mut bail) }
+    else if kind == 139 { p = write(mut out, p+4, mut bail) }
+    else { p = copy(mut out, p+4, mut bail) }
+    return p
+}
+
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    bail = vector()
+    p = fast(kind, mut out, at, mut bail)
+    p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
+    cold = p
+    p = x86.op(mut out, p, 0x4180bf1902000000)
+    p = x86.op(mut out, p, 0x0f85) // cached unsupported CPU
+    push(mut bail, p)
+    p = probe(mut out, p+4)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, at)
+    for i in 1..bail.len { x86control.rel(mut out, bail[i], p) }
+    x86control.rel(mut out, bail[0], cold)
+    return p
+}
+
+// Match a direct call followed by saving its value in a local and
+// branching on a nonzero next offset. All suffixes remain independent
+// entries. A miss runs the original call and the original checks.
+fn checked(src: u8[], i: u64, kind: u64, scans: u64[]) -> bool {
+    if kind != 138 && kind != 139 { return false }
+    j = i+1
+    if i+9 >= scans.len-1 { return false }
+    if kind == 138 {
+        if x86row.word(src,j) != 0xa9bf07e0 || x86row.word(src,j+1) != 0x910003e0 { return false }
+        j = j+2
+    }
+    local = x86row.word(src,j) & 31
+    if local < 19 || local > 28 || x86row.word(src,j) != (0xaa0003e0 | local) ||
+       x86row.word(src,j+1) != (0xaa0003e0 | (local << 16)) { return false }
+    j = j+2
+    if kind == 138 {
+        if x86row.word(src,j) != 0xf9400400 { return false } // load pair.end
+        j = j+1
+    }
+    if (x86row.word(src,j) & 0xff00001f) != 0xb5000000 {
+        if x86row.word(src,j) != 0xf100001f || x86row.word(src,j+1) != 0x9a9f17e0 ||
+           (x86row.word(src,j+2) & 0xff00001f) != 0xb4000000 { return false }
+        j = j+2
+    }
+    for k in i+1..j+1 { if scans[k] != 0 { return false } }
+    return true
+}
+
+// Preparing a subsequent call from a local buffer, this pair's end,
+// and a local limit. Preserve both stack stores while forwarding RSI.
+fn forwards(src: u8[], i: u64, local: u64, limit: u64) -> bool {
+    if i < 80 || i >= limit || limit-i < 10 { return false }
+    for k in 0..2 {
+        w = x86row.word(src,i+k*5)
+        reg = (w >> 16) & 31
+        if reg < 19 || reg > 28 || w != (0xaa0003e0 | (reg << 16)) { return false }
+    }
+    return x86row.word(src,i+1) == 0xf81f0fe0 &&
+           x86row.word(src,i+2) == (0xaa0003e0 | (local << 16)) &&
+           x86row.word(src,i+3) == 0xf9400400 && x86row.word(src,i+4) == 0xf81f0fe0 &&
+           x86row.word(src,i+6) == 0xaa0003e2 && x86row.word(src,i+7) == 0xf84107e1 &&
+           x86row.word(src,i+8) == 0xf84107e0 && x86row.word(src,i+9) >> 26 == 37
+}
+
+fn direct(src: u8[], i: u64, kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    bail = vector()
+    p = fast(kind, mut out, at, mut bail)
+    branch = i+3
+    local = x86row.word(src,i+1) & 31
+    if kind == 138 {
+        branch = i+6
+        local = x86row.word(src,i+3) & 31
+        p = x86.op(mut out, p, 0x49895ef0498976f8)
+        p = x86.op(mut out, p, 0x4d8d76f0)
+        p = x86.store(mut out, p, 14, local)
+    } else { p = x86.store(mut out, p, 3, local) }
+    compare = x86row.word(src,branch) == 0xf100001f
+    if compare {
+        // A successful offset lies in 1..buffer.len. Comparing this
+        // positive length with zero sets C alone and CSET EQ yields zero.
+        p = x86.op(mut out, p, 0x49c78700020000)
+        p = x86.put(mut out, p, 4, 1)
+        branch = branch+2
+    }
+    dest = branch+x86control.signedBits(x86row.word(src,branch) >> 5, 19)
+    if kind == 138 && forwards(src, dest, local, offsets.len-1) {
+        p = x86.load(mut out, p, 3, (x86row.word(src,dest) >> 16) & 31)
+        p = x86.op(mut out, p, 0x49895ef0498976e0)
+        p = x86.load(mut out, p, 7, (x86row.word(src,dest+5) >> 16) & 31)
+        // The immediate BL replaces X30 before any read.
+        dest = dest+9
+    } else {
+        if compare { p = x86.op(mut out, p, 0x31db) }
+        else if kind == 138 { p = x86.op(mut out, p, 0x4889f3) } // CBNZ leaves end in X0
+        p = x86.op(mut out, p, 0x488d05)
+        p = x86control.rel(mut out, p, offsets[i+1])
+        p = x86.store(mut out, p, 0, 30)
+    }
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, x86control.target(dest, offsets))
+    for miss in bail { x86control.rel(mut out, miss, p) }
+    return p
+}

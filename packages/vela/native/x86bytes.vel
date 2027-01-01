@@ -44,6 +44,17 @@ fn index(symbols: dict, mut scans: u64[]) {
             }
         }
     }
+    if insertion >= 320 && insertion == symbols[".Kset_string"] && hasKey(symbols, ".Lmanaged_pair_scans") {
+        for k in 0..3 {
+            label = "vc_index_intern"
+            if k == 1 { label = "vc_index_set" }
+            if k == 2 { label = "vc_index_add" }
+            entry = symbols[label]
+            if entry >= 320 && entry/4 < scans.len-1 && (entry & 3) == 0 {
+                scans[entry/4] = 141 + k
+            }
+        }
+    }
     // Tag 2 carries the word index of the managed array allocator.
     if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
     entry = symbols["user_9600_scan_lineLengths"]
@@ -65,6 +76,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind >= 112 && kind <= 115 { return wordProbe(kind, mut out, at) }
     if kind == 116 { return shortKeys(kind, false, 0, mut out, at) }
     if kind == 117 || kind == 118 { return orderedEntry(kind == 117, mut out, at) }
+    if kind >= 141 && kind <= 143 { return indexedKey(kind, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
 }
 
@@ -188,7 +200,18 @@ fn appendEntry(mut out: u8[], at: u64) -> u64 {
     full = x86.op(mut out, p, 0x483b4b0873)
     boundary = x86.op(mut out, full+1, 0xf6c13f74)
     power = x86.op(mut out, boundary+1, 0x488d51ff4885ca74)
-    p = x86.op(mut out, power+1, 0x4c8b5b10)   // ordered entries
+    p = storeEntry(mut out, power+1)
+    out[localKey] = p-localKey-1
+    out[full] = p-full-1
+    out[boundary] = p-boundary-1
+    out[power] = p-power-1
+    return p
+}
+
+// Both probes reach this point with a spare entry in the current
+// batch, an owned key in RSI, and its hash in RAX. Keep RSI intact.
+fn storeEntry(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4c8b5b10)   // ordered entries
     p = x86.op(mut out, p, 0x4d8b54cbf8)        // r10 = entries[count-1]
     p = x86.op(mut out, p, 0x4983c2284d8914cb) // entries[count] = r10 + 40
     p = x86.op(mut out, p, 0x49893249897a08)   // key, value
@@ -200,10 +223,58 @@ fn appendEntry(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x488d4101488903)   // ++count
     p = x86.op(mut out, p, 0x4889cb)           // return insertion index
     p = x86.op(mut out, p, 0x41ffa7f0000000)
-    out[localKey] = p-localKey-1
+    return p
+}
+
+// RBX = source, RSI = index, RDI = target. Read the stored hash once.
+// A different pointer with the same hash needs full string equality,
+// so leave all arguments intact until an identity hit or a clear miss.
+// The ordinary path also handles word maps, bounds errors and growth.
+fn indexedKey(kind: u64, mut out: u8[], at: u64) -> u64 {
+    source = x86.op(mut out, at, 0x48837bf8040f85)
+    outside = x86.op(mut out, source+4, 0x483b330f83)
+    target = x86.op(mut out, outside+4, 0x48837ff8040f85)
+    p = x86.op(mut out, target+4, 0x4c8b5f18)    // r11 = target buckets
+    noTable = x86.op(mut out, p, 0x4d85db0f84)
+    p = x86.op(mut out, noTable+4, 0x488b5310488b14f2) // source entry
+    p = x86.op(mut out, p, 0x488b4210488b12)    // hash, immutable key
+    p = x86.op(mut out, p, 0x488b4f0848ffc9)
+    probe = x86.op(mut out, p, 0x4821c14d8b14cb) // bucket = hash & mask
+    miss = x86.op(mut out, probe, 0x4d85d274)
+    hit = x86.op(mut out, miss+1, 0x49391274)   // stored key pointer
+    compare = x86.op(mut out, hit+1, 0x493942100f84)
+    p = x86.op(mut out, compare+4, 0x4d8b5218eb)
+    p = x86.put(mut out, p, 1, probe-p-1)
+    out[hit] = p-hit-1
+    p = x86.op(mut out, p, 0x4889d6)           // x1 = original key
+    if kind == 141 {
+        p = x86.op(mut out, p, 0x498b5a20)     // intern preserves the value
+    } else {
+        p = x86.load(mut out, p, 0, 3)
+        if kind == 143 {
+            // Preserve the last successful read hint left by get + set.
+            p = x86.op(mut out, p, 0x488b4f084d8914cb)
+            p = x86.op(mut out, p, 0x49034208) // wrapping addition
+        }
+        p = x86.op(mut out, p, 0x498942084c89d3)
+    }
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[miss] = p-miss-1
+    full = x86.op(mut out, p, 0x488b0f483b4f0873)
+    boundary = x86.op(mut out, full+1, 0xf6c13f74)
+    power = x86.op(mut out, boundary+1, 0x4c8d51ff4c85d174)
+    p = x86.op(mut out, power+1, 0x4889d64889fb)
+    if kind == 141 { p = x86.op(mut out, p, 0x31ff) }
+    else { p = x86.load(mut out, p, 7, 3) }
+    p = storeEntry(mut out, p)
     out[full] = p-full-1
     out[boundary] = p-boundary-1
     out[power] = p-power-1
+    x86control.rel(mut out, source, p)
+    x86control.rel(mut out, outside, p)
+    x86control.rel(mut out, target, p)
+    x86control.rel(mut out, noTable, p)
+    x86control.rel(mut out, compare, p)
     return p
 }
 

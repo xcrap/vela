@@ -300,6 +300,7 @@ vc_snapshot:
 // copyBytes(mut dest, offset, src, start, count). Validate both ranges
 // before writing. Copy backwards when a later destination overlaps.
 vc_copy_bytes:
+.Vcopy_bytes_v1:
     tbnz x0, #63, .Vcopy_failed
     ldur x5, [x0, #-8]
     subs x5, x5, x1

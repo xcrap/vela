@@ -1,15 +1,15 @@
 """Small independent differential cases for the Vela benchmark ports."""
 import ctypes as c
-import os
-from pathlib import Path
 import random
 import struct
-import subprocess
 import tempfile
 import unittest
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+if __package__:
+    from .port_library import load_port
+else:
+    from port_library import load_port
+
 WORD = c.c_uint64
 PTR = c.c_void_p
 MASK = (1 << 64) - 1
@@ -59,17 +59,13 @@ def myers(a, b):
 
 
 class Ports(unittest.TestCase):
-    def library(self, name):
+    def library(self, name, *functions):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        asm, path = Path(tmp.name) / "port.s", Path(tmp.name) / "port.dylib"
-        subprocess.run([ROOT / "vela", "asm", HERE / "vela" / (name + ".vel"), "-o", asm],
-                       check=True, env={"VELA_DRIVER": "legacy", **os.environ})
-        subprocess.run(["clang", "-dynamiclib", asm, HERE / "native/timer.c", "-o", path], check=True)
-        return c.CDLL(str(path))
+        return load_port(tmp.name, name, *functions)
 
     def test_tree_tags(self):
-        lib = self.library("trees")
+        lib = self.library("trees", "evaluate", "constants")
         lib.evaluate.argtypes = [PTR, WORD, WORD, WORD]
         lib.evaluate.restype = WORD
         lib.constants.argtypes = [PTR, WORD]
@@ -110,7 +106,7 @@ class Ports(unittest.TestCase):
         self.assertEqual(lib.constants(block, len(block)), expected & MASK)
 
     def test_diff(self):
-        lib = self.library("diff")
+        lib = self.library("diff", "compare", "edits")
         lib.edits.argtypes = [PTR, PTR, WORD, WORD, PTR, WORD, PTR, WORD]
         lib.edits.restype = None
         lib.compare.argtypes = [PTR, PTR]
@@ -124,6 +120,15 @@ class Ports(unittest.TestCase):
         cases = [(b"", b""), (b"\n", b""), (b"", b"\n"), (b"Aa", b"BB"),
                  (b"\nAa\nBB", b"Aa\n\nAa"), (document(128), b""), (b"", document(128))]
         cases.extend((document(rng.randrange(64)), document(rng.randrange(64))) for _ in range(300))
+        # Exercise forced matches and ambiguous edits. An inversion or a
+        # repeated line late in a document must not leave partial marks.
+        for n in (1, 2, 15, 32, 63, 128):
+            a = [str(i).encode() for i in range(n)]
+            b = [v for i, v in enumerate(a) if i % 4]
+            b[1:1] = [b"Aa", b"BB", b"Aa"]
+            for x, y in ((a, b), (a + a[-1:], b), (a, b + b[-1:]),
+                         (a, b[:-2] + b[-2:][::-1]), (b, a)):
+                cases.append((b"\n".join(x), b"\n".join(y)))
         for left, right in cases:
             a, b = left.splitlines(), right.splitlines()
             n, m = len(a), len(b)
@@ -140,7 +145,7 @@ class Ports(unittest.TestCase):
             self.assertEqual(lib.compare(text(left), text(right)), h)
 
     def test_heap(self):
-        lib = self.library("compute")
+        lib = self.library("compute", "heapsort")
         lib.heapsort.argtypes = [WORD]
         lib.heapsort.restype = WORD
         for n in [*range(80), 127, 128, 129, 4097]:

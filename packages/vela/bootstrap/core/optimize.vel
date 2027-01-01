@@ -1643,6 +1643,67 @@ fn reloadLocal(mut dst: stringVector) -> bool {
     return false
 }
 
+// Fuse keyAt followed by an update through the same promoted local.
+// Match only the compiler's complete straight-line argument setup.
+// The helper checks the index first and returns the original key in x1
+// even when a distinct but equal key was already in the destination.
+fn indexedUpdate(mut dst: stringVector, intern: bool) -> bool {
+    n = dst.len
+    if n < 4 { return false }
+    target = promotedSource(dst[n-1], "mov x0, x")
+    if target < 19 || target > 28 { return false }
+    // Width counts the suffix from the key lookup up to the final call.
+    // Intern may save the left operand of a surrounding expression.
+    width = 0
+    if intern {
+        if dst[n-2] != "mov x1, x0" { return false }
+        if dst[n-4] == "bl vc_key_at" { width = 4 }
+        else if n >= 7 && dst[n-7] == "bl vc_key_at" && dst[n-4] == "str x0, [sp, #-16]!" { width = 7 }
+    } else {
+        if n >= 10 && dst[n-10] == "bl vc_key_at" && dst[n-2] == "mov x1, x12" &&
+           dst[n-3] == "mov x2, x0" && dst[n-5] == "mov x12, x0" { width = 10 }
+        else if n >= 13 && dst[n-13] == "bl vc_key_at" && dst[n-2] == "ldr x1, [sp], #16" &&
+                dst[n-3] == "mov x2, x0" && dst[n-5] == "bl vc_get" &&
+                dst[n-6] == dst[n-1] && dst[n-8] == "str x0, [sp, #-16]!" { width = 13 }
+    }
+    if width == 0 { return false }
+    i = n - width
+    store = dst[i+1]
+    if store.len != 11 || !at(store, 0, "mov x") || !at(store, 7, ", x0") { return false }
+    key = number(store, 5, 7)
+    if key < 19 || key > 28 || key == target { return false }
+    operand = ""
+    op = "bl vc_index_intern"
+    if width == 7 {
+        saved = promotedSource(dst[i+2], "mov x0, x")
+        if saved < 19 || saved > 28 || saved == key || dst[i+4] != "mov x0, x" + text(key) { return false }
+        operand = "str x" + text(saved) + ", [sp, #-16]!"
+    }
+    if !intern {
+        if dst[i+2] != "mov x1, x" + text(key) || dst[i+3] != dst[n-1] ||
+           dst[i+4] != "mov x0, x1" { return false }
+        if width == 10 {
+            value = promotedSource(dst[n-4], "mov x0, x")
+            if value < 19 || value > 28 || value == key { return false }
+            operand = "mov x3, x" + text(value)
+            op = "bl vc_index_set"
+        } else {
+            add = dst[n-4]
+            if dst[n-7] != dst[i+2] || !at(add, 0, "add x0, x0, #") { return false }
+            delta = number(add, 13, add.len)
+            if delta > 4095 { return false }
+            operand = "mov x3, #" + text(delta)
+            op = "bl vc_index_add"
+        }
+    }
+    while dst.len > i { pop(mut dst) }
+    if operand != "" { push(mut dst, operand) }
+    push(mut dst, "mov x2, x" + text(target))
+    push(mut dst, op)
+    push(mut dst, "mov x" + text(key) + ", x1")
+    return true
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
@@ -1732,6 +1793,7 @@ fn emit(lines: stringVector) {
             continue
         }
         if s == "ldr x0, [sp], #16" && reloadLocal(mut dst) { continue }
+        if (s == "bl vc_set" || s == "bl vc_intern") && indexedUpdate(mut dst, s == "bl vc_intern") { continue }
         push(mut dst, s)
     }
     if dst.len != 0 { print(joinText(dst, "\n")) }

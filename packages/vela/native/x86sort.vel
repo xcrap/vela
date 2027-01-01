@@ -1,0 +1,193 @@
+// Public: index emit
+// Only the hosted bundler owns the scan_ and net_ namespaces.
+import x86
+import x86control
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
+    for k in 0..2 {
+        label = "user_9600_scan_sortWords"
+        if k == 1 { label = "user_9600_net_sortStrings" }
+        pos = symbols[label]
+        if pos >= 320 && pos / 4 < scans.len - 1 && (pos & 3) == 0 {
+            scans[pos / 4] = 144 + k
+        }
+    }
+}
+
+// The first eight bytes, in big-endian order, decide every comparison
+// unless two prefixes are equal. Check each length before reading. CL
+// selects the top twelve varying bits, ignoring only proven constants.
+fn varying(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x31d24c8b16)       // diff = 0, first = items[0]
+    p = x86.op(mut out, p, 0x49837af8080f82)
+    push(mut misses, p)
+    loop = x86.op(mut out, p+4, 0x4d8b12)       // first prefix
+    p = x86.op(mut out, loop, 0x4c8b1cc6)
+    p = x86.op(mut out, p, 0x49837bf8080f82)    // items[i].len < 8
+    push(mut misses, p)
+    p = x86.op(mut out, p+4, 0x498b0b4c31d1)    // prefix ^ first
+    p = x86.op(mut out, p, 0x4809caffc0)         // diff |= difference
+    p = x86.op(mut out, p, 0x4439c072)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x480fca480fbdca)    // bswap, bsr
+    p = x86.op(mut out, p, 0x0f84)               // all prefixes equal
+    push(mut misses, p)
+    return x86.op(mut out, p+4, 0x31c083e90b0f42c8) // shift = max(0, bit - 11)
+}
+
+fn bucket(strings: bool, scatter: bool, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if !strings {
+        if scatter { p = x86.op(mut out, p, 0x4c89d2) }
+        return x86.op(mut out, p, 0x48c1ea34)    // value >> 52
+    }
+    if scatter { p = x86.op(mut out, p, 0x498b12) } // [r10]
+    else { p = x86.op(mut out, p, 0x488b12) }       // [rdx]
+    p = x86.op(mut out, p, 0x480fca48d3ea)       // bswap, shr rdx,cl
+    return x86.op(mut out, p, 0x81e2ff0f0000)
+}
+
+// Eight inclusive prefix sums per SSE2 vector. Counts and partial
+// sums fit signed 16 bits. Cap each group before scattering, so even
+// adversarial inputs cannot make the final insertion pass quadratic.
+fn accumulate(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x31c0660fefd2)     // offset = 0, carry = 0
+    loop = x86.op(mut out, p, 0x660fefdb)       // largest = 0
+    p = x86.op(mut out, loop, 0xf30f6f0407)
+    p = x86.op(mut out, p, 0x660feed8)           // pmaxsw
+    for j in 0..3 {
+        p = x86.op(mut out, p, 0x660f6fc8)       // copy current partial sums
+        p = x86.op(mut out, p, 0x660f73f900 | (2 << j))
+        p = x86.op(mut out, p, 0x660ffdc1)       // add shifted lanes
+    }
+    p = x86.op(mut out, p, 0x660ffdc2)           // add carry
+    p = x86.op(mut out, p, 0xf30f7f0407)
+    p = x86.op(mut out, p, 0xf30f70d0ff)         // broadcast last lane
+    p = x86.op(mut out, p, 0x660f70d2ff)
+    p = x86.op(mut out, p, 0x83c0103d00200000)
+    p = x86.op(mut out, p, 0x72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0xb818001800)         // two 16-bit limits of 24
+    p = x86.op(mut out, p, 0x660f6ec0)
+    p = x86.op(mut out, p, 0x660f70c000)
+    p = x86.op(mut out, p, 0x660f65d8660fd7c3) // pcmpgtw, pmovmskb
+    p = x86.op(mut out, p, 0x85c00f85)
+    push(mut misses, p)
+    return p+4
+}
+
+// RSI points at the original slots, RDI at 4096 16-bit counters,
+// R9 at scratch and R8 holds the count. Decrement from each group's end
+// while traversing backwards to retain input order within equal digits.
+fn partition(strings: bool, mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x498dbf00080000)   // counters at bank + 2048
+    p = x86.op(mut out, p, 0x31c0)
+    p = x86.op(mut out, p, 0xb900040000f348ab) // zero 1024 qwords
+    p = x86.op(mut out, p, 0x4989f9)            // scratch starts after counters
+    count = x86.op(mut out, p, 0x498dbf00080000)
+    if strings { count = varying(mut out, count, mut misses) }
+    p = x86.op(mut out, count, 0x488b14c6)       // items[i]
+    p = bucket(strings, false, mut out, p)
+    p = x86.op(mut out, p, 0x66ff0457ffc0)       // ++bins[digit], ++i
+    p = x86.op(mut out, p, 0x4439c072)
+    p = x86.put(mut out, p, 1, count-p-1)
+    p = accumulate(mut out, p, mut misses)
+    scatter = x86.op(mut out, p, 0x4489c0)
+    p = x86.op(mut out, scatter, 0xffc84c8b14c6) // items[--i]
+    p = bucket(strings, true, mut out, p)
+    p = x86.op(mut out, p, 0x440fb71c5741ffcb)   // position = bins[digit] - 1
+    p = x86.op(mut out, p, 0x6644891c57)
+    p = x86.op(mut out, p, 0x4f8914d985c075)     // scratch[position] = item
+    return x86.put(mut out, p, 1, scatter-p-1)
+}
+
+// Carry the largest seen word in RCX. Emit the smaller of it and
+// the next input. Only a group of three or more can still need repair.
+// RDI holds the last word of the already sorted output prefix.
+fn words(mut out: u8[], at: u64) -> u64 {
+    loop = x86.op(mut out, at, 0x498b0931ff)     // high = scratch[0], last = 0
+    p = x86.op(mut out, loop, 0x4d8b54c1084889ca) // x = scratch[i+1], value = high
+    p = x86.op(mut out, p, 0x4c39d1490f42ca)     // high = max(high, x)
+    p = x86.op(mut out, p, 0x490f47d24189c3)     // value = min(high, x), j = i
+    repair = x86.op(mut out, p, 0x4839fa72)     // value < last
+    store = x86.op(mut out, repair+1, 0x4889d7)
+    p = x86.op(mut out, store, 0x4a8914deffc0)   // items[j] = value, ++i
+    p = x86.op(mut out, p, 0x448d50014539c272)   // i+1 < n
+    p = x86.put(mut out, p, 1, loop-p-1)
+    done = x86.op(mut out, p, 0x48890cc6eb)      // items[n-1] = high
+    moveAt = done+1
+    out[repair] = moveAt-repair-1
+    p = x86.op(mut out, moveAt, 0x4e8b54def8)   // items[j] = items[j-1]
+    p = x86.op(mut out, p, 0x4e8914de41ffcb74) // stop if --j == 0
+    p = x86.put(mut out, p, 1, store-p-1)
+    p = x86.op(mut out, p, 0x4a3b54def872)
+    p = x86.put(mut out, p, 1, moveAt-p-1)
+    p = x86.op(mut out, p, 0xeb)
+    p = x86.put(mut out, p, 1, store-p-1)
+    out[done] = p-done-1
+    return p
+}
+
+// Keep all pointer moves in scratch until the prefixes uniquely
+// determine the order. The first tie re-enters the stable merge with
+// every original slot still intact, including duplicates.
+fn references(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    loop = x86.op(mut out, at, 0xb801000000)
+    p = x86.op(mut out, loop, 0x4d8b14c1)        // item = scratch[i]
+    compare = x86.op(mut out, p, 0x498b12480fca89c1) // big-endian prefix, j = i
+    p = x86.op(mut out, compare, 0x4d8b5cc9f8)  // previous = scratch[j-1]
+    p = x86.op(mut out, p, 0x498b3b480fcf)
+    p = x86.op(mut out, p, 0x4839fa0f84)         // equal prefix
+    push(mut misses, p)
+    place = x86.op(mut out, p+4, 0x77)
+    p = x86.op(mut out, place+1, 0x4d891cc9ffc975) // shift, --j
+    p = x86.put(mut out, p, 1, compare-p-1)
+    out[place] = p-place-1
+    p = x86.op(mut out, p, 0x4d8914c9ffc0)       // scratch[j] = item
+    p = x86.op(mut out, p, 0x4439c072)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x4889f74c89ce)       // copy all sorted references
+    return x86.op(mut out, p, 0x4489c1f348a5)
+}
+
+fn emit(strings: bool, mut out: u8[], at: u64) -> u64 {
+    // Standalone images and the C bridge reserve 64 KiB at R15.
+    // Stay above registers and short joins (through offset 1215).
+    // Counts occupy [2048,10240), scratch [10240,51200). The only
+    // stack use is six saved registers. Require room above scratch
+    // for those saves and a signal frame. Vela recursion uses R14.
+    // The bridge serializes entry. Neither calls (including callbacks)
+    // nor collection can intervene before restoring all guest registers.
+    p = x86.op(mut out, at, 0x498d8700ff0000)   // bank + 65280
+    space = x86.op(mut out, p, 0x4839c40f82)
+    tagged = x86.op(mut out, space+4, 0x4885db0f88)
+    if strings { p = x86.op(mut out, tagged+4, 0x488b03) }
+    else { p = x86.op(mut out, tagged+4, 0x488b43f8) }
+    p = x86.op(mut out, p, 0x482d80000000)
+    outside = x86.op(mut out, p, 0x483d801300000f87) // 128 <= n <= 5120
+    p = x86.op(mut out, outside+4, 0x565741504151)
+    p = x86.op(mut out, p, 0x4883ec10)
+    p = x86.op(mut out, p, 0x660fd61424)        // save X3, X4 in low halves
+    p = x86.op(mut out, p, 0x660fd65c2408)
+    p = x86.op(mut out, p, 0x4c8d8080000000)
+    if strings { p = x86.op(mut out, p, 0x488b7310) }
+    else { p = x86.op(mut out, p, 0x4889de) }
+    misses = vector()
+    p = partition(strings, mut out, p, mut misses)
+    if strings { p = references(mut out, p, mut misses) }
+    else { p = words(mut out, p) }
+    p = x86.op(mut out, p, 0x31c0eb05)
+    for miss in misses { x86control.rel(mut out, miss, p) }
+    p = x86.op(mut out, p, 0xb801000000)
+    p = x86.op(mut out, p, 0xf30f7e1424)
+    p = x86.op(mut out, p, 0xf30f7e5c2408)
+    p = x86.op(mut out, p, 0x4883c410)
+    p = x86.op(mut out, p, 0x415941585f5e)
+    p = x86.op(mut out, p, 0x85c07507)          // miss resumes ordinary code
+    p = x86.op(mut out, p, 0x41ffa7f0000000)    // success returns through x30
+    x86control.rel(mut out, space, p)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, outside, p)
+    return p
+}
