@@ -21,9 +21,7 @@ ROOT = Path(__file__).resolve().parents[3]
 DRIVER = ROOT / ".build/darwin-arm64/vela-darwin"
 MIB = 1 << 20
 GIB = 1 << 30
-PROGRAM = """import linuxsys
-
-fn number(s: string) -> u64 {
+PROGRAM = """fn number(s: string) -> u64 {
     n = 0
     for c in s { n = n * 10 + c - '0' }
     return n
@@ -50,8 +48,9 @@ fn crowded(path: string, small: string) -> Result {
 fn main() {
     mode = arg(1)
     if mode == "signals" {
-        if linuxsys.osDrain(1) != 0 { fail("no handler") }
-        print("ready")
+        // The altered runtime installs its handler on the first read.
+        ready = readBlob(arg(4))?
+        print("ready " + text(ready.len))
     }
     if mode == "text" {
         read = readFile(arg(2))
@@ -221,30 +220,34 @@ class Files(unittest.TestCase):
             self.assertEqual(self.out.read_bytes(), b"k" * size)
             self.assertEqual(Path(f"{self.out}.text").read_bytes(), b"k" * size)
 
-    def altered(self, size):
-        """Build the probe with a runtime whose fstat reports another size."""
+    def altered(self, name, before, after):
+        """Link the probe with one change to the Darwin runtime."""
         env = dict(os.environ, VELA_DRIVER="self-hosted")
         listing = self.work / "probe.s"
         listing.write_bytes(subprocess.run([ROOT / "vela", "asm", self.source], cwd=ROOT, env=env, check=True,
                                            capture_output=True).stdout)
         kernels = sorted((ROOT / "tools/darwin/native").glob("*.s"))
         runtime = subprocess.check_output([DRIVER, "render", ROOT, "hosted", "vector"])
-        before = b"    ldr x10, [sp, #96]              // st_size\n"
         self.assertEqual(runtime.count(before), 1)
-        runtime = runtime.replace(before, b"    ldr x10, =%d\n" % size)
+        runtime = runtime.replace(before, after)
         program = subprocess.check_output([DRIVER, "program", listing, "vector", *kernels])
-        app = self.work / f"altered-{size}"
+        app = self.work / name
         (self.work / "altered.s").write_bytes(runtime + program)
         (self.work / "abi.s").write_text(".set VELA_HOSTED, 1\n" + (ROOT / "tools/darwin/abi.s").read_text())
         subprocess.run(["/usr/bin/clang", "-arch", "arm64", "-Wl,-stack_size,0x2000000", self.work / "altered.s",
                         self.work / "abi.s", "-o", app], check=True, capture_output=True)
         return app
 
+    def resized(self, size):
+        """Make fstat report another size than the file has."""
+        return self.altered(f"resized-{size}", b"    ldr x10, [sp, #96]              // st_size\n",
+                            b"    ldr x10, =%d\n" % size)
+
     def test_reported_size_is_only_a_hint(self):
         # Every length below was shorter, equal or longer when fstat ran.
         path = self.work / "changing"
         for size in (1, 100, 65536, MIB, 3 * MIB):
-            app = self.altered(size)
+            app = self.resized(size)
             for length in sorted({0, 1, size - 1, size, size + 1, size + 2, 4 * size, 4 * size + 1,
                                   2 * MIB, 2 * MIB + 1, 17 * MIB}):
                 with self.subTest(reported=size, length=length):
@@ -257,7 +260,7 @@ class Files(unittest.TestCase):
             self.same(path, size + 5, "text", app=app)
             path.write_bytes(b"x" * size + b"\0tail")
             self.assertEqual(self.call("text", path, app=app), "error expected NUL-free UTF-8 text")
-        app = self.altered(GIB)
+        app = self.resized(GIB)
         path.write_bytes(b"short")
         self.same(path, 5, app=app)
 
@@ -291,15 +294,29 @@ class Files(unittest.TestCase):
 
     def test_signals(self):
         # The handler has no SA_RESTART. Interrupt both open and read.
+        app = self.altered("signals", b"\nLread_file:\n", b"""
+Lread_file:
+    stp x0, x2, [sp, #-32]!
+    str x30, [sp, #16]
+    mov x0, #1
+    bl _vx_ext_osDrain
+    ldr x30, [sp, #16]
+    ldp x0, x2, [sp], #32
+""")
+        small = self.work / "calm"
+        small.write_bytes(b"abc")
         gate = self.work / "interrupted"
         os.mkfifo(gate)
-        for _ in range(3):
-            process = subprocess.Popen([self.app, "signals", gate, self.out], cwd=self.work,
+        for _ in range(4):
+            process = subprocess.Popen([app, "signals", gate, self.out, small], cwd=self.work,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            self.assertEqual(process.stdout.readline(), b"ready\n")
+            self.assertEqual(process.stdout.readline(), b"ready 3\n")
             for _ in range(5):
                 time.sleep(.01)
                 process.send_signal(signal.SIGTERM)
+            # Let the reader settle in open. A signal that lands during the
+            # rendezvous makes it retry after the writer has paired up.
+            time.sleep(.1)
             with open(gate, "wb", buffering=0) as file:
                 for part in range(10):
                     file.write(bytes([part]) * 1000)
