@@ -81,14 +81,14 @@ class Maps(unittest.TestCase):
         self.assertEqual(proc.stdout.readline(), b"mapped\n")
         return proc
 
-    def compare(self, sizes, inject="", which=("native", "body"), modes=("map", "sparse")):
+    def compare(self, sizes, inject="", which=None, modes=("map", "sparse")):
         rng = random.Random(7)
         block = rng.randbytes(3 * MIB + 70000)
         cases = []
         for n in sizes:
             at = rng.randrange(len(block) - n)
             cases.append((self.file(f"in{n}", block[at:at + n]), self.dir / f"out{n}", block[at:at + n]))
-        for probe in which:
+        for probe in which or self.probes:
             for mode in modes:
                 args = [x for source, target, _ in cases for x in (source, target)]
                 text = self.output(mode, *args, which=probe, inject=inject)
@@ -113,7 +113,8 @@ class Maps(unittest.TestCase):
         locked.chmod(0)
         os.mkfifo(d / "pipe")
         (d / "folder").mkdir()
-        for name, target in (("to_big", big), ("to_folder", d / "folder"), ("dangling", d / "none"), ("loop", d / "loop")):
+        for name, target in (("to_big", big), ("to_folder", d / "folder"), ("dangling", d / "none"), ("loop", d / "loop"),
+                             ("to_pipe", d / "pipe")):
             (d / name).symlink_to(target)
         unicode_name = self.file("café 🗺", b"map")
         refused = "error {}: Not a regular file"
@@ -121,7 +122,7 @@ class Maps(unittest.TestCase):
             (big, "ok"), (d / "to_big", "ok"), (unicode_name, "ok"),
             (d / "none", "error {}: No such file or directory"), (d / "dangling", "error {}: No such file or directory"),
             (big / "x", "error {}: Not a directory"), (d / "loop", "error {}: Too many levels of symbolic links"),
-            (d / "folder", refused), (d / "pipe", refused), ("/dev/null", refused), ("/dev/zero", refused),
+            (d / "folder", refused), (d / "pipe", refused), (d / "to_folder", refused), (d / "to_pipe", refused), ("/dev/null", refused), ("/dev/zero", refused),
         ]
         if os.getuid():
             want.append((locked, "error {}: Permission denied"))
@@ -133,10 +134,6 @@ class Maps(unittest.TestCase):
             huge = self.file("huge", b"")
             os.truncate(huge, (1 << 30) + 1)  # a hole, without blocks on disk
             self.assertEqual(self.output("map", huge, d / "copy", which=probe), f"error {huge}: File too large\n")
-        # A link hides its target from the Vela body, which then reads it.
-        self.assertEqual(self.output("map", d / "to_folder", d / "copy"), f"error {d / 'to_folder'}: Not a regular file\n")
-        (d / "to_pipe").symlink_to(d / "pipe")
-        self.assertEqual(self.output("map", d / "to_pipe", d / "copy"), f"error {d / 'to_pipe'}: Not a regular file\n")
 
     def test_hostile_paths(self):
         # The path is the only argument of both functions. Try every length

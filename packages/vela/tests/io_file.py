@@ -1,4 +1,5 @@
-"""Whole-file reads and writes on macOS, from empty files to 1 GiB.
+"""Whole-file reads and writes on macOS, from empty files to 1 GiB, and
+sizes and ranges on every system.
 
 The reader trusts nothing about a file except what read returns. These tests
 change the size behind its back, both with a synthetic fstat result and with a
@@ -226,12 +227,15 @@ fn main() {
 """
 
 
+APPLE = platform.system() == "Darwin" and platform.machine() == "arm64"
+apple = unittest.skipUnless(APPLE, "about the whole-file reader and writer of a Mac")
+
+
 def pattern(size, seed=0):
     block = random.Random(size ^ seed).randbytes(min(size, 1 << 16))
     return (block * (size // max(len(block), 1) + 1))[:size]
 
 
-@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
 class Files(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -261,6 +265,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.call(mode, path, self.out, app=app), str(size))
         self.assertTrue(filecmp.cmp(path, self.out, shallow=False), (mode, size))
 
+    @apple
     def test_sizes(self):
         path = self.work / "sizes"
         sizes = [*range(0, 40), 4095, 4096, 4097, 16383, 16384, 16385, 65535, 65536, 65537,
@@ -271,6 +276,7 @@ class Files(unittest.TestCase):
             path.write_bytes(pattern(size).translate(bytes(32 + i % 90 for i in range(256))))
             self.same(path, size, "text")
 
+    @apple
     def test_text_is_checked_at_every_size(self):
         path = self.work / "words"
         bad = "error expected NUL-free UTF-8 text"
@@ -284,6 +290,7 @@ class Files(unittest.TestCase):
             path.write_bytes(data)
             self.same(path, size, "text")
 
+    @apple
     def test_limit(self):
         path = self.work / "sparse"
         for size in (GIB, GIB + 1, 3 * GIB):
@@ -301,6 +308,7 @@ class Files(unittest.TestCase):
                          [f"big {refused}", f"text {refused}", "20000000", "6"])
         path.unlink()
 
+    @apple
     def test_errors_and_links(self):
         target = self.work / "target"
         target.write_bytes(b"contents")
@@ -326,6 +334,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.call("blob", "." + "/" * (1023 - 7) + "target"), "8")
         self.assertEqual(self.call("blob", path), "8")
 
+    @apple
     def test_streams(self):
         gate = self.work / "gate"
         os.mkfifo(gate)
@@ -340,6 +349,7 @@ class Files(unittest.TestCase):
             self.assertEqual(self.out.read_bytes(), data)
         self.assertEqual(self.call("blob", "/dev/null"), "0")
 
+    @apple
     def test_writes_replace_contents(self):
         path, source = self.work / "replaced", self.work / "contents"
         old_mask = os.umask(0o022)
@@ -361,6 +371,7 @@ class Files(unittest.TestCase):
                     if inode is not None:
                         self.assertEqual(found.st_ino, inode)
 
+    @apple
     def test_write_errors(self):
         source = self.work / "contents"
         source.write_bytes(b"new")
@@ -390,6 +401,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.call("write", source, target, preexec_fn=limit), f"error {target}: File too large")
         self.assertEqual(target.read_bytes(), b"n" * 40_000)
 
+    @apple
     def test_writes_wait_for_a_pipe(self):
         gate, source = self.work / "sink", self.work / "contents"
         os.mkfifo(gate)
@@ -407,6 +419,7 @@ class Files(unittest.TestCase):
                     out, _ = writer.communicate(timeout=20)
                     self.assertEqual((data, out), (source.read_bytes(), b"ok\n"))
 
+    @apple
     def test_standard_input_keeps_its_offset(self):
         # Opening /dev/stdin can share the descriptor's position, so fstat
         # reports more bytes than remain.
@@ -420,6 +433,7 @@ class Files(unittest.TestCase):
                     self.assertEqual(self.call("blob", "/dev/stdin", self.out, stdin=file), str(size - start))
                 self.assertEqual(self.out.read_bytes(), data[start:])
 
+    @apple
     def test_collections_keep_results(self):
         first, other = self.work / "first", self.work / "other"
         for size in (3000, 200_000, MIB, 9 * MIB):
@@ -440,6 +454,7 @@ class Files(unittest.TestCase):
         self.assertEqual((status, out.read_bytes()), (0, b"%d\n" % answer))
         return usage.ru_maxrss
 
+    @apple
     def test_large_reads_recycle_memory(self):
         folder = self.work / "folder"
         folder.mkdir()
@@ -477,7 +492,9 @@ class Files(unittest.TestCase):
         return app
 
     def both(self, *args):
-        """Run the handle probe with its kernels and with the Vela bodies alone."""
+        """Run the handle probe with its kernels and, on a Mac, with the Vela bodies alone."""
+        if not APPLE:
+            return self.call(*args, app=self.handles)
         if not hasattr(Files, "plain"):
             Files.plain = self.altered("plain", b"Lread_file:\n", b"Lread_file:\n",
                                        source=self.handles.with_suffix(".vel"), kernels=False)
@@ -506,6 +523,8 @@ class Files(unittest.TestCase):
                             ("x" * 1024, "File name too long"), ("x" * 5000, "File name too long")):
             with self.subTest(name=str(name)[:20]):
                 self.assertEqual(self.both("size", name), f"size error {name}: {error}")
+        if not APPLE:
+            return
         # A Mac needs no permission to read the contents. The Vela body does.
         path.write_bytes(b"secret")
         path.chmod(0)
@@ -530,6 +549,7 @@ class Files(unittest.TestCase):
         os.mkfifo(gate)
         self.assertEqual(self.both("range", gate, 0, 8, self.out), f"range error {gate}: Not a regular file")
 
+    @apple
     def test_short_reads_continue(self):
         # Let the kernel return at most 1000 bytes at a time.
         path = self.work / "short"
@@ -555,6 +575,7 @@ class Files(unittest.TestCase):
         self.assertEqual(good[-2:], ["open 8", f"0 {(1 << 64) - 1} 0"])
         self.assertEqual(lines[-8:], [str(c) for c in b"01234567"])
 
+    @apple
     def test_recycled_buffers_hide_old_bytes(self):
         path = self.work / "recycled"
         for size in (4063, 4064, 4095, 4096, 4097, 5000, 65_535, 65_536, MIB - 33, MIB - 1, MIB):
@@ -566,6 +587,7 @@ class Files(unittest.TestCase):
         return self.altered(f"resized-{size}", b"    ldr x10, [sp, #96]              // st_size\n",
                             b"    ldr x10, =%d\n" % size)
 
+    @apple
     def test_reported_size_is_only_a_hint(self):
         # Every length below was shorter, equal or longer when fstat ran.
         path = self.work / "changing"
@@ -587,6 +609,7 @@ class Files(unittest.TestCase):
         path.write_bytes(b"short")
         self.same(path, 5, app=app)
 
+    @apple
     def test_concurrent_changes(self):
         # Every byte equals its offset modulo 251, so any prefix is checkable.
         path = self.work / "racing"
@@ -615,6 +638,7 @@ class Files(unittest.TestCase):
             stop.set()
             worker.join()
 
+    @apple
     def test_signals(self):
         # The handler has no SA_RESTART. Interrupt both open and read.
         app = self.altered("signals", b"\nLread_file:\n", b"""

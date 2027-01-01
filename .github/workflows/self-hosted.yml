@@ -242,22 +242,11 @@ jobs:
           submodules: false
       - name: Build the compiler
         run: ./vela run examples/islands/main.vel
-      - name: Test whole files, ranges, maps, streams and directory walks
+      - name: Test each module, and keep going after a failure
         run: |
-          python3 -B packages/vela/tests/io_file.py
-          python3 -B packages/vela/tests/io_map.py
-          python3 -B packages/vela/tests/io_stream.py
-          python3 -B packages/vela/tests/io_walk.py
-      - name: Test byte search and regular expressions
-        if: success() || failure()
-        run: |
-          python3 -B packages/vela/tests/io_search.py
-          python3 -B packages/vela/tests/io_regex.py
-      - name: Test compression, decompression and checksums against zlib
-        if: success() || failure()
-        run: |
-          python3 -B packages/vela/tests/io_inflate.py
-          python3 -B packages/vela/tests/io_compress.py
-      - name: Test parallel batches
-        if: success() || failure()
-        run: python3 -B packages/vela/tests/io_batch.py
+          failed=
+          for name in file map stream walk search regex inflate compress batch; do
+            echo "== io_$name.py"
+            python3 -B "packages/vela/tests/io_$name.py" || failed="$failed $name"
+          done
+          test -z "$failed" || { echo "failed:$failed"; exit 1; }

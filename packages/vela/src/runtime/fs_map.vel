@@ -4,11 +4,10 @@
 import linuxsys
 
 // The bytes of a regular file as a Blob. Anything else is an error, and
-// opening it never waits. This body cannot look through a symbolic link,
-// so it leaves the target of one to readBlob.
+// opening it never waits. Mode 5 follows links and refuses other kinds.
 fn map(path: string) -> Result<Blob> {
     if path.len != 0 {
-        fd = linuxsys.osOpen(path, 0)
+        fd = linuxsys.osOpen(path, 5)
         if fd <= 0x7fffffff { linuxsys.osClose(fd) }
         else if fd == 0 - 22 { return failure(path + ": Not a regular file") }
     }
