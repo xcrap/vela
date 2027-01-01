@@ -419,6 +419,7 @@ const invariant = 2
 const fromSlot = 32
 const toSlot = 64
 const sharedInput = 96
+const forwarded = 128
 
 // Only replace a complete load, arithmetic operation and store of the
 // same words. Require both intermediates dead afterwards, including in
@@ -567,6 +568,11 @@ fn transfer(nodes: u64[], plan: u64[], op: u64, mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+fn vectorOp(mut out: u8[], at: u64, op: u64, dest: u64, lhs: u64, rhs: u64, pair: bool) -> u64 {
+    head = evex(dest, lhs, rhs, pair)
+    return x86.op(mut out, at, (head << 16) | (op << 8) | 0xc0 | ((dest & 7) << 3) | (rhs & 7))
+}
+
 fn cached(nodes: u64[], i: u64, reg: u64, mut out: u8[], at: u64) -> u64 {
     if reg == ~0 { return at }
     op = nodes[i]
@@ -591,15 +597,286 @@ fn cached(nodes: u64[], i: u64, reg: u64, mut out: u8[], at: u64) -> u64 {
         pair = true
         lhs = 0
     }
-    head = evex(dest, lhs, rhs, pair)
-    return x86.op(mut out, at, (head << 16) | (op << 8) | 0xc0 | ((dest & 7) << 3) | (rhs & 7))
+    return vectorOp(mut out, at, op, dest, lhs, rhs, pair)
 }
 
-fn body(nodes: u64[], end: u64, vex: bool, plan: u64[], mut guards: u64[], mut out: u8[], at: u64) -> u64 {
+// Forward an unchanged retained word through arithmetic that can name
+// it directly. Keep the low register assignment for the ordinary paths.
+// Rematerialize live copies on failed checks only. The final image is
+// used on the back edge as well, so always materialize its inputs.
+fn forward(nodes: u64[], end: u64, mut plan: u64[]) {
+    i = first
+    while i < end {
+        // A load copied back unchanged already occupies its slot.
+        source = nodes[i+left]
+        if nodes[i] == store && plan[i] >= 16 && plan[i] < 32 &&
+           nodes[source] == load && plan[source] == plan[i] {
+            j = source+width
+            while j < i && (nodes[j] != store || nodes[j+offset] != nodes[i+offset]) { j = j+width }
+            if j == i { plan[i] = ~0 }
+        }
+        if nodes[i] == load && nodes[i+high] == 0 && plan[i] >= 16 && plan[i] < 32 &&
+           nodes[i+last] < end && !folded(nodes, i+width, true) {
+            highLane = nodes[i+mate]
+            j = i+width
+            while j <= nodes[i+last] {
+                if nodes[j+high] == 0 {
+                    a = nodes[j+left]
+                    b = nodes[j+right]
+                    peer = nodes[j+mate]
+                    if (nodes[j] == store && nodes[j+offset] == nodes[i+offset]) ||
+                       (highLane != 0 && (a == highLane || b == highLane)) { break }
+                    if a == i || b == i {
+                        if nodes[j] < 0x58 || nodes[a+high] != 0 || nodes[b+high] != 0 ||
+                           (folded(nodes, j, true) && plan[j] == 0) ||
+                           (peer != 0 && (nodes[peer+left] == a || nodes[peer+right] == b)) { break }
+                    }
+                }
+                j = j+width
+            }
+            if j > nodes[i+last] { plan[i] = plan[i]+forwarded }
+        }
+        i = i+width
+    }
+}
+
+fn forwardedReg(tag: u64) -> bool {
+    return tag >= forwarded+16 && tag < forwarded+32
+}
+
+fn copies(nodes: u64[], images: u64[], image: u64, plan: u64[], mut out: u8[], at: u64) -> u64 {
+    p = at
+    copied = 0
+    for d in 0..34 {
+        i = images[image*36+d]
+        if i < first { continue }
+        if nodes[i+high] != 0 { i = nodes[i+mate] }
+        reg = nodes[i+host]
+        if forwardedReg(plan[i]) && (copied & (1 << reg)) == 0 {
+            p = cached(nodes, i, plan[i]-forwarded, mut out, p)
+            copied = copied | (1 << reg)
+        }
+    }
+    return p
+}
+
+fn aliased(nodes: u64[], i: u64, plan: u64[], mut out: u8[], at: u64) -> u64 {
+    tag = plan[i]
+    if tag >= forwarded { return at }
+    a = nodes[i+left]
+    b = nodes[i+right]
+    if nodes[i] >= 0x58 && (forwardedReg(plan[a]) || forwardedReg(plan[b])) {
+        lhs = nodes[a+host]
+        rhs = nodes[b+host]
+        dest = nodes[i+host]
+        if tag >= toSlot { dest = tag-toSlot }
+        else if tag >= fromSlot { rhs = tag-fromSlot }
+        else if tag != 0 {
+            lhs = tag
+            dest = tag
+        }
+        if forwardedReg(plan[a]) { lhs = plan[a]-forwarded }
+        if forwardedReg(plan[b]) { rhs = plan[b]-forwarded }
+        return vectorOp(mut out, at, nodes[i], dest, lhs, rhs, nodes[i+mate] != 0)
+    }
+    if tag != 0 { return cached(nodes, i, tag, mut out, at) }
+    return operation(nodes, i, true, mut out, at)
+}
+
+// Two independent ratios c / (x * sqrt(x)) with a shared invariant c
+// can use a packed root and division. Keep all intermediate roundings.
+// A failure in either lane rejoins the first check. Nothing up to that
+// check is replayed, and the original code handles both checks in order.
+fn root(nodes: u64[], i: u64) -> bool {
+    if i < first+2*width || nodes[i] != checked || nodes[i+left] >= first ||
+       nodes[i+broadcasts] < 2 { return false }
+    m = i-width
+    r = m-width
+    x = nodes[r+left]
+    return nodes[m] == 0x59 && nodes[r] == 0x51 && x >= first && nodes[x+mate] == 0 &&
+           nodes[x+broadcasts] == 0 && nodes[r+mate] == 0 && nodes[m+mate] == 0 &&
+           nodes[r+broadcasts] == 0 && nodes[m+broadcasts] == 0 &&
+           nodes[m+right] == r && nodes[m+left] == x && nodes[i+right] == m
+}
+
+// A separate register assignment for the preview leaves the original
+// snapshots valid. Only count uses in the preview, including high lanes.
+fn previewLast(nodes: u64[], i: u64, stop: u64) -> u64 {
+    peer = nodes[i+mate]
+    until = i
+    j = i+width
+    while j <= stop {
+        if nodes[j+high] == 0 {
+            for k in left..right+1 {
+                v = nodes[j+k]
+                if v == i || (peer != 0 && v == peer) { until = j }
+            }
+        }
+        j = j+width
+    }
+    return until
+}
+
+// Compute a later root's input using only independent arithmetic,
+// unchanged retained loads and registers dead before the first root.
+fn lift(nodes: u64[], a: u64, b: u64, mut plan: u64[], mut early: u64[]) -> bool {
+    if !root(nodes, a) || !root(nodes, b) || nodes[a+left] != nodes[b+left] { return false }
+    r = a-2*width
+    stop = b-2*width
+    if nodes[stop+left]+width != stop { return false }
+    start = stop
+    while start > a+width && nodes[start-width] != store { start = start-width }
+    if start == stop { return false }
+    // XMM0 can carry the second quotient through plain arithmetic.
+    // Keep any intermediate used after the second check in place.
+    skip = start
+    j = a+width
+    while j < b {
+        if nodes[j+high] == 0 && nodes[j+last] > b { skip = j+width }
+        j = j+width
+    }
+    if skip <= start || skip >= stop { return false }
+    j = a+width
+    while j < skip {
+        x = nodes[j+left]
+        y = nodes[j+right]
+        peer = nodes[j+mate]
+        if nodes[j+high] == 0 && (nodes[x+high] != 0 || nodes[y+high] != 0 ||
+           (peer != 0 && (nodes[j] == store && x == nodes[peer+left] ||
+            (y != 0 && y == nodes[peer+right] && nodes[y+broadcasts] < 2 &&
+             !(nodes[y] == load && nodes[y+broadcasts] != 0))))) { return false }
+        j = j+width
+    }
+    // Every input and every value live at the first square root must
+    // survive. The ordinary allocator already joined both lanes' lives.
+    used = array(16)
+    for d in 0..32 {
+        if (nodes[1] & (1 << d)) != 0 { used[x86.assigned(d)-16] = b }
+    }
+    j = first
+    while j < r {
+        if nodes[j+high] == 0 && nodes[j+last] >= r { used[nodes[j+host]] = b }
+        j = j+width
+    }
+    j = start
+    while j < stop {
+        if nodes[j+high] == 0 {
+            if nodes[j] == load {
+                if !folded(nodes, j+width, true) || plan[j] < 16 || plan[j] >= 32 { return false }
+                // eligible() ruled out partial overlaps for this slot.
+                k = a+width
+                while k < start {
+                    if nodes[k] == store && nodes[k+offset] == nodes[j+offset] { return false }
+                    k = k+width
+                }
+            } else {
+                if (nodes[j] != 0x58 && nodes[j] != 0x59 && nodes[j] != 0x5c) ||
+                   (plan[j] != 0 && (plan[j] < fromSlot || plan[j] >= toSlot)) ||
+                   nodes[j+broadcasts] != 0 || nodes[nodes[j+left]+high] != 0 { return false }
+                peer = nodes[j+mate]
+                for arg in left..right+1 {
+                    v = nodes[j+arg]
+                    if v < start && v >= first && (v >= r || nodes[v] != load) { return false }
+                    if peer != 0 && nodes[peer+arg] == v { return false }
+                }
+                reg = 0
+                for n in 1..16 {
+                    if used[n] <= j {
+                        reg = n
+                        break
+                    }
+                }
+                if reg == 0 { return false }
+                early[j+host] = reg
+                if peer != 0 { early[peer+host] = reg }
+                used[reg] = previewLast(nodes, j, stop)
+            }
+        }
+        j = j+width
+    }
+    // Only the first check needs a branch. No skipped value survives
+    // the second check. On failure the original code recomputes them.
+    j = skip
+    while j < b {
+        if nodes[j] < 0x51 { return false }
+        j = j+width
+    }
+    // Spare fields in each plan record mark the lifted range, the
+    // second quotient and where to skip its now redundant arithmetic.
+    plan[r+1] = start
+    plan[r+2] = stop
+    plan[b+1] = 1
+    plan[skip+3] = b
+    plan[invariant] = plan[invariant] | (1 << (nodes[a+left]/width))
+    return true
+}
+
+fn schedule(nodes: u64[], end: u64, mut plan: u64[], mut early: u64[]) {
+    for k in 0..end { early[k] = nodes[k] }
+    prev = 0
+    j = first
+    while j < end {
+        if nodes[j] == checked {
+            if prev != 0 && lift(nodes, prev, j, mut plan, mut early) { prev = 0 }
+            else { prev = j }
+        }
+        j = j+width
+    }
+}
+
+fn doubleRoot(nodes: u64[], r: u64, plan: u64[], early: u64[], mut guards: u64[], count: u64,
+              mut out: u8[], at: u64) -> u64 {
+    p = at
+    j = plan[r+1]
+    stop = plan[r+2]
+    while j < stop {
+        if early[j+high] == 0 && early[j] != load {
+            p = aliased(early, j, plan, mut out, p)
+        }
+        j = j+width
+    }
+    x = nodes[nodes[r+left]+host]
+    y = early[early[stop+left]+host]
+    m = nodes[r+width+host]
+    a = r+2*width
+    q = nodes[a+host]
+    numerator = nodes[nodes[a+left]+host]
+    p = registers(mut out, p, 0x66, 0x14, x, y)
+    p = registers(mut out, p, 0x66, 0x51, nodes[r+host], x)
+    p = vectorOp(mut out, p, 0x59, m, x, nodes[r+host], true)
+    // Shift away each sign bit exactly as LSL X2,X1,#1 does. VPTESTNMQ
+    // produces a set bit for either zero, preserving subnormals and NaNs.
+    p = x86.op(mut out, p, 0xc4e17973f001 ^ ((m & 8) << 34) ^ ((m & 7) << 8))
+    p = x86.op(mut out, p, 0x62f2fe0827c8) // vptestnmq k1,xmm0,xmm0
+    p = x86.op(mut out, p, 0xc5f898c90f85) // kortestw k1,k1 / jnz
+    guards[count] = p
+    p = vectorOp(mut out, p+4, 0x5e, q, numerator, m, true)
+    p = registers(mut out, p, 0x66, 0x70, 0, q)
+    p = x86.op(mut out, p, 0xee)
+    return broadcast(nodes, a, q, mut out, p)
+}
+
+fn body(nodes: u64[], end: u64, vex: bool, plan: u64[], early: u64[], mut guards: u64[], mut out: u8[], at: u64) -> u64 {
     p = at
     count = 0
     i = first
     while i < end {
+        if plan.len != 0 {
+            if plan[i+3] != 0 { i = plan[i+3] }
+            if plan[i+1] == 1 {
+                p = registers(mut out, p, 0x66, 0x28, nodes[i+host], 0)
+                guards[count] = 0
+                count = count+1
+                i = i+width
+                continue
+            }
+            if plan[i+1] != 0 {
+                p = doubleRoot(nodes, i, plan, early, mut guards, count, mut out, p)
+                count = count+1
+                i = i+3*width
+                continue
+            }
+        }
         if nodes[i] == checked {
             b = nodes[i+right]
             rhs = nodes[b+host]
@@ -615,7 +892,7 @@ fn body(nodes: u64[], end: u64, vex: bool, plan: u64[], mut guards: u64[], mut o
             p = p+4
         }
         if nodes[i+high] == 0 && !folded(nodes, i+width, vex) {
-            if plan.len != 0 && plan[i] != 0 { p = cached(nodes, i, plan[i], mut out, p) }
+            if plan.len != 0 { p = aliased(nodes, i, plan, mut out, p) }
             else { p = operation(nodes, i, vex, mut out, p) }
             // Duplicate a shared factor once if multiple vectors use it.
             if nodes[i+broadcasts] >= 2 && !(vex && nodes[i] == load) {
@@ -627,7 +904,7 @@ fn body(nodes: u64[], end: u64, vex: bool, plan: u64[], mut guards: u64[], mut o
     return p
 }
 
-// Every path computes updates in source order. Before exposing a failed
+// Every path commits updates in source order. Before exposing a failed
 // check, publish the retained words and register state, then rejoin the
 // original MOV X4,X2 including any returning error handler.
 fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
@@ -652,6 +929,7 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
     plain = array(0)
     plan = array(end)
     extra = array(24)
+    early = array(end)
     // Bound the two bodies within the 32 KiB linker scratch buffer.
     // Per body allow 23 bytes per node (three shuffles and arithmetic),
     // 20 per check and 384 for repeatRows. Each shared restore takes
@@ -668,14 +946,21 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
         cachePlan(nodes, end, mut plan)
         useCache = plan[updates] >= 2
         if useCache {
+            // The preview repeats only plain arithmetic with at most
+            // one high-lane shuffle. Even twice, 2*(6+5) <= 23 bytes.
+            // Each paired root and check replaces six scalar nodes.
+            // Include all cold copies in the measured body budget.
             // Each body fits 512*23 + 12*20 bytes. For three bodies
             // reserve 13 restores, three back edges, 14 transfers of 16
             // registers, up to 32 broadcasts and 512 bytes as above.
             // 21000 + 13*500 + 3*384 + 14*160 + 32*6 + 512 < 32768.
+            schedule(nodes, end, mut plan, mut early)
+            forward(nodes, end, mut plan)
             scratch = heap(16384)
-            sizes = body(nodes, end, true, plain, mut wide, mut scratch, 0)
-            sizes = sizes+body(nodes, end, false, plain, mut wide, mut scratch, 0)
-            sizes = sizes+body(nodes, end, true, plan, mut wide, mut scratch, 0)
+            sizes = body(nodes, end, true, plain, early, mut wide, mut scratch, 0)
+            sizes = sizes+body(nodes, end, false, plain, early, mut wide, mut scratch, 0)
+            sizes = sizes+body(nodes, end, true, plan, early, mut wide, mut scratch, 0)
+            for j in 0..count { sizes = sizes+copies(nodes, images, j, plan, mut scratch, 0) }
             useCache = sizes <= 21000
         }
         startCache = 0
@@ -699,14 +984,14 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
             begin = x86.op(mut out, p, 0x4c89d3)
             p = begin
         }
-        p = body(nodes, end, true, plain, mut wide, mut out, p)
+        p = body(nodes, end, true, plain, early, mut wide, mut out, p)
         p = repeatRows(nodes, images, count, begin, mut out, p)
         leave = x86.op(mut out, p, 0xe9)
         p = leave+4
         if useCache {
             x86control.rel(mut out, startCache, p)
             entry = transfer(nodes, plan, 0x10, mut out, p)
-            p = body(nodes, end, true, plan, mut extra, mut out, entry)
+            p = body(nodes, end, true, plan, early, mut extra, mut out, entry)
             p = repeatRows(nodes, images, count, entry, mut out, p)
             p = transfer(nodes, plan, 0x11, mut out, p)
             cachedExit = x86.op(mut out, p, 0xe9)
@@ -716,7 +1001,7 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
         p = x86.op(mut out, p, 0x4c89d3)
     }
     begin = p
-    p = body(nodes, end, false, plain, mut guards, mut out, p)
+    p = body(nodes, end, false, plain, early, mut guards, mut out, p)
     resume = stop
     if repeat {
         p = repeatRows(nodes, images, count, begin, mut out, p)
@@ -732,10 +1017,11 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
     p = x86.op(mut out, p, 0xe9)
     p = x86control.rel(mut out, p, offsets[resume])
     for j in 0..count {
-        if cachedExit != 0 {
+        if cachedExit != 0 && extra[j] != 0 {
             // Publish all retained words before restoring the ordinary
             // register image and rejoining the original returning check.
             x86control.rel(mut out, extra[j], p)
+            p = copies(nodes, images, j, plan, mut out, p)
             p = transfer(nodes, plan, 0x11, mut out, p)
         }
         x86control.rel(mut out, guards[j], p)

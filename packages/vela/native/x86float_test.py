@@ -1034,6 +1034,113 @@ fn main() {
             self.assertRegex(image, rb"\xc5[\xfb\x7b]\x12.\x18")  # VMOVDDUP
             self.assertRegex(image, rb"\xc5.\x51[\xc0-\xff]")  # VSQRTSD
 
+    def test_paired_roots_restore_the_first_check_on_either_zero(self):
+        source = """
+fn scatter(mut a: u64[], steps: u64) {
+    rate = 0.125
+    for step in 0..steps {
+        for row in 0..4 {
+            i = row*7
+            x = fromBits(a[i])
+            y = fromBits(a[i+1])
+            z = fromBits(a[i+2])
+            u = fromBits(a[i+3])
+            v = fromBits(a[i+4])
+            w = fromBits(a[i+5])
+            m = fromBits(a[i+6])
+            for next in row+1..4 {
+                j = next*7
+                dx = x - fromBits(a[j])
+                dy = y - fromBits(a[j+1])
+                dz = z - fromBits(a[j+2])
+                length = dx*dx + dy*dy + dz*dz
+                q = rate / (length * sqrt(length))
+                n = fromBits(a[j+6])
+                u = u - dx*n*q
+                v = v - dy*n*q
+                w = w - dz*n*q
+                a[j+3] = floatBits(fromBits(a[j+3]) + dx*m*q)
+                a[j+4] = floatBits(fromBits(a[j+4]) + dy*m*q)
+                a[j+5] = floatBits(fromBits(a[j+5]) + dz*m*q)
+            }
+            a[i+3] = floatBits(u)
+            a[i+4] = floatBits(v)
+            a[i+5] = floatBits(w)
+            a[i] = floatBits(x + rate*u)
+            a[i+1] = floatBits(y + rate*v)
+            a[i+2] = floatBits(z + rate*w)
+        }
+    }
+}
+fn main() {
+    a = array(28)
+    for i in 0..a.len { a[i] = floatBits(f64(i) * 0.25 - 2.0) }
+    scatter(mut a, 65)
+    for word in a { print(word) }
+}
+"""
+        linker = x86comparison_test.LINKER
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            runtime = folder / "runtime.s"
+            runtime.write_bytes(subprocess.check_output(["sh", x86comparison_test.CORE / "runtime.sh"]))
+            entry = folder / "scatter.vel"
+            raw, final = folder / "raw.s", folder / "final.s"
+            for case in ("normal", "nan", "first", "second", "both", "later", "underflow",
+                         "overlap", "live", "shuffle"):
+                # With zero weights, selected rows coincide after the first
+                # iteration. A later collision needs forwarded registers.
+                changed = ""
+                if case == "nan":
+                    changed = "a[14] = 0x7ff0000000000032\n    a[15] = 0xfff8000000000033"
+                elif case in ("first", "second", "both", "later", "underflow"):
+                    changed = ("for i in 0..a.len { a[i] = 0 }\n    a[7] = floatBits(1.0)"
+                               "\n    a[14] = floatBits(2.0)\n    a[21] = floatBits(8.0)")
+                    if case in ("first", "both"):
+                        changed += "\n    a[10] = floatBits(-8.0)"
+                    if case in ("second", "both"):
+                        changed += "\n    a[17] = floatBits(-16.0)"
+                    if case == "later":
+                        changed += "\n    a[17] = floatBits(-8.0)"
+                    if case == "underflow":
+                        changed += "\n    a[14] = floatBits(1e-106)"
+                entry.write_text(source.replace("scatter(mut a, 65)", changed + "\n    scatter(mut a, 65)"))
+                raw.write_bytes(subprocess.check_output([linker.parent / "vela-core", "--native", entry]))
+                listing = subprocess.check_output([linker.parent / "vela-optimize", raw]).decode()
+                self.assertIn(".Lfixed", listing)
+                # Force a store to a later input, keep the second ratio's
+                # divisor alive, or require XMM0 to read a high lane. Each
+                # change must prevent the arithmetic from being lifted.
+                if case in ("overlap", "live", "shuffle"):
+                    start, fixed = listing.split(".Lfixed", 1)
+                    body, end = fixed.split("cbnz x3, .Lfixed", 1)
+                    if case == "overlap":
+                        body = body.replace("mov x2, x4\n", "mov x2, x4\nstr x0, [x2, #128]\n"
+                                           "str x0, [x2, #184]\n")
+                    elif case == "live":
+                        body = body.replace("mov x2, x4\n", "mov x2, x4\nstr x1, [x2, #48]\n")
+                    else:
+                        body = body.replace("mov x6, x0\n", "mov x6, x0\nmov x0, x7\nmov x1, x8\n"
+                                           "fmov d0, x0\nfmov d1, x1\nfadd d0, d0, d1\nfmov x0, d0\n")
+                    listing = start + ".Lfixed" + body + "cbnz x3, .Lfixed" + end
+                # The check returns after substituting 1.0 on zero. This also
+                # verifies continuation through the rest of the original walk.
+                listing = listing.replace("bl vc_nonzero2", "bl .recover")
+                listing += ("\n.text\n.recover:\ncbz x2, .zero\nret\n.zero:\nmovz x2, #0x3ff0, lsl #48"
+                            "\nfmov d1, x2\nmov x2, #0\nret\n")
+                results = []
+                for text in (listing.replace(".Lfixed", ".ordinary"), listing):
+                    exe = folder / (case + str(len(results)))
+                    final.write_text(text)
+                    subprocess.run([linker, final, "-o", exe, "--kernel", runtime], check=True, timeout=30)
+                    exe.chmod(0o700)
+                    results.append(subprocess.check_output([exe], timeout=5))
+                self.assertEqual(*results, case)
+                image = exe.read_bytes()
+                packed = bytes.fromhex("62 f2 fe 08 27 c8 c5 f8 98 c9")
+                self.assertIn(bytes.fromhex("81 e3 00 00 01 80"), image, case)
+                self.assertEqual(packed in image, case not in ("overlap", "live", "shuffle"), case)
+
     def test_retained_rows_publish_before_a_returning_check(self):
         for case in ("all", "partial", "late_zero", "short", "one", "live", "nan", "negative"):
             trips = 63 if case == "short" else 64
