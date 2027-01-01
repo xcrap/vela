@@ -13,6 +13,7 @@
 // The stub behind the kernel's fallback returns 1. The kernel keeps x0.
 uint64_t kernel_inflate(uint64_t *state, const void *data, uint8_t *out);
 uint64_t kernel_slide(uint8_t *out, uint64_t from, uint64_t count);
+uint64_t kernel_whole(const void *data, uint64_t from, uint8_t *out);
 enum { WORDS = 6864, PHASE = 1, BITS, COUNT, IN, OUT, BEGIN, FINAL, LENGTH = 11, FIXED = 18, JOINED, MASK, TABLES = 720 };
 static uint64_t cell[4];
 static uint64_t seed = 88172645463325252u;
@@ -134,5 +135,55 @@ int main(void) {
         if (!bad) for (size_t i = 0; i < count; i++) copy[i] = copy[from + i];
         need(!memcmp(copy, out, m), "slide moved the wrong bytes");
     }
-    printf("ok %d %d %d\n", ran > 30000, refused > 3000, moved > 10000000);
+    // The kernel for whole streams must decode what zlib decodes and refuse
+    // the rest, whatever the sizes of both buffers and the other arguments.
+    uint8_t *wanted = malloc(OUTPUT + 1);
+    long whole = 0, odd = 0;
+    for (int turn = 0; turn < 40000; turn++) {
+        alarm(20);
+        static uint8_t body[OUTPUT];
+        size_t size = next() % (turn % 32 ? 1500 : 60000), room = turn % 4 == 1 ? next() % 1600 : size + (turn & 8 ? next() % 300 : 0);
+        for (size_t k = 0; k < size; k++) body[k] = turn % 3 ? "etaoin shrdlu,.\n"[next() % (1 + turn % 16)] : k < 40 ? next() : body[k - 1 - next() % 40];
+        z_stream z = {0};
+        need(!deflateInit2(&z, 1 + turn % 9, 8, -15, 1 + turn % 9, turn % 5 == 2 ? Z_FIXED : turn % 5 == 3 ? Z_HUFFMAN_ONLY : 0), "deflateInit2");
+        size_t from = next() % 3 * (next() % 12);
+        uint8_t *packed = copy;
+        z.next_in = body; z.avail_in = size; z.next_out = packed; z.avail_out = OUTPUT;
+        need(deflate(&z, Z_FINISH) == Z_STREAM_END, "deflate");
+        size_t n = z.total_out;
+        deflateEnd(&z);
+        if (turn % 6 == 4) n = next() % n;
+        if (turn % 6 == 5) packed[next() % n] ^= 1 << next() % 8;
+        if (turn % 50 == 7) for (size_t i = 0; i < n; i++) packed[i] = next();
+        size_t spare = next() % 2 * (next() % 20), all = from + n + spare;
+        uint8_t *in = in_end - all, *out = out_end - (room + 7 & ~7ull);
+        if (all > INPUT) continue;
+        for (size_t i = 0; i < all; i++) in[i] = next();
+        memcpy(in + from, packed, n);
+        room = room + 7 & ~7ull;
+        for (size_t i = 0; i < room; i++) out[i] = next();
+        ((uint64_t *)out)[-1] = room;
+        memset(&z, 0, sizeof z);
+        need(!inflateInit2(&z, -15), "inflateInit2");
+        z.next_in = in + from; z.avail_in = n + spare; z.next_out = wanted; z.avail_out = room + 1;
+        int good = inflate(&z, Z_FINISH) == Z_STREAM_END && z.total_out <= room;
+        uint64_t read = from + z.total_in, wrote = z.total_out;
+        inflateEnd(&z);
+        const void *data = view(in, all);
+        uint8_t *to = out;
+        int bad = turn % 16 == 7 ? 1 + next() % (room ? 5 : 4) : 0;
+        uint64_t at = from;
+        if (bad == 1) at = all + 1 + (next() >> next() % 64) % (~0ull - all);
+        if (bad == 2) to = (uint8_t *)((uint64_t)out | 1ull << 63);
+        if (bad == 3) cell[0] = (next() >> next() % 32) | 1ull << 32;
+        if (bad == 4) { cell[1] = ~0ull - all + 1; at = all + 1; }
+        if (bad == 5) { cell[1] = (uint64_t)out; cell[0] = room; at = 0; }
+        uint64_t found = kernel_whole(data, at, to);
+        need(!bad || found == 1, "whole accepted a bad argument");
+        if (bad) { odd++; continue; }
+        if (found == 1) continue;
+        need(good && found == (read << 32 | wrote) && !memcmp(out, wanted, wrote), "whole decoded something else than zlib");
+        whole++;
+    }
+    printf("ok %d %d %d\n", ran > 30000 && whole > 20000, refused > 3000 && odd > 2000, moved > 10000000);
 }

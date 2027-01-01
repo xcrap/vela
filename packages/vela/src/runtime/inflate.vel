@@ -620,7 +620,51 @@ fn inflateAll(mut s: u64[], data: u8[], mut out: u8[]) -> u64 {
     return status
 }
 
+// Decode the raw stream that starts at byte from of data. Return the position
+// behind it times 2^32 plus the size of the output, or 0 for any failure.
+// The native kernel needs no state for this.
+fn inflateWhole(data: u8[], from: u64, mut out: u8[]) -> u64 {
+    s = array(inflateWords)
+    s[inflateIn] = from
+    inflateStart(mut s)
+    status = inflateRun(mut s, data, mut out)
+    if status != inflateEnd || s[inflateIn] >> 32 != 0 { return 0 }
+    return (s[inflateIn] << 32) | s[inflateOut]
+}
+
+// Decode a short input with the plainest wrapper, and return the size of the
+// output plus 1. Zero leaves everything else to the general decoder, which
+// also finds the reason for a failure.
+fn inflateShort(data: u8[], mut out: u8[], format: u64) -> u64 {
+    if data.len > 16384 || data.len < 20 { return 0 }
+    from = 0
+    tail = 0
+    if format == 1 {
+        head = data[0] * 256 + data[1]
+        if head % 31 != 0 || head & 0x8f20 != 0x0800 { return 0 }
+        from = 2
+        tail = 4
+    }
+    if format == 2 {
+        if scan.little64(data, 0) & 0xffffffff != 0x00088b1f { return 0 }
+        from = 10
+        tail = 8
+    }
+    found = inflateWhole(data, from, mut out)
+    end = found >> 32
+    size = found & 0xffffffff
+    if found == 0 || end + tail != data.len { return 0 }
+    if format == 1 {
+        sum = adler32(view(out, 0, size), 1)
+        for i in 0..4 { if data[end + i] != (sum >> (24 - 8 * i)) & 255 { return 0 } }
+    }
+    if format == 2 && scan.little64(data, end) != crc32(view(out, 0, size), 0) | (size << 32) { return 0 }
+    return size + 1
+}
+
 fn inflateFill(data: u8[], mut out: u8[], format: u64) -> Result<u64> {
+    short = inflateShort(data, mut out, format)
+    if short != 0 { return success(short - 1) }
     s = array(inflateWords)
     s[inflateFormat] = format
     inflateStart(mut s)
@@ -658,6 +702,14 @@ fn inflateOwned(data: u8[], limit: u64, format: u64) -> Result<Blob> {
         end = data.len - 4
         stated = data[end] | (data[end + 1] << 8) | (data[end + 2] << 16) | (data[end + 3] << 24)
         if stated / 1032 <= data.len { size = stated }
+    }
+    if data.len <= 16384 {
+        // Few short inputs compress further than this.
+        if format != 2 { size = data.len * 8 + 1024 }
+        if size > most { size = most }
+        out = heap(size)
+        short = inflateShort(data, mut out, format)
+        if short != 0 { return snapshot(out, 0, short - 1) }
     }
     if size > most { size = most }
     s = array(inflateWords)

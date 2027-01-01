@@ -213,7 +213,9 @@
     b.ls 3f
     cmp x16, x11
     b.hi .Ninflate_body
-3:  stp x19, x20, [sp, #-96]!
+3:
+.Ninflate_enter:
+    stp x19, x20, [sp, #-96]!
     stp x21, x22, [sp, #16]
     stp x23, x24, [sp, #32]
     stp x25, x26, [sp, #48]
@@ -1137,6 +1139,67 @@
     mov x13, #64
     mov x16, #1
     str x16, [x0, #Ninflate_s_joined]
+    ret
+
+// Decode one raw stream that starts at byte x1 of x0 into x2, from its start to
+// its end. The state lives on the stack, so nothing is allocated or cleared.
+// The kernel reads no table before it has built it. Anything but a complete
+// stream in Huffman blocks starts again in the Vela code.
+// hook user_9600_flate_inflateWhole .Ninflate_whole
+.set Ninflate_w_state, Ninflate_s_words * 8 + 32
+.set Ninflate_w_pages, Ninflate_w_state / 4096
+.p2align 4
+.Ninflate_whole:
+    tbnz x2, #63, .Ninflate_whole_body
+    and x11, x0, #0x7fffffffffffffff
+    ldur x12, [x11, #-8]
+    tbz x0, #63, 1f
+    ldr x11, [x11]
+1:  ldur x13, [x2, #-8]
+    lsr x9, x12, #32                // both results have 32 bits
+    cbnz x9, .Ninflate_whole_body
+    lsr x9, x13, #32
+    cbnz x9, .Ninflate_whole_body
+    cmp x1, x12
+    b.hi .Ninflate_whole_body
+    add x15, x11, x12
+    add x16, x2, x13
+    cmp x15, x2
+    b.ls 2f
+    cmp x16, x11
+    b.hi .Ninflate_whole_body
+2:  stp x0, x1, [sp, #-32]!
+    stp x2, x30, [sp, #16]
+.rept Ninflate_w_pages
+    sub sp, sp, #1, lsl #12
+    str xzr, [sp]
+.endr
+    sub sp, sp, #Ninflate_w_state - Ninflate_w_pages * 4096
+    add x0, sp, #16
+    mov x14, #5                     // at a block header
+    stp xzr, x14, [x0]
+    stp xzr, xzr, [x0, #Ninflate_s_final]
+    str xzr, [x0, #Ninflate_s_length]
+    stp xzr, xzr, [x0, #Ninflate_s_fixed]
+    str xzr, [x0, #Ninflate_s_mask]
+    mov x5, x1
+    mov x6, #0
+    mov x7, #0
+    mov x3, #0
+    mov x4, #0
+    mov w8, #2047
+    bl .Ninflate_enter
+    ldr x3, [x0, #Ninflate_s_phase]
+    ldr x4, [x0, #Ninflate_s_final]
+    ldp x5, x6, [x0, #Ninflate_s_in]
+    add sp, sp, #Ninflate_w_pages, lsl #12
+    add sp, sp, #Ninflate_w_state - Ninflate_w_pages * 4096
+    ldp x2, x30, [sp, #16]
+    ldp x0, x1, [sp], #32
+    cmp x3, #5
+    ccmp x4, #1, #0, eq
+    b.ne .Ninflate_whole_body
+    orr x0, x6, x5, lsl #32
     ret
 
 // Move count bytes at x1 in the buffer x0 down to its start. The source is
