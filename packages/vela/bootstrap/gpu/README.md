@@ -39,7 +39,7 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `testing/` | A fixture planner and a device runner for the shader tests |
 | `metal.py` | Asks Metal, not the bridge, whether this Mac has a device that the tests must use |
 
-A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure.
+A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure. `fallback_test.py` checks the programs of `examples/gpu` without a device on every Mac.
 
 ## Shader calling convention
 
