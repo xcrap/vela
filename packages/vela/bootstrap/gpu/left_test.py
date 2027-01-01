@@ -104,6 +104,14 @@ class Left(Case):
         self.assertEqual(len(KERNEL.findall(plan.assembly)), 1)
         self.assertNotIn(b"device uint *)fault", plan.assembly)
 
+    def test_a_chain_of_names_takes_no_time(self):
+        # Following each name to both of its parts would take 2^60 steps.
+        chain = "v0 = i + few.len\n" + "".join(f"            v{k} = v{k-1} + v{k-1}\n" for k in range(1, 61))
+        for body in ("for j in 0..v60 & 3 { t = t * 3 + j }", "for j in v60 & 3..4 { t = t * 3 + j }", "if v60 > 3 { for j in 0..3 { t = t * 3 + j } }"):
+            with self.subTest(body):
+                plan = self.plan(FUNCTIONS + LOOP.format(k=0, body=chain + "            " + body) + "fn main() { print(1) }\n")
+                self.assertEqual(len(KERNEL.findall(plan.assembly)), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

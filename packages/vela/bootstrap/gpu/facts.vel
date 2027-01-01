@@ -115,17 +115,17 @@ fn mentions(nodes: u64[], links: u64[], counting: u64[], n: u64, besides: u64) -
 // arguments. Besides a limit this can be a break, which may be all that ends a
 // loop with a high limit in time, a continue, which may skip a loop after it,
 // or a branch around a loop. A function that returns early is in repeats.
-fn steered(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
+fn steered(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64, mut steps: u64[]) -> bool {
     kind = nodes[5*n] & 255
     child = nodes[5*n+3]
     if kind == tree.kindWhile() || kind == tree.kindBreak() || kind == tree.kindContinue() { return true }
-    if kind == tree.kindIf() && !steady(nodes, links, b, child, start) && loops(nodes, n) { return true }
+    if kind == tree.kindIf() && !steady(nodes, links, b, child, start, mut steps) && loops(nodes, n) { return true }
     if kind == tree.kindRange() {
-        if !steady(nodes, links, b, child, start) || !steady(nodes, links, b, nodes[5*child+4], start) { return true }
+        if !steady(nodes, links, b, child, start, mut steps) || !steady(nodes, links, b, nodes[5*child+4], start, mut steps) { return true }
     }
     if kind != tree.kindRange() && kind != tree.kindEach() && kind != tree.kindIf() && kind != tree.kindBlock() { return false }
     while child != 0 {
-        if steered(nodes, links, b, child, start) { return true }
+        if steered(nodes, links, b, child, start, mut steps) { return true }
         child = nodes[5*child+4]
     }
     return false
@@ -143,7 +143,10 @@ fn repeats(d: u64[], nodes: u64[], f: u64) -> bool {
 
 // An expression over numbers, lengths, arguments and loop variables with such
 // limits. A wrong element leaves its value alone.
-fn steady(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
+fn steady(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64, mut steps: u64[]) -> bool {
+    // A chain such as b = a + a, c = b + b doubles the work with each name.
+    steps[0] = steps[0] + 1
+    if steps[0] > 1000 { return false }
     kind = nodes[5*n] & 255
     child = nodes[5*n+3]
     if kind == tree.kindNum() || kind == tree.kindLen() { return true }
@@ -152,15 +155,15 @@ fn steady(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
         if g == 0 { return false }
         if b[g+2] < start { return true }
         if b[g+3] & 1 != 0 || b[g+5] == 0 { return false }
-        if b[g+3] & 2 == 0 { return steady(nodes, links, b, b[g+5], start) }
+        if b[g+3] & 2 == 0 { return steady(nodes, links, b, b[g+5], start, mut steps) }
         // The variable of the planned loop or of one inside it.
         if nodes[5*b[g+5]] & 255 != tree.kindRange() { return false }
         first = nodes[5*b[g+5]+3]
-        return nodes[5*b[g+5]+1] <= start || (steady(nodes, links, b, first, start) && steady(nodes, links, b, nodes[5*first+4], start))
+        return nodes[5*b[g+5]+1] <= start || (steady(nodes, links, b, first, start, mut steps) && steady(nodes, links, b, nodes[5*first+4], start, mut steps))
     }
-    if kind == tree.kindBinary() { return steady(nodes, links, b, nodes[5*n+2], start) && steady(nodes, links, b, child, start) }
-    if kind == tree.kindUnary() { return steady(nodes, links, b, child, start) }
-    return kind == tree.kindCall() && links[n] == 0 && steady(nodes, links, b, child, start)
+    if kind == tree.kindBinary() { return steady(nodes, links, b, nodes[5*n+2], start, mut steps) && steady(nodes, links, b, child, start, mut steps) }
+    if kind == tree.kindUnary() { return steady(nodes, links, b, child, start, mut steps) }
+    return kind == tree.kindCall() && links[n] == 0 && steady(nodes, links, b, child, start, mut steps)
 }
 
 fn line(mut out: byteVector, p: u64[]) {

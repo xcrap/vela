@@ -170,7 +170,8 @@ fn kernel(
     // then, because after a fault the program discards all of it, and a fault
     // missed here only wastes time.
     inside = bodyOf(nodes, outer)
-    steered = facts.loops(nodes, inside) && facts.steered(nodes, links, b, inside, nodes[5*outer+1])
+    steps = array(1)
+    steered = facts.loops(nodes, inside) && facts.steered(nodes, links, b, inside, nodes[5*outer+1], mut steps)
     for j in 0..plans[r+8] {
         if facts.repeats(d, nodes, plans[r+9+3*free+j]) { steered = true }
     }
