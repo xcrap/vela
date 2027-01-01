@@ -289,6 +289,75 @@ class Tables(Workers):
         self.assertIn("1.00 times as fast, no clear change", lines[2])
 
 
+class Revisions(Workers):
+    """compare.py with scripts in place of the compiled workers."""
+
+    def setUp(self):
+        super().setUp()
+        self.kept = self.tmp / "kept"
+        self.both = threading.Barrier(2, timeout=30)
+        for patch in (mock.patch.object(compare, "KEPT", self.kept), mock.patch.object(measure, "LOCK", self.lock),
+                      mock.patch.object(compare, "compiler", lambda revision: (revision, revision)),
+                      mock.patch.object(compare, "compile_worker", self.compile)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def compile(self, root, domain, target):
+        """The revision is the elapsed time that its program will claim."""
+        command = f'{sys.executable} -I {self.tmp / "fake.py"} device {root} {self.log} "$@"'
+        target.write_text("#!/bin/sh\nexec " + command + "\n")
+        target.chmod(0o755)
+
+    def compared(self, old, new, folder=None):
+        options = types.SimpleNamespace(old=old, new=new, size=8, rounds=6)
+        if folder:
+            return compare.compared(options, "matrix", "fill", 3, folder)
+        with tempfile.TemporaryDirectory(prefix="run-", dir=self.kept) as own:
+            return compare.compared(options, "matrix", "fill", 3, Path(own))
+
+    def test_two_overlapping_runs(self):
+        # Neither may measure before both have built, and the first one to
+        # finish cleans up while the other still runs.
+        self.kept.mkdir()
+        found, rounds = {}, measure.rounds
+        def together(*arguments):
+            self.both.wait()
+            return rounds(*arguments)
+        def job(old, new):
+            try:
+                with mock.patch.dict(os.environ, {"FAKE_SLEEP": "0.02"}):
+                    found[old] = self.compared(old, new)
+            except Exception as error:
+                found[old] = error
+        with mock.patch.object(measure, "rounds", together):
+            jobs = [threading.Thread(target=job, args=pair) for pair in (("100", "200"), ("300", "400"))]
+            for thread in jobs:
+                thread.start()
+            for thread in jobs:
+                thread.join(60)
+        for old, new in (("100", "200"), ("300", "400")):
+            self.assertIsInstance(found[old], tuple, found[old])
+            programs, _, runs, _ = found[old]
+            self.assertEqual([p.name for p in programs], [f"old {old}", f"new {new}"])
+            self.assertEqual(len(runs), 12)
+            # Every sample comes from the program that this run built.
+            for run_ in runs:
+                side, claimed = run_["program"].split()
+                self.assertEqual({s["wall_ns"] for s in run_["samples"]}, {int(claimed)}, side)
+        self.assertEqual([p.name for p in self.kept.iterdir()], ["build.lock"])
+
+    def test_a_program_that_changes_while_it_is_measured(self):
+        self.kept.mkdir()
+        rounds = measure.rounds
+        def replaced(*arguments):
+            runs = rounds(*arguments)
+            self.compile("999", "matrix", self.tmp / "own/new")
+            return runs
+        (self.tmp / "own").mkdir()
+        with mock.patch.object(measure, "rounds", replaced), self.assertRaisesRegex(Rejected, "changed while"):
+            self.compared("100", "200", self.tmp / "own")
+
+
 class Runs(Workers):
     def test_each_program_runs_once_per_round(self):
         row = self.measure([self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 10)])

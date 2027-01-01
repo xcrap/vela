@@ -115,4 +115,4 @@ Every round runs each program once. Every second round reverses the order of the
 python3 -B bench/gpu/compare.py hub/main . matrix/product 512
 ```
 
-It prints device time and elapsed time of the warm repetitions with a verdict by the same rule. Compare a revision with itself to see the noise. The first run of a revision builds its compiler in `.build/gpu-revisions`, which can be deleted with `git worktree remove`.
+It prints device time and elapsed time of the warm repetitions with a verdict by the same rule. Compare a revision with itself to see the noise. Runs may overlap, because each one builds its programs into a folder of its own. The first run of a revision also builds its compiler in `.build/gpu-revisions`. These checkouts are kept and can be deleted with `git worktree remove` while no comparison runs.

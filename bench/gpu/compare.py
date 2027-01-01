@@ -7,14 +7,20 @@ Builds the Vela worker with the compiler, planner and bridge of two revisions
 and alternates them in one run, so that other load on the machine meets both.
 A dot is the current checkout with its local changes. Both sides compile the
 worker source of the current checkout.
+
+Runs may overlap. Each one builds into a folder of its own and removes only
+that folder. The checkouts of old revisions are shared and stay.
 """
 import argparse
+import contextlib
+import fcntl
 import json
 from pathlib import Path
 import random
 import statistics
 import subprocess
 import sys
+import tempfile
 
 import build
 import measure
@@ -43,17 +49,44 @@ def compiler(revision):
     return folder, commit
 
 
-def worker(revision, domain, side):
-    root, name = compiler(revision)
-    target = KEPT / f"{side}-{domain}"
-    if target.exists():
-        target.unlink()
+@contextlib.contextmanager
+def building():
+    """Let one run build at a time. Another one may need the same checkout."""
+    KEPT.mkdir(parents=True, exist_ok=True)
+    with open(KEPT / "build.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def compile_worker(root, domain, target):
     done = subprocess.run(["./vela", "build", str(build.HERE / domain / "vela/main.vel"), "--with-gpu",
                            "-o", str(target)], cwd=root, env=environment({"VELA_DRIVER": "self-hosted"}),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if done.returncode or not build.links_metal(target):
-        raise Rejected(f"no device program from {revision}: " + " / ".join(done.stdout.strip().splitlines()[-3:]))
+        raise Rejected(f"no device program from {root}: " + " / ".join(done.stdout.strip().splitlines()[-3:]))
+
+
+def worker(revision, domain, side, folder):
+    root, name = compiler(revision)
+    target = folder / side
+    compile_worker(root, domain, target)
     return Program(f"{side} {name}", [target], "vela-gpu", {"VELA_GPU": "require", "VELA_GPU_TRACE": "1"})
+
+
+def compared(options, domain, name, reps, folder):
+    """Build both programs in the folder and alternate them."""
+    with building():
+        programs = [worker(options.old, domain, "old", folder), worker(options.new, domain, "new", folder)]
+    hashes = [build.digest(program.command[0]) for program in programs]
+    for program in programs:
+        measure.prime(program)
+    turn = measure.Turn(measure.LOCK, held=[])
+    runs = measure.rounds(programs, name, options.size, reps, options.rounds, measure.Agreement(), turn,
+                          random.Random(measure.SEED))
+    turn.close()
+    if [build.digest(program.command[0]) for program in programs] != hashes:
+        raise Rejected("the programs changed while they were measured")
+    return programs, hashes, runs, sum(turn.held)
 
 
 def warm(runs, field):
@@ -97,21 +130,17 @@ def main(arguments=None):
     if options.rounds < 6 or reps < 2:
         parser.error("use at least 6 rounds and 2 repetitions")
     try:
-        programs = [worker(options.old, domain, "old"), worker(options.new, domain, "new")]
-        for program in programs:
-            measure.prime(program)
-        turn = measure.Turn(measure.LOCK, held=[])
-        runs = measure.rounds(programs, name, options.size, reps, options.rounds, measure.Agreement(), turn,
-                              random.Random(measure.SEED))
-        turn.close()
-    except Rejected as error:
+        KEPT.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="run-", dir=KEPT) as folder:
+            programs, hashes, runs, held = compared(options, domain, name, reps, Path(folder))
+    except (Rejected, FileNotFoundError) as error:
         print(error, file=sys.stderr)
         return 1
     print("\n".join(summary(f"{options.workload} at {options.size}", runs, *(p.name for p in programs))))
-    print(f"  lock held for {sum(turn.held):.0f} s")
+    print(f"  lock held for {held:.0f} s")
     if options.json:
         options.json.write_text(json.dumps({"kind": "vela-gpu-revisions", "workload": options.workload,
-                                            "size": options.size, "runs": runs}, indent=1) + "\n")
+                                            "size": options.size, "sha256": hashes, "runs": runs}, indent=1) + "\n")
     return 0
 
 
