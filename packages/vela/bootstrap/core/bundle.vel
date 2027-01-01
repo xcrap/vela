@@ -116,7 +116,11 @@ fn intern(target: string, mut modules: stringVector, mut index: dict) -> u64 {
 // imports are tracked separately from the table of already loaded modules.
 fn dependency(owner: string, name: string, mut modules: stringVector, mut index: dict) {
     alias = owner + ":" + name
-    if hasKey(index, alias) { fail("duplicate import " + name) }
+    if hasKey(index, alias) {
+        // The files that make up one bundled module each state their imports.
+        if standard(owner) { return }
+        fail("duplicate import " + name)
+    }
     target = name
     if (owner == "~reactor" || owner == "~jobs") && name == "sockets" { target = "~sockets" }
     else if owner == "~reactor" && name == "jobs" { target = "~jobs" }
@@ -837,7 +841,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if dependencyName == "sqlite" && meta[8] == 0 {
                 fail("sqlite." + member + " requires vx_sql, unavailable in a Vela-only build")
             }
-            if meta[target+9] != 0 && owner != "http" && !privateModule(owner) {
+            if meta[target+9] != 0 && owner != "http" && owner != "fs" && !privateModule(owner) {
                 fail("host-only kernel operation " + member)
             }
             qualified(s, i-1, spans, target, mut meta, mut edits)
