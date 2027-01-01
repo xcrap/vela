@@ -2,9 +2,10 @@
 
 Each bench/io/cases/AREA.py defines build(ctx) and cases(ctx). A case runs the
 same work in every implementation. The harness checks each answer before and
-after timing, balances the order of implementations and holds
-/tmp/vela-benchmark.lock exclusively while a clock is running. Reports keep
-every raw sample. Times cover the whole process, including startup.
+after timing and balances the order of implementations. It takes
+/tmp/vela-benchmark.lock once per round, so that teams alternate and the runs
+being compared still share one hold. Reports keep every raw sample. Times
+cover the whole process, including startup.
 
   harness.py search walk          time two areas
   harness.py --check              verify answers only, without clocks or the lock
@@ -47,12 +48,16 @@ class Case:
 
     Optional: stdin is a file to read, fresh lists output files to delete before
     every run so an old one cannot pass a check, and inputs names files or
-    folders to hash in addition to those found in the commands."""
+    folders to hash in addition to those found in the commands. Set stdout_only
+    when an expect function reads nothing but its argument. It then runs after
+    the clock lock is released, as comparing exact bytes always does. Other
+    functions run inside the hold, since the next program could overwrite what
+    they read."""
     def __init__(self, name, commands, expect, bytes=0, native=("vela", "rust", "blood"), env=None, status=0,
-                 *, stdin=None, fresh=(), inputs=()):
+                 *, stdin=None, fresh=(), inputs=(), stdout_only=False):
         self.name, self.commands, self.expect = name, commands, expect
         self.bytes, self.native, self.env, self.status = bytes, native, env, status
-        self.stdin, self.fresh, self.inputs = stdin, fresh, inputs
+        self.stdin, self.fresh, self.inputs, self.stdout_only = stdin, fresh, inputs, stdout_only
 
 
 class Context:
@@ -118,45 +123,31 @@ class Context:
 
 
 class Lock:
-    """The machine-wide clock lock. breathe() hands it over after `hold` seconds."""
-    def __init__(self, hold=30, path=LOCK):
-        self.hold, self.path, self.waited, self.held, self.turns = hold, path, 0.0, 0.0, 0
+    """The machine-wide clock lock, held for one round. Waiting blocks in flock,
+    so every team takes its turn."""
+    def __init__(self, path=None):
+        self.path = path or LOCK
 
     def __enter__(self):
         self.file = open(self.path, "a")
-        self.take()
+        note = threading.Timer(60, print, [f"still waiting for {self.path} (never wrap the harness in timed.py)"],
+                               {"file": sys.stderr, "flush": True})
+        note.daemon = True
+        note.start()
+        start = time.monotonic()
+        try:
+            fcntl.flock(self.file, fcntl.LOCK_EX)
+        except BaseException:
+            self.file.close()
+            raise
+        finally:
+            note.cancel()
+        self.since = time.monotonic()
+        self.waited = self.since - start
         return self
 
-    def take(self):
-        start = time.monotonic()
-        told = False
-        while True:
-            try:
-                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if not told and time.monotonic() - start > 20:
-                    told = True
-                    print(f"waiting for {self.path} (do not wrap the harness in timed.py)", file=sys.stderr, flush=True)
-                time.sleep(.05)
-        self.since = time.monotonic()
-        self.waited += self.since - start
-        self.turns += 1
-
-    def drop(self):
-        self.held += time.monotonic() - self.since
-        fcntl.flock(self.file, fcntl.LOCK_UN)
-
-    def breathe(self):
-        if time.monotonic() - self.since < self.hold:
-            return False
-        self.drop()
-        time.sleep(.3)  # Let a waiting team in first.
-        self.take()
-        return True
-
     def __exit__(self, *_):
-        self.drop()
+        self.held = time.monotonic() - self.since
         self.file.close()
 
 
@@ -282,35 +273,59 @@ class Runner:
             if "/" not in argv[0]:
                 argv[0] = ctx.tool(argv[0]) or argv[0]
         self.env = {k: str(v) for k, v in dict(ctx.env, **(case.env or {})).items()}
-        self.out = ctx.work / "stdout"
+        self.out = {n: ctx.work / f"stdout-{i}" for i, n in enumerate(self.names)}
+        self.later = not callable(case.expect) or getattr(case, "stdout_only", False)
         self.fresh = [Path(p) for p in case.fresh]
         for path in self.fresh:
             if ctx.work not in path.resolve().parents:
                 raise ValueError(f"{case.name} would delete {path}, outside {ctx.work}")
         self.found = {}
 
-    def once(self, name):
-        case = self.case
+    def start(self, name):
         for path in self.fresh:
             path.unlink(missing_ok=True)
-        result = sample(self.argv[name], self.env, self.out, case.stdin, self.timeout)
+        result = sample(self.argv[name], self.env, self.out[name], self.case.stdin, self.timeout)
         status = result.pop("status")
-        if status != case.status:
-            note = Path(str(self.out) + ".err").read_bytes()[-400:].decode(errors="replace")
-            raise ValueError(f"{case.name}: {name} exited with {status}\n{note}")
-        try:
-            value = answer(case, self.out)
-        except Exception as error:
-            raise ValueError(f"{case.name}: {name} gave a wrong answer. {error or type(error).__name__}") from error
-        if self.found.setdefault(name, value) != value:
-            raise ValueError(f"{case.name}: {name} changed its answer from {self.found[name]!r} to {value!r}")
+        if status != self.case.status:
+            note = Path(str(self.out[name]) + ".err").read_bytes()[-400:].decode(errors="replace")
+            raise ValueError(f"{self.case.name}: {name} exited with {status}\n{note}")
         return result
+
+    def check(self, name):
+        try:
+            value = answer(self.case, self.out[name])
+        except Exception as error:
+            raise ValueError(f"{self.case.name}: {name} gave a wrong answer. {error or type(error).__name__}") from error
+        if self.found.setdefault(name, value) != value:
+            raise ValueError(f"{self.case.name}: {name} changed its answer from {self.found[name]!r} to {value!r}")
+
+    def once(self, name):
+        result = self.start(name)
+        self.check(name)
+        return result
+
+    def round(self, turn):
+        """Every implementation once under one hold, after an untimed run that
+        brings back files and clock speeds lost to whoever held the lock before.
+        That run uses the first program of the round, and each goes first equally often."""
+        found = {}
+        with Lock() as lock:
+            load = os.getloadavg()[0]
+            self.start(turn[0])
+            for name in turn:
+                found[name] = self.start(name)
+                if not self.later:
+                    self.check(name)
+        if self.later:
+            for name in turn:
+                self.check(name)
+        return found, {"waited_s": round(lock.waited, 3), "held_s": round(lock.held, 3), "load": load}
 
     def answers(self):
         return {k: v if isinstance(v, (str, int, list, dict)) else repr(v) for k, v in self.found.items()}
 
 
-def measure(ctx, case, rounds, hold=30, timeout=60):
+def measure(ctx, case, rounds, timeout=60):
     """Verify every implementation, then time complete sets of balanced orders."""
     run = Runner(ctx, case, timeout)
     quiet()
@@ -319,26 +334,19 @@ def measure(ctx, case, rounds, hold=30, timeout=60):
     if not rounds:
         return {"case": case.name, "answers": run.answers()}
     turns = verdict.orders(run.names)
-    order = (turns * -(-rounds // len(turns)))
-    samples = {n: [] for n in run.names}
+    order = turns * -(-rounds // len(turns))
+    samples, holds = {n: [] for n in run.names}, []
     before = fingerprint(ctx, case, run.argv)
-    with Lock(hold) as lock:
-        load = [os.getloadavg()[0]]
-        cold = True
-        for turn in order:
-            if cold:  # Another team may have evicted the files or the programs.
-                for name in run.names:
-                    run.once(name)
-            for name in turn:
-                samples[name].append(run.once(name))
-            cold = lock.breathe()
-        load.append(os.getloadavg()[0])
+    for turn in order:
+        found, hold = run.round(turn)
+        for name in turn:
+            samples[name].append(found[name])
+        holds.append(hold)
+        time.sleep(.02)  # A team already waiting in flock goes first.
     if fingerprint(ctx, case, run.argv) != before:
         raise ValueError(f"{case.name}: a program or an input changed while timing")
-    row = {"case": case.name, "bytes": case.bytes, "native": [n for n in run.names if n in case.native],
-           "answers": run.answers(), "commands": run.argv, "order": order, "samples": samples,
-           "load": load, "lock": {"held_s": round(lock.held, 2), "waited_s": round(lock.waited, 2), "turns": lock.turns}}
-    return row
+    return {"case": case.name, "bytes": case.bytes, "native": [n for n in run.names if n in case.native],
+            "answers": run.answers(), "commands": run.argv, "order": order, "samples": samples, "holds": holds}
 
 
 def paths_of(ctx, case, argv):
@@ -452,7 +460,6 @@ def main():
     parser.add_argument("--check", action="store_true", help="check answers once without timing or taking the lock")
     parser.add_argument("--paired", type=Path, metavar="DIR", help="compare with the Vela build in another checkout")
     parser.add_argument("--audit", type=Path, nargs="+", metavar="FILE", help="recompute verdicts from saved samples")
-    parser.add_argument("--hold", type=float, default=30, help="seconds before offering the lock to other teams")
     parser.add_argument("--timeout", type=float, default=60, help="seconds allowed for one sample")
     parser.add_argument("--strict", action="store_true", help="exit 2 unless Vela wins on CPU against every native rival")
     args = parser.parse_args()
@@ -464,7 +471,7 @@ def main():
     contexts = [ctx]
     if args.paired:
         contexts.insert(0, Context(args.work, args.scale, args.paired, "bin-old", True))
-    report = {"schema": 2, "rule": verdict.RULE, "scale": args.scale, "rounds": args.rounds, "passes": args.repeat,
+    report = {"schema": 3, "rule": verdict.RULE, "scale": args.scale, "rounds": args.rounds, "passes": args.repeat,
               "paired": bool(args.paired), "checkouts": [checkout(c.root, c.env) for c in contexts],
               "host": host(ctx), "rows": [], "failures": []}
     picked = []
@@ -481,7 +488,7 @@ def main():
     for turn in range(args.repeat):
         for area, case in picked:
             try:
-                row = measure(ctx, case, 0 if args.check else args.rounds, args.hold, args.timeout)
+                row = measure(ctx, case, 0 if args.check else args.rounds, args.timeout)
             except (OSError, ValueError) as error:
                 print("FAIL", area, error, file=sys.stderr, flush=True)
                 report["failures"].append({"area": area, "case": case.name, "error": str(error)[-2000:]})

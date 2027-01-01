@@ -34,8 +34,6 @@ class Base(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.saved, harness.LOCK = harness.LOCK, self.dir.name + "/lock"
         self.addCleanup(setattr, harness, "LOCK", self.saved)
-        Lock.__init__.__defaults__ = (30, harness.LOCK)
-        self.addCleanup(setattr, Lock.__init__, "__defaults__", (30, self.saved))
         self.ctx = Context(self.dir.name + "/work", "small")
         self.out = self.ctx.work / "stdout"
 
@@ -148,31 +146,96 @@ class Locking(Base):
             except BlockingIOError:
                 return True
 
-    def test_holds_the_lock_only_while_timing(self):
-        seen = []
+    def watch(self, name, log):
+        """Note whether the lock is held each time a harness function runs."""
+        original = getattr(harness, name)
+        self.addCleanup(setattr, harness, name, original)
 
-        def expect(_):
-            seen.append(self.held())
-        self.assertFalse(self.held())
-        row = measure(self.ctx, Case("t", {"vela": program("pass"), "rust": program("pass")}, expect), 2)
-        self.assertFalse(self.held())
-        self.assertEqual(seen[:2], [False, False])  # The first check needs no clock.
-        self.assertEqual(seen[2:], [True] * (len(seen) - 2))
-        self.assertEqual(row["lock"]["turns"], 1)
+        def noted(*args):
+            log.append(self.held())
+            value = original(*args)
+            log.append(self.held())
+            return value
+        setattr(harness, name, noted)
 
-    def test_waits_for_the_holder_and_lets_others_in(self):
+    def rounds(self, expect, rounds=6, **options):
+        """Time two programs and return the lock states seen by each run and check."""
+        runs, checks = [], []
+        self.watch("sample", runs)
+        self.watch("answer", checks)
+        case = Case("t", {"vela": program("pass"), "rust": program("pass")}, expect, **options)
+        return measure(self.ctx, case, rounds), runs, checks
+
+    def test_held_for_every_timed_run_and_free_between_rounds(self):
+        free = []
+        enter = Lock.__enter__
+        self.addCleanup(setattr, Lock, "__enter__", enter)
+
+        def noted(lock):
+            free.append(not self.held())
+            return enter(lock)
+        Lock.__enter__ = noted
+        row, runs, checks = self.rounds(b"")
+        self.assertEqual(free, [True] * 6)
+        self.assertEqual(runs[:4], [False] * 4)  # The first check reads no clock.
+        self.assertEqual(runs[4:], [True] * 2 * 6 * 3)  # One warm-up and two timed runs a round.
+        self.assertEqual(checks, [False] * 2 * (2 + 6 * 2))  # Exact bytes are compared after release.
+        self.assertEqual({n: len(v) for n, v in row["samples"].items()}, {"vela": 6, "rust": 6})
+        self.assertEqual(len(row["holds"]), 6)
+        for hold in row["holds"]:
+            self.assertEqual(set(hold), {"waited_s", "held_s", "load"})
+            self.assertGreater(hold["held_s"], 0)
+
+    def test_a_check_that_may_read_files_stays_inside_the_hold(self):
+        _, _, checks = self.rounds(lambda data: data.decode(), 2)
+        self.assertEqual(checks, [False] * 4 + [True] * 8)
+        _, _, checks = self.rounds(lambda data: data.decode(), 2, stdout_only=True)
+        self.assertEqual(set(checks), {False})
+
+    def test_another_team_gets_in_between_rounds_and_never_during_one(self):
+        stop, turns, timed = threading.Event(), [], []
+        original = harness.sample
+        self.addCleanup(setattr, harness, "sample", original)
+
+        def noted(*args):
+            start = time.monotonic()
+            value = original(*args)
+            timed.append((start, time.monotonic()))
+            return value
+        harness.sample = noted
+
+        def rival():
+            while not stop.is_set():
+                with open(harness.LOCK, "a") as file:
+                    fcntl.flock(file, fcntl.LOCK_EX)
+                    start = time.monotonic()
+                    time.sleep(.01)
+                    turns.append((start, time.monotonic()))
+                time.sleep(.001)
+        other = threading.Thread(target=rival)
+        other.start()
+        try:
+            row = measure(self.ctx, Case("t", {"vela": program("pass"), "rust": program("pass")}, b""), 8)
+        finally:
+            stop.set()
+            other.join()
+        timed = timed[2:]  # Skip the first check.
+        for a, b in timed:
+            self.assertFalse([t for t in turns if t[0] < b and a < t[1]])
+        ends = [timed[3 * i + 2][1] for i in range(7)]
+        starts = [timed[3 * i + 3][0] for i in range(7)]
+        between = sum(any(e <= t[0] <= s for t in turns) for e, s in zip(ends, starts))
+        self.assertGreaterEqual(between, 5)
+        self.assertGreater(sum(h["waited_s"] for h in row["holds"]), 0)
+
+    def test_waits_for_the_holder(self):
         other = open(harness.LOCK, "a")
         fcntl.flock(other, fcntl.LOCK_EX)
         threading.Timer(.4, other.close).start()
-        with Lock(0) as lock:
+        with Lock() as lock:
             self.assertGreater(lock.waited, .2)
-            between = []
-            timer = threading.Timer(.1, lambda: between.append(self.held()))
-            timer.start()
-            self.assertTrue(lock.breathe())
-            timer.join()
-            self.assertEqual(between, [False])
             self.assertTrue(self.held())
+        self.assertFalse(self.held())
 
     def test_children_do_not_inherit_the_lock(self):
         with Lock() as lock:
@@ -209,10 +272,11 @@ def fake(times, family=1, passes=1, native=("vela", "rust"), **extra):
         count = len(times[names[0]])
         row = {"area": "a", "case": "c", "turn": turn, "bytes": 0, "native": list(native),
                "answers": {n: "x" for n in names}, "commands": {}, "programs": {n: {} for n in names}, "inputs": {},
-               "order": turns * (count // len(turns)), "load": [1, 1],
+               "order": turns * (count // len(turns)),
+               "holds": [{"waited_s": 0, "held_s": 1, "load": 1}] * count,
                "samples": {n: [{"cpu_ns": t, "wall_ns": t, "max_rss": 1} for t in v] for n, v in times.items()}, **extra}
         rows.append(verdict.judge(row, family, 14))
-    return json.loads(json.dumps({"schema": 2, "rule": verdict.RULE, "rounds": len(times[names[0]]), "passes": passes,
+    return json.loads(json.dumps({"schema": 3, "rule": verdict.RULE, "rounds": len(times[names[0]]), "passes": passes,
                                   "paired": False, "family": family, "failures": [], "host": {"cores": 14},
                                   "checkouts": [], "rows": rows}))
 
@@ -252,11 +316,11 @@ class Verdicts(unittest.TestCase):
         self.assertFalse(verdict.strict(fake(times, native=("vela", "rust", "ripgrep"))))
 
     def test_noise_is_reported_and_changes_nothing(self):
-        report = fake({"vela": [900] * 12, "rust": [1000] * 12}, load=[3, 40])
+        report = fake({"vela": [900] * 12, "rust": [1000] * 12}, holds=[{"waited_s": 0, "held_s": 1, "load": x} for x in [3] * 11 + [40]])
         self.assertIn("load average", report["rows"][0]["noise"][0])
         self.assertEqual(result(report), "win")
         slow = [{"cpu_ns": 100, "wall_ns": 100, "max_rss": 1, "efficiency_core_ns": 30}] * 4
-        self.assertIn("efficiency", verdict.noise({"samples": {"vela": slow}, "load": [0]}, 14)[0])
+        self.assertIn("efficiency", verdict.noise({"samples": {"vela": slow}, "holds": [{"load": 0}]}, 14)[0])
 
 
 class Audits(unittest.TestCase):
@@ -276,10 +340,11 @@ class Audits(unittest.TestCase):
         self.breaks("medians do not follow", lambda r: row(r)["samples"]["vela"][6].update(cpu_ns=5000))
         self.breaks("versus do not follow", lambda r: row(r)["versus"][0]["cpu"].update(verdict="loss"))
         self.breaks("missing samples", lambda r: row(r)["samples"]["vela"].pop())
+        self.breaks("missing samples", lambda r: row(r)["holds"].pop())
         self.breaks("unbalanced", lambda r: row(r)["order"].reverse())
         self.breaks("not positive", lambda r: row(r)["samples"]["rust"][0].update(wall_ns=0))
         self.breaks("other programs", lambda r: row(r)["programs"]["rust"].update(sha256="0"))
-        self.breaks("noise do not follow", lambda r: row(r).update(load=[99]))
+        self.breaks("noise do not follow", lambda r: row(r)["holds"][0].update(load=99))
         self.breaks("fewer comparisons", lambda r: r.update(family=0.5))
         self.breaks("different rule", lambda r: r["rule"].update(margin=.01))
         self.breaks("failed", lambda r: r["failures"].append({}))
