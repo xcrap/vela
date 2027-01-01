@@ -59,7 +59,7 @@ GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries 
 
 ## Reductions
 
-A loop may combine values into integer variables from outside, as in `total = total + a[i]` or `if x > best { best = x }`, if it names each of them nowhere else. The planner does not select such loops yet. Both sides follow this form.
+A loop may combine values into integer variables from outside, as in `total = total + a[i]` or `if x > best { best = x }`, if it names each of them nowhere else. The planner, the rewritten program and the shader follow this form.
 
 ```text
 gpuTotals = array(2)

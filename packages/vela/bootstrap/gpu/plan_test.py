@@ -886,7 +886,6 @@ class Skipped(Case):
                         self.assertIn("vela-gpu: ", got.stderr)
 
 
-READY = "fn ready() -> bool { return true }" in (Path(__file__).resolve().parent / "reduce.vel").read_text()
 IDENTITY = {1: 0, 2: 0, 3: 0, 4: ~0, 5: ~0, 6: 0}
 
 
@@ -946,7 +945,6 @@ def imitated(plan):
     return text
 
 
-@unittest.skipUnless(READY, "the planner does not select such loops yet")
 class Reduction(Case):
     """Loops that combine values into integers from outside."""
 

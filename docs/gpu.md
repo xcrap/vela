@@ -72,6 +72,7 @@ The planner looks at counted `for i in a..b` loops, alone or as two nested ones,
 
 - The arrays are `u8[]`, `u32[]`, `f32[]` or `u64[]`.
 - Every iteration stores to its own elements, and no iteration reads an element that another one stores. The planner must be able to prove this from the indices.
+- An iteration may combine a value into an integer variable from outside the loop, as in `total = total + a[i]` or `if x > best { best = x }`, if the loop names that variable nowhere else. This works for sums and differences, for `&`, `|` and `^`, and for the smallest or largest `u32`. A `u64` minimum or maximum needs values that are certain to be below 2^32, such as `w[i] >> 40`. A sum of `f32` values stays on the CPU, because its rounding depends on the order.
 - An iteration may contain further loops, conditions and calls to small functions. It may not use `break` or `return` to leave the offered loop.
 - An iteration creates no array and uses no text, files, callbacks or enums. It can read a number from a record.
 - There is no `f64` arithmetic, which Apple GPUs do not have. Converting an integer with `f32(f64(i))` is allowed.
@@ -188,7 +189,8 @@ A size is rejected if any program returns a different checksum or if a device ru
 ## Limits
 
 - Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.
-- No sum or other reduction over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
+- No sum of `f32` values over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
+- No value combined from all iterations inside a [group of steps](#loops-over-time-steps), because the next step may need it. The CPU then waits after each step.
 - Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
 - A loop with fewer than about 20 iterations, or with iterations that would each need more than half a second on the device, stays on the CPU by default. `VELA_GPU=force` and `VELA_GPU=require` run it on the device anyway, where it can [freeze the screen](#controls-and-evidence) until it ends.
 - A loop with at least 200 iterations of a tenth to half a second each can run on the device by default and make the screen [stand still for a moment](#controls-and-evidence), several times in a row if it is long.
@@ -206,6 +208,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 | Vela on the device, Vela on the CPU, Rust, Blood and hand-written Metal agree | Checked for 21 workloads at 119 sizes by `run.py --plan`, with completed dispatches in every device run |
 | Random loops give the same result on the CPU and the device, with sizes around 32, 64, 256, 1024 and 4096, views and inputs that overlap | Checked by [differential_test.py](../packages/vela/bootstrap/gpu/differential_test.py) |
 | Rows that overlap and arrays that share memory with a written one fall back to the CPU | Checked by [plan_test.py](../packages/vela/bootstrap/gpu/plan_test.py) and [memory_test.py](../tools/darwin/gpu/memory_test.py) |
+| Sums, minimums, maximums and bitwise results over a whole loop equal the CPU's, also after a fault in one iteration or a lost device | Checked by [combine_test.py](../packages/vela/bootstrap/gpu/combine_test.py) |
 | A failed bounds check, division or conversion stops the program like an ordinary build | Checked by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) at three sizes |
 | A failure of the device, shader, memory or command leaves the inputs intact and the CPU finishes the loop | Checked with injected failures by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) and [bridge_test.py](../tools/darwin/gpu/bridge_test.py) |
 | Grouped time steps give the same result as single ones, also when a step fails, stops the program or reads its arrays | Checked by [batch_test.py](../packages/vela/bootstrap/gpu/batch_test.py) |

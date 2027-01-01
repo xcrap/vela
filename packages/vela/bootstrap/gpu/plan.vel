@@ -149,7 +149,7 @@ fn attempt(
     if c[1] == 0 { return "has no end that this tool can find" }
     c[2] = 1
     c[3] = loop
-    if reduce.ready() { c[15] = 1 }
+    c[15] = 1
     each = indices.kindAt(nodes, loop) == tree.kindEach()
     // The variable of a loop over an array is an element, which says nothing
     // about its position. Such a loop has no index.

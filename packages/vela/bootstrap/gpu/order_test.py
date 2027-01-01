@@ -17,8 +17,10 @@ import sys
 import tempfile
 import unittest
 
+import combine_test
 import fuzz_program
 import operand_test
+import plan_test
 import shader_test
 import trap_order
 import undefined
@@ -189,6 +191,17 @@ class Generated(unittest.TestCase):
             subprocess.run([shader_test.Program.fixture, *paths], check=True, capture_output=True)
             self.read(name, paths[1].read_text())
             self.assertEqual(silent(paths[2].read_bytes(), paths[1].read_text()), [], name)
+
+    def test_combined_values(self):
+        text = combine_test.forms() + "\n" + "\n".join(
+            combine_test.SPOILED.split("fn main()")[0].replace(combine_test.FILL, "").replace("LOOP", loop).replace("fn work(", f"fn spoiled{at}(")
+            for at, loop in enumerate([loop for _, loop in combine_test.FAULTS] + [loop for _, loop, _ in combine_test.TRAPS]))
+        path = self.work / "combined.vel"
+        path.write_text(text)
+        source = self.source(path)
+        kernels = len(plan_test.Reduction.LOOPS) + len(combine_test.MORE) + len(combine_test.FAULTS) + len(combine_test.TRAPS)
+        self.assertEqual(source.count("} while (false);"), kernels)
+        self.read("combined values", source)
 
     def test_random_programs(self):
         first, _, last = os.environ.get("ORDER_SEEDS", "1-60").partition("-")
