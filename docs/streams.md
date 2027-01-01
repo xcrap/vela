@@ -52,13 +52,55 @@ array of any length.
 A line costs no allocation. Use `fs.blocks` if the work is a search or a sum
 over bytes, because one scan then covers many lines.
 
+### Without a handler
+
+A closure captures text, numbers, booleans and enums. To search with a record
+such as a compiled pattern, pull the blocks instead.
+
+```vela
+import fs
+
+fn longest(data: u8[]) -> u64 {
+    most = 0
+    start = 0
+    for i in 0..data.len {
+        if data[i] == '\n' {
+            if i - start > most { most = i - start }
+            start = i + 1
+        }
+    }
+    return most
+}
+
+fn main() {
+    buffer = heap(1_048_576)
+    place = array(3)
+    most = 0
+    while true {
+        n = fs.nextBlock("server.log", mut buffer, mut place)?
+        if n == 0 { break }
+        found = longest(view(buffer, 0, n))
+        if found > most { most = found }
+    }
+    print(most)
+}
+```
+
+`fs.nextBlock(path, mut buffer, mut place)` puts whole lines at the front of
+`buffer` and returns their length, or zero at the end. `place` starts as
+`array(3)`. Leave it to the call. `place[0]` is the offset of the next block. No
+file stays open in between, so there is still nothing to close, but a file that
+is replaced during the loop continues in the new one. It reads regular files and
+`/dev/stdin`. A named pipe needs `fs.blocks`. A line longer than `buffer` is an
+error. To go on, copy the buffer to the front of a larger one and call again.
+
 ## Writing
 
 `fs.editLines(from, to, mut state, each)` and `fs.editBlocks(from, to, size,
 mut state, each)` also pass the handler an output buffer, `mut out: byteVector`.
 It is written in batches of 128 KiB or more and once more at the end. After a
-handler error the output holds everything added before it. The two paths can be
-`/dev/stdin` and `/dev/stdout`. Naming one file twice is an error, and leaves it
+handler error the output holds everything added before it. The input can be
+`/dev/stdin`, the output `/dev/stdout` or `/dev/stderr`. Naming one file twice is an error, and leaves it
 intact.
 
 To produce output without an input, keep a `byteVector` and drain it.
@@ -82,7 +124,7 @@ fn main() {
 - `fs.drain(mut out, least)` writes to standard output once `least` bytes are
   waiting, clears the buffer and keeps its storage.
 - `fs.append(path, mut out, least)` does the same for a file. It opens the file
-  in append mode for each batch.
+  in append mode for each batch. For standard error, name `/dev/stderr`.
 - **End with a limit of zero.** The buffer is yours, so nothing writes a
   forgotten remainder. `editLines` and `editBlocks` do this themselves.
 

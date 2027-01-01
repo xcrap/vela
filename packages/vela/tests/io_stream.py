@@ -157,6 +157,36 @@ class Lines(Stream, unittest.TestCase):
                 self.assertIn(b"must be 1 byte to 64 MiB", self.run_all(mode, path, *rest)[1])
         self.assertFalse((ROOT / "unused").exists())
 
+    def test_next_block(self):
+        rng = random.Random(12)
+        data = b"".join(b"n" * rng.randrange(90) + b"\n" for _ in range(2000))
+        for data in (b"", b"a", b"\n", b"ab\n", data, data + b"tail", b"u" * 5000 + b"\n" + data):
+            path = self.file(data)
+            for size in (1, 64, 90, 91, 4096, len(data) or 1, len(data) + 1):
+                if size == 1 and len(data) > 9000:
+                    continue
+                want = b"ok %d\n" % len(data) + digest(blocks(data, size)) + b"%d\nend\n" % len(data)
+                for name in (path, "/dev/stdin"):
+                    with open(path, "rb") as f:
+                        found = self.run_all("pull", name, size, 3, 0, 0, 0, make=lambda p, a: (
+                            f.seek(0), subprocess.run([p, *a], stdin=f, capture_output=True))[1])[1]
+                    self.assertEqual(found.rsplit(b"\n", 2)[0] + b"\n", want, (len(data), size, name))
+        # A start that the program chose, and places that do not fit.
+        path, top = self.file(b"one\ntwo\nthree\n"), (1 << 63) - 1
+        self.assertEqual(self.run_all("pull", path, 20, 3, 4, 0, 0)[1].splitlines()[0], b"ok 10")
+        for past in (99, top):
+            self.assertEqual(self.run_all("pull", path, 20, 3, past, 0, 0)[1].splitlines()[0], b"ok 0")
+        for name in (path, "/dev/stdin"):
+            for place in ((0, 1, 0), (0, 0, 21), (0, top, top), (0, 21, 22)):
+                found = self.run_all("pull", name, 20, 3, *place, stdin=subprocess.DEVNULL)[1]
+                self.assertIn(b"failed place does not fit the buffer", found)
+            for cells in range(3):
+                found = self.run_all("pull", name, 20, cells, 0, 0, stdin=subprocess.DEVNULL)[1]
+                self.assertIn(b"failed place must be array(3)", found)
+            self.assertIn(b"does not fit", self.run_all("pull", name, 0, 3, 0, 0, 0, stdin=subprocess.DEVNULL)[1])
+        self.assertIn(b"Is a directory", self.run_all("pull", self.work, 20, 3, 0, 0, 0)[1])
+        self.assertIn(b"No such file", self.run_all("pull", self.work / "missing", 20, 3, 0, 0, 0)[1])
+
     def test_long_lines(self):
         path = self.work / "long"
         with open(path, "wb") as f:
@@ -210,6 +240,11 @@ fn main() {
         g = fs.editLines(arg(1), "/no/such/place", mut n, each)
         h = fs.copy(arg(1), arg(2))
         k = fs.copy(arg(1), arg(1))
+        block = heap(2)
+        place = array(3)
+        m = fs.nextBlock(arg(1), mut block, mut place)
+        o = fs.nextBlock("/no/such/place", mut block, mut place)
+        if !m.ok || o.ok { fail("wrong block") }
         if !a.ok || b.error != "no" || c.error != "no" || d.error != "no" || e.error != "no" || f.error != "no" { fail("wrong result") }
         if g.ok || !h.ok || k.ok { fail("wrong copy") }
     }
@@ -321,6 +356,10 @@ fn main() {
         self.assertEqual(self.run_all("append", out, "abc", 3)[1], b"ok 3\n0 0\n0\n")
         self.assertEqual(self.run_all("append", out, "abc", 4)[1], b"ok 0\n0 0\n3\n")
         self.assertEqual(out.read_bytes(), b"abc" * len(self.programs))
+        self.assertEqual(self.run_all("append", "/dev/stderr", "abc", 0)[1:], (b"ok 3\n0 0\n0\n", b"abc"))
+        self.assertEqual(self.run_all("append", "/dev/stdout", "abc", 0)[1], b"abcok 3\n0 0\n0\n")
+        self.assertEqual(self.run_all("copy", out, "/dev/stderr")[2], out.read_bytes())
+        self.assertEqual(self.run_all("editLines", out, "/dev/stderr")[2], shown([out.read_bytes()]))
         found = self.run_all("append", self.work / "none/x", "abc", 0)[1]
         self.assertIn(b"none/x: No such file or directory\n0 0\n3\n", found)
 

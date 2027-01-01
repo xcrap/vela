@@ -101,6 +101,26 @@ fn offsets() {
     print(state[3])
 }
 
+// Pull blocks without a handler. A line that is too long for the buffer
+// moves the contents to one of twice the size, as the guide says.
+fn pull(path: string, mut buffer: u8[], mut place: u64[], mut state: u64[]) -> Result<u64> {
+    total = 0
+    while true {
+        r = fs.nextBlock(path, mut buffer, mut place)
+        if !r.ok {
+            if r.error != path + ": line exceeds the buffer" || buffer.len > 1_000_000 { return r }
+            larger = heap(buffer.len * 2)
+            copyBytes(mut larger, 0, buffer, 0, buffer.len)
+            rest = pull(path, mut larger, mut place, mut state)?
+            return success(total + rest)
+        }
+        if r.value == 0 { return success(total) }
+        total = total + r.value
+        sum(view(buffer, 0, r.value), mut state)?
+    }
+    return success(total)
+}
+
 fn puts() {
     data = heap(200)
     for i in 0..200 { data[i] = (i * 7 + 1) & 255 }
@@ -167,6 +187,13 @@ fn main() {
     } else if mode == "put" { puts() }
     else if mode == "decimal" { decimals() }
     else if mode == "offsets" { offsets() }
+    else if mode == "pull" {
+        buffer = heap(number(3))
+        place = array(number(4))
+        for i in 0..place.len { place[i] = number(5 + i) }
+        report(pull(arg(2), mut buffer, mut place, mut state), state)
+        for i in 0..place.len { if place[i] != ~0 { print(place[i]) } else { print("end") } }
+    }
     else if mode == "drain" {
         out = byteVector()
         written = 0

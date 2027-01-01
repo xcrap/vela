@@ -2,10 +2,10 @@ import linuxsys
 
 // Streams in constant space. Each call opens its own files, reuses one
 // buffer and closes every descriptor before it returns, including when a
-// handler fails or stops early. "/dev/stdin" and "/dev/stdout" name the
-// process streams, which stay open.
+// handler fails or stops early. "/dev/stdin", "/dev/stdout" and "/dev/stderr"
+// name the process streams, which stay open.
 //
-// Public: lines, blocks, chunks, editLines, editBlocks, copy, put, drain, append
+// Public: lines, blocks, chunks, nextBlock, editLines, editBlocks, copy, put, drain, append
 
 // Within 5% of the fastest size from 16 KiB to 4 MiB on an M4 Pro, in 2 MB
 // of memory. See docs/streams.md.
@@ -22,6 +22,7 @@ fn streamReason(code: u64) -> string {
     if n == 24 { return "Too many open files" }
     if n == 27 { return "File too large" }
     if n == 28 { return "No space left on device" }
+    if n == 29 { return "Cannot seek, use /dev/stdin or fs.blocks" }
     if n == 30 { return "Read-only file system" }
     if n == 32 { return "Broken pipe" }
     if n == 36 { return "File name too long" }
@@ -47,13 +48,19 @@ fn streamOpen(path: string) -> u64 {
     return linuxsys.osOpen(path, 4)
 }
 
-fn streamCreate(path: string, mode: u64) -> u64 {
+// The descriptor of an output that is open already, or zero.
+fn streamStandard(path: string) -> u64 {
     if path == "/dev/stdout" { return 1 }
-    return linuxsys.osOpen(path, mode)
+    if path == "/dev/stderr" { return 2 }
+    return 0
 }
 
 fn streamClose(path: string, fd: u64) {
-    if path != "/dev/stdin" && path != "/dev/stdout" { linuxsys.osClose(fd) }
+    if path != "/dev/stdin" { linuxsys.osClose(fd) }
+}
+
+fn streamFinish(path: string, fd: u64) {
+    if streamStandard(path) == 0 { linuxsys.osClose(fd) }
 }
 
 // One successful read of 1 byte or more, zero at the end, or an error
@@ -219,6 +226,62 @@ fn blocks(path: string, size: u64, mut state: u64[],
     return done
 }
 
+// Pull the next block of whole lines without a handler, for loops over values
+// that a closure cannot capture. The block fills the front of buffer and the
+// result is its length, zero at the end. place starts as array(3) and belongs
+// to this call, with the offset of the next block in place[0]. No file stays
+// open in between. If a line exceeds the buffer, copy the buffer to the front
+// of a larger one and call again.
+fn nextBlock(path: string, mut buffer: u8[], mut place: u64[]) -> Result<u64> {
+    if place.len < 3 { return failure("place must be array(3)") }
+    if place[1] == ~0 { return success(0) }
+    if buffer.len == 0 || place[1] > place[2] || place[2] > buffer.len { return failure("place does not fit the buffer") }
+    used = 0
+    if path == "/dev/stdin" {
+        // place[1] to place[2] are bytes read past the last block.
+        used = place[2] - place[1]
+        linuxsys.moveWithin(mut buffer, 0, place[1], used)
+        used = streamFill(0, mut buffer, used)
+    } else { used = streamFillAt(path, place[0], mut buffer) }
+    if used > buffer.len { return failure(streamError(path, used)) }
+    cut = used
+    if used == buffer.len { cut = streamCut(buffer, 0, used) }
+    place[0] = place[0] + cut
+    place[1] = 0
+    place[2] = 0
+    if path == "/dev/stdin" {
+        place[1] = cut
+        place[2] = used
+    }
+    if used < buffer.len { place[1] = ~0 }
+    else if cut == 0 { return failure(path + ": line exceeds the buffer") }
+    return success(cut)
+}
+
+// streamFill at an offset, with its own descriptor.
+fn streamFillAt(path: string, at: u64, mut buffer: u8[]) -> u64 {
+    fd = streamOpen(path)
+    if fd > 0x7fffffff { return fd }
+    used = linuxsys.osFileRead(fd, at, mut buffer, buffer.len)
+    while used == 0 - 4 { used = linuxsys.osFileRead(fd, at, mut buffer, buffer.len) }
+    while used < buffer.len {
+        // Short of the end only if the file changes, so stay small.
+        rest = heap(4096)
+        want = buffer.len - used
+        if want > rest.len { want = rest.len }
+        more = linuxsys.osFileRead(fd, at + used, mut rest, want)
+        if more > want {
+            if more != 0 - 4 { used = more }
+        } else if more == 0 { break }
+        else {
+            copyBytes(mut buffer, used, rest, 0, more)
+            used = used + more
+        }
+    }
+    linuxsys.osClose(fd)
+    return used
+}
+
 // Append bytes to an output buffer. push accepts text and single bytes.
 fn put(mut out: byteVector, data: u8[]) {
     for b in data { push(mut out, b) }
@@ -276,21 +339,23 @@ fn drain(mut out: byteVector, least: u64) -> Result<u64> {
 }
 
 // The same for a file, which is opened in append mode for each batch and
-// created if missing.
+// created if missing, or for "/dev/stdout" and "/dev/stderr".
 fn append(path: string, mut out: byteVector, least: u64) -> Result<u64> {
     count = out.len
     if count < least { return success(0) }
-    fd = streamCreate(path, 2)
+    fd = streamStandard(path)
+    if fd == 0 { fd = linuxsys.osOpen(path, 2) }
     if fd > 0x7fffffff { return failure(streamError(path, fd)) }
     code = streamEmit(fd, mut out)
-    streamClose(path, fd)
+    streamFinish(path, fd)
     if code != 0 { return failure(streamError(path, code)) }
     return success(count)
 }
 
 // Opening the output truncates it. Refuse to destroy the open input.
 fn streamTarget(input: u64, path: string) -> u64 {
-    if path == "/dev/stdout" { return 1 }
+    standard = streamStandard(path)
+    if standard != 0 { return standard }
     fd = linuxsys.osOpen(path, 0)
     if fd <= 0x7fffffff {
         a = bytes(64)
@@ -399,7 +464,7 @@ fn streamTransform(from: string, to: string, size: u64, byLine: bool, mut state:
     else { done = streamEditBlocks(from, fd, sink, mut buffer, 0, mut cursor, mut state, mut out, each) }
     if cursor[2] == 0 && out.len != 0 { cursor[2] = streamEmit(sink, mut out) }
     streamClose(from, fd)
-    streamClose(to, sink)
+    streamFinish(to, sink)
     if done.ok && cursor[2] != 0 { return failure(streamError(to, cursor[2])) }
     return done
 }
@@ -460,7 +525,7 @@ fn copy(from: string, to: string) -> Result<u64> {
         }
     }
     streamClose(from, fd)
-    streamClose(to, sink)
+    streamFinish(to, sink)
     if failed != "" { return failure(failed) }
     return success(total)
 }
