@@ -729,7 +729,7 @@ class Generator:
         self.loops = []
         del self.scope[mark:]
         # A later loop may read what this one has combined.
-        self.scope += [total for total in self.totals if total not in self.scope and self.chance(0.4)]
+        self.scope += [total for total in dict.fromkeys(self.totals) if total not in self.scope and self.chance(0.4)]
         self.totals = []
         return before + [outer] + after
 
