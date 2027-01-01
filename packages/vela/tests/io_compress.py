@@ -697,6 +697,7 @@ fn main() {
             b = 16 + 320 * (draw(mut seed) % 3)
             if draw(mut seed) % 4 == 0 { b = a + draw(mut seed) % 12 }
             c = draw(mut seed) % 3
+            if c == 2 { c = 63 }
         }
         if name == "packMeasure" || name == "packTables" {
             a = 2880

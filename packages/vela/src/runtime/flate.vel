@@ -918,7 +918,9 @@ fn packFinish(data: u8[], mut out: u8[], mut work: u64[], from: u64, to: u64, fi
     }
     if fixed == bits {
         packPut(mut out, mut work, final | 2, 3)
-        for i in 0..547 { work[packCodes + i] = work[packPlain + 320 + i] }
+        // Nothing at packCodes has its highest bit set, so this is a copy.
+        packMerge(mut work, packCodes, packPlain + 320, 63)
+        packMerge(mut work, packCodes + 227, packPlain + 547, 63)
     } else {
         packHeader(mut out, mut work, final | 4 | ((literals - 257) << 3) | ((distances - 1) << 8) | ((orders - 4) << 13), runs)
         packTables(mut work, packSizes)

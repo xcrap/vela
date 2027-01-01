@@ -187,7 +187,7 @@ int main(void) {
             memcpy(args, ranges, sizeof ranges);
         }
         if (!strcmp(names[target], "packMerge")) {
-            uint64_t ranges[] = {(uint64_t)work, 16 + 320 * (draw() % 3), 16 + 320 * (draw() % 3), draw() % 3};
+            uint64_t ranges[] = {(uint64_t)work, 16 + 320 * (draw() % 3), 16 + 320 * (draw() % 3), (uint64_t[]){0, 1, 63}[draw() % 3]};
             if (draw() % 8 == 0) ranges[1 + draw() % 2] = WORDS - 320;
             memcpy(args, ranges, sizeof ranges);
         }
