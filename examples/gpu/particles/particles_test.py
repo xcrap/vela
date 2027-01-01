@@ -231,12 +231,9 @@ class Particles(unittest.TestCase):
             self.assertEqual((BENCH / name).read_text(), (HERE / name).read_text(), name)
 
     def test_every_word_on_the_device(self):
-        try:
-            binary = self.build("dump", "--with-gpu", suffix="-gpu")
-        except AssertionError as problem:
-            if "--with-gpu" in (ROOT / "tools/linux/selfhost.sh").read_text():
-                raise
-            self.skipTest(f"this checkout has no --with-gpu: {str(problem)[-300:]}")
+        if not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
+            self.skipTest("this checkout has no GPU planner yet")
+        binary = self.build("dump", "--with-gpu", suffix="-gpu")
         env = {"VELA_GPU": "require", "VELA_GPU_TRACE": "1"}
         for work, count, steps in self.cases():
             with self.subTest(work=work, count=count):

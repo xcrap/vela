@@ -12,6 +12,7 @@
 // `blocked` instead runs all steps of drift or tumble on one small block of
 // particles after another. That is only possible because they are independent.
 use std::cell::UnsafeCell;
+use std::convert::TryInto;
 use std::hint::{black_box, spin_loop};
 use std::sync::atomic::{AtomicUsize, Ordering::*};
 use std::time::Instant;
@@ -32,8 +33,8 @@ struct Floats { x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, vx: Vec<f32>, vy: Vec<f32
 impl Floats {
     fn lanes(&self) -> [&Vec<f32>; 6] { [&self.x, &self.y, &self.z, &self.vx, &self.vy, &self.vz] }
     fn copy_from(&mut self, o: &Floats) {
-        for (a, b) in [&mut self.x, &mut self.y, &mut self.z, &mut self.vx, &mut self.vy, &mut self.vz]
-            .into_iter().zip(o.lanes()) { a.copy_from_slice(b) }
+        let to = [&mut self.x, &mut self.y, &mut self.z, &mut self.vx, &mut self.vy, &mut self.vz];
+        for (a, b) in IntoIterator::into_iter(to).zip(o.lanes()) { a.copy_from_slice(b) }
     }
 }
 
