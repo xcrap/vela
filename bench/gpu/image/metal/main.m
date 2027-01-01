@@ -12,6 +12,10 @@
 #include <string.h>
 #include <time.h>
 
+// left and top below must round twice, as in the other languages. Clang fuses
+// a - b * c by default.
+#pragma STDC FP_CONTRACT OFF
+
 static NSString *const source = @R"metal(
 #include <metal_stdlib>
 #pragma METAL fp contract(off)
