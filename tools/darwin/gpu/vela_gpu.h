@@ -19,7 +19,19 @@ enum {
 // Kernel flags.
 enum {
     VELA_GPU_MAY_FAULT = 1, // the shader can write the fault word
+    VELA_GPU_BEGIN = 2,     // opens a batch, has no shader
+    VELA_GPU_END = 4,       // closes a batch, has no shader
 };
+
+// A batch runs the offered loops of a whole step loop without waiting after
+// each. BEGIN takes the work and range of the step loop and every array that
+// the batch uses, each with the union of its roles. It returns 1 if the batch
+// is open. A kernel call then only records its loop. It returns 1 if that
+// worked or the range is empty, and 0 once the batch is broken. Every open
+// batch must reach END, whose arguments are 0, 0 and a verdict. END returns 1
+// only if the verdict is 1 and the device completed every loop without a
+// fault. Otherwise it puts back what the arrays held at BEGIN and returns 0.
+// Between BEGIN and END the program must not touch an element of the arrays.
 
 // Values of the fault word. Any nonzero value discards the device result and
 // makes the caller run the original loop, which reports the exact failure.
@@ -31,7 +43,7 @@ enum {
 };
 
 struct vela_gpu_kernel {
-    const char *name;     // function in the Metal source
+    const char *name;     // function in the Metal source, empty without one
     const char *place;    // enclosing Vela function, for traces
     const uint8_t *roles; // count bytes, see above
     uint64_t count;       // number of call arguments
