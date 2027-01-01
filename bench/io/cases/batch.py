@@ -25,6 +25,7 @@ def with_env(ctx, extra, *argv, **options):
 
 def build(ctx):
     ctx.vela(HERE / "batch.vel", "batch_vela")
+    ctx.vela(HERE.parents[2] / "examples/batch/search.vel", "batch_search")
     if getattr(ctx, "only_vela", False):
         return
     target = ctx.work / "batch-cargo"
@@ -87,6 +88,33 @@ def expected(ctx, mode, file):
     return ctx.run(ctx.bin / "batch_rust", "hash", file, "1")
 
 
+def needle(path):
+    """Eight letters or digits from one place in every file above 3 KB."""
+    data = path.read_bytes()
+    at = next(i for i in range(3000, len(data)) if data[i:i + 8].isalnum())
+    return data[at:at + 8]
+
+
+def same_lines(folder, word):
+    """Both print path:line:text. ripgrep's order depends on its threads and
+    the Vela example ends with a summary, which must count the same files."""
+    want, matching = [], 0
+    for path in folder.rglob("*.txt"):
+        data = path.read_bytes()
+        if word in data:
+            matching += 1
+            want += [b"%s:%d:%s" % (os.fsencode(path), i, row) for i, row in enumerate(data.split(b"\n"), 1) if word in row]
+    want.sort()
+
+    def check(out):
+        rows = out.splitlines()
+        if rows and rows[-1].endswith(b" files match, 0 unreadable"):
+            if int(rows.pop().split()[0]) != matching:
+                return False
+        return sorted(rows) == want
+    return check
+
+
 def cases(ctx):
     vela, rust, blood = (ctx.bin / f"batch_{n}" for n in ("vela", "rust", "blood"))
     native = ("vela", "vela one", "blood pool", "rust one")
@@ -106,4 +134,12 @@ def cases(ctx):
         for workers in SIZES:
             found.append(Case(f"scale {name} {workers}", {
                 "vela": [vela, "hash", file, workers], "rust rayon": [rust, "hash", file, workers]}, want, 0, native))
+    rg = shutil.which("rg", path=ctx.env["PATH"])
+    folder = ctx.data / "batch" / ctx.scale / "mixed"
+    word = needle(max(folder.rglob("*.txt"), key=lambda p: p.stat().st_size))
+    search = [ctx.bin / "batch_search", word.decode(), folder]
+    commands = {"vela": search + ["0"], "vela one": search + ["1"]}
+    if rg:
+        commands["ripgrep"] = [rg, "-uuu", "--no-heading", "--color=never", "-nF", "-e", word.decode(), folder]
+    found.append(Case("search mixed", commands, same_lines(folder, word), 0, native))
     return found
