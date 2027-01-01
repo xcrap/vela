@@ -337,25 +337,31 @@ class Hostile(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="vela-gpu-hostile-") as directory:
             cpu, _ = build(source, Path(directory) / "cpu")
             gpu, _ = build(source, Path(directory) / "gpu", gpu=True)
+            pieces, _ = build(source, Path(directory) / "pieces", gpu="pieces")
+            split = 0
             for name, (status, expected) in HOSTILE.items():
                 want = self.launch(cpu, name)
                 self.assertEqual(want.returncode, status, name)
-                for mode in ("force", "default"):
+                for mode in ("force", "default", "pieces"):
                     with self.subTest(name=name, mode=mode):
-                        got = self.launch(gpu, name, mode)
+                        got = self.launch(pieces if mode == "pieces" else gpu, name, mode)
+                        split += len(re.findall(r" pieces=\d+", got.stderr))
                         self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
                         self.assertNotIn("reason=library", got.stderr)
-                        if mode == "force":
+                        if mode != "default":
                             kind = "batch" if {"steps", "hollow", "late", "fade"} & set(expected) else "dispatch"
                             ran = Counter(re.findall(rf"^vela-gpu: {kind} .*?place=(\w+)", got.stderr, re.M))
                             self.assertEqual({place: ran[place] for place in expected}, expected)
+            self.assertGreater(split, 50, "hardly any loop ran in pieces")
 
     def launch(self, program, name, mode=None):
         environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
         if mode:
             environment["VELA_GPU_TRACE"] = "1"
-        if mode == "force":
-            environment["VELA_GPU"] = mode
+        if mode in ("force", "pieces"):
+            environment["VELA_GPU"] = "force"
+        if mode == "pieces":
+            environment["VELA_GPU_PIECE_NS"] = "1000"
         return subprocess.run([program, name], capture_output=True, text=True, timeout=120, env=environment)
 
 
