@@ -326,6 +326,20 @@ class Work(Case):
         # Where it starts says nothing about its steps.
         self.assertEqual(step("t = t + 1", start="u64(b[i])"), near)
 
+    def test_element_as_an_index(self):
+        # a[u64(x)] jumps like a[u64(b[j])], and the length of b sets the steps.
+        def step(element):
+            plan = self.body(f"for i in 0..n {{ s = u32(0)\n for x in b {{ s = s + {element} }}\n out[i] = s }}")
+            self.assertEqual(plan.kernels, 1, plan.loops)
+            return int(re.search(r"gpuTimes\d+\(b.len, (\d+)\)", plan.rewritten.decode())[1])
+        near = step("x")
+        for element in ("a[u64(x)]", "a[u64(x) + 3]", "a[u64(x >> 4) % k]"):
+            with self.subTest(element):
+                self.assertGreaterEqual(step(element), near + 8)
+        # The element stays the same in a loop inside.
+        plan = self.body("for i in 0..n { s = u32(0)\n for x in b { for j in 0..k { s = s + a[u64(x) + j] } }\n out[i] = s }")
+        self.assertRegex(plan.rewritten.decode(), r"gpuTimes\d+\(k, 5\)")
+
     def test_lookup_without_arithmetic(self):
         self.assertGreater(self.factor("for i in 0..n { out[i] = a[u64(b[i])] }"), 8)
 

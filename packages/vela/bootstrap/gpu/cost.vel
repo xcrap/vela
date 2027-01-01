@@ -52,7 +52,11 @@ fn motion(
     at = n * 5
     kind = indices.kindAt(nodes, n)
     if kind == tree.kindVar() {
-        if links[n] == c[12] { return 1 }
+        if links[n] == c[12] {
+            // An element of an array says nothing about its position.
+            if links[n] != 0 && indices.kindAt(nodes, b[links[n]+5]) == tree.kindEach() { return 2 }
+            return 1
+        }
         if links[n] != 0 && indices.inside(b, c, links[n]) && b[links[n]+3] == typing.reassigned() {
             return updated(words, nodes, links, b, c, links[n])
         }
