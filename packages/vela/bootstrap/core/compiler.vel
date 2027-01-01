@@ -27,6 +27,9 @@ import fingerprint
 // Float arrays use 25 for ownership/exclusive access and 26 for reads.
 // u32 and f32 occupy the low half of a scalar word (39, 40). Buffers
 // use four bytes per lane: u32[] owns/reads as 41/42, f32[] as 43/44.
+// Slots from 512 hold each local's block depth, plus 128 if forget
+// clears it. Slot 507 is nonzero if the value of a local comes from a
+// call, directly or through another local.
 // Kinds 11..13 are vectors, string vectors and string dictionaries.
 // Their exclusive parameter kinds are 27..29. Constants follow the
 // module and loop tables. Kind 14 is Blob, 15 a transient view and
@@ -1854,6 +1857,7 @@ fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
 }
 
 fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u64 {
+    p[507] = 1
     record = member(s, p, owner, callee, true)
     if enumType(record) {
         value = expr(s, mut p, 1)
@@ -2439,6 +2443,7 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
             if op == "<<" || op == ">>" { verifyAt(s, p, rightStart, right, 1) }
             else { verifyAt(s, p, rightStart, right, t) }
             t = binary(p, t, op)
+            if t == 2 { p[507] = 1 }
         }
         p[8186] = ~0
         op = word(s, p)
@@ -2486,6 +2491,26 @@ fn release(mut p: u64[], base: u64, unwound: bool) {
             print("add sp, sp, #" + text(p[1100 + i]))
         }
     }
+}
+
+// Locals of a loop body are out of scope once it ends, so no later code
+// can name them. Their frame words would still keep the last buffers
+// alive through the allocations of the next pass. Clear just the values
+// that came from a call. Anything else that needs one has its own root.
+fn forget(p: u64[], base: u64) {
+    for i in base..p[3] {
+        if p[512 + i] >= 128 {
+            print("mov x0, #0")
+            store(p, 16 + 3 * i)
+        }
+    }
+}
+
+// The values a call can allocate, apart from sockets and reactors,
+// which have their own release, and private values on the stack.
+fn forgettable(p: u64[], i: u64, t: u64) -> bool {
+    return p[8189] != 0 && p[13] != 0 && p[507] != 0 && p[1100 + i] <= 1 && t != 18 && t != 23 &&
+           (t == 2 || t == 14 || ownerType(t) || recordType(t) || resultType(t))
 }
 
 fn finish() {
@@ -2754,7 +2779,7 @@ fn action(s: string, mut p: u64[]) {
         id = name(s, mut p)
         from = localAt(s, p, id, sourceStart)
         if binding != 0 || !writable(p, from) || p[from + 2] / 8 < p[6] ||
-           p[512 + p[from + 2] / 8] != p[7] { reject(p, "expected a local owner in this block") }
+           (p[512 + p[from + 2] / 8] & 127) != p[7] { reject(p, "expected a local owner in this block") }
         load(p, from)
         dest = addLocal(mut p, start, p[from + 1])
         store(p, dest)
@@ -2762,6 +2787,7 @@ fn action(s: string, mut p: u64[]) {
         // original declaration so the slot is popped once, in order.
         storage = p[1100 + p[from + 2] / 8]
         if storage <= 1 { p[1100 + p[dest + 2] / 8] = storage }
+        p[512 + p[dest + 2] / 8] = p[512 + p[from + 2] / 8]
         p[from + 1] = 0
         return
     }
@@ -2775,6 +2801,8 @@ fn action(s: string, mut p: u64[]) {
     // initial call can match this position, never a nested call.
     if binding == 0 && first == "text" { p[502] = right }
     if binding == 0 { p[504] = right }
+    p[507] = 0
+    if ref != 0 { p[507] = p[512 + p[ref + 2] / 8] & 128 }
     t = 0
     if binding != 0 && resultType(p[binding + 1]) {
         t = p[binding + 1]
@@ -2836,9 +2864,10 @@ fn action(s: string, mut p: u64[]) {
     }
     store(p, binding)
     if t == 8 && (first == "[" || first == "bytes") { p[1100 + p[binding + 2] / 8] = 1 }
+    slot = p[binding + 2] / 8
+    if forgettable(p, slot, t) { p[512 + slot] = p[512 + slot] | 128 }
     // An assignment to a mutable element takes effect before any
     // continue, break or return. The backing buffer cannot be resized.
-    slot = p[binding + 2] / 8
     source = p[700 + slot]
     if source != 0 {
         byte = p[source + 1] == 8 || p[source + 1] == 16
@@ -3114,11 +3143,13 @@ fn block(s: string, mut p: u64[]) -> bool {
         else if take(s, mut p, "break") {
             if p[12] == 0 { rejectAt(p, start, "outside_loop", "break outside loop") }
             release(mut p, p[8184], false)
+            forget(p, p[8184])
             print("b .Lcore" + text(p[12]))
         }
         else if take(s, mut p, "continue") {
             if p[13] == 0 { rejectAt(p, start, "outside_loop", "continue outside loop") }
             release(mut p, p[8184], false)
+            forget(p, p[8184])
             print("b .Lcore" + text(p[13]))
         }
         else if take(s, mut p, "return") {
@@ -3160,7 +3191,10 @@ fn block(s: string, mut p: u64[]) -> bool {
             returned = true
         } else { action(s, mut p) }
     }
-    if !returned { release(mut p, base, false) }
+    if !returned {
+        release(mut p, base, false)
+        if p[13] != 0 { forget(p, base) }
+    }
     p[3] = base
     p[7] = p[7] - 1
     return returned
