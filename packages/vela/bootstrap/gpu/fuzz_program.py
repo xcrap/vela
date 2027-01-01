@@ -11,6 +11,7 @@ line on purpose: two iterations store to one element, an iteration reads what
 another one wrote, or a local carries a value from one iteration to the next.
 """
 import random
+import struct
 
 TYPES = ("u64", "i64", "u32", "f32")
 ELEMENT = {"u8": "u64", "u32": "u32", "f32": "f32", "u64": "u64"}
@@ -84,9 +85,9 @@ class Generator:
         for n in sizes:
             sides = r.choice(((1, 1), (3, 5), (16, 16), (17, 31), (64, 65), (1, 300), (300, 1), (130, 127)))
             cases.append([n, r.choice((0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
-                          r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.08), self.float_bits(0.08),
+                          r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.15), self.float_bits(0.08),
                           r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5,
-                          self.float_bits(0.03), r.getrandbits(32), r.choice((0, 1, 3, 4, 2**32 + 1)), r.getrandbits(32), r.choice((0, 1, 1, 2, 2, 3, 3, 4))])
+                          self.float_bits(0.03), r.getrandbits(32), r.choice((0, 1, 3, 4, 2**32 + 1)), r.getrandbits(32), r.choice((0, 1, 1, 2, 3, 4, 5, 5))])
         return {"helpers": self.helpers, "kernels": kernels, "cases": cases}
 
     def float_bits(self, special):
@@ -265,7 +266,7 @@ class Generator:
             body.append(self.local())
         if inner and depth < 2 and self.chance(0.05 if self.simple else 0.3):
             body += self.inner_loop(depth)
-        if writes and self.chance(0.12):
+        if writes and self.chance(0.25 if self.simple else 0.12):
             body += self.late_copy(r.choice(writes))
         own = [(name, t) for name, t, level in self.scope[mark:] if level == "local"]
         if own and self.chance(0.4):
@@ -348,16 +349,24 @@ class Generator:
         The loop itself calculates nothing with f32, so only the comparison
         after it can tell that the copied value was a special one."""
         r = self.random
-        y, j, turns = self.name("y"), self.name("j"), r.randint(1, 4)
-        raw = [self.load(a) for a in self.arrays if a["element"] == "f32"] + [var("f32", "x")]
-        copy = ["if", ["cmp", "bool", "==", var("u64", j), const("u64", r.choice((0, turns - 1, turns - 1)))],
-                [["set", y, r.choice(raw)], [r.choice(("continue", "break"))]], []]
-        filler = ["store", array["name"], self.own(array), self.constant_for(array)]
-        made = [["let", y, self.constant("f32")],
+        raw, y, j, turns = self.name("raw"), self.name("y"), self.name("j"), r.randint(1, 4)
+        # Prefer what needs no check before the loop: an element with a proven
+        # index or a scalar.
+        floats = [a for a in self.arrays if a["element"] == "f32"]
+        sources = [["load", "f32", a["name"], a["store"]] for a in floats if a["store"]] * 3 + [var("f32", "x")] * 2
+        source = r.choice(sources + [self.load(a) for a in floats])
+        store = lambda: ["store", array["name"], self.own(array), self.constant_for(array)]
+        copy = [["set", y, var("f32", raw)]]
+        if self.chance(0.7):
+            copy.append([r.choice(("continue", "break"))])
+        copy = ["if", ["cmp", "bool", "==", var("u64", j), const("u64", r.choice((0, turns - 1, turns - 1)))], copy, []]
+        filler = store()
+        if self.chance(0.4):
+            filler = ["if", ["cmp", "bool", r.choice(("==", "!=")), ["bits", "u32", var("f32", y)], const("u32", r.choice((0, 0, 1, 0x80000000)))], [filler], []]
+        made = [["let", raw, source], ["let", y, self.constant("f32")],
                 ["for", j, const("u64", 0), const("u64", turns), r.choice(([copy, filler], [copy, filler], [filler, copy]))]]
-        test = ["cmp", "bool", r.choice(("<", ">", "==", "!=", "<=", ">=")), var("f32", y), const("f32", r.choice((0, 0, 0x80000000, 0x3F800000)))]
-        made.append(["if", test, [["store", array["name"], self.own(array), self.constant_for(array)]],
-                     [["store", array["name"], self.own(array), self.constant_for(array)]]])
+        test = ["cmp", "bool", r.choice(("<", ">", "==", "!=", "<=", ">=")), var("f32", y), const("f32", r.choice((0, 0, 0, 0x80000000, 0x3F800000)))]
+        made.append(["if", test, [store()], [store()] if self.chance(0.7) else []])
         self.scope.append((y, "f32", "local"))
         return made
 
@@ -407,6 +416,9 @@ class Generator:
         r = self.random
         if not self.grid and self.chance(0.12):
             return self.element_loop(r.choice(outputs))
+        whole = [a for a in outputs if a["length"] in (None, "n")]
+        if not self.grid and whole and self.chance(0.25):
+            return self.lonely_loop(r.choice(whole))
         mark = len(self.scope)
         i = self.name("i")
         self.scope.append((i, "u64", "index"))
@@ -460,7 +472,7 @@ class Generator:
                 body = [["let", at, named[0]["store"]], *exchange(body, named[0]["store"], var("u64", at))]
             low = const("u64", r.choice((0, 0, 0, 0, 1, 2)))
             high = var("u64", "n")
-            if outputs[0]["length"] == "n" and self.chance(0.4):
+            if outputs[0]["length"] == "n" and self.chance(0.9 if self.simple else 0.5):
                 high = ["len", "u64", outputs[0]["name"]]
             outer = ["for", i, low, high, body]
         for array in outputs:
@@ -468,6 +480,16 @@ class Generator:
         self.loops = []
         del self.scope[mark:]
         return before + [outer] + after
+
+    def lonely_loop(self, array):
+        """A late copy and nothing else, as any other check would hide a lost one."""
+        i, mark = self.name("i"), len(self.scope)
+        array.update(length="n", store=var("u64", i), offsets=None)
+        self.loops = [array["store"]]
+        body = self.late_copy(array)
+        array["store"], self.loops = None, []
+        del self.scope[mark:]
+        return [["for", i, const("u64", self.random.choice((0, 0, 1))), ["len", "u64", array["name"]], body]]
 
     def element_loop(self, array):
         """Change every element of an array through the loop variable."""
@@ -574,7 +596,12 @@ def vela_const(t, value):
     if t == "bool":
         return "true" if value else "false"
     if t == "f32":
-        return f"f32FromBits(u32({value}))"
+        # Usually as people write it. The planner knows such a value, but has
+        # to check one made from bits.
+        number = repr(abs(struct.unpack("<f", struct.pack("<I", value))[0]))
+        if value % 7 == 3 or value == 0x80000000 or not number.replace(".", "").isdigit():
+            return f"f32FromBits(u32({value}))"
+        return f"(-f32({number}))" if value >> 31 else f"f32({number})"
     if t == "u32":
         return f"u32({value})"
     if t == "i64":
@@ -683,7 +710,7 @@ fn real(s: u64, mode: u64) -> u32 {
 }
 
 // One value in an array that the device alone would get wrong.
-fn special(s: u64) -> u32 {
+fn special(s: u64, mode: u64) -> u32 {
     table = u32s(16)
     table[0] = u32(1)
     table[1] = u32(0x807fffff)
@@ -701,6 +728,7 @@ fn special(s: u64) -> u32 {
     table[13] = u32(0x7f7fffff)
     table[14] = u32(0x00400000)
     table[15] = u32(0x7fc00000)
+    if mode == 5 { return table[(s >> 30) & 1] }
     return table[(s >> 30) & 15]
 }
 
@@ -731,7 +759,7 @@ fn fill_f32(mut a: f32[], seed: u64, mode: u64) {
         s = next(s)
         a[i] = f32FromBits(real(s, mode))
     }
-    if mode > 1 && a.len > 0 { a[(s >> 20) % a.len] = f32FromBits(special(s)) }
+    if mode > 1 && a.len > 0 { a[(s >> 20) % a.len] = f32FromBits(special(s, mode)) }
 }
 fn sum_u8(a: u8[]) -> u64 {
     h = a.len
@@ -835,17 +863,17 @@ static uint32_t real(uint64_t s, uint64_t mode) {
     if (mode == 4) e = (k == 1 ? 22 : k == 2 ? 1 : 74) + (s >> 57 & 7);
     return (uint32_t)((r & 0x807fffff) | e << 23);
 }
-static uint32_t special(uint64_t s) {
+static uint32_t special(uint64_t s, uint64_t mode) {
     static const uint32_t table[] = {1, 0x807fffff, 0x7fa12345, 0xffc00001, 0x7f800000, 0x80000000, 0x00800000, 0x80ffffff,
         0x5f000000, 0xdf000001, 0x5f7fffff, 0x0c000001, 0x26000000, 0x7f7fffff, 0x00400000, 0x7fc00000};
-    return table[s >> 30 & 15];
+    return table[s >> 30 & (mode == 5 ? 1 : 15)];
 }
 #define FILL(name, type, value, last) static type *name(uint64_t n, uint64_t s, uint64_t mode) { \\
     type *a = calloc(n + 1, sizeof *a); for (uint64_t i = 0; i < n; i++) { s = next(s); a[i] = value; } last; return a; }
 FILL(fill_u8, uint8_t, (uint8_t)word(s, mode), )
 FILL(fill_u32, uint32_t, (uint32_t)word(s, mode), )
 FILL(fill_u64, uint64_t, word(s, mode), )
-FILL(fill_f32, float, unbits(real(s, mode)), if (mode > 1 && n) a[(s >> 20) % n] = unbits(special(s)))
+FILL(fill_f32, float, unbits(real(s, mode)), if (mode > 1 && n) a[(s >> 20) % n] = unbits(special(s, mode)))
 #define SUM(name, type, value, more) static void name(const type *a, uint64_t n) { uint64_t h = n; \\
     for (uint64_t i = 0; i < n; i++) h = ((h ^ (value)) * 0x100000001b3u) ^ (more); printf("%" PRIu64 "\\n", h); }
 SUM(sum_u8, uint8_t, a[i], 0)
