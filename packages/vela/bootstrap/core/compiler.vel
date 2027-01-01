@@ -2137,6 +2137,10 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
             return expected
         }
         called = call(s, mut p, owner, key, start)
+        // The dictionary still owns a key it returned. Clearing a copy
+        // frees nothing and would hide a loop that can be batched.
+        p[507] = 1
+        if key == "keyAt" { p[507] = 0 }
         p[8186] = ~0
         return called
     }
@@ -2156,6 +2160,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         if enumType(depType) && take(s, mut p, ".") { return caseValue(s, mut p, depType) }
         need(s, mut p, "(")
         called = call(s, mut p, dependency, callee, start)
+        p[507] = 1
         p[8186] = ~0
         return called
     }

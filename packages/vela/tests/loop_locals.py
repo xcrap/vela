@@ -414,5 +414,24 @@ class LoopLocals(unittest.TestCase):
         self.assertEqual(bodies["busy"].count("mov x0, #0\n"), 2)
 
 
+    def test_dictionary_keys_keep_their_batched_loop(self):
+        # A dictionary owns its keys. Clearing a copy would only hide the loop.
+        path = self.folder / "keys.vel"
+        path.write_text("""fn main() {
+    keys = dict()
+    ids = dict(128)
+    for i in 0..103 { keys["item" + text(i)] = i }
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        ids[key] = i
+    }
+    print(ids["item102"])
+}
+""")
+        run = subprocess.run([ROOT / "vela", "asm", path], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(run.stdout, r"bl \S*vc_index_range\b")
+
+
 if __name__ == "__main__":
     unittest.main()
