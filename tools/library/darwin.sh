@@ -17,13 +17,13 @@ sh "$darwin/bootstrap.sh" pin "$stage" "" no asm
 mode=scalar
 if [ -f "$darwin/utf8.s" ]; then mode=vector; fi
 "$stage/vela-darwin" render "$root" library "$mode" > "$stage/library.s"
-native=
-for file in "$darwin"/native/*.s; do if [ -f "$file" ]; then native=yes; fi; done
-if [ "$native" = yes ]; then
-    "$stage/vela-darwin" program "$stage/program.s" "$mode" "$darwin"/native/*.s >> "$stage/library.s"
-else
-    "$stage/vela-darwin" program "$stage/program.s" "$mode" >> "$stage/library.s"
-fi
+(
+    set --
+    for file in "$darwin"/native/*.s "$root"/packages/vela-json/src/arm64/*.s; do
+        if [ -f "$file" ]; then set -- "$@" "$file"; fi
+    done
+    "$stage/vela-darwin" program "$stage/program.s" "$mode" "$@"
+) >> "$stage/library.s"
 cat "$work/entries.s" "$darwin/bench_entry.s" >> "$stage/library.s"
 cat >> "$stage/library.s" <<'ASM'
 // os_unfair_lock is a zero-initialized, nonrecursive 32-bit Darwin lock.

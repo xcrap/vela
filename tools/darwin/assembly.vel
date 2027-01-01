@@ -232,18 +232,50 @@ fn hook(source: string, start: u64) -> Hook {
     return Hook("", "", source.len)
 }
 
+// Kernels can share macros. A file whose first line is "// macros" holds
+// only macro definitions, comments and blank lines, so including it emits
+// nothing by itself.
+fn sharedMacros(source: string) -> bool {
+    if !at(source, 0, "// macros\n") { return false }
+    inside = false
+    i = 0
+    while i < source.len {
+        if at(source, i, "// hook ") { fail("native macros cannot have a hook") }
+        end = find(source, i, "\n")
+        opening = at(source, i, ".macro ")
+        if inside {
+            if opening { fail("nested native macro") }
+            if part(source, i, end) == ".endm" { inside = false }
+        } else if opening {
+            inside = true
+        } else if end != i && !at(source, i, "//") { fail("expected a native macro") }
+        i = end + 1
+    }
+    if inside { fail("unterminated native macro") }
+    return true
+}
+
 // Enter a kernel from the first instruction of the function it serves.
 // Arguments, sp and x30 are untouched, so a kernel either returns to the
 // caller or branches to ENTRY_body to run the ordinary Vela code. Only
 // kernels whose function survives pruning are linked. The Vela body is
 // the sole implementation everywhere else.
+//
+// The body starts at ENTRY_vela, anywhere in the program. ENTRY_body is a
+// plain branch to it right behind the kernel, since tbz reaches 32 KiB and
+// cbz and b.cond only 1 MiB.
 fn attach(source: string, first: u64) -> string {
     if arg(first) == "" || !contains(source, "\n.Lmanaged_pair_scans:\n") { return source }
     kernels = stringVector()
+    shared = stringVector()
     entries = stringVector()
     targets = dict()
-    while arg(first + kernels.len) != "" {
-        kernel = load(arg(first + kernels.len))
+    while arg(first + kernels.len + shared.len) != "" {
+        kernel = load(arg(first + kernels.len + shared.len))
+        if sharedMacros(kernel) {
+            push(mut shared, kernel)
+            continue
+        }
         h = hook(kernel, 0)
         if h.symbol == "" { fail("native kernel has no hook") }
         while h.symbol != "" {
@@ -268,28 +300,39 @@ fn attach(source: string, first: u64) -> string {
                 if found[id] != 0 { fail("duplicate function " + name) }
                 found[id] = 1
                 push(mut pieces, part(source, done, end + 1))
-                push(mut pieces, "    b " + entries[id] + "\n" + entries[id] + "_body:\n")
+                push(mut pieces, "    b " + entries[id] + "\n" + entries[id] + "_vela:\n")
                 done = end + 1
             }
         }
         line = end + 1
     }
     push(mut pieces, part(source, done, source.len))
+    defined = false
     for i in 0..kernels.len {
-        used = false
+        bodies = ""
         missing = ""
         h = hook(kernels[i], 0)
         while h.symbol != "" {
-            if found[targets[h.symbol]] != 0 { used = true }
-            else { missing = missing + h.entry + "_body:\n" }
+            if found[targets[h.symbol]] != 0 {
+                bodies = bodies + h.entry + "_body:\n    b " + h.entry + "_vela\n"
+            } else { missing = missing + h.entry + "_body:\n" }
             h = hook(kernels[i], h.next)
         }
-        if used {
+        if bodies != "" {
+            if !defined {
+                for macros in shared {
+                    lines = stringVector()
+                    append(mut lines, macros, false)
+                    push(mut pieces, joinText(lines, "\n"))
+                }
+                defined = true
+            }
             lines = stringVector()
             append(mut lines, kernels[i], false)
             push(mut pieces, joinText(lines, "\n"))
+            push(mut pieces, ".text\n" + bodies)
             // An unused entry of a shared kernel has no body to return to.
-            if missing != "" { push(mut pieces, ".text\n" + missing + "    b vc_trap\n") }
+            if missing != "" { push(mut pieces, missing + "    b vc_trap\n") }
         }
     }
     return joinText(pieces, "")

@@ -4,7 +4,9 @@ Use `import json` for the [Vela API](src/json.vel). The [native scanner](src/sca
 
 On Linux x86-64, the self-hosted [linker](../vela/native/x86json.vel) uses SSE2 to check up to 16 bytes at once for string delimiters, backslashes, control bytes, decimal digits and JSON whitespace. Each load stays within the input. Short tails use byte checks. The [streaming example](../../bench/homepage/streams/stream.vel) hashes each decoded byte in order. The scanner folds ordinary runs and the eight single-byte escapes, stopping before a Unicode escape so the parser can validate it and decode any surrogate pair. The fixed-point scanner returns the coefficient, the input width and the number of fractional digits in one pass for unsigned magnitudes up to 19 digits. The caller handles the sign and delimiters. Exponents, longer inputs and invalid spellings go through the full number reader. For unescaped keys and string values, the scanner can return the end and decoded byte length together. It checks full literal spellings before accepting a boolean or null. Integer scans leave fractions and exponents to the full grammar. Other targets use the [portable scanner](src/portable.vel).
 
-The streaming reader converts short decimal coefficients directly to binary64. For coefficients above 2⁵³, it checks the exact rounding residual and delegates difficult cases to the full decimal reader. Inside an array, it can read adjacent compact numeric arrays into a scratch buffer of 256 numbers. It commits only complete rows. The ordinary parser resumes at the first uncommitted row on a full buffer, whitespace, unsupported number or malformed input.
+The streaming reader converts short decimal coefficients directly to binary64. For coefficients above 2⁵³, it checks the exact rounding residual and delegates difficult cases to the full decimal reader. Numbers with an exponent, integers above 16 digits and numbers written with more than 19 digits always take the full reader in `json.stream`, which is far slower. Inside an array, it can read adjacent compact numeric arrays into a scratch buffer of 256 numbers. It commits only complete rows. The ordinary parser resumes at the first uncommitted row on a full buffer, whitespace, unsupported number or malformed input.
+
+On Apple Silicon, [number kernels](src/arm64/number.s) replace both steps. They accept, refuse and return exactly what the Vela functions do. A row kernel first lists the end of every number in up to 512 bytes, then converts two numbers at a time, so the length of one number does not delay the next. Two divisions and an exact remainder round every coefficient correctly without a table of long powers. Run `python3.12 -B packages/vela-json/tests/number_test.py` after changing them. It checks about four million values against Python and places text and results against inaccessible pages.
 
 The streaming reader also uses its scratch buffer for flat objects. It stores a hash and byte length for each unescaped key, followed by either the binary64 bits of a nonnegative integer of up to 18 digits or a tag for an empty object or array. It checks every key and value, including duplicates. An escaped key, another value type, insufficient scratch space or insufficient nesting depth sends the object to the ordinary reader. Only a complete object contributes to the local totals, which the reader adds to the output after validating the whole document.
 
@@ -37,7 +39,52 @@ fn main() {
 
 `parse` validates the entire input. `get` reads a field as text, `getString` requires a string, `raw` preserves a field’s JSON encoding, `at` selects an array element and `quote` encodes a string. Each single lookup validates its entire document. See the [usage app](../../examples/usage/main.vel).
 
-Run `python3 packages/vela-json/tests/json_api.py` from the workspace root.
+Run `python3 packages/vela-json/tests/json_api.py` from the workspace root. After changing how strings are scanned or decoded, also run `python3 packages/vela-json/tests/string_kernels.py`. It compares the [Apple Silicon kernels](src/arm64/string.s) with scalar references next to protected pages, and the compiled functions with Python on every `\uXXXX` escape.
+
+After changing integers or repeated rows, run `arm64_numbers.py`, `arm64_rows.py` and `numeric_rows_test.py` in the same folder. The first two check the [integer](src/arm64/number.s) and [row](src/arm64/row.s) kernels against C models next to protected pages. The last compares whole projections with Python, with the kernels and without them.
+
+On Apple Silicon, `python3.12 -B packages/vela-json/tests/differential.py` compares every native kernel with its portable Vela body in about a minute. It places text and buffers against inaccessible pages, passes offsets, sizes and state words outside their contract, and checks results against two readers written from RFC 8259 alone. It also plants known defects and fails if it misses one. For a new kernel, add one line to `TABLE`. Use `--long CALLS --seed N` for a longer random run and `--root CHECKOUT` to test another checkout.
+
+## Write JSON into a reusable buffer
+
+`appendString(mut out, value)` adds a quoted, escaped string to a byte vector. Quotes and backslashes take a backslash and every control byte becomes `\u00` with two lowercase digits, as in `quote`. `appendValue(mut out, doc, start)` validates the value at a source offset and adds it without the whitespace between its tokens. Strings and numbers keep their spelling. It returns the byte after the value, or zero for invalid JSON, which leaves the buffer unchanged.
+
+```vela
+import builder
+import json
+
+fn main() {
+    doc = readFile(arg(1))?
+    fields = dict()
+    fields["age"] = 0
+    fields["name"] = 0
+    values = array(2000)
+    rows = json.numericRows(doc, "people", 1, mut fields, mut values)
+    if rows == 0 { fail("expected up to 1000 people") }
+    out = byteVector()
+    for i in 0..rows - 1 {
+        if values[2 * i] >= 18 && values[2 * i + 1] != 0 {
+            push(mut out, "{\"name\":")
+            json.appendValue(mut out, doc, values[2 * i + 1])
+            push(mut out, ",\"source\":")
+            json.appendString(mut out, arg(1))
+            push(mut out, "}\n")
+        }
+    }
+    print(builder.finish(out)?)
+}
+```
+
+`clear(mut out)` keeps the storage for the next document, so a buffer that has grown to its largest size causes no further allocation. Use [`builder.appendU64` and `builder.appendI64`](../../docs/builder.md) for computed integers. Offset zero is the start of the document, so check that an offset from `index` or `rows` is not zero before passing it on.
+
+To minify a whole document, append the value at offset zero and check that nothing else follows it:
+
+```vela
+end = json.appendValue(mut out, doc, 0)
+if end == 0 || json.skip(doc, end) != doc.len { fail("invalid JSON") }
+```
+
+On Apple Silicon the [output kernels](src/arm64/quote.s) encode and copy 16 to 64 bytes at a time. They check every store against the real end of the buffer and return to the Vela code when a vector has to grow. Run `python3 packages/vela-json/tests/quote_test.py` for their guard page tests and see the [transform comparison](../../bench/homepage/json/README.md) for measurements.
 
 ## Project rows in one pass
 
@@ -68,7 +115,7 @@ The [row scanner](src/layout.h) compares the opening brace or preceding separato
 
 `json.numericRows(doc, key, count, mut fields, mut values)` uses the same row layout and return convention as `json.rows`. Put counters first in dictionary insertion order. Each of the first `count` fields must be present in every row and contain an unsigned integer from 0 through 18446744073709551615. A sign, fraction, exponent, nonnumeric value or overflow fails the projection. The remaining fields keep their original byte offsets so callers can handle decimals without rounding. A count of zero behaves like `json.rows`. A count greater than the number of selected fields fails.
 
-The portable scanner compares each key prefix, including whitespace and separators, against the first record. It packs prefixes of up to six bytes into one word with their width and column number. For longer prefixes it compares up to three eight-byte words per key. It discards any bytes that follow a short prefix before comparing it. A changed prefix or a value outside the fast path sends the entire current row back through the ordinary parser.
+The portable scanner compares each key prefix, including whitespace and separators, against an earlier record. It learns the layout from the first record and again after two consecutive records differ. If layouts keep changing, it tries less and less often. It packs prefixes of up to six bytes into one word with their width and column number. For longer prefixes it compares up to three eight-byte words per key. It discards any bytes that follow a short prefix before comparing it. A changed prefix or a value outside the fast path sends the entire current row back through the ordinary parser.
 
 The scanner validates the entire document, including ignored fields. For repeated layouts it scans consecutive digits and decodes counters up to 19 digits directly. Longer counters return to the ordinary parser for a full unsigned 64-bit range check when the row ends. If a key repeats, the last value wins. An earlier value may have the wrong type but must still be valid JSON. Failed counter conversion clears the projected output and returns zero. See the [token export reader](https://github.com/xcrap/vela-tokens/blob/main/main.vel) for an example.
 
@@ -79,3 +126,32 @@ The scanner validates the entire document, including ignored fields. For repeate
 - `descriptor & 255` gives the tag. A container uses `'['` or `'{'`, a key uses `'k'`, a string uses `'"'`, a number uses `'0'` and literals use `'n'`, `'t'` or `'f'`.
 - `descriptor >> 8` gives the number of direct elements or members for a container, decoded UTF-8 byte length for a string or key, original token length for a number, and zero for a literal.
 - A container precedes its children. Each object key immediately precedes its value. This traversal emits every key occurrence in source order, including duplicates. The dictionary APIs above retain the final value instead.
+
+## Stream a document of any size
+
+`json.stream` validates a document and delivers its tokens in bounded steps. It needs no tree and no index, and its memory does not grow with the document.
+
+```vela
+state = array(16)
+keys = array(2048)
+strings = array(2048)
+numbers = array(2048)
+result = 2
+while result == 2 {
+    result = json.stream(doc, mut state, mut keys, mut strings, mut numbers)
+    if result == 0 { fail("invalid JSON near byte " + text(state[0])) }
+    // Read state[10] words of keys, state[11] of strings, state[12] of numbers.
+    state[10] = 0
+    state[11] = 0
+    state[12] = 0
+}
+```
+
+- The result is 1 for a complete valid document, 2 when a column is full and 0 for invalid input. Treat what you have read as provisional until the result is 1.
+- A key or string takes two words: the offset of its first byte, then `raw length * 2`, plus 1 if it contains an escape. `json.hashSpans` folds a whole column at once.
+- A number takes one word, its correctly rounded binary64 bits. A number too large for binary64 is invalid.
+- `state[5]` to `state[9]` count objects, arrays, `true`, `false` and `null`.
+
+To read a file in windows, set `state[14] = 1` while more text follows. The result 3 then means that the window ends inside a token or between two. Drain the columns first, because their offsets refer to the current window. Start the next window with the bytes from `state[0]` on, add at least one byte, set `state[0] = 0` and call again. Clear `state[14]` for the last window. A token that does not fit in the window returns 0 instead of asking forever. Some malformed tokens at the very end of a window are reported with the next one.
+
+[stream_test.py](tests/stream_test.py) splits documents at every byte and compares the result with Python. [columns.vel](../../bench/homepage/streams/columns.vel) is a complete program.

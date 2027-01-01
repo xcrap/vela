@@ -23,7 +23,7 @@ cache_inputs() (
             if [ -f "$root/tools/darwin/utf8.s" ]; then
                 cache_sha "$root/tools/darwin/utf8.s" || exit 1
             fi
-            for file in "$root"/tools/darwin/native/*.s; do
+            for file in "$root"/tools/darwin/native/*.s "$root"/packages/vela-json/src/arm64/*.s; do
                 if [ -f "$file" ]; then cache_sha "$file" || exit 1; fi
             done
         else

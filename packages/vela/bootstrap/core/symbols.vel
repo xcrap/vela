@@ -126,6 +126,8 @@ fn graph(inputs: stringVector, labels: stringVector, meta: u64[], edits: u64[], 
             }
             if name == "" || alias {
                 key = qualified(s, at)
+                // A private helper has no label, but is not a builtin.
+                if name == "" && key == "portableEncode" { continue }
                 if key == "view" {
                     // The reference front end keeps the owner on a view
                     // expression, which looks like a call in the graph.
@@ -1397,7 +1399,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         if meta[id+3] != 'b' && seen[meta[id+4]] != 0 && (http || meta[id+9] == 0) {
             s = inputs[meta[id]]
             name = prefix(module, http) + word(s, meta[id+8])
-            if name == "json.bootstrapFields" { name = "" }
+            if name == "json.bootstrapFields" || name == "json.portableEncode" { name = "" }
         }
         push(mut labels, name)
         if name != "" && name == wanted { found = i }

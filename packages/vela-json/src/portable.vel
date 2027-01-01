@@ -38,17 +38,23 @@ fn portableScan(s: string, start: u64, depth: u64) -> u64 {
     return 0
 }
 
-// Size the UTF-8 output before allocating it. Match jsonQuote's lowercase
-// six-byte escapes for every control byte, including tab and newline.
-fn portableQuote(s: string) -> string {
-    if s.len > (0x7fffffffffffffff - 20) / 6 { fail("allocation failed") }
+// Both quotes, and the lowercase six-byte escape of every control byte,
+// including tab and newline. The caller has checked for overflow.
+fn portableQuoteSize(s: string) -> u64 {
     n = s.len + 2
     for c in s {
         if c < 32 { n = n + 5 }
         else if c == '"' || c == '\\' { n = n + 1 }
     }
+    return n
+}
+
+// Write exactly size bytes, computed by portableQuoteSize, to a private
+// buffer with 16 spare bytes. Apple Silicon fills it in wide steps and
+// returns the same storage as text, so the buffer must have no other use.
+// The bundler keeps programs from calling this with a buffer of their own.
+fn portableEncode(s: string, size: u64, mut out: u8[]) -> string {
     hex = "0123456789abcdef"
-    out = heap(n)
     out[0] = '"'
     i = 1
     for c in s {
@@ -70,9 +76,37 @@ fn portableQuote(s: string) -> string {
         }
     }
     out[i] = '"'
-    textResult = scan.asText(out)
+    if i + 1 != size { fail("invalid JSON text size") }
+    textResult = scan.asText(view(out, 0, size))
     if !textResult.ok { fail(textResult.error) }
     return textResult.value
+}
+
+fn portableQuote(s: string) -> string {
+    if s.len > (0x7fffffffffffffff - 20) / 6 { fail("allocation failed") }
+    size = portableQuoteSize(s)
+    out = heap(size + 16)
+    return portableEncode(s, size, mut out)
+}
+
+fn portableAppendByte(mut out: byteVector, c: u64) {
+    if c < 32 {
+        hex = "0123456789abcdef"
+        push(mut out, "\\u00")
+        push(mut out, hex[c / 16])
+        push(mut out, hex[c % 16])
+    } else {
+        if c == '"' || c == '\\' { push(mut out, '\\') }
+        push(mut out, c)
+    }
+}
+
+// Append the escaped bytes of s from start, without quotes. Return the
+// first offset left out. This body grows the vector and always finishes.
+// Apple Silicon stops when the spare capacity runs low.
+fn portableAppendRun(mut out: byteVector, s: string, start: u64) -> u64 {
+    for i in start..s.len { portableAppendByte(mut out, s[i]) }
+    return s.len
 }
 
 // The event tape needs both the end of the token and its decoded UTF-8
@@ -80,6 +114,36 @@ fn portableQuote(s: string) -> string {
 struct Quoted {
     end: u64
     size: u64
+}
+
+// Append bytes that are already JSON. Return the first offset left over,
+// which a kernel may choose when the vector is full.
+fn portableAppendRange(mut out: byteVector, s: string, start: u64, end: u64) -> u64 {
+    for i in start..end { push(mut out, s[i]) }
+    return end
+}
+
+// Append one byte of a validated value, or a backslash and the byte after
+// it, unless it is whitespace between tokens. The top bit of an offset is
+// set inside a string. Return the next offset.
+fn portableCompactByte(mut out: byteVector, s: string, at: u64, end: u64) -> u64 {
+    i = at & ~(1 << 63)
+    c = s[i]
+    if c <= ' ' && i == at { return at + 1 }
+    push(mut out, c)
+    if c == '"' { return (at + 1) ^ (1 << 63) }
+    if c != '\\' || i + 1 >= end { return at + 1 }
+    c = s[i + 1]
+    if c > ' ' || i != at { push(mut out, c) }
+    return at + 2
+}
+
+// Append a validated value without the whitespace between its tokens. Stop
+// early like portableAppendRange, and return exactly end when done.
+fn portableAppendCompact(mut out: byteVector, s: string, start: u64, end: u64) -> u64 {
+    at = start
+    while (at & ~(1 << 63)) < end { at = portableCompactByte(mut out, s, at, end) }
+    return end
 }
 
 fn portableQuoted(s: string, start: u64) -> Quoted {
@@ -117,12 +181,6 @@ fn portableQuoted(s: string, start: u64) -> Quoted {
         i = end
     }
     return Quoted(0, 0)
-}
-
-fn portableSize(s: string) -> u64 {
-    token = portableQuoted(s, 0)
-    if token.end == 0 || token.end != s.len { return ~0 }
-    return token.size
 }
 
 fn portableScalar(mut out: u8[], i: u64, cp: u64) -> u64 {
@@ -167,30 +225,46 @@ fn portableEscapeCode(s: string, pos: u64) -> u64 {
     return code
 }
 
-fn portableUnquote(s: string) -> Result {
-    if s.len < 2 || s[0] != '"' || s[s.len - 1] != '"' { return failure("expected a JSON string") }
-    n = portableSize(s)
-    if n == ~0 { return failure("invalid JSON escape or unsupported NUL") }
-    if n == s.len - 2 { return slice(s, 1, s.len - 1) }
-    out = heap(n)
-    i = 1
-    pos = 0
-    while i < s.len - 1 {
-        c = s[i]
+// Decode the raw bytes from start up to end, exclusive, into the caller's
+// buffer from position at. Return the position after the last decoded
+// byte. The caller has validated the range, which holds whole escapes, and
+// provides room for the decoded text. Bytes of out from the returned
+// position on are scratch: a native kernel may overwrite them.
+fn portableUnescape(doc: string, start: u64, end: u64, mut out: u8[], at: u64) -> u64 {
+    i = start
+    pos = at
+    while i < end {
+        c = doc[i]
         i = i + 1
         if c != '\\' {
             out[pos] = c
             pos = pos + 1
         } else {
-            // portableSize has already checked every escape.
-            code = portableEscapeCode(s, i)
+            code = portableEscapeCode(doc, i)
             if code >= 65536 { i = i + 11 }
-            else if s[i] == 'u' { i = i + 5 }
+            else if doc[i] == 'u' { i = i + 5 }
             else { i = i + 1 }
             pos = portableScalar(mut out, pos, code)
         }
     }
+    return pos
+}
+
+// Materialize the token at start from the result of portableQuoted. Every
+// escape shortens the text, so equal sizes mean a plain slice.
+fn portableToken(doc: string, start: u64, token: Quoted) -> Result {
+    if token.size == token.end - start - 2 { return slice(doc, start + 1, token.end - 1) }
+    out = heap(token.size)
+    used = portableUnescape(doc, start + 1, token.end - 1, mut out, 0)
+    if used != token.size { return failure("invalid JSON string") }
     return scan.asText(out)
+}
+
+fn portableUnquote(s: string) -> Result {
+    if s.len < 2 || s[0] != '"' || s[s.len - 1] != '"' { return failure("expected a JSON string") }
+    token = portableQuoted(s, 0)
+    if token.end != s.len { return failure("invalid JSON escape or unsupported NUL") }
+    return portableToken(s, 0, token)
 }
 
 // The managed map ABI starts with an empty index or zeroed projection.
@@ -219,17 +293,9 @@ fn portableObject(doc: string, start: u64, projected: bool, mut fields: dict) ->
         value = skip(doc, colon + 1)
         end = portableScan(doc, value, 1)
         if end == 0 { return 0 }
-        key = ""
-        if token.size == token.end - i - 2 {
-            plain = slice(doc, i + 1, token.end - 1)
-            key = plain.value
-        } else {
-            raw = slice(doc, i, token.end)
-            decoded = portableUnquote(raw.value)
-            if !decoded.ok { return 0 }
-            key = decoded.value
-        }
-        if !projected || hasKey(fields, key) { fields[key] = value }
+        key = portableToken(doc, i, token)
+        if !key.ok { return 0 }
+        if !projected || hasKey(fields, key.value) { fields[key.value] = value }
         i = skip(doc, end)
         if i >= doc.len { return 0 }
         if doc[i] == '}' { return i + 1 }
@@ -518,8 +584,10 @@ fn portableBinary(s: string, start: u64) -> Scanned {
 // values[1..count+1]. The caller owns the surrounding array. Stop before
 // any row requiring ordinary parsing. An uncommitted suffix is scratch.
 fn portableNumberRows(s: string, start: u64, mut values: u64[]) -> Scanned {
-    done = Scanned(0, 0)
-    if values.len == 0 { return done }
+    // A rebound record would be allocated. Two integers stay in registers.
+    used = 0
+    end = 0
+    if values.len == 0 { return Scanned(0, 0) }
     values[0] = 0
     count = 0
     i = start
@@ -527,27 +595,28 @@ fn portableNumberRows(s: string, start: u64, mut values: u64[]) -> Scanned {
         while true {
             i = i + 1
             count = count + 1
-            if count >= values.len || i >= s.len { return done }
+            if count >= values.len || i >= s.len { return Scanned(used, end) }
             sign = 0
             if s[i] == '-' {
                 sign = 1 << 63
                 i = i + 1
             }
             number = portableBinary(s, i)
-            if number.end == 0 { return done }
+            if number.end == 0 { return Scanned(used, end) }
             values[count] = number.value | sign
             i = number.end
-            if i >= s.len { return done }
+            if i >= s.len { return Scanned(used, end) }
             if s[i] != ',' { break }
         }
         if s[i] != ']' { break }
         values[0] = values[0] + 1
         i = i + 1
-        done = Scanned(count, i)
+        used = count
+        end = i
         if i >= s.len || s[i] != ',' { break }
         i = i + 1
     }
-    return done
+    return Scanned(used, end)
 }
 
 fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
@@ -593,16 +662,9 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
             if key.end == 0 { return 0 }
             colon = skip(doc, key.end)
             if colon >= doc.len || doc[colon] != ':' { return 0 }
-            // Every escape shortens the decoded key.
-            if key.size == key.end - i - 2 {
-                plain = slice(doc, i + 1, key.end - 1)
-                column = fields[plain.value]
-            } else {
-                token = slice(doc, i, key.end)
-                decoded = portableUnquote(token.value)
-                if !decoded.ok { return 0 }
-                column = fields[decoded.value]
-            }
+            name = portableToken(doc, i, key)
+            if !name.ok { return 0 }
+            column = fields[name.value]
             i = skip(doc, colon + 1)
             if slot < layout.len {
                 width = i - prefix
@@ -659,6 +721,7 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
 // terminates the first record's cache. Longer records can never match
 // the required closing brace after the last cached member.
 fn portableLayout(data: Blob, layout: u64[], columns: u64, mut plan: vector) -> bool {
+    clear(mut plan)
     if columns > 32 { return false }
     slot = 0
     seen = 0
@@ -693,9 +756,9 @@ fn portableLayout(data: Blob, layout: u64[], columns: u64, mut plan: vector) -> 
     return seen == (1 << columns) - 1
 }
 
-// The next exact prefix starts with whitespace or a comma. The last
-// field must end immediately before '}'. Those checks also reject a
-// partial number, including any fractional or exponent suffix on a
+// The next exact prefix starts with whitespace or a comma. Only
+// whitespace may follow the last field before '}'. Those checks also
+// reject a partial number, including any fractional or exponent suffix on a
 // required integer. On any mismatch the caller discards the scratch
 // row and validates the whole record with the ordinary parser.
 fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, plan: vector, mut row: u64[]) -> u64 {
@@ -771,8 +834,39 @@ fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, plan: vector,
             if i == 0 { return 0 }
         }
     }
+    i = skip(doc, i)
     if i >= doc.len || doc[i] != '}' { return 0 }
     return i + 1
+}
+
+// Read consecutive records that repeat the plan. Append each complete row
+// to out at cursor[0] and return the offset after the last record, or zero
+// if the first one differs. Every other record belongs to the ordinary
+// parser. An incomplete row never reaches out and leaves row cleared.
+fn portableRepeats(doc: string, data: Blob, start: u64, count: u64, plan: vector, mut row: u64[], mut out: u64[], mut cursor: u64[]) -> u64 {
+    i = start
+    done = 0
+    while true {
+        base = cursor[0]
+        if base > out.len || row.len > out.len - base { return done }
+        end = portableRepeat(doc, data, i, count, plan, mut row)
+        if end == 0 {
+            for j in 0..row.len { row[j] = 0 }
+            return done
+        }
+        for j in 0..row.len { out[base + j] = row[j] }
+        cursor[0] = base + row.len
+        done = end
+        i = end
+        if i >= doc.len || doc[i] != ',' {
+            i = skip(doc, i)
+            if i >= doc.len || doc[i] != ',' { return done }
+        }
+        i = i + 1
+        if i < doc.len && doc[i] != '{' { i = skip(doc, i) }
+        if i >= doc.len || doc[i] != '{' { return done }
+    }
+    return done
 }
 
 fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
@@ -785,24 +879,35 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
     layout = array(32 * 5)
     plan = vector()
     row = array(fields.len)
-    repeats = false
+    // Consecutive records that differ from the plan, and how many of the
+    // next ones go to the ordinary parser before another attempt.
+    misses = 0
+    pause = 0
     while i < doc.len {
         base = cursor[0]
         if doc[i] != '{' || row.len > out.len - base { return 0 }
         end = 0
-        if repeats {
-            end = portableRepeat(doc, data.value, i, count, plan, mut row)
-            if end == 0 {
-                repeats = false
-                for j in 0..row.len { row[j] = 0 }
+        learn = count != 0 && base == 0
+        if pause != 0 { pause = pause - 1 }
+        else if count != 0 && base != 0 {
+            end = portableRepeats(doc, data.value, i, count, plan, mut row, mut out, mut cursor)
+            if end != 0 { misses = 0 }
+            else {
+                // Keep the plan after a single odd record. Then learn the
+                // new layout, less and less often while none repeats.
+                if misses < 10 { misses = misses + 1 }
+                learn = misses > 1
+                if learn {
+                    pause = (1 << (misses - 2)) - 1
+                    for j in 0..layout.len { layout[j] = 0 }
+                }
             }
         }
-        if end != 0 {
-            for j in 0..row.len { out[base + j] = row[j] }
-        } else {
+        if end == 0 {
             end = portableRecord(doc, data.value, i, count, fields, mut layout, mut row)
             if end == 0 { return 0 }
-            if base == 0 && count != 0 { repeats = portableLayout(data.value, layout, row.len, mut plan) }
+            // No record matches an empty plan. Part of one could drop a column.
+            if learn && !portableLayout(data.value, layout, row.len, mut plan) { clear(mut plan) }
             for j in 0..row.len {
                 value = row[j]
                 if j < count {
@@ -820,8 +925,8 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
                 out[base + j] = value
                 row[j] = 0
             }
+            cursor[0] = base + row.len
         }
-        cursor[0] = base + row.len
         // The next two bytes are usually the separator and opening brace.
         if doc.len - end >= 2 && doc[end] == ',' && doc[end + 1] == '{' {
             i = end + 1
@@ -919,37 +1024,36 @@ fn portableRows(doc: string, key: string, mut fields: dict, mut out: u64[]) -> u
 // The caller owns depth checks. Zero end leaves the whole object to the
 // general reader, even if a prefix was written to scratch.
 fn portableFlat(s: string, start: u64, seed: u64, factor: u64, mut fields: u64[]) -> Scanned {
-    miss = Scanned(0, 0)
-    if start >= s.len || s[start] != '{' { return miss }
+    if start >= s.len || s[start] != '{' { return Scanned(0, 0) }
     used = 0
     i = start
     while fields.len - used >= 3 {
         i = skip(s, i + 1)
-        if i >= s.len || s[i] != '"' { return miss }
+        if i >= s.len || s[i] != '"' { return Scanned(0, 0) }
         i = i + 1
         begin = i
         h = seed
         while i < s.len && s[i] != '"' {
             byte = s[i]
-            if byte < 32 || byte == '\\' { return miss }
+            if byte < 32 || byte == '\\' { return Scanned(0, 0) }
             h = (h ^ byte) * factor
             i = i + 1
         }
         length = i - begin
-        if i == s.len { return miss }
+        if i == s.len { return Scanned(0, 0) }
         i = skip(s, i + 1)
-        if i >= s.len || s[i] != ':' { return miss }
+        if i >= s.len || s[i] != ':' { return Scanned(0, 0) }
         i = skip(s, i + 1)
-        if i >= s.len { return miss }
+        if i >= s.len { return Scanned(0, 0) }
         payload = 0
         tag = s[i]
         if tag == '[' || tag == '{' {
-            if i + 1 >= s.len || s[i+1] != tag + 2 { return miss }
+            if i + 1 >= s.len || s[i+1] != tag + 2 { return Scanned(0, 0) }
             payload = (1 << 63) | tag
             i = i + 2
         } else {
             n = portableDigits(s, i, 0)
-            if n.end == i || n.end - i > 18 || (tag == '0' && n.end > i + 1) { return miss }
+            if n.end == i || n.end - i > 18 || (tag == '0' && n.end > i + 1) { return Scanned(0, 0) }
             payload = floatBits(f64(n.value))
             i = n.end
         }
@@ -958,9 +1062,440 @@ fn portableFlat(s: string, start: u64, seed: u64, factor: u64, mut fields: u64[]
         fields[used+2] = payload
         used = used + 3
         i = skip(s, i)
-        if i >= s.len { return miss }
+        if i >= s.len { return Scanned(0, 0) }
         if s[i] == '}' { return Scanned(used, i + 1) }
-        if s[i] != ',' { return miss }
+        if s[i] != ',' { return Scanned(0, 0) }
     }
-    return miss
+    return Scanned(0, 0)
+}
+
+// Decode for hashSpans. Its kernel may be linked without the one that serves
+// portableUnescape, so it calls the body of this function instead.
+fn hashDecode(doc: string, start: u64, end: u64, mut out: u8[], at: u64) -> u64 {
+    return portableUnescape(doc, start, end, mut out, at)
+}
+
+// Return the hash and the size of one decoded string.
+fn hashEscaped(doc: string, start: u64, end: u64, seed: u64, factor: u64) -> Scanned {
+    buf = heap(end - start)
+    n = hashDecode(doc, start, end, mut buf, 0)
+    h = seed
+    for i in 0..n { h = (h ^ buf[i]) * factor }
+    return Scanned(h, n)
+}
+
+// Fold a batch of string bodies in one call. A span is two words, the
+// source offset after the opening quote, then twice its raw length plus
+// one if it contains escapes. used counts words. Each string starts from
+// seed and applies h = (h ^ byte) * factor to its decoded bytes. Add the
+// wrapping sum of the results to out[0] and the decoded size to out[1].
+// Only the sum is defined, so an implementation may take the strings in
+// any order. The caller has validated every escape. A span outside the
+// document fails before out changes.
+fn hashSpans(doc: string, mut spans: u64[], used: u64, seed: u64, factor: u64, mut out: u64[]) {
+    if used > spans.len || used % 2 != 0 || out.len < 2 { fail("invalid string spans") }
+    hashes = 0
+    size = 0
+    slot = 0
+    while slot < used {
+        start = spans[slot]
+        shape = spans[slot + 1]
+        slot = slot + 2
+        length = shape >> 1
+        if start > doc.len || length > doc.len - start { fail("string span out of bounds") }
+        if shape & 1 == 0 {
+            h = seed
+            for i in start..start + length { h = (h ^ doc[i]) * factor }
+            hashes = hashes + h
+            size = size + length
+        } else {
+            decoded = hashEscaped(doc, start, start + length, seed, factor)
+            hashes = hashes + decoded.value
+            size = size + decoded.end
+        }
+    }
+    out[0] = out[0] + hashes
+    out[1] = out[1] + size
+}
+
+// Round an unsigned decimal token to binary64, with ties to even. The
+// caller has validated the spelling through numberEnd. An overflow returns
+// the bits of infinity. Scale a large integer by powers of 10^9 and round
+// the leading bits once. A short division truncates, and truncating twice
+// equals dividing by the product, so one flag records every lost remainder.
+// No midpoint between two values needs more than 768 significant digits.
+// Any digit after those only matters through the same flag.
+fn portableExact(s: string, start: u64, stop: u64) -> u64 {
+    digitCount = 0
+    places = 0
+    dot = false
+    sticky = false
+    limbs = array(220)
+    used = 0
+    i = start
+    while i < stop && (s[i] | 32) != 'e' {
+        c = s[i]
+        i = i + 1
+        if c == '.' {
+            dot = true
+            continue
+        }
+        if dot { places = places + 1 }
+        if c == '0' && digitCount == 0 { continue }
+        digitCount = digitCount + 1
+        if digitCount > 768 {
+            sticky = sticky || c != '0'
+            continue
+        }
+        used = portableScale(mut limbs, used, 10, c - '0')
+    }
+    if digitCount == 0 { return 0 }
+    // Saturate the exponent. Past this bound no token can cancel it.
+    power = 0
+    negative = false
+    if i < stop {
+        i = i + 1
+        negative = s[i] == '-'
+        if negative || s[i] == '+' { i = i + 1 }
+        while i < stop {
+            if power <= s.len + 1000 { power = power * 10 + s[i] - '0' }
+            i = i + 1
+        }
+    }
+    // The value lies in [10^(point - 1), 10^point). Bias every exponent
+    // by 400 plus the input length to stay within unsigned arithmetic.
+    bias = s.len + 400
+    point = digitCount + bias
+    if negative {
+        if power + places >= point { return 0 }
+        point = point - power - places
+    } else {
+        if point + power < places { return 0 }
+        point = point + power - places
+    }
+    if point + 324 <= bias { return 0 }
+    if point > bias + 309 { return 0x7ff0000000000000 }
+    kept = digitCount
+    if kept > 768 { kept = 768 }
+    shift = 0
+    if point >= bias + kept {
+        for j in 0..point - bias - kept { used = portableScale(mut limbs, used, 10, 0) }
+    } else {
+        // Keep at least 64 quotient bits. Four bits cover each digit.
+        left = bias + kept - point
+        words = left / 8 + 3
+        j = used
+        while j != 0 {
+            j = j - 1
+            limbs[j + words] = limbs[j]
+        }
+        for k in 0..words { limbs[k] = 0 }
+        used = used + words
+        shift = words * 32
+        while left != 0 {
+            divisor = 10
+            left = left - 1
+            while left != 0 && divisor < 1000000000 {
+                divisor = divisor * 10
+                left = left - 1
+            }
+            rest = 0
+            j = used
+            while j != 0 {
+                j = j - 1
+                rest = (rest << 32) | limbs[j]
+                limbs[j] = rest / divisor
+                rest = rest % divisor
+            }
+            sticky = sticky || rest != 0
+            while limbs[used - 1] == 0 { used = used - 1 }
+        }
+    }
+    // Collect the leading 64 bits. Everything below them is sticky.
+    size = used * 32
+    top = limbs[used - 1]
+    while top >> 31 == 0 {
+        top = top << 1
+        size = size - 1
+    }
+    lead = 0
+    for k in 0..64 {
+        lead = lead << 1
+        if k < size {
+            bit = size - 1 - k
+            lead = lead | ((limbs[bit / 32] >> (bit % 32)) & 1)
+        }
+    }
+    if size > 64 {
+        low = size - 64
+        for k in 0..low / 32 { sticky = sticky || limbs[k] != 0 }
+        if low % 32 != 0 { sticky = sticky || limbs[low / 32] << (64 - low % 32) != 0 }
+    }
+    // The value is lead * 2^(size - shift - 64). Drop 11 bits, or more
+    // below the smallest normal exponent. Biased exponent 1 covers both.
+    exponent = size + 1022
+    drop = 11
+    if exponent > shift { exponent = exponent - shift }
+    else {
+        drop = 12 + shift - exponent
+        exponent = 1
+    }
+    if drop > 64 { return 0 }
+    kept = 0
+    if drop < 64 { kept = lead >> drop }
+    half = 1 << (drop - 1)
+    rest = lead & (half - 1)
+    if (lead & half) != 0 && (rest != 0 || sticky || (kept & 1) != 0) { kept = kept + 1 }
+    // A rounding carry moves into the exponent by itself, up to infinity.
+    if exponent >= 2047 { return 0x7ff0000000000000 }
+    return ((exponent - 1) << 52) + kept
+}
+
+// Multiply little-endian 32-bit limbs in place and return the new count.
+fn portableScale(mut limbs: u64[], used: u64, factor: u64, addend: u64) -> u64 {
+    carry = addend
+    for i in 0..used {
+        value = limbs[i] * factor + carry
+        limbs[i] = value & 0xffffffff
+        carry = value >> 32
+    }
+    if carry == 0 { return used }
+    limbs[used] = carry
+    return used + 1
+}
+
+// Read an unsigned JSON number of any length. Zero end means it is
+// malformed. An exact coefficient and an exact power of ten need just one
+// rounding. Everything else beyond the short reader is rare.
+fn portableNumber(s: string, start: u64) -> Scanned {
+    short = portableBinary(s, start)
+    if short.end != 0 { return short }
+    if start < s.len && s[start] == '-' { return Scanned(0, 0) }
+    end = numberEnd(s, start)
+    if end == 0 { return Scanned(0, 0) }
+    return Scanned(portableExact(s, start, end), end)
+}
+
+// The grammar position between two tokens. A document starts with a value.
+const streamValue = 0
+const streamElement = 1
+const streamMember = 2
+const streamKey = 3
+const streamAfter = 4
+const streamDone = 5
+const streamInvalid = 6
+
+// The caller owns the state, so check every word that steers the reader.
+// Container kinds above the current depth must be zero. A position inside
+// a container must agree with its kind.
+fn portableStreamReady(doc: string, state: u64[], keys: u64[], strings: u64[], numbers: u64[]) -> bool {
+    phase = state[1]
+    depth = state[2]
+    if state[0] > doc.len || phase > streamInvalid || depth > 128 || state[14] > 1 { return false }
+    // A caller that paused must bring more text, or it would never finish.
+    if state[14] == 1 && state[15] > doc.len - state[0] { return false }
+    if state[10] > keys.len || state[11] > strings.len || state[12] > numbers.len { return false }
+    if depth < 64 && (state[4] != 0 || state[3] >> depth != 0) { return false }
+    if depth >= 64 && depth < 128 && state[4] >> (depth - 64) != 0 { return false }
+    if phase == streamDone { return depth == 0 && state[0] == doc.len }
+    if phase == streamElement { return depth != 0 && (state[3] & 1) == 0 }
+    if phase == streamMember || phase == streamKey { return (state[3] & 1) == 1 }
+    return true
+}
+
+// Whether a token that failed at start may still become valid with more
+// text. Only bytes up to the end of the window count, so a few malformed
+// tokens next to the end are reported one window later.
+fn portableStreamCut(doc: string, start: u64) -> bool {
+    c = doc[start]
+    if c == '"' {
+        i = start + 1
+        while i < doc.len && doc[i] != '"' {
+            if doc[i] < 32 { return false }
+            if doc[i] == '\\' {
+                end = escapedEnd(doc, i + 1)
+                // The longest escape is a surrogate pair of twelve bytes.
+                if end == 0 { return doc.len - i < 12 }
+                i = end
+            } else { i = i + 1 }
+        }
+        return i >= doc.len
+    }
+    if c > '9' { return doc.len - start < 5 }
+    i = start
+    while i < doc.len {
+        c = doc[i]
+        if c - '0' > 9 && c != '.' && c != '-' && c != '+' && (c | 32) != 'e' { return false }
+        i = i + 1
+    }
+    return true
+}
+
+// The body of json.stream. The state words are the source cursor, the
+// position above, the depth, a 128-bit stack of container kinds with the
+// innermost in the lowest bit (1 for an object), the objects, arrays, true,
+// false and null seen so far, then the words used in each column. Every
+// return leaves a position from which any implementation can resume. Tests
+// set state[13] to stop after one token with the result 3, so that they can
+// change implementations anywhere. state[14] marks a window with more text
+// to follow. state[15] then holds the shortest rest that is a new window.
+fn portableStream(doc: string, mut state: u64[], mut keys: u64[], mut strings: u64[], mut numbers: u64[]) -> u64 {
+    if state.len < 16 || keys.len < 2 || strings.len < 2 || numbers.len == 0 { return 0 }
+    if !portableStreamReady(doc, state, keys, strings, numbers) {
+        state[1] = streamInvalid
+        return 0
+    }
+    single = state[13] != 0
+    state[13] = 0
+    more = state[14] == 1
+    state[15] = 0
+    paused = false
+    tokens = 0
+    i = state[0]
+    phase = state[1]
+    depth = state[2]
+    kinds = state[3]
+    outer = state[4]
+    result = 0
+    while phase != streamInvalid {
+        if phase == streamDone {
+            result = 1
+            break
+        }
+        if single && tokens == 1 {
+            result = 3
+            break
+        }
+        tokens = tokens + 1
+        i = skip(doc, i)
+        if i == doc.len && more {
+            paused = true
+            break
+        }
+        if phase == streamAfter && depth == 0 {
+            if i != doc.len { break }
+            phase = streamDone
+            continue
+        }
+        if i >= doc.len { break }
+        c = doc[i]
+        if phase == streamAfter && c == ',' {
+            phase = (kinds & 1) * streamKey
+            i = i + 1
+            continue
+        }
+        // Only a fresh container may close without a value.
+        if (phase == streamAfter && c == ']' + (kinds & 1) * 32) ||
+            (phase == streamElement && c == ']') || (phase == streamMember && c == '}') {
+            depth = depth - 1
+            kinds = (kinds >> 1) | (outer << 63)
+            outer = outer >> 1
+            phase = streamAfter
+            i = i + 1
+            continue
+        }
+        if phase == streamAfter { break }
+        if phase == streamMember || phase == streamKey {
+            if c != '"' { break }
+            used = state[10]
+            if keys.len - used < 2 {
+                result = 2
+                break
+            }
+            key = portableQuoted(doc, i)
+            if key.end == 0 {
+                paused = more && portableStreamCut(doc, i)
+                break
+            }
+            colon = skip(doc, key.end)
+            if colon >= doc.len || doc[colon] != ':' {
+                paused = more && colon >= doc.len
+                break
+            }
+            keys[used] = i + 1
+            keys[used + 1] = portableSpan(i, key)
+            state[10] = used + 2
+            phase = streamValue
+            i = colon + 1
+            continue
+        }
+        if c == '[' || c == '{' {
+            if depth == 128 { break }
+            depth = depth + 1
+            outer = (outer << 1) | (kinds >> 63)
+            kinds = kinds << 1
+            phase = streamElement
+            if c == '{' {
+                kinds = kinds | 1
+                phase = streamMember
+                state[5] = state[5] + 1
+            } else { state[6] = state[6] + 1 }
+            i = i + 1
+            continue
+        }
+        if c == '"' {
+            used = state[11]
+            if strings.len - used < 2 {
+                result = 2
+                break
+            }
+            value = portableQuoted(doc, i)
+            if value.end == 0 {
+                paused = more && portableStreamCut(doc, i)
+                break
+            }
+            strings[used] = i + 1
+            strings[used + 1] = portableSpan(i, value)
+            state[11] = used + 2
+            i = value.end
+        } else if c <= '9' {
+            used = state[12]
+            if used == numbers.len {
+                result = 2
+                break
+            }
+            sign = 0
+            if c == '-' { sign = 1 }
+            // Digits at the end of a window may continue in the next one.
+            if more && portableStreamCut(doc, i) {
+                paused = true
+                break
+            }
+            number = portableNumber(doc, i + sign)
+            if number.end == 0 || number.value >= 0x7ff0000000000000 { break }
+            numbers[used] = number.value | (sign << 63)
+            state[12] = used + 1
+            i = number.end
+        } else {
+            end = portableAtom(doc, i, c)
+            if end == 0 {
+                paused = more && portableStreamCut(doc, i)
+                break
+            }
+            slot = 9
+            if c == 't' { slot = 7 }
+            if c == 'f' { slot = 8 }
+            state[slot] = state[slot] + 1
+            i = end
+        }
+        phase = streamAfter
+    }
+    if paused {
+        result = 3
+        state[15] = doc.len - i + 1
+    }
+    if result == 0 { phase = streamInvalid }
+    state[0] = i
+    state[1] = phase
+    state[2] = depth
+    state[3] = kinds
+    state[4] = outer
+    return result
+}
+
+// Every escape shortens the decoded text.
+fn portableSpan(start: u64, token: Quoted) -> u64 {
+    raw = token.end - start - 2
+    if token.size != raw { return (raw << 1) | 1 }
+    return raw << 1
 }

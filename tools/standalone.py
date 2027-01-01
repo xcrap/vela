@@ -18,7 +18,7 @@ MAIN = (
     "tools/linux/selfhost.sh tools/linux/bootstrap-link.sh tools/fix.py tools/darwin/abi.s "
     "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.s "
     "examples/freestanding/main.vel examples/double_booking.vel examples/async/race.vel "
-    "tools/darwin/services.s tools/darwin/utf8.s tools/darwin/native/*.s tools/darwin/host.s tools/darwin/app.sh tools/darwin/sqlite.s "
+    "tools/darwin/services.s tools/darwin/utf8.s tools/darwin/native/*.s packages/vela-json/src/arm64/*.s tools/darwin/host.s tools/darwin/app.sh tools/darwin/sqlite.s "
     "tools/darwin/bootstrap.sh tools/darwin/main.vel tools/darwin/assembly.vel "
     "packages/vela/bootstrap/*.vel packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "
     "packages/vela/bootstrap/seed packages/vela/native/*.vel "

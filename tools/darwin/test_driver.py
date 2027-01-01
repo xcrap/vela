@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import sqlite3
 import shutil
 import subprocess
@@ -199,14 +200,129 @@ class DarwinDriver(unittest.TestCase):
             path.write_text(source)
             self.assertEqual(self.invoke("program", path, "vector", kernel),
                              assembly.attach(source, [kernel]).encode())
-        self.assertIn("    b .Nfind\n.Nfind_body:\n    ret\n", assembly.attach(served, [kernel]))
+        listing = assembly.attach(served, [kernel])
+        self.assertIn("    b .Nfind\n.Nfind_vela:\n    ret\n", listing)
+        self.assertTrue(listing.endswith(".text\n.Nfind_body:\n    b .Nfind_vela\n.Nsize_body:\n    b vc_trap\n"))
         path.write_text(served)
         for text in ("// no hook\n", "// hook main .Nmain\n", "// hook user_9600_scan_find Nfind\n",
                      "// hook user_9600_scan_find .Na\n// hook user_9600_scan_find .Nb\n"):
             kernel.write_text(text)
             self.invoke("program", path, "vector", kernel, reject=True)
+        # Shared macros come once, before the first kernel, and only with one.
+        macros, second = self.work / "macros.s", self.work / "second.s"
+        shared = "// macros\n// A comment.\n\n.macro shared_load to\n    ldr \\to, [x0]\n.endm\n"
+        macros.write_text(shared)
+        kernel.write_text("// hook user_9600_scan_find .Nfind\n.text\n.Nfind:\n    shared_load x9\n    b .Nfind_body\n")
+        second.write_text("// hook user_9600_fs_size .Nsize\n.text\n.Nsize:\n    b .Nsize_body\n")
+        for source, uses in ((literal + marker, 0), (served, 1), (served + "user_9600_fs_size:\nret\n", 1)):
+            path.write_text(source)
+            for files in ((macros, kernel, second), (kernel, second, macros)):
+                with self.subTest(source=source, files=files):
+                    expected = assembly.attach(source, files)
+                    self.assertEqual(self.invoke("program", path, "vector", *files), expected.encode())
+                    self.assertEqual(expected.count(".macro shared_load to\n"), uses)
+                    if uses:
+                        self.assertLess(expected.index(".macro shared_load"), expected.index("\n.Nfind:\n"))
+        path.write_text(served)
+        for text in (shared + "// hook user_9600_scan_find .Nx\n", shared + "    nop\n", shared + ".Nlabel:\n",
+                     shared + ".set x, 1\n", shared + ".macro open\n    nop\n",
+                     shared + ".macro outer\n.macro inner\n.endm\n.endm\n", shared[1:], "\n" + shared):
+            macros.write_text(text)
+            with self.subTest(text=text):
+                self.invoke("program", path, "vector", macros, kernel, reject=True)
+                if text.startswith("// macros\n"):
+                    with self.assertRaises(ValueError):
+                        assembly.attach(served, [macros, kernel])
         path.write_text(marker + scan + scan)
         self.invoke("program", path, "vector", reject=True)
+
+    @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64",
+                         "requires native Apple Silicon")
+    def test_bodies_out_of_range(self):
+        """Any branch to ENTRY_body assembles, however large the program is."""
+        gap = ".space 0x200000\n"
+        kernel, path = self.work / "far.s", self.work / "far program.s"
+        for branch in ("tbz x0, #3, ", "tbnz x0, #3, ", "cbz x0, ", "cbnz x0, ", "b.eq ", "b ", "bl "):
+            for body, other in (("user_9600_scan_find:\n    ret\n", ".Nsize"), ("user_9600_fs_size:\n    ret\n", ".Nfind")):
+                with self.subTest(branch=branch, body=body):
+                    kernel.write_text("// hook user_9600_scan_find .Nfind\n// hook user_9600_fs_size .Nsize\n.text\n"
+                                      f".Nfind:\n    {branch}.Nfind_body\n.Nsize:\n    {branch}.Nsize_body\n"
+                                      f"    {branch}{other}_body\n    ret\n")
+                    path.write_text("\n.Lmanaged_pair_scans:\n" + body + gap)
+                    self.assemble(self.invoke("program", path, "vector", kernel))
+
+    def assemble(self, text):
+        out = self.work / "assembled.s"
+        out.write_bytes(text)
+        result = subprocess.run(["as", "-arch", "arm64", out, "-o", self.work / "assembled.o"],
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
+    def test_shipped_kernels(self):
+        # Hook every kernel in the repository at once.
+        files = assembly.native_kernels()
+        texts = {path: path.read_text() for path in files}
+        hooks = [pair for text in texts.values()
+                 for pair in re.findall(r"^// hook (\w+) (\.\w+)$", text, re.M)]
+        self.assertIn(("user_9600_json_skip", ".Njson_skip"), hooks)
+        source = "\n.Lmanaged_pair_scans:\n" + "".join(f"{name}:\n    ret\n" for name, _ in hooks)
+        path = self.work / "shipped.s"
+        path.write_text(source)
+        listing = assembly.attach(source, files)
+        self.assertEqual(self.invoke("program", path, "vector", *files), listing.encode())
+        self.assertNotIn("    b vc_trap\n", listing.removeprefix(source))
+        for path, text in texts.items():
+            code = re.sub(r"//.*", "", text)
+            with self.subTest(path=path.name):
+                # Darwin reserves x18 and can clear it at any time.
+                self.assertIsNone(re.search(r"\b[xw]18\b", code))
+                # Labels share one translation unit with the runtime.
+                for label in re.findall(r"^([^\s:]+):", code, re.M):
+                    self.assertTrue(label.startswith(".N") or label.isdigit(), label)
+
+    @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64",
+                         "requires native Apple Silicon")
+    def test_kernels_find_their_bodies(self):
+        """A kernel that calls the body of another function needs that body.
+
+        The hook leaves a trap where a function was inlined or pruned."""
+        programs = {
+            "stream": ("portableStream", """    state = array(16)
+    a = array(64)
+    b = array(64)
+    c = array(64)
+    print(text(json.stream(arg(1), mut state, mut a, mut b, mut c)))
+"""),
+            "hash": ("hashSpans", """    a = array(2)
+    out = array(2)
+    json.hashSpans(arg(1), mut a, 2, 1, 3, mut out)
+    print(text(out[0]))
+"""),
+            "rows": ("portableRepeats", """    fields = dict()
+    fields["id"] = 0
+    out = array(64)
+    print(text(json.numericRows(arg(1), "rows", 1, mut fields, mut out)))
+"""),
+        }
+        kernels = assembly.native_kernels()
+        for name, (entry, body) in programs.items():
+            source, listing = self.work / f"{name}.vel", self.work / f"{name}.s"
+            source.write_text("import json\nfn main() {\n" + body + "}\n")
+            subprocess.run([ROOT / "vela", "asm", source, "-o", listing], cwd=ROOT, check=True, timeout=300,
+                           env=dict(os.environ, VELA_DRIVER="self-hosted"))
+            program = listing.read_text()
+            self.assertIn(f"\nuser_9600_json_{entry}:\n", program)
+            for path in kernels:
+                text = re.sub(r"(?<!^)//.*", "", path.read_text(), flags=re.M)
+                hooks = dict(re.findall(r"^// hook (\w+) (\.\w+)$", text, re.M))
+                if not any(f"\n{function}:\n" in program for function in hooks):
+                    continue
+                # Calls name a body that the same program has to define.
+                called = set(re.findall(r"^\s+bl (\.\w+)_body$", text, re.M))
+                for function, label in hooks.items():
+                    if label in called:
+                        with self.subTest(program=name, function=function):
+                            self.assertIn(f"\n{function}:\n", program)
 
 
 if __name__ == "__main__":

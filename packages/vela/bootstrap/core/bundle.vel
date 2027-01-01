@@ -814,7 +814,10 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if !call && local { continue }
             if alias == 0 { fail("module not imported " + key) }
             dependencyName = modules[alias]
-            if dependencyName == "json" && member == "bootstrapFields" { fail("private JSON implementation") }
+            // portableEncode returns its mutable argument as immutable text.
+            if dependencyName == "json" && (member == "bootstrapFields" || member == "portableEncode") {
+                fail("private JSON implementation")
+            }
             target = index[dependencyName + "." + member]
             if target == 0 { fail("unknown member " + key + "." + member) }
             if dependencyName == "net" && !call {

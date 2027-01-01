@@ -43,5 +43,8 @@ Done
 - `clear(mut line)` resets the length to zero and keeps the reserved storage.
   Earlier strings stay valid after appending, clearing or releasing the vector.
 
+To write JSON into the same buffer, use [`json.appendString` and
+`json.appendValue`](../packages/vela-json/README.md#write-json-into-a-reusable-buffer).
+
 Like other standard modules, `import builder` takes precedence over a sibling
 file or local package of the same name.

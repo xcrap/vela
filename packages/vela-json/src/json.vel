@@ -1,5 +1,6 @@
 // Public: parse, get, getString, raw, at, quote, index, stringAt, object,
-//   project, next, events, rows, numericRows
+//   project, next, events, rows, numericRows, appendString, appendValue,
+//   stream, hashSpans
 
 // Recursive descent on UTF-8 bytes. A scan returns the first byte after
 // the token. Zero always means failure. Never examine a byte past the end.
@@ -165,9 +166,10 @@ fn project(doc: string, start: u64, mut fields: dict) -> u64 {
 fn stringAt(doc: string, start: u64) -> Result {
     if start == 0 { return failure("missing JSON field") }
     if start >= doc.len || doc[start] != '"' { return failure("expected a JSON string") }
-    end = scan(doc, start, 0)
-    if end == 0 { return failure("invalid JSON string") }
-    return jsonUnquote(slice(doc, start, end)?)
+    // One scan validates and sizes the token. Decode it in place.
+    token = portableQuoted(doc, start)
+    if token.end == 0 { return failure("invalid JSON string") }
+    return portableToken(doc, start, token)
 }
 
 fn next(doc: string, start: u64) -> u64 {
@@ -182,6 +184,42 @@ fn parse(doc: string) -> Result {
 
 fn quote(value: string) -> string {
     return jsonQuote(value)
+}
+
+// Append the same encoding to a reusable buffer. Only growth allocates.
+fn appendString(mut out: byteVector, value: string) {
+    push(mut out, '"')
+    i = portableAppendRun(mut out, value, 0)
+    while i < value.len {
+        // An ordinary append grows a full vector geometrically.
+        portableAppendByte(mut out, value[i])
+        i = portableAppendRun(mut out, value, i + 1)
+    }
+    push(mut out, '"')
+}
+
+// Append the value at a source offset without the whitespace between its
+// tokens. Strings and numbers keep their spelling. Return the byte after
+// the value, or zero for invalid JSON, which leaves the buffer unchanged.
+fn appendValue(mut out: byteVector, doc: string, start: u64) -> u64 {
+    i = skip(doc, start)
+    end = scan(doc, i, 0)
+    if end == 0 { return 0 }
+    if doc[i] == '[' || doc[i] == '{' {
+        while i != end {
+            i = portableAppendCompact(mut out, doc, i, end)
+            if i != end { i = portableCompactByte(mut out, doc, i, end) }
+        }
+        return end
+    }
+    while i < end {
+        i = portableAppendRange(mut out, doc, i, end)
+        if i < end {
+            push(mut out, doc[i])
+            i = i + 1
+        }
+    }
+    return end
 }
 
 // Validate the whole input, including fields after the selected one.
@@ -264,4 +302,29 @@ fn rows(doc: string, key: string, mut fields: dict, mut offsets: u64[]) -> u64 {
 // remaining columns keep their ordinary source offsets, including zero.
 fn numericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
     return jsonNumericRows(doc, key, count, mut fields, mut out)
+}
+
+// Validate and tokenize a document in bounded steps, without a tree or an
+// index. Start with a zeroed array(16) state. Return 1 once the complete
+// document is valid, 2 when a column has no room for the next item and 0
+// for invalid input, with a nearby byte offset in state[0]. After 2, read
+// the used words of each column, reset state[10], state[11] and state[12]
+// to zero and call again with the same document. Columns keep source order.
+// A key or string takes two words: the offset of its first byte, then its
+// raw byte length shifted left by one, plus one if it contains an escape.
+// A number takes one word, its correctly rounded binary64 bits. state[5]
+// to state[9] count objects, arrays, true, false and null so far. Nothing
+// is final until the result is 1, since later bytes may be invalid. Keys
+// and strings need at least two words of space, numbers one. The other
+// state words belong to the reader, which returns 0 if they are corrupt.
+//
+// To read a document in windows, set state[14] to 1 while more text
+// follows doc. The result 3 then asks for more: state[0] is the offset of
+// the first byte that was not read, at a token boundary. Drain the columns,
+// whose offsets refer to this window. Then pass a window that starts with
+// the unread rest and holds at least one more byte, with state[0] set to
+// zero. Clear state[14] for the last window. A window without more text
+// than before returns 0, so a token longer than the window is an error.
+fn stream(doc: string, mut state: u64[], mut keys: u64[], mut strings: u64[], mut numbers: u64[]) -> u64 {
+    return portableStream(doc, mut state, mut keys, mut strings, mut numbers)
 }

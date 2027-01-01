@@ -3,7 +3,10 @@
 from pathlib import Path
 import re
 
-CORE = Path(__file__).resolve().parents[2] / "packages/vela/bootstrap/core"
+ROOT = Path(__file__).resolve().parents[2]
+CORE = ROOT / "packages/vela/bootstrap/core"
+# Kernels of the runtime, then those of the standard JSON module.
+NATIVE = (ROOT / "tools/darwin/native", ROOT / "packages/vela-json/src/arm64")
 DESCRIPTORS = CORE.parents[1] / "src/hostsys_darwin.s"
 # argc and argv arrive in registers on Darwin. The collector walks up to
 # .Kargs, so keep that pair on the stack for the lifetime of vc_main.
@@ -147,25 +150,52 @@ def apple(source):
 
 
 def native_kernels():
-    return sorted(Path(__file__).with_name("native").glob("*.s"))
+    return [path for folder in NATIVE for path in sorted(folder.glob("*.s"))]
+
+
+def shared_macros(text):
+    """Tell whether a file holds macros for kernels, and nothing else."""
+    if not text.startswith("// macros\n"):
+        return False
+    inside = False
+    for line in text.split("\n"):
+        if line.startswith("// hook "):
+            raise ValueError("native macros cannot have a hook")
+        opening = line.startswith(".macro ")
+        if inside:
+            if opening:
+                raise ValueError("nested native macro")
+            inside = line != ".endm"
+        elif opening:
+            inside = True
+        elif line and not line.startswith("//"):
+            raise ValueError("expected a native macro")
+    if inside:
+        raise ValueError("unterminated native macro")
+    return True
 
 
 def attach(source, kernels):
     """Branch from each served function to its kernel and append what is used."""
     if not kernels or "\n.Lmanaged_pair_scans:\n" not in source:
         return source
+    texts = [path.read_text() for path in kernels]
+    shared = [text for text in texts if shared_macros(text)]
     plans = [(text, re.findall(r"^// hook (user_9600_\w+) (\.\w+)$", text, re.M))
-             for text in (path.read_text() for path in kernels)]
+             for text in texts if text not in shared]
     targets = {name: entry for _, hooks in plans for name, entry in hooks}
     found = {name for name in targets if f"\n{name}:\n" in "\n" + source}
-    source = re.sub(r"^(user_\w+):\n", lambda m: m[0] + f"    b {targets[m[1]]}\n{targets[m[1]]}_body:\n"
+    source = re.sub(r"^(user_\w+):\n", lambda m: m[0] + f"    b {targets[m[1]]}\n{targets[m[1]]}_vela:\n"
                     if m[1] in found else m[0], source, flags=re.M)
+    if found:
+        source += "".join("\n".join(apple(text)) for text in shared)
     for text, hooks in plans:
         if any(name in found for name, _ in hooks):
-            source += "\n".join(apple(text))
+            source += "\n".join(apple(text)) + ".text\n"
+            source += "".join(f"{entry}_body:\n    b {entry}_vela\n" for name, entry in hooks if name in found)
             missing = "".join(f"{entry}_body:\n" for name, entry in hooks if name not in found)
             if missing:
-                source += ".text\n" + missing + "    b vc_trap\n"
+                source += missing + "    b vc_trap\n"
     return source
 
 
