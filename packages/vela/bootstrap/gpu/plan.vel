@@ -108,10 +108,21 @@ fn lineAt(data: u8[], mut r: u64[], pos: u64) -> u64 {
     return r[1]
 }
 
+// One line of the report has five fields separated by single spaces:
+//
+//   BYTE DECISION KERNEL FUNCTION:LINE TEXT
+//
+// BYTE is the offset of `for` in the flattened program and LINE its line
+// there. DECISION is accepted, refused or inner. KERNEL is the kernel of an
+// accepted loop, the one that an inner loop is part of, or - for a refused
+// loop. TEXT runs to the end of the line and gives the shape or the reason.
+// Names are those of the flattened program.
 fn note(
-    words: stringVector, d: u64[], data: u8[], mut r: u64[], mut lines: stringVector, pos: u64, decision: string
+    words: stringVector, d: u64[], data: u8[], mut r: u64[], mut lines: stringVector, pos: u64,
+    decision: string, reason: string
 ) {
-    push(mut lines, words[d[r[2]+1]] + ":" + text(lineAt(data, mut r, pos)) + ": " + decision)
+    place = words[d[r[2]+1]] + ":" + text(lineAt(data, mut r, pos))
+    push(mut lines, text(pos) + " " + decision + " " + place + " " + reason)
 }
 
 fn attempt(
@@ -284,7 +295,7 @@ fn consider(
 ) {
     pos = nodes[loop*5+1]
     if r[3] != 0 {
-        note(words, d, data, mut r, mut lines, pos, "inner: part of vela_k" + text(r[3] - 1))
+        note(words, d, data, mut r, mut lines, pos, "inner vela_k" + text(r[3] - 1), "runs inside the kernel")
         block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,
             mut r, mut lines, bodyOf(nodes, loop))
         return
@@ -308,9 +319,9 @@ fn consider(
     if plans[0] != count {
         shape = "one dimension"
         if c[2] == 2 { shape = "two dimensions" }
-        note(words, d, data, mut r, mut lines, pos, "accepted: vela_k" + text(count) + ", " + shape)
+        note(words, d, data, mut r, mut lines, pos, "accepted vela_k" + text(count), shape)
         r[3] = count + 1
-    } else { note(words, d, data, mut r, mut lines, pos, "refused: " + problem) }
+    } else { note(words, d, data, mut r, mut lines, pos, "refused -", problem) }
     block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,
         mut r, mut lines, bodyOf(nodes, loop))
     r[3] = 0
@@ -371,7 +382,7 @@ fn find(
             for n in d[f+8]..lastNode(d, f) {
                 kind = indices.kindAt(nodes, n)
                 if (kind == tree.kindRange() || kind == tree.kindEach()) && links[n] == 0 {
-                    note(words, d, data, mut r, mut lines, nodes[n*5+1], "refused: is inside a closure")
+                    note(words, d, data, mut r, mut lines, nodes[n*5+1], "refused -", "is inside a closure")
                 }
             }
         }

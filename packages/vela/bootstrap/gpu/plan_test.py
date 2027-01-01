@@ -18,7 +18,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
 WRAPPER = re.compile(r"if (?:(?!if )[^\n])*?!vx_gpu_\d+\([^\n]*?\) \{ (?=for )")
-LINE = re.compile(r"(\w+):(\d+): (accepted|refused|inner): (.+)")
+LINE = re.compile(r"(\d+) (accepted|refused|inner) (vela_k\d+|-) (\w+):(\d+) (.+)")
 
 
 def environment():
@@ -54,8 +54,14 @@ class Plan:
         self.report = [LINE.fullmatch(line) for line in report.splitlines()]
         if None in self.report:
             raise AssertionError("unexpected report\n" + report)
-        self.loops = [(m[1], m[3], m[4]) for m in self.report]
-        self.kernels = sum(m[3] == "accepted" for m in self.report)
+        self.loops = [(m[4], m[2], m[6]) for m in self.report]
+        self.kernels = sum(m[2] == "accepted" for m in self.report)
+        for m in self.report:
+            at, line = int(m[1]), int(m[5])
+            if source[at:at + 4] != b"for " or source[:at].count(b"\n") + 1 != line:
+                raise AssertionError(f"wrong place in {m[0]}")
+            if (m[3] == "-") != (m[2] == "refused"):
+                raise AssertionError(f"wrong kernel in {m[0]}")
 
 
 def run_planner(work, source):
@@ -432,7 +438,7 @@ fn main() { print(gpuSpan(gpuTimes40(1))) }
         plan = self.plan("import shade\nfn main() {\n    a = u32s(100)\n    shade.fill(mut a)\n    print(u64(a[9]))\n}\n",
                          shade="const gain = 3\nfn tone(x: u64) -> u32 { return u32(x * gain & 255) }\n"
                                "fn fill(mut a: u32[]) {\n    for i in 0..a.len { a[i] = tone(i) }\n}\n")
-        self.assertEqual(plan.loops, [("shade_fill", "accepted", "vela_k0, one dimension")])
+        self.assertEqual(plan.loops, [("shade_fill", "accepted", "one dimension")])
 
     def test_no_loops(self):
         plan = self.plan("fn main() { print(1) }")
