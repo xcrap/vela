@@ -1,0 +1,230 @@
+// Drives batch for io_batch.py. Each line of the item file is a request
+// and the output has one line per delivered reply.
+//   MODE SHARED WORKERS ITEMS    SHARED 0 selects the channel path
+import batch
+import linuxsys
+import net
+import scan
+
+fn number(s: string, at: u64) -> u64 {
+    n = scan.integer(s, at)
+    return u64(n.value)
+}
+
+fn rest(s: string) -> string {
+    tail = slice(s, 2, s.len)
+    return tail.value
+}
+
+fn pause(ms: u64) {
+    end = net.now() + ms
+    empty = bytes(8)
+    for i in 0..4 { empty[i] = 255 }
+    while net.now() < end {
+        delay = bytes(16)
+        delay[8] = 64
+        delay[9] = 66
+        delay[10] = 15
+        status = linuxsys.osPoll(mut empty, mut delay)
+    }
+}
+
+// b:N bytes, t:TEXT echo, e:TEXT error, f fail, x trap, p:MS pause.
+fn make(item: string) -> Result<Blob> {
+    kind = item[0]
+    if kind == 'e' { return failure(rest(item)) }
+    if kind == 'f' { fail("worker failed on purpose") }
+    if kind == 'x' {
+        none = array(number("3", 0))
+        none[none.len] = 1
+    }
+    if kind == 'p' { pause(number(item, 2)) }
+    if kind == 't' { return scan.asBytes(rest(item)) }
+    size = 0
+    if kind == 'b' { size = number(item, 2) }
+    data = heap(size)
+    for i in 0..size { data[i] = (i * 7 + size) & 255 }
+    return success(freeze(data))
+}
+
+fn write(item: string) -> Result {
+    made = make(item)?
+    if item[0] == 't' { return success(rest(item)) }
+    return success("binary " + text(made.len))
+}
+
+fn show(mut totals: u64[], i: u64, reply: Result<Blob>) {
+    if i != totals[0] { fail("out of order") }
+    totals[0] = i + 1
+    if !reply.ok {
+        print(text(i) + " error " + reply.error)
+        return
+    }
+    body = reply.value
+    label = " ok "
+    for j in 0..body.len { if body[j] != ((j * 7 + body.len) & 255) { label = " other " } }
+    print(text(i) + label + text(body.len))
+    if totals[1] != 0 { pause(totals[1]) }
+    if totals[2] == i + 1 { fail("consumer stopped") }
+    if totals[3] == i + 1 { totals[totals.len + i] = 1 }
+}
+
+fn showText(mut totals: u64[], i: u64, reply: Result) {
+    if i != totals[0] { fail("out of order") }
+    totals[0] = i + 1
+    if reply.ok { print(text(i) + " text " + reply.value) }
+    else { print(text(i) + " error " + reply.error) }
+}
+
+fn blobs(items: stringVector, workers: u64, shared: bool, mut totals: u64[]) -> Result<u64> {
+    return batch.run(items, workers, shared, false, make, batch.noText, true, mut totals,
+        batch.skipBlob, batch.skipText, show, batch.keepText)
+}
+
+// A map inside a worker runs there. One in a callback gets own workers.
+fn inner(item: string) -> Result {
+    parts = stringVector()
+    push(mut parts, "t:a")
+    push(mut parts, "t:b")
+    count = batch.map(parts, 2, make, fn[](i, reply) {})?
+    return success(item + text(count))
+}
+
+fn outer(i: u64, reply: Result) {
+    parts = stringVector()
+    for j in 0..5 { push(mut parts, "b:" + text(i * 10 + j)) }
+    totals = array(4)
+    failed = batch.fold(parts, 3, make, mut totals, show)
+    print("outer " + text(i) + " " + reply.value + " " + text(failed.value))
+}
+
+fn hostile(which: u64) -> Result<u64> {
+    window = batch.windowOpen(20000)
+    empty = batch.windowOpen(0)
+    wide = batch.windowOpen(~0)
+    if empty != 0 || wide != 0 { return failure("accepted a bad size") }
+    data = heap(100)
+    offsets = [0, 0]
+    far = array(6)
+    far[0] = 32768
+    far[1] = ~0
+    far[2] = ~7
+    far[3] = 32767
+    far[4] = 1 << 63
+    far[5] = 32769
+    if window != 0 {
+        batch.windowStore(window, 32760, 7)
+        if batch.windowLoad(window, 32760) != 7 || batch.windowSwap(window, 32760, 9) != 7 ||
+           batch.windowLoad(window, 32760) != 9 { return failure("words") }
+        if batch.windowClaim(window, 0, 8, 0, 1) != 0 { return failure("empty claim") }
+        for i in 0..5 { if batch.windowClaim(window, 0, 32763, 5, 255) != i { return failure("claim order") } }
+        if batch.windowClaim(window, 0, 32763, 5, 1) != 5 { return failure("claim past the end") }
+        if !batch.windowWrite(window, 32768, data, 100, 0) { return failure("empty write at the end") }
+        whole = batch.windowBlob(window, 0, 32768)
+        if !whole.ok { return failure("whole blob") }
+        // A cursor written by someone else can only end the claims early.
+        batch.windowStore(window, 0, ~0)
+        if batch.windowClaim(window, 0, 8, 100, 1) != 100 { return failure("hostile cursor") }
+        batch.windowStore(window, 64, 0xffff)
+        bad = batch.windowText(window, 64, 2)
+        if bad.ok { return failure("accepted invalid text") }
+    }
+    for at in far {
+        if at == 32767 { continue }
+        if batch.windowWrite(window, at, data, 0, 1) || batch.windowWrite(window, 0, data, at, 1) ||
+           batch.windowWrite(window, 1, data, 0, at) || batch.windowWrite(window, 32760, data, 0, 9) ||
+           batch.windowWrite(window, 0, view(data, 10, 20), 15, 6) { return failure("write") }
+        one = batch.windowBlob(window, at, 1)
+        two = batch.windowBlob(window, 1, at)
+        three = batch.windowText(window, at, 1)
+        four = batch.windowText(window, 1, at)
+        if one.ok || two.ok || three.ok || four.ok { return failure("read") }
+    }
+    numbers = array(5)
+    numbers[1] = 2
+    numbers[2] = 17
+    numbers[3] = ~0
+    numbers[4] = 1 << 60
+    for n in numbers {
+        one = batch.windowBlob(n, 0, 1)
+        two = batch.windowText(n, 0, 1)
+        if one.ok || two.ok || batch.windowWrite(n, 0, data, 0, 1) { return failure("unknown window") }
+    }
+    // Each of these must stop the program through the Vela body.
+    if which == 0 { return success(window) }
+    at = far[which % 6]
+    k = which / 6
+    if k == 0 { print(batch.windowLoad(window, at)) }
+    if k == 1 { batch.windowStore(window, at, 1) }
+    if k == 2 { print(batch.windowSwap(window, at, 1)) }
+    if k == 3 { print(batch.windowClaim(window, at, 8, 1, 1)) }
+    if k == 4 { print(batch.windowClaim(window, 0, at | 1, 2, 1)) }
+    if k == 5 { print(batch.windowClaim(window, 0, 8, at, 1)) }
+    if k == 6 { print(batch.windowClaim(window, 0, 8, 1, 256 * (which % 2))) }
+    if k == 7 { batch.windowClose(numbers[which % 5]) }
+    if k == 8 { print(batch.windowLoad(numbers[which % 5], 0)) }
+    if k == 9 {
+        if window == 0 { fail("invalid shared window") }
+        batch.windowClose(window)
+        print(batch.windowLoad(window, 0))
+    }
+    return failure("not stopped")
+}
+
+fn main() {
+    mode = arg(1)
+    shared = arg(2) == "1"
+    workers = number(arg(3), 0)
+    if mode == "hostile" {
+        print(hostile(workers)?)
+        return
+    }
+    items = stringVector()
+    if arg(4) != "" {
+        list = readFile(arg(4))?
+        start = 0
+        for i in 0..list.len {
+            if list[i] == 10 {
+                push(mut items, slice(list, start, i)?)
+                start = i + 1
+            }
+        }
+    }
+    totals = array(4)
+    if mode == "slow" { totals[1] = number(arg(5), 0) }
+    if mode == "stop" { totals[2] = number(arg(5), 0) }
+    if mode == "trap" { totals[3] = number(arg(5), 0) }
+    if mode == "blobs" || mode == "slow" || mode == "stop" || mode == "trap" {
+        failed = blobs(items, workers, shared, mut totals)?
+        print("failed " + text(failed))
+    }
+    if mode == "texts" {
+        failed = batch.run(items, workers, shared, true, batch.noBlob, write, true, mut totals,
+            batch.skipBlob, batch.skipText, batch.keepBlob, showText)?
+        print("failed " + text(failed))
+    }
+    if mode == "public" {
+        prefix = "item "
+        print(batch.map(items, workers, make, fn[prefix](i, reply) { print(prefix + text(i) + " " + reply.error) })?)
+        print(batch.mapText(items, workers, write, fn[prefix](i, reply) { print(prefix + text(i) + " " + reply.error) })?)
+        print(batch.fold(items, workers, make, mut totals, show)?)
+        totals[0] = 0
+        print(batch.foldText(items, workers, write, mut totals, showText)?)
+        print(batch.cores() > 0)
+    }
+    if mode == "nested" { print(batch.mapText(items, workers, inner, outer)?) }
+    if mode == "repeat" {
+        before = linuxsys.osSocket(2, 1, 0)
+        linuxsys.osClose(before)
+        for turn in 0..number(arg(5), 0) {
+            none = array(1)
+            failed = batch.run(items, workers, shared, true, batch.noBlob, write, true, mut none,
+                batch.skipBlob, batch.skipText, batch.keepBlob, batch.keepText)?
+            if failed != 1 { fail("lost items") }
+        }
+        after = linuxsys.osSocket(2, 1, 0)
+        window = batch.windowOpen(1)
+        print(text(after - before) + " " + text(window))
+        pause(200)
+    }
+}
