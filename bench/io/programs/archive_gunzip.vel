@@ -1,0 +1,8 @@
+import flate
+
+// archive_gunzip FILE OUTPUT
+fn main() {
+    data = readBlob(arg(1))?
+    plain = flate.gunzip(data, 1_073_741_824)?
+    writeBlob(arg(2), plain)?
+}
