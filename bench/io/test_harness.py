@@ -231,6 +231,18 @@ class Locking(Base):
         self.assertGreaterEqual(len(row["holds"]), 3)
         self.assertEqual([i for h in row["holds"] for i in h["rounds"]], list(range(8)))
 
+    def test_warming_leaves_time_for_the_round(self):
+        case = Case("t", {n: program("time.sleep(.3)") for n in ("vela", "rust", "blood")}, b"")
+        run = Runner(self.ctx, case)
+        run.verify()
+        run.plan(6)
+        self.assertGreater(run.length, .9)  # The wait counts, not only the CPU time.
+        for length, warmed in ((.9, 3), (1.7, 1)):
+            run.length, started = length, []
+            with unittest.mock.patch.object(run, "start", side_effect=lambda name: (started.append(name), time.sleep(.3))):
+                run.warm(4, time.monotonic() - (0 if warmed == 3 else 2.1))
+            self.assertEqual(len(started), warmed)
+
     def test_much_waiting_output_ends_a_hold(self):
         self.addCleanup(setattr, harness, "BACKLOG", harness.BACKLOG)
         harness.BACKLOG = 1000

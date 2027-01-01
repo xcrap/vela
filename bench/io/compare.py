@@ -391,10 +391,11 @@ def check(work, scale, sections):
                 bad += 1
                 print("FAIL", section, error, flush=True)
                 continue
-            hold = run.length * run.warming(harness.BUDGET)
-            total += run.length * len(verdict.orders(run.names)) * -(-ROUNDS // len(verdict.orders(run.names))) * PASSES * 1.15
+            quiet = sum(run.each.values())  # without the wait for a busy machine
+            hold = quiet * run.warming(harness.BUDGET)
+            total += quiet * len(verdict.orders(run.names)) * -(-ROUNDS // len(verdict.orders(run.names))) * PASSES * 1.15
             slow = "  TOO LONG" if hold > HOLD else ""
-            print(f"ok {section}: {case.name}   round {run.length:.2f} s{slow}   " +
+            print(f"ok {section}: {case.name}   round {quiet:.2f} s{slow}   " +
                   ", ".join(f"{n} {t:.2f}" for n, t in sorted(run.each.items(), key=lambda p: -p[1])), flush=True)
     print(f"about {total / 60:.0f} minutes of clock time for {PASSES} passes of {ROUNDS} rounds. {bad} failed")
     return 1 if bad else 0

@@ -330,7 +330,7 @@ class Runner:
         seen = {name: self.once(name) for name in self.names}
         # A busy machine stretches the wall time of a program, but not its CPU time.
         self.each = {name: min(r["wall_ns"], r["cpu_ns"] or r["wall_ns"]) / 1e9 for name, r in seen.items()}
-        self.length = sum(self.each.values())
+        self.length = sum(r["wall_ns"] for r in seen.values()) / 1e9
         self.counts = {name: r["instructions"] for name, r in seen.items() if r.get("instructions")}
         self.inputs = [p for p, was in before.items() if p.exists() and identity([p])[p] == was]
 
@@ -350,13 +350,16 @@ class Runner:
         except OSError as error:
             return str(error)
 
-    def warm(self, budget):
+    def warm(self, budget, since):
         """Untimed runs at the start of a hold, which bring back files and clock
         speeds lost to the previous holder. Warming one program would favor it, so
         all of them run. A long case warms only the first of the next round. It
-        fits one round in a hold, and each program leads equally many of those."""
+        fits one round in a hold, and each program leads equally many of those.
+        On a busy machine this stops early to leave time for the round."""
         for name in self.order[self.done] if self.warming(budget) == 2 else self.order[self.done][:1]:
             self.start(name)
+            if time.monotonic() - since > budget - self.length:
+                break
 
     def warming(self, budget):
         """How many rounds of time the first round of a hold takes."""
@@ -394,9 +397,9 @@ class Runner:
 def share(runs, budget=BUDGET):
     """Time planned cases and yield each when it is complete or has failed.
 
-    A hold lasts at most about budget seconds, or one round, and takes as many complete rounds as fit,
-    of several cases if they are short, because getting the lock back can take
-    minutes. The two halves of a case never share a hold, so one noisy moment
+    A hold takes as many complete rounds as fit into budget seconds, of several
+    cases if they are short, because getting the lock back can take minutes. It
+    takes at least one round, which can last longer when the machine is busy. The two halves of a case never share a hold, so one noisy moment
     cannot decide a verdict."""
     for half in (0, 1):
         queue = [r for r in runs if not r.error and r.done < r.stops[half]]
@@ -413,7 +416,7 @@ def share(runs, budget=BUDGET):
                     try:
                         if run not in used:
                             used[run] = []
-                            run.warm(budget)
+                            run.warm(budget, lock.since)
                         owed += run.round()
                         used[run].append(run.done - 1)
                     except (OSError, ValueError) as error:

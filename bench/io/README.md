@@ -22,6 +22,8 @@ The harness rewrites its report after every case, so a run that stops early leav
 
 `compare.py run` measures every area and writes `bench/results/v0.9-mac-io`. It needs a checkout without changes and a quiet machine, and about two hours. Start it with `caffeinate -i` so that the Mac stays awake. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
 
+A row whose two passes disagree is called undecided and stays that way. Do not repeat a pass until it agrees.
+
 The files in `raw` hold every sample, the load average of each round, hashes of programs and inputs, and toolchain versions. They hold no verdicts. `compare.py report` works those out and writes the summary, and `compare.py audit` checks that the summary follows from the raw files. A section that lacks one of its rivals stops the run, because the report would hide that rival.
 
 `compare.py dry` does the same with small inputs and two rounds under `.build`. Use it to test a change. Its numbers mean nothing. `compare.py check` only verifies the answers and shows how long a round of each case would hold the lock.
@@ -31,7 +33,7 @@ The files in `raw` hold every sample, the load average of each round, hashes of 
 - CPU time is what the kernel charges to the process and to every child it waited for, startup included. A program that leaves a child running fails, because that child's time would be missing.
 - Wall time runs from the spawn to the exit.
 - Each round runs every implementation once. Over a full set of rounds, each one takes each position, and follows each other one, equally often.
-- The harness holds `/tmp/vela-benchmark.lock` for less than 8 seconds at a time. A round never spans two holds, and every case uses at least two. Never wrap the harness in another program that holds this lock.
+- The harness holds `/tmp/vela-benchmark.lock` for less than 8 seconds at a time. It plans for 7 seconds. A hold always includes at least one round, and on a busy machine that round alone can take longer, so the report counts the holds over 8 seconds. A round never spans two holds, and every case uses at least two. Never wrap the harness in another program that holds this lock.
 - Exact outputs and checks marked `stdout_only` are verified after the lock is released. Other checks run inside the hold.
 
 ## Verdicts
