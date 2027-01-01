@@ -46,13 +46,13 @@ After a failure the contents of `out` are unspecified.
 | 7 and 8 | Level 6 and a second table for long matches |
 | 9 | Level 6 and two more tables |
 
-Use 1 for speed and 6 for size. Level 9 takes more than twice the instructions of level 6 and saves about one percent more. Levels that share a row give the same output.
+Use 1 for speed and 6 for size. Level 9 takes about twice the instructions of level 6 and saves about one percent more. Levels that share a row give the same output.
 
 Every block is written in whichever form is smallest: stored, fixed codes or codes of its own. Incompressible input therefore grows by at most about five bytes for each 16 KiB, and `bound` allows for that.
 
 ## Repeated compression
 
-The `Into` forms allocate nothing. One workspace serves any number of calls, of any size and level, one after another. It takes 777 KB. Jobs that run at the same time need one each.
+The `Into` forms allocate nothing. One workspace serves any number of calls, of any size and level, one after another. It takes 787 KB. Jobs that run at the same time need one each.
 
 ```vela
 import flate
