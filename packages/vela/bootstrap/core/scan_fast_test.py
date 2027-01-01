@@ -179,6 +179,18 @@ int main(void) {
 """
 
 
+VARINT_WRITER = """
+import scan
+fn writeFields(mut data: u8[], i: u64, words: u64[], j: u64) -> u64 {
+    at = scan.putVarint(mut data, i+1, words[j+1])
+    if at == 0 { return 0 }
+    at = scan.putVarint(mut data, at, words[j+2])
+    if at == 0 { fail("missing room") }
+    return at
+}
+"""
+
+
 HEX_PROGRAM = """
 import hex
 import scan
@@ -578,9 +590,74 @@ fn main() {
             "49 89 5e f0 49 89 76 e0",  # forward the previous end to a second call
             "c4 c2 fa f5 da",  # pext rbx,rax,r10
             "c4 e2 c3 f5 c2",  # pdep rax,rdi,rdx
+            "c4 e2 f0 f5 d2 48 09 d0",  # continuation bits below the highest payload bit
             "62 f1 7f 09 7f 04 33",  # masked store
         ), (("bmi2", "81 e3 00 00 01 c0", 3), ("no-bmi1", "f7 c3 08 00 00 00", 3),
             ("scalar", "f7 c3 00 01 00 00", 3)))
+
+    def test_varint_staging_and_unpacked_fields(self):
+        # Exercise both forms of the caller's success check. The array
+        # and destination indices wrap independently before their checks.
+        self.compare(VARINT_WRITER + """
+fn readFields(data: u8[], i: u64, stop: u64, words: u64[]) -> u64 {
+    p = scan.varint(data, i+1, stop)
+    if p.end == 0 { return 0 }
+    q = scan.varint(data, p.end, stop)
+    if q.end == 0 { return 0 }
+    value = q.value
+    at = q.end
+    if p.value != words[0] || value != words[1] { fail("incorrect field") }
+    return at
+}
+fn copyAt(mut dst: u8[], to: u64, src: u8[], start: u64, n: u64) -> bool {
+    return copyBytes(mut dst, to, src, start, n)
+}
+fn main() {
+    data = heap(40)
+    out = heap(40)
+    words = array(2)
+    for bits in 0..65 {
+        words[0] = (1 << bits) - 1
+        if bits == 64 { words[0] = ~0 }
+        words[1] = ~words[0]
+        i = (bits & 7) - 1
+        end = writeFields(mut data, i, words, ~0)
+        if end == 0 || readFields(data, i, data.len, words) != end { fail("wide group") }
+        if readFields(data, i, end, words) != end { fail("exact tail") }
+        if readFields(data, i, end-1, words) != 0 { fail("truncated tail") }
+        if writeFields(mut data, 39, words, ~0) != 0 { fail("past end") }
+        if !copyAt(mut out, 1, data, i+1, end-i-1) { fail("valid copy") }
+        if copyAt(mut out, 39, data, 0, 2) { fail("invalid copy") }
+        if readFields(out, 0, out.len, words) != end-i { fail("copied fields") }
+    }
+    print(0)
+}
+""", b"", (
+            "48 3b 7a f8 72 09",  # indexed source bounds check
+            "49 89 7e d0",  # third copy argument stored below SP
+        ), (("bmi2", "81 e3 00 00 01 c0", 3), ("scalar", "f7 c3 00 01 00 00", 3)))
+
+    def test_varint_invalid_source_index(self):
+        # Both stack pushes must be in place when falling back from
+        # either indexed load to the ordinary bounds diagnostic.
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            source, app = folder / "main.vel", folder / "app"
+            source.write_text(VARINT_WRITER + """
+fn main() {
+    data = heap(32)
+    words = array(2)
+    input = arg(1)
+    print(writeFields(mut data, 0, words, input.len))
+}
+""")
+            subprocess.run([ROOT / "vela", "build", source, "--self-hosted", "-o", app],
+                           cwd=ROOT, timeout=90, check=True)
+            runner = ["qemu-aarch64", "-L", "/"] if EMULATE else []
+            for arg, index in [("", 2), ("xx", 3)]:
+                p = subprocess.run([*runner, app, arg], capture_output=True, timeout=10)
+                self.assertEqual(p.returncode, 70)
+                self.assertIn(f"index {index}, length 2".encode(), p.stderr)
 
     def test_hex_mapped_decode(self):
         # Recycle dirty output between successful calls, odd lengths,

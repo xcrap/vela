@@ -1426,6 +1426,56 @@ fn loopFactor(mut lines: stringVector, label: u64) {
     lines[end] = "mul x0, x0, x12"
 }
 
+// The complete loop must be a sequence of indexed inserts or a wrapping
+// sum of intern results. Keep the scalar body intact for every rejected
+// range, including aliases, existing entries and out-of-bounds indices.
+fn indexRange(mut dst: stringVector, start: u64, n: u64, cursor: u64, limit: u64, body: string, exit: string) {
+    intern = n-start == 15
+    if !intern && n-start != 11 { return }
+    if cursor < 19 || limit < 19 || dst[start] != "mov x0, x" + text(cursor) ||
+       dst[start+1] != "mov x1, x0" || !at(dst[n-4], 0, ".Lcore") { return }
+    source = promotedSource(dst[start+2], "mov x0, x")
+    target = promotedSource(dst[start+4], "mov x2, x")
+    store = dst[start+6]
+    if store.len != 11 || !at(store, 0, "mov x") || !at(store, 7, ", x1") { return }
+    key = number(store, 5, 7)
+    if key < 19 || key > 28 || source < 19 || source > 28 || target < 19 || target > 28 { return }
+    used = (1 << cursor) | (1 << limit)
+    if ((used >> source) & 1) != 0 || ((used >> target) & 1) != 0 || source == target { return }
+    used = used | (1 << source) | (1 << target)
+    if ((used >> key) & 1) != 0 { return }
+    sum = 0
+    if intern {
+        saved = dst[start+3]
+        if saved.len < 7 { return }
+        sum = number(saved, 5, 7)
+        if sum < 19 || sum > 28 || sum == key || ((used >> sum) & 1) != 0 ||
+           saved != "str x" + text(sum) + ", [sp, #-16]!" || dst[start+5] != "bl vc_index_intern" ||
+           dst[start+7] != "mov x1, x0" || dst[start+8] != "ldr x0, [sp], #16" ||
+           dst[start+9] != "add x0, x0, x1" || dst[start+10] != "mov x" + text(sum) + ", x0" { return }
+    } else if dst[start+3] != "mov x3, x" + text(cursor) || dst[start+5] != "bl vc_index_set" { return }
+
+    tail = stringVector()
+    for i in start-1..dst.len { push(mut tail, dst[i]) }
+    while dst.len >= start { pop(mut dst) }
+    push(mut dst, "mov x0, x" + text(source))
+    push(mut dst, "mov x1, x" + text(cursor))
+    push(mut dst, "mov x2, x" + text(target))
+    push(mut dst, "mov x3, x" + text(limit))
+    if intern { push(mut dst, "mov x4, #1") }
+    else { push(mut dst, "mov x4, #0") }
+    push(mut dst, "bl vc_index_range")
+    push(mut dst, "cbz x0, " + body)
+    push(mut dst, store)
+    if intern { push(mut dst, "add x" + text(sum) + ", x" + text(sum) + ", x2") }
+    push(mut dst, "mov x" + text(cursor) + ", x" + text(limit))
+    push(mut dst, "mov x0, x" + text(limit))
+    push(mut dst, "mov x1, x0")
+    push(mut dst, "cmp x0, x1")
+    push(mut dst, exit)
+    for line in tail { push(mut dst, line) }
+}
+
 // Keep the entry guard, then compare the incremented cursor directly
 // at the back edge. Recreate any live scratch registers for the body
 // and the exit, including any scalar tail after a guarded block.
@@ -1468,6 +1518,7 @@ fn backEdge(mut dst: stringVector, lines: stringVector, pos: u64) -> bool {
     }
     push(mut dst, "b.lo " + body)
     loopFactor(mut dst, i + 5)
+    indexRange(mut dst, i + 6, n, cursor, limit, body, exit)
     return true
 }
 

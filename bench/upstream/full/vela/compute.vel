@@ -116,46 +116,47 @@ fn hashmap(n: u64) -> u64 {
     // and probing order stay unchanged without duplicating the keys.
     entries = array(1048576)
     mask = entries.len - 1
-    i = 0
-    for k in inputs {
+    for i in 0..inputs.len {
+        k = inputs[i]
         j = ((k * 11400714819323198485) >> 44) & mask
         candidate = entries[j]
-        while candidate != 0 && inputs[candidate - 1] != k {
+        while candidate != 0 {
+            if inputs[candidate - 1] == k { break }
             j = (j + 1) & mask
             candidate = entries[j]
         }
         entries[j] = i + 1
-        i = i + 1
     }
     h = 14695981039346656037
     // Increment the probe index modulo n without dividing on each iteration.
     pos = 0
     stride = 0
     if n > 0 { stride = 7 % n }
-    // The first and second probes alternate masks 0 and 2. Keep the
-    // collision loops separate and fold every result in source order.
+    // Start both independent bucket loads before walking either chain.
+    // Keep the full-key checks and fold the results in input order.
     for probe in 0..n {
-        k = inputs[pos]
+        a = inputs[pos]
         pos = pos + stride
         if pos >= n { pos = pos - n }
-        j = ((k * 11400714819323198485) >> 44) & mask
-        candidate = entries[j]
-        while candidate != 0 && inputs[candidate - 1] != k {
-            j = (j + 1) & mask
-            candidate = entries[j]
-        }
-        h = common.fold(h, candidate)
-
-        k = inputs[pos] ^ 2
+        b = inputs[pos] ^ 2
         pos = pos + stride
         if pos >= n { pos = pos - n }
-        j = ((k * 11400714819323198485) >> 44) & mask
-        candidate = entries[j]
-        while candidate != 0 && inputs[candidate - 1] != k {
+        j = ((a * 11400714819323198485) >> 44) & mask
+        k = ((b * 11400714819323198485) >> 44) & mask
+        left = entries[j]
+        right = entries[k]
+        while left != 0 {
+            if inputs[left - 1] == a { break }
             j = (j + 1) & mask
-            candidate = entries[j]
+            left = entries[j]
         }
-        h = common.fold(h, candidate)
+        while right != 0 {
+            if inputs[right - 1] == b { break }
+            k = (k + 1) & mask
+            right = entries[k]
+        }
+        h = common.fold(h, left)
+        h = common.fold(h, right)
     }
     return h
 }

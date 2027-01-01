@@ -3,6 +3,7 @@ import decimal
 import scan
 
 // The text reader has a 16 MiB ceiling. Load both corpora as bytes.
+extern fn preferHugePages(mut data: u8[])
 extern fn sizeOfFile(path: string) -> u64
 extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64
 
@@ -14,48 +15,10 @@ fn full(data: u8[], start: u64, stop: u64) -> u64 {
     return decimal.bits(token.value)
 }
 
-fn magnitude(data: u8[], start: u64, stop: u64, powers: u64[], mut tail: u64[]) -> u64 {
-    if start == stop { return ~0 }
-    n = 0
-    i = start
-    dot = false
-    // Take one checked load for a short whole part and its point.
-    // Once all eight lanes are consumed the low byte is zero, so the
-    // digit test fails. The scalar loop then resumes at the next byte.
-    if stop - start >= 8 {
-        prefix = scan.little64(data, start)
-        while true {
-            digit = (prefix & 255) - '0'
-            if digit > 9 { break }
-            n = n * 10 + digit
-            i = i + 1
-            prefix = prefix >> 8
-        }
-        dot = (prefix & 255) == '.'
-    }
-    if !dot {
-        while i < stop {
-            ch = data[i]
-            if ch == '.' { break }
-            digit = ch - '0'
-            if digit > 9 || i - start >= 19 { return full(data, start, stop) }
-            n = n * 10 + digit
-            i = i + 1
-        }
-        if i == stop { return floatBits(f64(n)) }
-    }
-    if i == start { return full(data, start, stop) }
-    fraction = i + 1
-    // Up to 19 digits and a point. Only the fraction remains to be
-    // checked. Fall back on an exponent, separator or malformed token.
-    if stop - start <= 20 {
-        part = scan.unsigned(data, fraction, stop)
-        if !part.ok { return full(data, start, stop) }
-        width = stop - fraction
-        divisor = powers[width]
-        return decimal.ratioBits(n * divisor + part.value, width, divisor)
-    }
-
+// Keep the exponent and tail bookkeeping out of the short-number path.
+fn extended(data: u8[], start: u64, stop: u64, whole: u64, point: u64, powers: u64[], mut tail: u64[]) -> u64 {
+    n = whole
+    fraction = point + 1
     end = stop
     power = i64(0)
     // Only a short exponent can begin in the last word. The first
@@ -75,9 +38,21 @@ fn magnitude(data: u8[], start: u64, stop: u64, powers: u64[], mut tail: u64[]) 
         sign = (suffix >> 8) & 255
         negative = sign == '-'
         if negative || sign == '+' { at = at + 1 }
-        exponent = scan.unsigned(data, at, stop)
-        if !exponent.ok { return full(data, start, stop) }
-        power = i64(exponent.value)
+        // The last three lanes already contain any short exponent.
+        // Overwrite the preceding bytes with ASCII zeroes, then check
+        // all three digits together. Longer exponents use the scanner.
+        width = stop - at
+        if width - 1 < 3 {
+            padding = 24 - width * 8
+            field = ((word >> 40) & (~0 << padding)) | (0x303030 >> (width * 8))
+            digits = field - 0x303030
+            if ((digits | (field + 0x464646)) & 0x808080) != 0 { return full(data, start, stop) }
+            power = i64((digits & 255) * 100 + ((digits >> 8) & 255) * 10 + (digits >> 16))
+        } else {
+            exponent = scan.unsigned(data, at, stop)
+            if !exponent.ok { return full(data, start, stop) }
+            power = i64(exponent.value)
+        }
         if negative { power = -power }
     }
 
@@ -125,8 +100,51 @@ fn magnitude(data: u8[], start: u64, stop: u64, powers: u64[], mut tail: u64[]) 
     return result
 }
 
+fn magnitude(data: u8[], start: u64, stop: u64, powers: u64[], mut tail: u64[]) -> u64 {
+    if start == stop { return ~0 }
+    n = 0
+    i = start
+    prefix = 0
+    // A checked load can supply a short whole part and the point.
+    // Once exhausted the remaining word is zero, never a point.
+    if stop - start >= 8 {
+        prefix = scan.little64(data, start)
+        n = (prefix & 255) - '0'
+        if n > 9 { return full(data, start, stop) }
+        i = start + 1
+        prefix = prefix >> 8
+        while (prefix & 255) - '0' <= 9 {
+            n = n * 10 + (prefix & 255) - '0'
+            i = i + 1
+            prefix = prefix >> 8
+        }
+    }
+    if (prefix & 255) != '.' {
+        while i < stop {
+            ch = data[i]
+            if ch == '.' { break }
+            digit = ch - '0'
+            if digit > 9 || i - start >= 19 { return full(data, start, stop) }
+            n = n * 10 + digit
+            i = i + 1
+        }
+        if i == stop { return floatBits(f64(n)) }
+        if i == start { return full(data, start, stop) }
+    }
+    if stop - start > 20 {
+        return extended(data, start, stop, n, i, powers, mut tail)
+    }
+    // A point and at most 19 digits fit an unsigned coefficient.
+    part = scan.unsigned(data, i + 1, stop)
+    if !part.ok { return full(data, start, stop) }
+    width = stop - i - 1
+    divisor = powers[width]
+    return decimal.ratioBits(n * divisor + part.value, width, divisor)
+}
+
 fn main() {
     data = heap(sizeOfFile(arg(1)))
+    preferHugePages(mut data)
     if loadPart(arg(1), mut data, 0) != data.len { fail("short input") }
     powers = array(20)
     powers[0] = 1

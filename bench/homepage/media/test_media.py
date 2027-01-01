@@ -53,6 +53,25 @@ class Rejections(unittest.TestCase):
             self.assertEqual(p.returncode, 1)
             self.assertIn(b"bad decoded length", p.stderr)
 
+    def test_page_boundaries(self):
+        # The second and third files begin at non-page offsets in the
+        # shared input. Include a short final page and a large empty run.
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            dest = Path(directory)
+            paths = [dest / f"part{i}" for i in range(4)]
+            for path, n in zip(paths, (4095, 4097, 2**21 + 7, 0)):
+                path.write_bytes(bytes(range(256)) * (n // 256) + bytes(range(n % 256)))
+            run.run(WORK, ["bin/vcodec", "1", "1", dest, *paths])
+            for i, path in enumerate(paths):
+                run.check_stream(dest / f"in{i}.zz", path)
+            oversized = dest / "oversized"
+            with oversized.open("wb") as f:
+                f.truncate(67108865)
+            for bad in (dest, oversized, dest / "absent"):
+                proc = subprocess.run(["bin/vcodec", "1", "1", "-", bad], cwd=WORK,
+                                      capture_output=True, timeout=30)
+                self.assertEqual(proc.returncode, 2, bad)
+
     def test_preload_before_dump(self):
         # The first dump replaces a later input. It must already be in memory.
         with tempfile.TemporaryDirectory(dir=WORK) as directory:
@@ -144,6 +163,11 @@ class Rejections(unittest.TestCase):
             for digits in range(1, 9):
                 for sign in (b"", b"+", b"-"):
                     values.append(b"1.012345678901234567891e" + sign + b"2".zfill(digits))
+            # Exercise each lane of the packed one- to three-digit field.
+            prefix = b"1.012345678901234567891E"
+            for sign in (b"", b"+", b"-"):
+                for exponent in (b"7", b"42", b"123", b"000"):
+                    values.append(prefix + sign + exponent)
             for zeros in (1, 7, 18, 34, 60):
                 prefix = b"0." + b"0" * zeros
                 values.extend((prefix + b"1234567890123456789", prefix + b"1e+14",
@@ -157,6 +181,11 @@ class Rejections(unittest.TestCase):
             for raw, actual in zip(values, lines[:-3], strict=True):
                 bits, = struct.unpack("<Q", struct.pack("<d", float(raw)))
                 self.assertEqual(bits, int(actual), raw)
+
+            for field in (b"/", b":8", b"12:", b"0\x009", b"12\xff", b"8 1"):
+                path.write_bytes(b"1.012345678901234567891E-" + field)
+                p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
+                self.assertGreater(p.returncode, 0, (field, p.stdout, p.stderr))
 
             # Even digits too distant to affect rounding must be checked.
             token = b"8." + b"2" * 68 + b"e+04"

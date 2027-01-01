@@ -34,9 +34,9 @@ static void roundtrip(uint64_t bits) {
         : std::to_chars(expected, expected+64, value);
     assert(original.ec == std::errc{} && original.ptr == expected+n);
     assert(memcmp(expected, buffer, n) == 0);
-    if (n <= 21) {
-        size_t cap = n < 18 ? 18 : n;
-        char narrow[22];
+    for (size_t cap : {n < 18 ? size_t(18) : n, size_t(22), size_t(23)}) {
+        if (cap < n || cap > 23) continue;
+        char narrow[24];
         narrow[cap] = '#';
         assert(decimal::shortest(value, narrow, cap) == n);
         assert(narrow[cap] == '#' && memcmp(narrow, expected, n) == 0);
@@ -79,6 +79,31 @@ int main() {
     for (const std::string input : {"1..0", ".e0", "-.e+3", "+1", "3.-0", "1.e",
                                     "1.e+", ".1E-", "1.1 +0", "12e1.2", "--1"}) {
         assert(!check_parse(input.data(), input.data()+input.size()));
+    }
+    // The exact quotient shortcut stops at 2^53 and 10^-22.
+    // Test both sides, and spellings around exact rounding ties.
+    for (int e : {-23, -22, -1, 1, 38}) {
+        for (uint64_t center : {1ULL << 53, 45035996273704965ULL, 45035996273704975ULL}) {
+            for (int d = -1; d <= 1; ++d) {
+                std::string input = "-" + std::to_string(center+d) + "e" + std::to_string(e);
+                bool accepted = check_parse(input.data(), input.data()+input.size());
+                if (center+d <= (1ULL<<53) && e < 0 && e >= -22) assert(accepted);
+            }
+        }
+    }
+    // Exercise both grids across the permitted exponents, the buffer
+    // cutoffs and the transition between fixed and scientific spelling.
+    for (int f = 3; f <= 90; ++f) {
+        uint64_t base = uint64_t(1075-f) << 52;
+        for (int j = 0; j < 256; ++j) {
+            uint64_t value = base | (random() & ((1ULL<<52)-1));
+            roundtrip(value);
+            roundtrip(value | (1ULL<<63));
+        }
+    }
+    for (double d : {1e-3, 1e-4, 1.25e-4, 1e-5, 1.25e-5, 0.125, 0.99999}) {
+        for (int offset = -2; offset <= 2; ++offset)
+            roundtrip(std::bit_cast<uint64_t>(-d)+offset);
     }
     // Stress decimal boundaries where neighboring binary64s would require
     // more output digits. Include the last exactly representable integers.

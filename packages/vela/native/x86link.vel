@@ -212,6 +212,11 @@ fn rows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scratch:
         label = keyAt(symbols, k)
         if contains(label, ".Lcore") {
             start = valueAt(symbols, k) / 4
+            width = x86loop.wordFold(src, start, scans)
+            if width != 0 {
+                scans[start] = (71 << 32) | width
+                continue
+            }
             end = x86loop.stride(src, start, scans)
             if end != 0 { scans[start] = (56 << 32) | end }
         }
@@ -355,8 +360,15 @@ fn managedCalls(src: u8[], symbols: dict, mut scans: u64[]) {
         w = instruction(src, i)
         if (w & 0xfc000000) != 0x94000000 || scans[i] != 0 { continue }
         target = (i + x86control.signedBits(w, 26)) * 4
+        if target >= 320 && target/4 < scans.len-1 && scans[target/4] == 140 &&
+           x86varint.copyArgs(src, i, scans) {
+            scans[i-13] = (69 << 32) | 13
+            continue
+        }
         if target >= 320 && target/4 < scans.len-1 &&
            x86varint.checked(src, i, scans[target/4], scans) {
+            n = varintArgs(src, i, scans[target/4], scans)
+            if n != 0 { scans[i-n] = (69 << 32) | n }
             scans[i] = (68 << 32) | scans[target/4]
             continue
         }
@@ -900,6 +912,31 @@ fn indexArgs(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, pos, 0x488b7bf8) // mov rdi,[rbx-8]
 }
 
+// A checked codec call may spill its buffer and cursor while loading
+// the third argument. This is either a local or a checked array read.
+// On a miss resume at the original index load with both pushes in place.
+fn varintArgs(src: u8[], call: u64, kind: u64, scans: u64[]) -> u64 {
+    if call < 87 || call+3 >= scans.len-1 || instruction(src,call-3) != 0xaa0003e2 ||
+       instruction(src,call-2) != 0xf84107e1 || instruction(src,call-1) != 0xf84107e0 { return 0 }
+    arg = call-4
+    if !x86varint.local(src, arg) {
+        if kind != 139 || call < 95 ||
+           indexSpan(src,call-12,scans) != 5 || instruction(src,call-7) != 0xeb02003f ||
+           (instruction(src,call-6) & 0xff00001f) != 0x54000002 ||
+           instruction(src,call-5) != 0x8b010c00 || instruction(src,call-4) != 0xf9400000 { return 0 }
+        arg = call-12
+    }
+    start = arg-3
+    if (instruction(src,arg-2) & 0xbf8003ff) == 0x91000000 {
+        if start == 80 { return 0 }
+        start = start-1
+    }
+    if instruction(src,start) != 0xf81f0fe0 || !x86varint.local(src,start+1) ||
+       instruction(src,arg-1) != 0xf81f0fe0 { return 0 }
+    for i in start..call { if scans[i] != 0 { return 0 } }
+    return call-start
+}
+
 // Two checked reads supply X1 and X2 while the first argument is on
 // the stack. Accept independent byte and word arrays, with or without
 // a constant displacement. Each argument must be a complete read.
@@ -1135,9 +1172,11 @@ fn stackGroup(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 69 { return x86varint.arguments(src, i, tag & 255, offsets, mut out, at) }
     if tag >> 32 == 68 { return x86varint.direct(src, i, tag & 255, offsets, mut out, at) }
     if tag >> 32 == 63 { return stackGroup(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 62 { return x86reuse.smallJoin(symbols, bss, offsets[i+1], mut out, at) }
+    if tag >> 32 == 71 { return x86loop.foldPrefix(src, i, tag & 255, mut out, at) }
     if tag >> 32 == 58 { return x86loop.bytePrefix(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 57 { return booleanBranch(src, i, offsets, mut out, at) }
     if tag >> 32 == 56 { return x86loop.stridePrefix(src, i, tag & 0xffffffff, mut out, at) }
@@ -1299,7 +1338,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             }
         }
         kind = scans[i] >> 32
-        if kind == 46 { span = scans[i] & 0xffffffff }
+        if kind == 46 || kind == 69 { span = scans[i] & 0xffffffff }
         if kind == 26 || kind == 27 || kind == 28 { span = scans[i] & 255 }
         if (kind == 6 || kind == 20 || kind == 21) && x86float.forward(src, i+span, scans) {
             span = span+1
@@ -1381,7 +1420,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         kind = scans[i] >> 32
         if kind == 29 {
             if at != offsets[i+2] { fail("unstable row transfer size") }
-        } else if kind == 63 || kind == 57 || kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
+        } else if kind == 69 || kind == 63 || kind == 57 || kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
             length = scans[i] & 0xffffffff
             if kind == 26 || kind == 27 || kind == 28 { length = length & 255 }
             if at != offsets[i+length] { fail("unstable native group size") }

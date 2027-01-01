@@ -2,10 +2,11 @@
 #ifdef __linux__
 #define _DEFAULT_SOURCE
 #include <sys/mman.h>
-#include <unistd.h>
 #endif
 #include <stdint.h>
-#include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 
@@ -33,11 +34,28 @@ uint64_t vx_ext_sizeOfFile(const char *path) {
     return (uint64_t)s.st_size;
 }
 
+// Read into the caller's span without an intermediate stdio buffer.
+// Validate the open file itself and retry interrupted or partial reads.
+static ssize_t read_part(int fd, uint8_t *to, size_t count) {
+    ssize_t n;
+    do { n = read(fd, to, count); } while (n < 0 && errno == EINTR);
+    return n;
+}
+
 uint64_t vx_ext_loadPart(const char *path, uint8_t *dst, uint64_t cap, uint64_t at) {
-    uint64_t n = vx_ext_sizeOfFile(path);
-    if (at > cap || n > cap - at) exit(2);
-    FILE *f = fopen(path, "rb");
-    if (!f || fread(dst + at, 1, n, f) != n || fgetc(f) != EOF || ferror(f) || fclose(f))
-        exit(2);
+    if (at > cap) exit(2);
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    struct stat s;
+    if (fd < 0 || fstat(fd, &s) || !S_ISREG(s.st_mode) || s.st_size < 0 ||
+        s.st_size > 67108864 || (uint64_t)s.st_size > cap - at) exit(2);
+    size_t n = (size_t)s.st_size;
+    size_t pos = 0;
+    while (pos < n) {
+        ssize_t got = read_part(fd, dst + at + pos, n - pos);
+        if (got <= 0) exit(2);
+        pos += (size_t)got;
+    }
+    uint8_t extra;
+    if (read_part(fd, &extra, 1) != 0 || close(fd)) exit(2);
     return n;
 }

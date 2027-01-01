@@ -73,11 +73,6 @@ fn symbols(mut keys: dict, n: u64) {
     }
 }
 
-fn groupIndex(mut groups: dict, keys: dict, i: u64) -> u64 {
-    key = keyAt(keys, i)
-    return internKey(mut groups, key)
-}
-
 fn add(mut row: vector, value: u64, update: bool) {
     push(mut row, value)
     if update { row[0] = row[0] + value }
@@ -98,7 +93,8 @@ fn nested(keys: dict, ops: u64) -> u64 {
     rows = vectors(nkeys)
     groups = dict(nkeys)
     for i in 0..ops {
-        slot = groupIndex(mut groups, keys, common.mix(i) % nkeys)
+        name = keyAt(keys, common.mix(i) % nkeys)
+        slot = internKey(mut groups, name)
         value = common.mix(i + 0x9e3779b9)
         add(mut rows[slot], value, (i & 7) == 0)
     }

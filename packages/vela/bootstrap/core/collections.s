@@ -148,6 +148,91 @@ vc_index_set:
     add sp, sp, #32
     ret
 
+// x0 = source, x1 = start, x2 = destination, x3 = end, x4 = intern.
+// An empty destination and a valid range of distinct source entries
+// prove that every probe inserts. Build each chain from its own head
+// and reuse the immutable key and hash. Batches of 1024 also leave the
+// normal append path a valid free successor after a partial last batch.
+// Return success in x0, final key in x1 and sum of inserted IDs in x2.
+vc_index_range:
+    cmp x3, x1
+    b.ls .Krange_miss
+    sub x9, x3, x1
+    cmp x9, #1024
+    b.lo .Krange_miss
+    ldur x10, [x0, #-8]
+    cmp x10, #4
+    b.ne .Krange_miss
+    ldur x10, [x2, #-8]
+    cmp x10, #4
+    b.ne .Krange_miss
+    ldr x10, [x0]
+    cmp x3, x10
+    b.hi .Krange_miss
+    ldp x10, x11, [x2]
+    cbnz x10, .Krange_miss
+    cmp x9, x11
+    b.hi .Krange_miss
+    stp x19, x20, [sp, #-80]!
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x30, [sp, #48]
+    stp x0, x2, [sp, #64]
+    ldr x19, [x0, #16]
+    add x19, x19, x1, lsl #3
+    mov x20, x2
+    mov x21, x9
+    mov x22, x4
+    mov x23, x1
+    mov x24, #0
+    mov x25, #0
+.Krange_batch:
+    mov x0, #5120
+    bl vc_array
+    ldp x1, x2, [x20, #16]
+    ldr x3, [x20, #8]
+    sub x3, x3, #1
+    add x4, x24, #1024
+    cmp x4, x21
+    csel x4, x4, x21, lo
+    bl .Krange_batch_v1
+    str x24, [x20]
+    cmp x24, x21
+    b.lo .Krange_batch
+    mov x0, #1
+    mov x1, x10
+    mov x2, x25
+    ldp x25, x30, [sp, #48]
+    ldp x23, x24, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #80
+    ret
+.Krange_miss:
+    mov x0, #0
+    ret
+
+.Krange_batch_v1:
+.Krange_insert:
+    ldr x9, [x19], #8
+    ldr x10, [x9]
+    ldr x11, [x9, #16]
+    and x12, x11, x3
+    ldr x13, [x2, x12, lsl #3]
+    cmp x22, #0
+    csel x14, x23, xzr, eq
+    stp x10, x14, [x0]
+    stp x11, x13, [x0, #16]
+    str x24, [x0, #32]
+    str x0, [x1, x24, lsl #3]
+    str x0, [x2, x12, lsl #3]
+    add x0, x0, #40
+    add x25, x25, x24
+    add x24, x24, #1
+    add x23, x23, #1
+    cmp x24, x4
+    b.lo .Krange_insert
+    ret
+
 vc_get:
     ldur x12, [x0, #-8]
     tbnz x12, #0, .Kword_get
@@ -299,7 +384,7 @@ vc_set_local:
     cmp w13, w14
     b.eq .Kupdate_hit
 // Native short-key insertion shares these flags and the batch layout.
-.Kentry_batches_v1:
+.Kentry_batches_v2:
 .Kset_string:
     stp x19, x20, [sp, #-48]!
     stp x21, x22, [sp, #16]
@@ -325,14 +410,14 @@ vc_set_local:
     bl .Kstring
     mov x20, x0
 .Kowned_key:
-    // Entries share an array in batches of 1, 1, 2, 4, ... up to 64.
+    // Entries share an array in batches of 1, 1, 2, 4, ... up to 1024.
     // Allocate on demand even for a large capacity hint. A new batch
-    // starts at zero, at each power of two below 64, and at every
-    // multiple of 64. Otherwise the previous entry has a free successor.
+    // starts at zero, at each power of two below 1024, and at every
+    // multiple of 1024. Otherwise the previous entry has a free successor.
     ldp x9, x10, [x19]
     ldp x11, x12, [x19, #16]
     sub x13, x9, #1
-    tst x9, #63
+    tst x9, #1023
     b.eq .Kentry_batch
     and x14, x9, x13
     cbz x14, .Kentry_batch
@@ -340,7 +425,7 @@ vc_set_local:
     add x0, x0, #40
     b .Kappend_entry
 .Kentry_batch:
-    mov x0, #64
+    mov x0, #1024
     cmp x9, x0
     csel x0, x9, x0, lo
     cbnz x0, .Kbatch_size

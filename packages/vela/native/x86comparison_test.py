@@ -31,6 +31,82 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             return exe.read_bytes()
 
+    def test_checked_word_reduction(self):
+        def loop(step, limit, modify=False, op="eor"):
+            body = f"""
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #99
+    bl vc_bytes
+    mov x21, x0
+    mov x19, #1
+    mov x20, #17
+    mov x22, #{limit}
+    mov x23, #3
+    mov x0, #19
+    strb w0, [x21, #9]
+    strb w0, [x21, #57]
+.Lcore_word_fold:
+    mov x0, x19
+    add x0, x0, #{step}
+    mov x1, x22
+    cmp x0, x1
+    b.hi .Lfold_done
+    mov x0, x20
+"""
+            for offset in range(0, step, 8):
+                body += """    str x0, [sp, #-16]!
+    mov x0, x21
+    mov x12, x0
+    mov x0, x19
+"""
+                if offset:
+                    body += "    add x0, x0, #8\n"
+                body += """    mov x1, x0
+    mov x0, x12
+    bl vc_little64
+    mov x1, x0
+    ldr x0, [sp], #16
+    eor x0, x0, x1
+    mov x1, x23
+    mul x0, x0, x1
+    mov x20, x0
+"""
+            h = 17
+            end = 1 + max(0, (limit - 1) // step) * step
+            for i in range(1, end, 8):
+                word = 19 if i in (9, 57) else 0
+                next_h = {"eor": h ^ word, "sub": h - word, "add": h + word,
+                          "and": h & word, "orr": h | word}[op]
+                h = next_h * 3 & 0xffffffffffffffff
+            body = body.replace("    eor x0, x0, x1", f"    {op} x0, x0, x1")
+            if modify:
+                body = body.replace("    mov x1, x23", "    mov x1, #3", 1)
+            return body + f"""    mov x0, x19
+    add x0, x0, #{step}
+    mov x19, x0
+    b .Lcore_word_fold
+.Lfold_done:
+    b.ls vc_trap
+    cmp x19, #{end}
+    b.ne vc_trap
+    movz x0, #{h & 65535}
+    movk x0, #{(h >> 16) & 65535}, lsl #16
+    movk x0, #{(h >> 32) & 65535}, lsl #32
+    movk x0, #{h >> 48}, lsl #48
+    cmp x20, x0
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+        pattern = bytes.fromhex("4d 33 1c 02 4c 0f af da")
+        for step in (8, 16):
+            for limit in (0, 1, step + 1, 2 * step + 1, 85, 99):
+                self.assertIn(pattern, self.execute(loop(step, limit)))
+            self.assertNotIn(pattern, self.execute(loop(step, 99, modify=True)))
+            self.execute(loop(step, 113), status=70)
+            for op in ("add", "sub", "and", "orr"):
+                self.execute(loop(step, 97, op=op))
+
     def test_grouped_stack_pairs(self):
         # The alternate path skips the first save and last restore. A
         # branch into the middle of either group must use its incoming SP.

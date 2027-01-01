@@ -293,6 +293,14 @@ fn main() {
         calls.append("}")
         self.assertEqual(self.probe("\n".join(calls)), want)
 
+    def test_five(self):
+        got = self.probe("""
+fn main() {
+    for power in 0..28 { print(decimal.five(power)) }
+}
+""")
+        self.assertEqual(got, [5**p for p in range(28)])
+
     def test_power_table(self):
         # Derive exponents and normalized significands independently
         # with integers, including all residues between table entries.

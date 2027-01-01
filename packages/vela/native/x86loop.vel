@@ -1,4 +1,4 @@
-// Public: candidate emit byteCount countPrefix wordCount wordPrefix stride stridePrefix byteFold bytePrefix
+// Public: candidate emit byteCount countPrefix wordCount wordPrefix stride stridePrefix byteFold bytePrefix wordFold foldPrefix
 // Specialize short scalar loops without changing alternate entry points.
 // Allow forward internal edges, one shared bounds exit and a final back edge.
 import x86
@@ -989,6 +989,112 @@ fn bytePrefix(src: u8[], i: u64, j: u64, mut out: u8[], at: u64) -> u64 {
     x86control.rel(mut out, empty, p)
     x86control.rel(mut out, outside, p)
     x86control.rel(mut out, last, p)
+    return p
+}
+
+// A bounded little-endian word reduction. The operand is saved across
+// each checked read. Accept one or two consecutive words per iteration,
+// a loop-invariant multiplier and five independent promoted locals.
+// Tag 12 means the linker already validated the complete read helper.
+fn wordFold(src: u8[], i: u64, scans: u64[]) -> u64 {
+    if i < 80 || i+23 >= scans.len { return 0 }
+    add = x86row.word(src, i+1)
+    if add != 0x91002000 && add != 0x91004000 { return 0 }
+    end = i+22
+    if add == 0x91004000 { end = i+36 }
+    if end+1 >= scans.len { return 0 }
+    index = (x86row.word(src, i) >> 16) & 31
+    limit = (x86row.word(src, i+2) >> 16) & 31
+    acc = (x86row.word(src, i+5) >> 16) & 31
+    base = (x86row.word(src, i+7) >> 16) & 31
+    factor = (x86row.word(src, i+16) >> 16) & 31
+    if !independentCount(base, factor, acc, index, limit, 0xe007ffff) { return 0 }
+    exit = x86row.word(src, i+4)
+    back = x86row.word(src, end)
+    if x86row.word(src, i) != (0xaa0003e0 | (index << 16)) ||
+       x86row.word(src, i+2) != (0xaa0003e1 | (limit << 16)) ||
+       x86row.word(src, i+3) != 0xeb01001f ||
+       (exit & 0xff00001f) != 0x54000008 || target(exit, i+4) != end+1 ||
+       x86row.word(src, i+5) != (0xaa0003e0 | (acc << 16)) ||
+       x86row.word(src, end-3) != x86row.word(src, i) ||
+       x86row.word(src, end-2) != add || x86row.word(src, end-1) != (0xaa0003e0 | index) ||
+       !jump(back) || target(back, end) != i { return 0 }
+    op = x86row.word(src, i+15)
+    if op != 0xca010000 && op != 0x8b010000 && op != 0xcb010000 &&
+       op != 0xaa010000 && op != 0x8a010000 { return 0 }
+    k = i+6
+    while k < end-3 {
+        if x86row.word(src, k) != 0xf81f0fe0 ||
+           x86row.word(src, k+1) != (0xaa0003e0 | (base << 16)) ||
+           x86row.word(src, k+2) != 0xaa0003ec ||
+           x86row.word(src, k+3) != x86row.word(src, i) { return 0 }
+        if k != i+6 {
+            if x86row.word(src, k+4) != 0x91002000 { return 0 }
+            k = k+1
+        }
+        if x86row.word(src, k+4) != 0xaa0003e1 || x86row.word(src, k+5) != 0xaa0c03e0 ||
+           scans[k+6] >> 32 != 12 || x86row.word(src, k+7) != 0xaa0003e1 ||
+           x86row.word(src, k+8) != 0xf84107e0 || x86row.word(src, k+9) != op ||
+           x86row.word(src, k+10) != (0xaa0003e1 | (factor << 16)) ||
+           x86row.word(src, k+11) != 0x9b017c00 ||
+           x86row.word(src, k+12) != (0xaa0003e0 | acc) { return 0 }
+        k = k+13
+    }
+    for j in i..end+1 {
+        if j != i+12 && j != i+26 && scans[j] != 0 { return 0 }
+    }
+    return (add >> 10) & 4095
+}
+
+// Leave one complete original iteration for the stack slot, scratch
+// registers, return address and flags. No input is touched for an empty
+// loop. Keep the ordinary path for views, short reads and stack aliases.
+fn foldPrefix(src: u8[], i: u64, step: u64, mut out: u8[], at: u64) -> u64 {
+    index = (x86row.word(src, i) >> 16) & 31
+    acc = (x86row.word(src, i+5) >> 16) & 31
+    p = x86.load(mut out, at, 0, index)
+    p = x86.load(mut out, p, 1, (x86row.word(src, i+2) >> 16) & 31)
+    under = x86.op(mut out, p, 0x4839c10f86) // limit <= index
+    p = x86.load(mut out, under+4, 10, (x86row.word(src, i+7) >> 16) & 31)
+    tagged = x86.op(mut out, p, 0x4d85d20f88)
+    p = x86.op(mut out, tagged+4, 0x4889ce4829c1) // rsi = limit, rcx = remaining
+    if step == 16 { p = x86.op(mut out, p, 0x48c1e904) }
+    else { p = x86.op(mut out, p, 0x48c1e903) }
+    small = x86.op(mut out, p, 0x4883f9020f82)
+    outside = x86.op(mut out, small+4, 0x493b72f80f87) // limit > length
+    // Require [base-8,base+limit) disjoint from [sp-16,sp).
+    p = x86.op(mut out, outside+4, 0x498d7af84c39f7)
+    high = x86.op(mut out, p, 0x73)
+    p = x86.op(mut out, high+1, 0x4c01d6498d7ef0)
+    overlap = x86.op(mut out, p, 0x4839fe0f87)
+    p = overlap+4
+    out[high] = p-high-1
+    p = x86.load(mut out, p, 11, acc)
+    p = x86.load(mut out, p, 2, (x86row.word(src, i+16) >> 16) & 31)
+    p = x86.op(mut out, p, 0x48ffc9)
+    op = x86row.word(src, i+15)
+    code = 0x33
+    if op == 0x8b010000 { code = 3 }
+    if op == 0xcb010000 { code = 0x2b }
+    if op == 0xaa010000 { code = 0x0b }
+    if op == 0x8a010000 { code = 0x23 }
+    loop = p
+    p = x86.op(mut out, p, 0x4d001c02 | (code << 16)) // combine r11,[r10+rax]
+    p = x86.op(mut out, p, 0x4c0fafda) // imul r11,rdx
+    if step == 16 {
+        p = x86.op(mut out, p, 0x4d005c0208 | (code << 24))
+        p = x86.op(mut out, p, 0x4c0fafda)
+    }
+    p = x86.op(mut out, p, 0x4883c000 | step)
+    p = x86.op(mut out, p, 0x48ffc975)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.store(mut out, p, 11, acc)
+    p = x86.store(mut out, p, 0, index)
+    x86control.rel(mut out, under, p)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, small, p)
+    x86control.rel(mut out, outside, p)
+    x86control.rel(mut out, overlap, p)
     return p
 }
 

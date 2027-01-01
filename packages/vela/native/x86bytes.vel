@@ -8,8 +8,8 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    insertion = symbols[".Kentry_batches_v1"]
-    for k in 0..19 {
+    insertion = symbols[".Kentry_batches_v2"]
+    for k in 0..20 {
         if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
@@ -29,10 +29,11 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 13 { label = ".Kword_set" }
         if k == 14 { label = ".Kword_has" }
         if k == 15 { label = ".Kword_intern" }
-        if k == 16 { label = ".Kentry_batches_v1" }
-        if k == 17 && !hasKey(symbols, ".Kentry_batches_v1") { break }
+        if k == 16 { label = ".Kentry_batches_v2" }
+        if k == 17 && !hasKey(symbols, ".Kentry_batches_v2") { break }
         if k == 17 { label = "vc_key_at" }
         if k == 18 { label = "vc_value_at" }
+        if k == 19 { label = ".Krange_batch_v1" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -76,6 +77,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind >= 112 && kind <= 115 { return wordProbe(kind, mut out, at) }
     if kind == 116 { return shortKeys(kind, false, 0, mut out, at) }
     if kind == 117 || kind == 118 { return orderedEntry(kind == 117, mut out, at) }
+    if kind == 119 { return rangeBatch(mut out, at) }
     if kind >= 141 && kind <= 143 { return indexedKey(kind, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
 }
@@ -190,7 +192,7 @@ fn shortSearch(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// A batch starts at zero, powers of two below 64 and multiples of 64.
+// A batch starts at zero, powers of two below 1024 and multiples of 1024.
 // At any other index, the preceding entry has a free successor. Keep
 // temporary copies, batch allocation and growth in the ordinary runtime.
 // RBX, RSI, RDI and R8 (operation flags) remain intact on every fallback.
@@ -198,7 +200,7 @@ fn appendEntry(mut out: u8[], at: u64) -> u64 {
     localKey = x86.op(mut out, at, 0x41f6c00175) // x12 bit 0 requests a copy
     p = x86.op(mut out, localKey+1, 0x488b0b)  // rcx = count
     full = x86.op(mut out, p, 0x483b4b0873)
-    boundary = x86.op(mut out, full+1, 0xf6c13f74)
+    boundary = x86.op(mut out, full+1, 0xf7c1ff03000074)
     power = x86.op(mut out, boundary+1, 0x488d51ff4885ca74)
     p = storeEntry(mut out, power+1)
     out[localKey] = p-localKey-1
@@ -224,6 +226,49 @@ fn storeEntry(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4889cb)           // return insertion index
     p = x86.op(mut out, p, 0x41ffa7f0000000)
     return p
+}
+
+// The range helper checks both dictionaries before allocating a batch.
+// Keep its source cursor, destination entries and bucket heads in GPRs.
+// There are no calls or collection points until this batch is published.
+fn rangeBatch(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x41544155)         // save r12 and r13
+    p = x86.load(mut out, p, 11, 3)            // bucket mask
+    p = x86.load(mut out, p, 1, 4)             // exclusive batch end
+    p = x86.load(mut out, p, 10, 23)           // source index
+    p = x86.load(mut out, p, 8, 24)            // destination index
+    p = x86.load(mut out, p, 13, 25)           // sum of insertion indices
+    p = x86.load(mut out, p, 0, 22)
+    intern = x86.op(mut out, p, 0x4885c075)
+    p = intern+1
+    done = 0
+    for mode in 0..2 {
+        if mode == 1 { out[intern] = p-intern-1 }
+        loop = p
+        p = x86.op(mut out, p, 0x498b114983c108) // rdx = *source++
+        p = x86.op(mut out, p, 0x488b4210488b12) // immutable hash and key
+        p = x86.op(mut out, p, 0x488943104c21d8) // store hash, mask bucket
+        p = x86.op(mut out, p, 0x4c8b24c7488913) // old bucket head, store key
+        if mode == 0 { p = x86.op(mut out, p, 0x4c895308) }
+        else { p = x86.op(mut out, p, 0x48c7430800000000) }
+        p = x86.op(mut out, p, 0x4c8963184c894320) // next and index
+        p = x86.op(mut out, p, 0x4a891cc648891cc7) // ordered entry and bucket
+        p = x86.op(mut out, p, 0x4883c3284d01c5)   // advance entry and sum
+        p = x86.op(mut out, p, 0x49ffc049ffc2)     // both indices
+        p = x86.op(mut out, p, 0x4939c872)
+        p = x86.put(mut out, p, 1, loop-p-1)
+        if mode == 0 {
+            done = x86.op(mut out, p, 0xeb)
+            p = done+1
+        }
+    }
+    out[done] = p-done-1
+    p = x86.store(mut out, p, 2, 10)           // final key
+    p = x86.store(mut out, p, 10, 23)
+    p = x86.store(mut out, p, 8, 24)
+    p = x86.store(mut out, p, 13, 25)
+    p = x86.op(mut out, p, 0x415d415c)
+    return x86.op(mut out, p, 0x41ffa7f0000000)
 }
 
 // RBX = source, RSI = index, RDI = target. Read the stored hash once.
@@ -261,7 +306,7 @@ fn indexedKey(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x41ffa7f0000000)
     out[miss] = p-miss-1
     full = x86.op(mut out, p, 0x488b0f483b4f0873)
-    boundary = x86.op(mut out, full+1, 0xf6c13f74)
+    boundary = x86.op(mut out, full+1, 0xf7c1ff03000074)
     power = x86.op(mut out, boundary+1, 0x4c8d51ff4c85d174)
     p = x86.op(mut out, power+1, 0x4889d64889fb)
     if kind == 141 { p = x86.op(mut out, p, 0x31ff) }

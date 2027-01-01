@@ -225,10 +225,12 @@ fn exact(value: string, start: u64, stop: u64, lower: u64) -> u64 {
 fn five(power: u64) -> u64 {
     // The four low powers (1, 5, 25, 125) each fit in one byte.
     v = (0x7d190501 >> ((power & 3) * 8)) & 255
-    if (power & 4) != 0 { v = v * 625 }
-    if (power & 8) != 0 { v = v * 390625 }
-    if (power & 16) != 0 { v = v * 152587890625 }
-    return v
+    // Select 5^4, 5^8 and 5^16 independently without branching
+    // on each exponent bit. An absent factor contributes one.
+    a = 1 + ((power >> 2) & 1) * (625 - 1)
+    b = 1 + ((power >> 3) & 1) * (390625 - 1)
+    c = 1 + ((power >> 4) & 1) * (152587890625 - 1)
+    return (v * a) * (b * c)
 }
 
 // Unsigned n * 10^-places for 0..19 fractional places. Both factors
@@ -244,6 +246,7 @@ fn coefficientBits(n: u64, places: u64) -> u64 {
 // and fractional parts. Requires places <= 19 and denominator = 10^places.
 fn ratioBits(n: u64, places: u64, denominator: u64) -> u64 {
     candidate = floatBits(f64(n) / f64(denominator))
+    if n <= (1 << 53) { return candidate }
     // The next power of two times 10^places is exactly representable.
     // If n reached it, conversion and division could not round down
     // past it. So n / denominator is below 2^53 candidate ulps. The
@@ -260,7 +263,6 @@ fn ratioBits(n: u64, places: u64, denominator: u64) -> u64 {
         twice = ((n << shift) - ((1 << 52) | fraction) * d) << 1
         return candidate + ((d - twice) >> 63) - ((d + twice) >> 63)
     }
-    if n <= (1 << 53) { return candidate }
     if fraction <= 1 { return exactRatio(n, denominator) }
 
     // Large integers can shift the denominator instead. Exact ties
@@ -516,24 +518,19 @@ fn dividedBlocks(n: u64, places: u64, tail: u64[], count: u64) -> u64 {
 
     // The two conversions and division each introduce at most 2^-53
     // relative error. The exact quotient differs from the candidate by
-    // < 3.01 ulps, so |delta| < 6.02 * 5^26 < 2^63. Thus the high
-    // halves cancel even though the individual products wrap.
-    twice = (1 << 53) + (fraction << 1)
-    delta = i64((n << shift) - twice * d)
-    unit = i64(d)
-    lower = candidate
-    if delta < -unit {
-        lower = lower - 1
-        delta = delta + unit * 2
-    } else if delta > unit {
-        lower = lower + 1
-        delta = delta - unit * 2
-    }
+    // < 3.01 ulps. Work in units of 1/d ulps, so |delta| < 3.01*d.
+    // The high halves cancel under wrapping multiplication. Adding or
+    // subtracting half a unit still fits: 3.51 * 5^26 < 2^63.
+    delta = (n << (shift - 1)) - ((1 << 52) + fraction) * d
+    half = d >> 1
+    // d is odd. A negative signed difference thus selects exactly one
+    // neighbor when the residual lies outside the candidate's interval.
+    adjust = ((half - delta) >> 63) - ((half + delta) >> 63)
+    lower = candidate + adjust
     // The next midpoint lies gap / 2^shift decimal units above n.
-    // gap is odd. The tail is below one unit, much less than one ulp.
     // A negative gap wraps above 2*d. Either end outside the bin
     // needs a better estimate before making a decision.
-    gap = u64(unit - delta)
+    gap = d - ((delta - adjust * d) << 1)
     if gap > d * 2 { return ~0 }
     if gap >= (1 << shift) { return lower }
     return compareBlocks(lower, gap << (64 - shift), tail, 0, count)

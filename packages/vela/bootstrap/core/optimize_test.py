@@ -135,11 +135,122 @@ fn main() {
         for native in (True, False):
             if not native:
                 kernel = self.runtime.read_text()
-                self.runtime.write_text(kernel.replace(".Kentry_batches_v1:", ""))
+                self.runtime.write_text(kernel.replace(".Kentry_batches_v2:", ""))
             _, asm, output = self.verify(program)
             self.assertEqual(output, "0\n3\n1\n4\n")
             for op in ("add", "intern", "set"):
                 self.assertIn(f"bl vc_index_{op}\n", asm)
+
+    def test_indexed_range_boundaries(self):
+        # The first two range keys have identical full hashes. Check every
+        # key and value by lookup and insertion order, including growth
+        # immediately after a complete batch and a partially filled one.
+        program = """
+fn copy(keys: dict, first: u64, end: u64, mut dst: dict) {
+    for i in first..end {
+        key = keyAt(keys, i)
+        dst[key] = i
+    }
+}
+fn intern(keys: dict, first: u64, end: u64, mut ids: dict) -> u64 {
+    total = ~0
+    for i in first..end {
+        key = keyAt(keys, i)
+        total = total + internKey(mut ids, key)
+    }
+    return total
+}
+fn main() {
+    keys = dict()
+    keys["prefix"] = 1
+    keys["abcda03fd209"] = 2
+    keys["abcd5d18a202"] = 3
+    for i in 0..2050 { keys["k" + text(i)] = i }
+    for n in 1023..1026 {
+        dst = dict(n)
+        ids = dict(n)
+        copy(keys, 1, n+1, mut dst)
+        sum = intern(keys, 1, n+1, mut ids)
+        print(sum)
+        if dst.len != n || ids.len != n { fail("wrong count") }
+        dst["extra"] = 77
+        ids["extra"] = 89
+        for j in 0..n {
+            key = keyAt(keys, j+1)
+            if keyAt(dst, j) != key || keyAt(ids, j) != key { fail("order") }
+            if dst[key] != j+1 || valueAt(dst, j) != j+1 { fail("value") }
+            if ids[key] != 0 || internKey(mut ids, key) != j { fail("id") }
+        }
+        print(dst["extra"] + ids["extra"])
+        print(intern(keys, 1, n+1, mut ids))
+    }
+    small = dict(8)
+    copy(keys, 1, 2050, mut small)
+    print(small.len)
+    large = dict(4096)
+    copy(keys, 1, 2050, mut large)
+    print(large["k2046"])
+    copy(keys, 3, 1, mut large)
+    print(large.len)
+}
+"""
+        expected = "".join(f"{n*(n-1)//2-1}\n166\n{n*(n-1)//2-1}\n" for n in range(1023, 1026))
+        for native in (True, False):
+            if not native:
+                kernel = self.runtime.read_text()
+                self.runtime.write_text(kernel.replace(".Kentry_batches_v2:", ""))
+            _, asm, output = self.verify(program)
+            self.assertEqual(asm.count("bl vc_index_range\n"), 2)
+            self.assertEqual(output, expected + "2049\n2049\n2049\n")
+
+    def test_indexed_range_word_maps_and_side_effects(self):
+        # Numeric keys have a different storage layout. A second body
+        # operation must also prevent replacing the entire loop.
+        _, asm, output = self.verify("""
+fn words() {
+    keys = wordMap(1024)
+    dst = wordMap(1024)
+    for i in 0..1024 { keys[~i] = i }
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        dst[key] = i
+    }
+    print(dst[~1023])
+}
+fn strings() {
+    keys = dict()
+    dst = dict(1024)
+    for i in 0..1024 { keys[text(i)] = i }
+    total = 0
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        dst[key] = i
+        total = total + i
+    }
+    print(total)
+    print(dst["1023"])
+}
+fn main() {
+    words()
+    strings()
+}
+""")
+        self.assertEqual(asm.count("bl vc_index_range\n"), 1)
+        self.assertEqual(output, "1023\n523776\n1023\n")
+
+    def test_indexed_range_checked_fallback(self):
+        _, asm, _ = self.verify("""
+fn main() {
+    keys = dict()
+    target = dict(2048)
+    for i in 0..1024 { keys[text(i)] = i }
+    for i in 0..1025 {
+        key = keyAt(keys, i)
+        target[key] = i
+    }
+}
+""", failure=True)
+        self.assertIn("bl vc_index_range\n", asm)
 
     def test_indexed_key_at_bounds(self):
         _, asm, _ = self.verify("""

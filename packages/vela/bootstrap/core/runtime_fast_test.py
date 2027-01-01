@@ -174,6 +174,69 @@ class RuntimeFast(unittest.TestCase):
         with patch.object(arena_test, "kernel", return_value=guarded):
             self.probe("\n".join(data + code))
 
+    def test_dictionary_range_collection(self):
+        # Force collection between batches. The destination must keep
+        # shared keys alive even when the source table is later cleared.
+        runtime = arena_test.kernel(524288)
+        runtime = runtime.replace(".Krange_batch:\n", ".Krange_batch:\n    bl .pressure\n")
+        if X86:
+            # Exercise the native batch rather than the portable loop.
+            runtime = runtime.replace(".Krange_insert:\n", ".Krange_insert:\n    b vc_trap\n")
+        with patch.object(arena_test, "kernel", return_value=runtime):
+            self.probe(f"""
+.Lmanaged_pair_scans:
+    mov x0, #2050
+    bl vc_dict_capacity
+    mov x19, x0
+    mov x20, #0
+.fill_range:
+    mov x0, x20
+    bl vc_number
+    mov x1, x0
+    mov x0, x19
+    bl vc_intern
+    add x20, x20, #1
+    cmp x20, #2050
+    b.lo .fill_range
+    mov x0, #2048
+    bl vc_dict_capacity
+    mov x21, x0
+    mov x0, x19
+    mov x1, #2
+    mov x2, x21
+    mov x3, #2050
+    mov x4, #0
+    bl vc_index_range
+    cbz x0, vc_trap
+    mov x9, #2047
+    lsl x9, x9, #10
+    cmp x2, x9
+    b.ne vc_trap
+    mov x22, x1
+    mov x0, x19
+    mov x1, #2049
+    bl vc_key_at
+    cmp x0, x22
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #0
+    bl vc_reset_dict
+    {arena_test.clear(21)}
+    bl .pressure
+    mov x20, #2
+.check_range:
+    mov x0, x20
+    bl vc_number
+    mov x1, x0
+    mov x0, x21
+    bl vc_get
+    cmp x0, x20
+    b.ne vc_trap
+    add x20, x20, #1
+    cmp x20, #2050
+    b.lo .check_range
+""", capacity=524288)
+
     def test_dictionary_batches_survive_collection(self):
         # A reserved 256-key dictionary fits here only if entries share
         # storage. Reprobe by value after collection and reset all values
@@ -349,7 +412,7 @@ class RuntimeFast(unittest.TestCase):
             # separately to exercise the old, ordinary miss path as well.
             runtime = arena_test.kernel(32768)
             guarded = runtime.replace(".Kupdate_string:\n", ".Kupdate_string:\n    b vc_trap\n")
-            for code in (guarded, runtime.replace(".Kentry_batches_v1:", "")):
+            for code in (guarded, runtime.replace(".Kentry_batches_v2:", "")):
                 with patch.object(arena_test, "kernel", return_value=code):
                     self.probe(".Lmanaged_pair_scans:\n" + body, capacity=32768)
 

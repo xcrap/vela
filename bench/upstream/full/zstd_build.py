@@ -7,7 +7,7 @@ import subprocess
 VERSION = "2.2.1+zstd.1.6.0"
 DIGEST = "b4a3b8e53860f4b1da2752f7cc4dc6fb84ed681b38d7cebbe1b4149a2c4ed200"
 X86_DIGEST = "efb535431c893ec38a2ba3d5f014202d3bf25f03b810aa0e7a91d492492f1141"
-X86_LABEL = "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)"
+X86_LABEL = "1.6.0 (zstd-sys, x86-64 prefetch decoder with assembly)"
 FLAGS = ["-DNDEBUG", "-DZSTD_LEGACY_SUPPORT=0", "-DXXH_NAMESPACE=ZSTD_"]
 LABEL = "1.6.0 (zstd-sys, Vela ARM64 packed sequences, 32-byte literals)"
 
@@ -139,8 +139,14 @@ def prepare(metadata, folder, zstd, cpu):
             obj = folder / ("provider_" + path.stem + ".o")
             # Keep hot sequence loop boundaries stable when the other
             # linked objects change size.
-            align = ["-falign-loops=32"] if not x86 and path.name == "zstd_decompress_block.c" else []
-            subprocess.run([compiler, *cpu, *flags, *align, "-I", local / "common",
+            block = []
+            if path.name == "zstd_decompress_block.c":
+                block.append("-falign-loops=32")
+                if x86:
+                    # Use the upstream pipelined decoder. It prefetches
+                    # match data while earlier sequences are being copied.
+                    block.append("-DZSTD_FORCE_DECOMPRESS_SEQUENCES_LONG")
+            subprocess.run([compiler, *cpu, *flags, *block, "-I", local / "common",
                             "-c", local / path, "-o", obj], check=True)
             objects.append(obj)
     return local, objects, X86_LABEL if x86 else LABEL
