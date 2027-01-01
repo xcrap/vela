@@ -604,8 +604,12 @@ fn sumLoop(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mut 
     i = i + 2
     if each {
         item = "[x29, #" + text((cursor + 1) * 8) + "]"
-        if i + 5 != last || src[i] != "str x0, " + item { return false }
-        if !(src[i + 1] == "ldr x0, " + home && src[i + 2] == "ldr x1, " + item) &&
+        if i + 5 > last || src[i] != "str x0, " + item { return false }
+        // A conversion such as u64(x) keeps the total on the stack.
+        kept = i + 8 == last && src[i + 1] == "ldr x0, " + home && src[i + 2] == "str x0, [sp, #-16]!" &&
+               src[i + 3] == "ldr x0, " + item && src[i + 4] == "mov x1, x0" && src[i + 5] == "ldr x0, [sp], #16"
+        if !kept && i + 5 != last { return false }
+        if !kept && !(src[i + 1] == "ldr x0, " + home && src[i + 2] == "ldr x1, " + item) &&
            !(src[i + 1] == "ldr x0, " + item && src[i + 2] == "ldr x1, " + home) { return false }
     } else if saved {
         if i + 4 != last || src[i] != "mov x1, x0" || src[i + 1] != "ldr x0, [sp], #16" { return false }
