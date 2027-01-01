@@ -89,6 +89,7 @@ class JsonScans(NativeCase):
             exe.chmod(0o700)
             image = exe.read_bytes()
             for code in ("42 32 7c 13 0f 49 0f af fb 48 83 c6 10",
+                         "c1 e8 08 0f b6 c8 83 e9 30 83 f9 09",  # integer prefix
                          "48 69 ff 10 27 00 00 48 01 c7", "66 0f ef c3 66 0f de c2", "66 0f f8 c2 66 0f 6f c8",
                          "66 0f 74 f4 66 0f eb ce", "48 c1 e0 08 48 09 c6 48 89 fb"):
                 self.assertEqual(bytes.fromhex(code) in image, native, code)
@@ -101,6 +102,8 @@ class JsonScans(NativeCase):
                        b"1.00000000,12.3456789012345678,00.000000000,0.99999999e5," +
                        b",".join(b"0." + b"2" * k + b"/1234567890" for k in range(10)) +
                        b",".join(b"2." + b"3" * k + b":3333333333" for k in range(10)) +
+                       # An exponent marker must survive at every digit lane.
+                       b",".join(b"7" * k + b"E5/4." + b"2" * k + b"e9" for k in range(1, 9)) +
                        b"7" * width + (b" " if width == 31 else b""))
                 raw = (b"A" * 50 + b'"' + b"z" * 50 + b"\\" + b"X" * 50 + b"\x1f" +
                        bytes(range(256)) + b"b" * width + b"\x1f" +

@@ -185,6 +185,27 @@ fn main() {
 """ + calls + "}")
         self.assertEqual(got, [BAD] + [reference(f"{v}e-{p}") for v in values for p in range(20)])
 
+    def test_ratio_shifts_and_spacing(self):
+        # Exercise ratioBits directly, including scale zero. The shift
+        # can exceed 63 for small n or move to the denominator for large
+        # n. Include adjacent integers just below and above exact powers.
+        rng = random.Random(962)
+        numbers = [0, 1, BAD, *(rng.getrandbits(64) for _ in range(32))]
+        for center in (1 << 32, 1 << 53, 1 << 63, 10**19, 125 << 56):
+            numbers.extend(center + offset for offset in (-1025, -1, 0, 1, 1025))
+        calls = "".join(f"check({v})\n" for v in numbers)
+        got = self.probe("""
+fn check(n: u64) {
+    denominator = 1
+    for p in 0..20 {
+        print(decimal.ratioBits(n, p, denominator))
+        denominator = denominator * 10
+    }
+}
+fn main() {
+""" + calls + "}")
+        self.assertEqual(got, [reference(f"{v}e-{p}") for v in numbers for p in range(20)])
+
     def test_ratio_midpoint_neighbors(self):
         # Exact midpoint numerators at positive decimal scales.
         # Include both parity choices, plus adjacent integer numerators.

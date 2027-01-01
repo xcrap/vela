@@ -244,29 +244,31 @@ fn coefficientBits(n: u64, places: u64) -> u64 {
 // and fractional parts. Requires places <= 19 and denominator = 10^places.
 fn ratioBits(n: u64, places: u64, denominator: u64) -> u64 {
     candidate = floatBits(f64(n) / f64(denominator))
-    if n <= (1 << 53) { return candidate }
-
-    // Compute the exact residual in units of 1/d ulps. A negative
-    // shift moves to d instead. Even 2^11 * 5^19 fits in 56 bits,
-    // so the high halves cancel under wrapping multiplication.
+    // The next power of two times 10^places is exactly representable.
+    // If n reached it, conversion and division could not round down
+    // past it. So n / denominator is below 2^53 candidate ulps. The
+    // relative conversion error is at most 2^-53, then division adds
+    // at most half an ulp. Only the two adjacent values can win, except
+    // where the lower spacing changes at a power of two.
     shift = 1075 - (candidate >> 52) - places
     fraction = candidate & 0xfffffffffffff
     d = denominator >> places
-    top = n
-    if shift < 64 { top = top << shift }
-    else { d = d << (0 - shift) }
-    twice = (top - ((1 << 52) | fraction) * d) << 1
-
-    // A wrapping range check excludes both second midpoints. Near
-    // a power of two the lower spacing changes, so use full division.
-    limit = d * 3
-    if fraction > 1 && twice + limit - 1 < (limit << 1) - 1 {
-        // Odd candidates lose halfway ties. Here each distance to a
-        // tie fits in a signed word. Its sign bit selects a correction.
-        inclusive = d - (candidate & 1)
-        return candidate + ((inclusive - twice) >> 63) - ((inclusive + twice) >> 63)
+    // For a left shift, twice the residual is even and d = 5^places
+    // is odd. Neither midpoint can tie, even for an exact conversion.
+    // The high halves cancel under wrapping multiplication.
+    if shift < 64 && fraction > 1 {
+        twice = ((n << shift) - ((1 << 52) | fraction) * d) << 1
+        return candidate + ((d - twice) >> 63) - ((d + twice) >> 63)
     }
-    return exactRatio(n, denominator)
+    if n <= (1 << 53) { return candidate }
+    if fraction <= 1 { return exactRatio(n, denominator) }
+
+    // Large integers can shift the denominator instead. Exact ties
+    // now go to the even significand. Even 2^11 * 5^19 fits in 56 bits.
+    scaled = d << (0 - shift)
+    delta = (n - ((1 << 52) | fraction) * scaled) << 1
+    inclusive = scaled - (candidate & 1)
+    return candidate + ((inclusive - delta) >> 63) - ((inclusive + delta) >> 63)
 }
 
 fn exactRatio(n: u64, denominator: u64) -> u64 {

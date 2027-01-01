@@ -150,6 +150,23 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x0fb63c3383ef30)
     first = x86.op(mut out, p, 0x83ff090f87)
     p = x86.op(mut out, first + 4, 0x4c8d56014531db)
+    // Keep a leading zero and short input on the ordinary path.
+    // With four readable bytes, check up to three further digits
+    // without reloading the length or retesting the leading digit.
+    noGroup = x86.op(mut out, p, 0x85ff74)
+    p = x86.op(mut out, noGroup+1, 0x488d46044839d0)
+    small = x86.op(mut out, p, 0x77)
+    p = x86.op(mut out, small+1, 0x8b0433)
+    marks = vector()
+    for i in 1..4 {
+        p = x86.op(mut out, p, 0xc1e8080fb6c8)   // shr eax,8 / movzx ecx,al
+        stop = x86.op(mut out, p, 0x83e93083f90977)
+        push(mut marks, stop)
+        p = x86.op(mut out, stop+1, 0x8d3cbf8d3c79)
+        p = x86.op(mut out, p, 0x49ffc2)
+    }
+    out[noGroup] = p - noGroup - 1
+    out[small] = p - small - 1
     exits = array(2)
     leading = 0
     integral = 0
@@ -169,6 +186,7 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
         p = x86.put(mut out, p, 1, loop - p - 1)
         out[delimiter] = p - delimiter - 1
         if part == 0 {
+            for mark in marks { out[mark] = p - mark - 1 }
             integral = x86.op(mut out, p, 0x3c2e0f85)
             p = x86.op(mut out, integral + 4, 0x49ffc24d89d3)
         }
