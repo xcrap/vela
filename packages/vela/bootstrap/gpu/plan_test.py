@@ -1087,6 +1087,100 @@ class Rounding(Case):
                 self.assertIn("calculates with f64", reason)
 
 
+class Lengths(Case):
+    """The length of a string is a number that the loop cannot change."""
+
+    PARAMETERS = "name: string, other: string, names: stringVector, a: u32[], n: u64, mut out: u32[]"
+    SHARED = ("for i in 0..n { out[i] = a[i] * u32(3) + u32(name.len) }",
+              "for i in 0..n { out[i + name.len] = a[i] * u32(3) + u32(other.len) }",
+              "for i in 0..n { out[i * name.len] = a[i] * u32(3) }",
+              "for i in name.len..n { out[i] = a[i] * u32(3) }",
+              "for i in 0..name.len * 1000 { out[i] = a[i] * u32(3) }",
+              "for i in 0..n { for k in 0..name.len { out[i] = out[i] + a[i] * u32(k) } }",
+              "for y in 0..n { for x in 0..name.len { out[y * name.len + x] = a[x] * u32(y) } }")
+
+    def lengths(self, loop, before=""):
+        return self.body(loop, parameters=self.PARAMETERS, before=before)
+
+    def test_accepted(self):
+        for loop in self.SHARED:
+            with self.subTest(loop):
+                plan = self.lengths(loop)
+                self.assertEqual(plan.loops[0][1], "accepted", plan.loops)
+                call = re.search(r"!vx_gpu_0\((.*?)\) \{ for", plan.rewritten.decode())[1]
+                self.assertIn("name.len", call)
+                # The kernel gets the number, never the string.
+                self.assertNotRegex(call, r"\bname\b(?!\.len)|\bother\b(?!\.len)")
+        plan = self.lengths("for s in names { for i in 0..n { out[i] = out[i] * u32(3) + u32(s.len) } }")
+        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
+        # Each dispatch evaluates the length again.
+        plan = self.lengths('for step in 0..3 { s = s + "x"\n for i in 0..n { out[i] = out[i] * u32(3) + u32(s.len) } }', before="s = name")
+        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
+
+    def test_refused(self):
+        for reason, loop, before in (
+            ("assigns s, which is declared outside", 'for i in 0..n { out[i] = a[i] + u32(s.len)\n s = "xy" }', "s = name"),
+            ("assigns s, which is declared outside", 'for i in 0..n { out[i] = a[i] + u32(s.len)\n if i == 9 { s = other } }', "s = name"),
+            ("assigns s, which is declared outside", 'for i in 0..n { s = s + "x"\n out[i] = a[i] + u32(s.len) }', "s = name"),
+            ("creates s, which is a string", "for i in 0..n { s = text(i)\n out[i] = a[i] + u32(s.len) }", ""),
+            ("uses names, which is a vector", "for i in 0..n { out[i] = a[i] + u32(names.len) }", ""),
+            ("uses name, which is a string", "for i in 0..n { out[i] = a[i] + u32(name[i % name.len]) }", ""),
+            ("uses name, which is a string", "for i in 0..name.len { out[i] = u32(name[i]) + u32(3) }", ""),
+        ):
+            with self.subTest(loop):
+                plan = self.lengths(loop, before)
+                self.assertEqual(plan.kernels, 0, plan.loops)
+                self.assertIn(reason, plan.loops[0][2])
+
+    def test_waits_in_a_batch(self):
+        plan = self.lengths("for step in 0..9 { for i in 0..n { out[i] = out[i] * u32(3) + u32(name.len) } }")
+        self.assertIn("uses name.len. Copy it into a local before the loop", plan.loops[0][2])
+        plan = self.lengths("size = u32(name.len)\n for step in 0..9 { for i in 0..n { out[i] = out[i] * u32(3) + size } }")
+        self.assertEqual(plan.loops[0][2], "waits for the device once, after the last step")
+
+    def test_same_result_as_the_cpu(self):
+        source = self.work / "lengths.vel"
+        loops = "\n".join(self.SHARED)
+        source.write_text(f"""
+fn work(name: string, other: string, a: u32[], n: u64, mut out: u32[]) {{
+{loops}
+}}
+fn main() {{
+    a = u32s(70000)
+    for i in 0..a.len {{ a[i] = u32(i) * u32(40503) }}
+    names = stringVector()
+    push(mut names, "")
+    push(mut names, "x")
+    push(mut names, "P6")
+    push(mut names, "gr\u00fc\u00dfe")
+    push(mut names, "a longer name, 32 bytes in total")
+    word = ""
+    for k in 0..names.len {{
+        out = u32s(70000)
+        work(names[k], word, a, 2000, mut out)
+        word = word + names[k]
+        for i in 0..out.len {{ out[i] = out[i] * u32(5) + u32(word.len) }}
+        sum = 0
+        for i in 0..out.len {{ sum = sum * 31 + u64(out[i]) }}
+        print(sum)
+    }}
+}}
+""", encoding="utf-8")
+        built = []
+        for flag in ((), ("--with-gpu",)):
+            built.append(self.work / f"lengths{len(flag)}")
+            done = subprocess.run([ROOT / "vela", "build", source, *flag, "-o", built[-1]], capture_output=True, text=True, env=environment())
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        want = subprocess.run([built[0]], capture_output=True, text=True, env=environment())
+        self.assertEqual((want.returncode, len(want.stdout.split())), (0, 5), want.stderr)
+        for mode in ("off", "force"):
+            got = subprocess.run([built[1]], capture_output=True, text=True, env={**environment(), "VELA_GPU": mode, "VELA_GPU_TRACE": "1"})
+            self.assertEqual((got.returncode, got.stdout), (0, want.stdout), got.stderr)
+        # Most loops run for most lengths. A zero stride stays on the CPU.
+        if not mac().reason:
+            self.assertGreater(len(re.findall(r"dispatch kernel=\w+ place=work", got.stderr)), 20, got.stderr)
+
+
 class Text(Case):
     def test_text_that_looks_like_loops(self):
         plan = self.plan("""
