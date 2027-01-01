@@ -39,12 +39,59 @@ fn mergeStrings(items: stringVector, mut out: stringVector, width: u64) {
     }
 }
 
+// Most lists differ soon after the bytes that all items share. Sort words of
+// the next six bytes and the position, then compare the few items that tie.
+// Returns false if merging has to finish the order, because many items tie, the
+// list is too short to gain or a position would not fit in 16 bits.
+fn sortPrefixes(mut items: stringVector) -> bool {
+    if items.len < 16 || items.len > 65_536 { return false }
+    first = items[0]
+    shared = first.len
+    for item in items {
+        if item.len < shared { shared = item.len }
+        k = 0
+        while k < shared && item[k] == first[k] { k = k + 1 }
+        shared = k
+    }
+    words = array(items.len)
+    for i in 0..words.len {
+        item = items[i]
+        word = 0
+        for k in shared..shared + 6 {
+            word = word << 8
+            if k < item.len { word = word | item[k] }
+        }
+        words[i] = (word << 16) | i
+    }
+    sort(mut words)
+    out = stringVector(words.len)
+    sorted = true
+    run = 0
+    for i in 0..words.len {
+        item = items[words[i] & 0xffff]
+        if i != 0 && words[i] >> 16 != words[i - 1] >> 16 { run = i }
+        push(mut out, item)
+        j = i
+        if i - run > 16 {
+            sorted = false
+            run = i
+        }
+        while j > run && item < out[j - 1] {
+            out[j] = out[j - 1]
+            j = j - 1
+        }
+        if j != i { out[j] = item }
+    }
+    for i in 0..words.len { items[i] = out[i] }
+    return sorted
+}
+
 // Alternate destinations so only an odd final pass needs a copy back.
 // The sort ABI lends only populated slots. Never resize the input.
 fn sortStrings(mut items: stringVector) {
     i = 1
     while i < items.len && items[i - 1] <= items[i] { i = i + 1 }
-    if i >= items.len { return }
+    if i >= items.len || sortPrefixes(mut items) { return }
     scratch = stringVector(items.len)
     for j in 0..items.len { push(mut scratch, "") }
     width = 1
@@ -58,6 +105,19 @@ fn sortStrings(mut items: stringVector) {
         mergeStrings(scratch, mut items, width)
         width = width * 2
     }
+}
+
+// The first zero byte in data[start..stop], or stop. Skip whole words that
+// hold none, without reading past stop.
+fn nameEnd(data: u8[], start: u64, stop: u64) -> u64 {
+    at = start
+    while at + 8 <= stop {
+        word = scan.little64(data, at)
+        if ((word - 0x0101010101010101) & ~word & 0x8080808080808080) != 0 { break }
+        at = at + 8
+    }
+    for i in at..stop { if data[i] == 0 { return i } }
+    return stop
 }
 
 // Sort the entries of linux_dirent64 records into regular files, directories
@@ -87,8 +147,7 @@ fn directoryNames(fd: u64, mut buffer: u8[], all: bool, mut plain: stringVector,
             if width < 20 || width > size - pos { return 0 - 5 }
             kind = buffer[pos + 18]
             start = pos + 19
-            end = start
-            while end < pos + width && buffer[end] != 0 { end = end + 1 }
+            end = nameEnd(buffer, start, pos + width)
             if end == start || end == pos + width { return 0 - 5 }
             pos = pos + width
             // Skip links, pipes and devices before making any text.

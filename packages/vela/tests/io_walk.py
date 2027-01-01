@@ -23,6 +23,31 @@ fn main() {
 }
 """
 
+# sort on strings shares its code with files(). One line per item.
+SORT = r"""
+import fs
+import scan
+
+fn main() {
+    state = array(1)
+    out = byteVector()
+    fs.contents(arg(1), fs.every(), mut state, mut out, fn[](entry, data, mut state, mut out) {
+        names = stringVector()
+        start = 0
+        for i in 0..data.len + 1 {
+            if i == data.len || data[i] == '\n' {
+                name = scan.asText(view(data, start, i - start))?
+                push(mut names, name)
+                start = i + 1
+            }
+        }
+        sort(mut names)
+        print(joinText(names, "\n"))
+        return success(true)
+    })?
+}
+"""
+
 # One line per entry: kind, depth, size, digest and path, then any error.
 WALK = r"""
 import fs
@@ -696,6 +721,42 @@ class Grep(Base):
         finally:
             os.close(write)
         self.assertNotEqual(run.returncode, 0)
+
+
+class Sorting(Base):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.exe = build(cls.base / "sorted.vel", SORT)
+
+    def check(self, items):
+        (self.base / "items").write_bytes(b"\n".join(items))
+        run = subprocess.run([self.exe, "items"], cwd=self.base, capture_output=True, timeout=60)
+        self.assertEqual((run.returncode, run.stderr), (0, b""))
+        self.assertTrue(run.stdout == b"\n".join(sorted(items)) + b"\n", items[:20])
+
+    def test_shapes(self):
+        """Shared starts, ties after six bytes, and items that start with each other."""
+        rng = random.Random(8)
+        letters = ("ab", "abc\x01", "\x01", "é\x7f\x80🌊z", "0123456789")
+        for count in (*range(1, 24), 63, 64, 65, 200, 1000):
+            for start in ("", "a", "shared/start/", "é" * 9):
+                for text in letters:
+                    size = rng.choice((1, 3, 6, 7, 20))
+                    self.check([(start + "".join(rng.choices(text, k=rng.randrange(size + 1)))).encode() for _ in range(count)])
+
+    def test_ties(self):
+        rng = random.Random(9)
+        for ties in (2, 15, 16, 17, 18, 40, 500):
+            items = [b"start" + b"%06d" % group + b"%03d" % i for group in range(5) for i in range(ties)]
+            for order in (items, items[::-1], rng.sample(items, len(items)), rng.choices(items, k=len(items))):
+                self.check(order)
+
+    def test_large(self):
+        rng = random.Random(10)
+        for count in (15, 16, 17, 65_535, 65_536, 65_537):
+            self.check([b"%x" % rng.getrandbits(44) for _ in range(count)])
+            self.check([b"tied by prefix %d" % rng.getrandbits(44) for _ in range(count)])
 
 
 class Simulated(Base):
