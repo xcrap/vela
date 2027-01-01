@@ -54,8 +54,18 @@ fn scribble(seed: u64) {
     }
 }
 
-// b:N bytes, t:TEXT echo, e:TEXT error, f fail, x trap, p:MS pause and
-// h:SEED hostile writes.
+// Overwrite the results of every worker, again and again for some time.
+fn flood(ms: u64) {
+    junk = heap(4_194_304)
+    for i in 0..junk.len { junk[i] = 170 }
+    end = net.now() + ms
+    while net.now() < end {
+        for w in 0..3 { done = batch.windowWrite(1, 16384 + w * 67_108_864, junk, 0, junk.len) }
+    }
+}
+
+// b:N bytes, t:TEXT echo, e:TEXT error, f fail, x trap, p:MS pause,
+// h:SEED hostile writes and o:MS overwrites results.
 fn make(item: string) -> Result<Blob> {
     kind = item[0]
     if kind == 'e' { return failure(rest(item)) }
@@ -66,6 +76,7 @@ fn make(item: string) -> Result<Blob> {
     }
     if kind == 'p' { pause(number(item, 2)) }
     if kind == 'h' { scribble(number(item, 2)) }
+    if kind == 'o' { flood(number(item, 2)) }
     if kind == 't' { return scan.asBytes(rest(item)) }
     size = 0
     if kind == 'b' { size = number(item, 2) }
@@ -96,6 +107,22 @@ fn show(mut totals: u64[], i: u64, reply: Result<Blob>) {
     if totals[3] == i + 1 { totals[totals.len + i] = 1 }
 }
 
+fn digest(data: u8[]) -> u64 {
+    h = data.len
+    for i in 0..data.len { h = (h ^ data[i]) * 1_099_511_628_211 }
+    return h
+}
+
+// A delivered result never changes, whatever it says.
+fn showSteady(mut totals: u64[], i: u64, reply: Result<Blob>) {
+    if !reply.ok { return }
+    body = reply.value
+    before = digest(body)
+    pause(1)
+    if digest(body) != before { fail("a delivered result changed") }
+    if body.len == 2_000_000 { totals[0] = totals[0] + 1 }
+}
+
 fn showText(mut totals: u64[], i: u64, reply: Result) {
     if i != totals[0] { fail("out of order") }
     totals[0] = i + 1
@@ -123,6 +150,80 @@ fn outer(i: u64, reply: Result) {
     totals = array(4)
     failed = batch.fold(parts, 3, make, mut totals, show)
     print("outer " + text(i) + " " + reply.value + " " + text(failed.value))
+}
+
+// Values taken from a window hold exactly the range and stay the same when
+// the window changes. Around 1 MiB and the page size they arrive in parts.
+fn detached(window: u64) -> Result<u64> {
+    size = 3_145_728
+    data = heap(size)
+    for i in 0..size { data[i] = 32 + (i * 7 + i / 251) % 90 }
+    junk = heap(size)
+    kept = stringVector()
+    places = array(160)
+    at = 0
+    n = 1_048_560
+    for turn in 0..80 {
+        if !batch.windowWrite(window, 0, data, 0, size) { return failure("fill") }
+        one = batch.windowBlob(window, at, n)?
+        two = batch.windowText(window, at, n)?
+        if !batch.windowWrite(window, 0, junk, 0, size) { return failure("overwrite") }
+        if one.len != n || two.len != n { return failure("detached length") }
+        for i in 0..n { if one[i] != data[at + i] || two[i] != data[at + i] { return failure("detached value") } }
+        if turn % 8 == 0 {
+            push(mut kept, two)
+            places[kept.len * 2 - 2] = at
+            places[kept.len * 2 - 1] = n
+        }
+        // Sources that line up with a value, and some that do not.
+        at = 16 + turn % 5 * 16384
+        if turn % 4 == 3 { at = at + 8 }
+        n = 1_048_576 + turn % 7 * 8191 + turn % 3
+        if turn % 9 == 0 { n = size - at }
+    }
+    for k in 0..kept.len {
+        one = kept[k]
+        for i in 0..places[k * 2 + 1] { if one[i] != data[places[k * 2] + i] { return failure("kept value") } }
+    }
+    return success(kept.len)
+}
+
+fn split() -> Result<u64> {
+    window = batch.windowOpen(8_388_608)
+    if window == 0 {
+        if batch.windowSplit(window, 0, 16384, 16384) { return failure("split nothing") }
+        return success(0)
+    }
+    marks = array(4)
+    marks[0] = 16376
+    marks[1] = 16384
+    marks[2] = 1_064_952
+    marks[3] = 1_064_960
+    for at in marks { batch.windowStore(window, at, at) }
+    bad = array(6)
+    bad[0] = 8
+    bad[1] = 16383
+    bad[2] = 1 << 63
+    bad[3] = ~0
+    bad[4] = ~16383
+    bad[5] = 8_404_992
+    for n in bad {
+        if batch.windowSplit(window, n, 16384, 16384) || batch.windowSplit(window, 16384, n, 16384) ||
+           batch.windowSplit(window, 0, 1_048_576, n) || batch.windowSplit(n, 0, 16384, 16384) { return failure("bad split") }
+    }
+    // No parts, an odd rest, too many parts and a range past the end.
+    if batch.windowSplit(window, 0, 16384, 0) || batch.windowSplit(window, 0, 49152, 32768) ||
+       batch.windowSplit(window, 0, 1_064_960, 16384) || batch.windowSplit(window, 8_372_224, 32768, 16384) ||
+       batch.windowSplit(0, 0, 16384, 16384) || batch.windowSplit(17, 0, 16384, 16384) { return failure("bad split") }
+    for at in marks { if batch.windowLoad(window, at) != at { return failure("a refused split changed the window") } }
+    if !batch.windowSplit(window, 16384, 1_048_576, 16384) { return failure("split") }
+    if batch.windowLoad(window, 16376) != 16376 || batch.windowLoad(window, 16384) != 0 || batch.windowLoad(window, 1_064_952) != 0 ||
+       batch.windowLoad(window, 1_064_960) != 1_064_960 { return failure("split range") }
+    count = detached(window)?
+    if !batch.windowSplit(window, 0, 8_388_608, 1_048_576) { return failure("split again") }
+    count = count + detached(window)?
+    batch.windowClose(window)
+    return success(count)
 }
 
 fn hostile(which: u64) -> Result<u64> {
@@ -225,6 +326,12 @@ fn main() {
         failed = blobs(items, workers, shared, mut totals)?
         print("failed " + text(failed))
     }
+    if mode == "steady" {
+        failed = batch.run(items, workers, shared, false, make, batch.noText, true, mut totals,
+            batch.skipBlob, batch.skipText, showSteady, batch.keepText)?
+        print("whole " + text(totals[0]))
+    }
+    if mode == "split" { print(split()?) }
     if mode == "texts" {
         failed = batch.run(items, workers, shared, true, batch.noBlob, write, true, mut totals,
             batch.skipBlob, batch.skipText, batch.keepBlob, showText)?

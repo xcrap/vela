@@ -60,10 +60,20 @@ const claims = 4352
 
 // Address space per queue. Only pages that hold results use memory. A
 // reply of up to half of it stays contiguous. A worker with undelivered
-// results stops before they exceed the budget. Ordinary replies start a
-// new lap after twice the budget, so they never touch the other pages.
+// results stops before they exceed the budget. Ordinary replies stay in
+// the first `lap` bytes, so they never touch the other pages.
 const ring = 67_108_864
 const budget = 8_388_608
+const lap = 16_777_216
+
+// A reply of this size or more starts on a page boundary. Its bytes then
+// lie within their pages like those of a value with a mapping of its own,
+// and the caller takes the whole pages as a copy-on-write snapshot. Each
+// `part` of a lap is a memory object, because a snapshot takes longer the
+// more pages its object has.
+const whole = 1_048_576
+const page = 16384
+const part = 4_194_304
 
 // A start of ~0 means that the reply has to be streamed. The worker
 // equals the number of workers when the caller has to run the item and
@@ -114,6 +124,7 @@ fn cores() -> u64 { return hostCores() }
 // Without one there are no windows and every window number is invalid.
 fn windowOpen(size: u64) -> u64 { return 0 }
 fn windowClose(window: u64) { fail("invalid shared window") }
+fn windowSplit(window: u64, at: u64, size: u64, each: u64) -> bool { return false }
 fn windowLoad(window: u64, at: u64) -> u64 {
     fail("invalid shared window")
     return 0
@@ -215,16 +226,17 @@ fn pending(window: u64, control: u64, first: u64, tail: u64) -> u64 {
     return count
 }
 
-// Wait until the queue can take `size` bytes at `tail`. Undelivered bytes
+// Wait until the queue can take `size` bytes at `tail` and end `reach` bytes
+// further on, never more than a ring ahead of the caller. Undelivered bytes
 // stay within the budget, except for a single larger reply.
-fn vacate(route: Route, i: u64, tail: u64, size: u64) -> bool {
+fn vacate(route: Route, i: u64, tail: u64, size: u64, reach: u64) -> bool {
     window = route.window
     control = controls + route.worker * 256
     waiting = false
     while true {
         first = windowLoad(window, control + front)
         used = pending(window, control, first, tail)
-        if tail + size - first <= ring && (used == 0 || used + size <= budget) {
+        if tail + reach - first <= ring && (used == 0 || used + size <= budget) {
             if waiting { windowStore(window, control + blocked, 0) }
             return true
         }
@@ -243,7 +255,8 @@ fn vacate(route: Route, i: u64, tail: u64, size: u64) -> bool {
 
 // A reply is two words, one past its item and then its size and status,
 // followed by its bytes. A zero word sends the reader to the next lap.
-// Starting over on an empty queue keeps reusing the same warm pages.
+// Starting over on an empty queue keeps reusing the same warm pages. A word
+// of all ones sends the reader to the next page, where a large reply starts.
 fn place(route: Route, i: u64, status: u64, data: u8[]) -> bool {
     window = route.window
     control = controls + route.worker * 256
@@ -251,19 +264,29 @@ fn place(route: Route, i: u64, status: u64, data: u8[]) -> bool {
     size = (data.len + 31) & ~15
     offset = tail % ring
     contiguous = size <= ring / 2
-    if contiguous && (ring - offset < size || (size <= budget && offset + size > budget * 2) ||
+    gap = 0
+    if contiguous && data.len >= whole { gap = (page - offset % page) % page }
+    if contiguous && (ring - offset < size + gap || (size <= budget && offset + size + gap > lap) ||
         (offset > 65536 && offset >= size && windowLoad(window, control + front) == tail)) {
         // The skip is a reply of its own, so wait for space for its mark.
-        if !vacate(route, i, tail, 16) { return false }
+        if !vacate(route, i, tail, 16, ring - offset) { return false }
         windowStore(window, route.base + offset, 0)
         windowStore(window, control + skipped, ring - offset)
         tail = tail + ring - offset
         windowStore(window, control + landed, tail)
         windowStore(window, control, tail)
         offset = 0
+        gap = 0
+    }
+    if gap != 0 {
+        if !vacate(route, i, tail, gap, gap) { return false }
+        windowStore(window, route.base + offset, ~0)
+        tail = tail + gap
+        windowStore(window, control, tail)
+        offset = offset + gap
     }
     if contiguous {
-        if !vacate(route, i, tail, size) { return false }
+        if !vacate(route, i, tail, size, size) { return false }
         windowStore(window, route.base + offset + 8, data.len * 4 + status)
         if !windowWrite(window, route.base + offset + 16, data, 0, data.len) { return false }
         windowStore(window, route.base + offset, i + 1)
@@ -271,7 +294,7 @@ fn place(route: Route, i: u64, status: u64, data: u8[]) -> bool {
         return signal(route, i)
     }
     // Send a longer reply in pieces through the same queue.
-    if !vacate(route, i, tail, 16) { return false }
+    if !vacate(route, i, tail, 16, 16) { return false }
     windowStore(window, route.base + offset + 8, data.len * 4 + status)
     windowStore(window, route.base + offset, i + 1)
     tail = tail + 16
@@ -282,7 +305,7 @@ fn place(route: Route, i: u64, status: u64, data: u8[]) -> bool {
         n = data.len - sent
         if n > 1_048_576 { n = 1_048_576 }
         if n > ring - offset { n = ring - offset }
-        if !signal(route, i) || !vacate(route, i, tail, n) { return false }
+        if !signal(route, i) || !vacate(route, i, tail, n, n) { return false }
         if !windowWrite(window, route.base + offset, data, sent, n) { return false }
         sent = sent + n
         tail = tail + n
@@ -723,6 +746,11 @@ fn collect(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64,
                     release(window, mut state, w, first + ring - offset)
                     continue
                 }
+                gap = (page - offset % page) % page
+                if mark == ~0 && gap != 0 && count >= gap {
+                    release(window, mut state, w, first + gap)
+                    continue
+                }
                 size = word / 4
                 if mark != i + 1 || (word & 3) > refused || size > largest {
                     return success(Reply(broken, w, 0, 0))
@@ -831,6 +859,20 @@ fn runShared(window: u64, base: u64, width: u64, items: stringVector, asText: bo
     return success(failed)
 }
 
+// Open the shared window before any worker exists, or return zero.
+fn openQueues(base: u64, width: u64) -> u64 {
+    window = windowOpen(base + width * ring)
+    if window == 0 { return 0 }
+    for w in 0..width {
+        at = base + w * ring
+        if !windowSplit(window, at, lap, part) || !windowSplit(window, at + lap, ring - lap, ring - lap) {
+            windowClose(window)
+            return 0
+        }
+    }
+    return window
+}
+
 fn noReply(status: u64) -> Result<Blob> { return failure(reason(status)) }
 fn refusal(message: Result) -> Result<Blob> {
     if message.ok { return failure(message.value) }
@@ -857,7 +899,7 @@ fn run(items: stringVector, workers: u64, shared: bool, asText: bool, make: scop
     }
     if shared {
         base = (claims + items.len + 16383) & ~16383
-        window = windowOpen(base + width * ring)
+        window = openQueues(base, width)
         if window != 0 {
             result = runShared(window, base, width, items, asText, make, write, fold, mut totals, eachBlob, eachText, addBlob, addText)
             windowClose(window)

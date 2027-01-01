@@ -119,6 +119,23 @@ class Batch(unittest.TestCase):
         for path, count in zip(PATHS, (40, 260)):
             self.check([f"b:{900_000 + i * 1017}" for i in range(count)], path, 2)
 
+    def test_results_that_start_on_a_page(self):
+        # From 1 MiB on the caller takes over pages instead of copying them.
+        sizes = [(1_048_575, 1_048_576, 7, 1_048_577, 1_064_960, 40_000, 1_081_343, 2_500_000)[i % 8] for i in range(96)]
+        for path in PATHS:
+            self.check([f"b:{n}" for n in sizes], path, 3)
+            self.check([f"t:{'é' * 524_289}", "b:1", "t:x"] * 5, path, 2, text=True)
+            # While the caller waits for a pause, the other worker starts a
+            # lap on its empty queue and fills it up to a page boundary.
+            self.check(["b:1048577", "b:1048577", "p:30", "b:1048575", "b:1064960"] * 15, path, 2)
+
+    def test_delivered_results_never_change(self):
+        # Two workers keep overwriting the shared queues meanwhile.
+        for path in PATHS:
+            rows = self.drive("steady", path, 3, ["b:2000000"] * 4 + ["o:400", "o:400"] + ["b:2000000"] * 30).stdout.split()
+            self.assertEqual(rows[0], "whole")
+            self.assertGreaterEqual(int(rows[1]), 4)
+
     def test_crashes_only_lose_their_item(self):
         for path in PATHS:
             self.check([("f", "x", "b:10", "t:ok")[i % 4] for i in range(60)], path, 4)
@@ -227,6 +244,9 @@ class Batch(unittest.TestCase):
         for i, item in enumerate(("x1", "x2", "x3")):
             want += [f"{j} ok {i * 10 + j}" for j in range(5)] + [f"outer {i} {item}0 0"]
         self.assertEqual(rows, want + ["0"])
+
+    def test_windows_split_and_detach(self):
+        self.assertEqual(self.drive("split", "1", 0, []).stdout, "20\n" if APPLE else "0\n")
 
     def test_hostile_arguments(self):
         done = self.drive("hostile", "1", 0, [])

@@ -69,5 +69,5 @@ The call ends its workers and waits for them before it returns, including after 
 
 Each worker holds at most 8 MiB of undelivered results, or one larger result, and then waits for the caller. A slow `deliver` therefore slows the workers down instead of filling memory. The results already delivered belong to the caller and are released like any other value.
 
-On Apple Silicon the results travel through memory shared by the caller and its workers. The caller copies each result out before using it. Other systems use one private socket per worker with a 1 MiB buffer. Both follow the same rules.
+On Apple Silicon the results travel through memory shared by the caller and its workers. The caller copies each result out before using it. From 1 MiB on it takes a copy-on-write snapshot of the pages instead, so later writes by a worker never reach a delivered result. Other systems use one private socket per worker with a 1 MiB buffer. Both follow the same rules.
 
