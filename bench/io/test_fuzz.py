@@ -87,10 +87,12 @@ class Planted(unittest.TestCase):
             found = [o for _ in range(rounds)
                      for o in hooks.compare(symbol, [plan.arguments(rng) for _ in range(40)])]
             self.assertEqual(len(found), rounds * 40)  # Every call gets an outcome, also after a trap.
-            return [(c, w) for c, w in found if w not in (None, "trap", "slow")]
+            self.answered = sum(a for _, _, a in found)
+            return [(c, w) for c, w, _ in found if w not in (None, "trap", "slow")]
 
     def test_correct_kernels_pass(self):
         self.assertEqual(self.attack(FIND.format(view=VIEW, start=START)), [])
+        self.assertTrue(20 < self.answered < 480, self.answered)  # It also declines some calls.
         self.assertEqual(self.attack(PUT.format(check=CHECK)), [])
 
     def test_a_trusted_offset(self):
@@ -106,6 +108,17 @@ class Planted(unittest.TestCase):
     def test_a_stray_write_behind_a_right_answer(self):
         self.assertTrue(self.attack(STRAY))
 
+    def test_a_kernel_that_declines_everything_is_uncovered(self):
+        (self.root / "tools/darwin/native/planted.s").write_text(
+            "// hook user_9600_scan_find .Nfind\n" + HEAD + ".Nfind:\n    cbz x0, .Nfind_body\n    b .Nfind_body\n")
+        with tempfile.TemporaryDirectory(dir=self.folder.name) as work, contextlib.redirect_stdout(io.StringIO()):
+            hooks = fuzz.Hooks(self.root, Path(work), [])
+            hooks.build()
+            failures = []
+            fuzz.hook_round(hooks, 1, 1, failures)
+        self.assertEqual(failures, [])
+        self.assertIn("declined all", hooks.uncovered[0][2])
+
     def test_a_hook_nobody_can_call_is_reported(self):
         self.assertIn("no such function", self.attack(UNKNOWN)[0][2])
 
@@ -116,6 +129,21 @@ class Plans(unittest.TestCase):
         for file, symbol in hostile.hooks(fuzz.ROOT):
             with self.subTest(symbol):
                 hostile.Plan(library, symbol).source()
+
+    def test_placeholders_and_deeper_tests_are_recognized(self):
+        with tempfile.TemporaryDirectory() as folder:
+            native, tests = Path(folder, "tools/darwin/native"), Path(folder, "packages/vela/tests")
+            native.mkdir(parents=True)
+            tests.mkdir(parents=True)
+            Path(native, "a.s").write_text("// hook user_9600_scan_find .Na\n// hook user_9600_scan_count .Nb\n"
+                                           ".Na:\n    b .Na_body\n.Nb:\n    cbz x0, .Nb_body\n    b .Nb_body\n")
+            self.assertTrue(hostile.stub(folder, "user_9600_scan_find"))
+            self.assertFalse(hostile.stub(folder, "user_9600_scan_count"))
+            self.assertIsNone(hostile.deeper_test(folder, "user_9600_flate_packWrite"))
+            Path(tests, "io_compress.c").write_text("packIndex")
+            self.assertIsNone(hostile.deeper_test(folder, "user_9600_flate_packWrite"))
+            self.assertEqual(hostile.deeper_test(folder, "user_9600_flate_packIndex"), "packages/vela/tests/io_compress.c")
+            self.assertIsNone(hostile.deeper_test(folder, "user_9600_scan_find"))
 
     def test_arguments_replay_from_a_seed(self):
         plan = hostile.Plan(hostile.Library(fuzz.ROOT), "user_9600_scan_find")

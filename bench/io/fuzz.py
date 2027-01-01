@@ -9,8 +9,8 @@
 
 Every run prints its seed. A failure prints the command that repeats it and is
 kept in .build/io-fuzz/failures.json. Hooked functions that cannot be called
-here are listed as uncovered and make the run fail, so a kernel never goes
-untested by accident. Drivers live in fuzz_drivers.py and start as soon as the
+here, or whose kernel declined every call, are listed as uncovered and make the
+run fail, so a kernel never goes untested by accident. Drivers live in fuzz_drivers.py and start as soon as the
 functions they need exist."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,9 @@ class Hooks:
         self.library = hostile.Library(root)
         self.plans, self.uncovered = {}, []
         for file, symbol in hostile.hooks(root):
+            if symbol in self.library.functions and hostile.stub(root, symbol):
+                print(f"  {symbol} has no kernel yet, {file} only leads back to its Vela body")
+                continue
             if words and not any(w in symbol for w in words):
                 continue
             try:
@@ -105,6 +109,8 @@ class Hooks:
 
     def build(self):
         self.plain = hostile.copy(self.root, self.work / "plain", False)
+        self.marked = hostile.copy(self.root, self.work / "marked", True)
+        hostile.mark(self.marked, self.library, self.plans)
         refused = self.work / "refused.vel"
         for what, text in hostile.REFUSED.items():
             refused.write_text(text)
@@ -115,7 +121,7 @@ class Hooks:
         def one(job):
             symbol, root, kind = job
             build(root, self.work / (symbol + ".vel"), self.work / f"{symbol}.{kind}")
-        jobs = [(s, r, k) for s in self.plans for r, k in ((self.root, "kernel"), (self.plain, "plain"))]
+        jobs = [(s, r, k) for s in self.plans for r, k in ((self.marked, "kernel"), (self.plain, "plain"))]
         with ThreadPoolExecutor(WORKERS) as pool:
             for job, done in [(j, pool.submit(one, j)) for j in jobs]:
                 try:
@@ -126,7 +132,9 @@ class Hooks:
                         self.uncovered.append(("", job[0], f"its {job[2]} test program does not build. {error}"))
 
     def both(self, symbol, calls):
-        """Run one list of calls in each build, as (status, output per call, stderr)."""
+        """Run one list of calls in each build, as (status, output per call, stderr,
+        whether the kernel answered each call). The first build marks the others."""
+        mark = re.compile(rb"declined (\S+)\n")
         found = []
         for kind in ("kernel", "plain"):
             with tempfile.TemporaryDirectory(dir=self.work) as folder:
@@ -135,12 +143,26 @@ class Hooks:
                 if "string" in self.plans[symbol].kinds:
                     fixtures(Path(folder))
                 got = run([self.work / f"{symbol}.{kind}", jobs.name], folder, 20)
-                found.append(got and (got[0], got[1].split(b"call ")[1:], got[2]))
+                parts = got and got[1].split(b"call ")[1:]
+                found.append(got and (got[0], [mark.sub(b"", p) for p in parts], got[2],
+                                      [symbol.encode() not in mark.findall(p) for p in parts]))
         return found
 
+    def survive(self, symbol, calls):
+        """For kernels whose answers have no reference. Only a crash is wrong."""
+        for call in calls:
+            got = self.both(symbol, [call])[0]
+            if got is None or got[0] < 0:
+                yield call, "the kernel build " + ("did not finish" if got is None else f"crashed, status {got[0]}"), True
+            else:
+                yield call, "trap" if got[0] else None, got[3][0] and not got[0]
+
     def compare(self, symbol, calls):
-        """Yield (arguments, outcome) for every call. A trap ends the process, so
-        both builds then resume after the call that trapped."""
+        """Yield (arguments, outcome, answered by the kernel) for every call. A trap
+        ends the process, so both builds then resume after the call that trapped."""
+        if hostile.special(hostile.BY_DESIGN, symbol):
+            yield from self.survive(symbol, calls)
+            return
         while calls:
             kernel, plain = self.both(symbol, calls)
             if kernel is None or plain is None:
@@ -148,27 +170,23 @@ class Hooks:
                     for call in calls:
                         yield from self.compare(symbol, [call])
                 elif plain is None:
-                    yield calls[0], "slow"
+                    yield calls[0], "slow", False
                 else:
-                    yield calls[0], "the kernel build did not finish"
+                    yield calls[0], "the kernel build did not finish", True
                 return
-            if symbol in hostile.BY_DESIGN:
-                alike = kernel[0] == plain[0] >= 0 and len(kernel[1]) == len(plain[1])
-                for call in calls[:len(plain[1])]:
-                    yield call, None if alike else f"ended with {kernel[0]} and {plain[0]}"
-                calls = calls[max(1, len(plain[1])):]
-                continue
             reached = max(1, min(len(kernel[1]), len(plain[1])))
-            for call, a, b in zip(calls, kernel[1][:reached - 1], plain[1]):
-                yield call, None if a == b else f"kernel printed {a} and plain {b}"
+            native = kernel[3] + [False]
+            for i, (call, a, b) in enumerate(zip(calls, kernel[1][:reached - 1], plain[1])):
+                yield call, None if a == b else f"kernel printed {a} and plain {b}", native[i]
             call = calls[reached - 1]
             ends = [(len(r[1]), r[0], r[1][reached - 1:reached], r[2]) for r in (kernel, plain)]
             if min(kernel[0], plain[0]) < 0:
-                yield call, f"crashed, status {kernel[0]} with the kernel and {plain[0]} without"
+                yield call, f"crashed, status {kernel[0]} with the kernel and {plain[0]} without", True
             elif ends[0] != ends[1]:
-                yield call, f"kernel {ends[0][1:]} differs from plain {ends[1][1:]}"
+                yield call, f"kernel {ends[0][1:]} differs from plain {ends[1][1:]}", True
             else:
-                yield call, "trap" if kernel[0] else None
+                # A trap may come before the call, for instance from a view out of range.
+                yield call, "trap" if kernel[0] else None, native[reached - 1] and not kernel[0]
             calls = calls[reached:]
 
 
@@ -176,23 +194,33 @@ def hook_round(hooks, seed, seconds, failures):
     if not hooks.plans:
         return
     end = time.monotonic() + seconds
-    tally = {s: [0, 0, 0] for s in hooks.plans}
+    tally = {s: {"calls": 0, "answered": 0, "trap": 0, "slow": 0} for s in hooks.plans}
     streams = {s: random.Random(f"{s} {seed}") for s in hooks.plans}
     with ThreadPoolExecutor(WORKERS) as pool:
         while time.monotonic() < end and len(failures) < 20:
             jobs = [(s, [hooks.plans[s].arguments(streams[s]) for _ in range(40)]) for s in hooks.plans for _ in range(2)]
             for (symbol, _), found in zip(jobs, pool.map(lambda j: list(hooks.compare(*j)), jobs)):
-                for arguments, what in found:
-                    tally[symbol][0] += 1
-                    tally[symbol][1] += what == "trap"
-                    tally[symbol][2] += what == "slow"
-                    if what not in (None, "trap", "slow"):
+                plan, count = hooks.plans[symbol], tally[symbol]
+                for arguments, what, answered in found:
+                    count["calls"] += 1
+                    count["answered"] += answered
+                    if what in ("trap", "slow"):
+                        count[what] += 1
+                    elif what:
                         failures.append({"symbol": symbol, "arguments": arguments, "seed": seed, "what": what})
-    for symbol, (calls, traps, slow) in tally.items():
-        note = f", {slow} too slow to judge" if slow else ""
-        if symbol in hostile.BY_DESIGN:
-            note += f". Answers differ by design, {hostile.BY_DESIGN[symbol]}"
-        print(f"  {symbol:38} {calls} calls, {traps} trapped in both builds{note}")
+                    elif answered and len(plan.seeds) < 200:
+                        plan.seeds.append(arguments)
+    for symbol, n in tally.items():
+        why = hostile.special(hostile.BY_DESIGN, symbol)
+        known = symbol in hooks.library.home
+        print(f"  {symbol:38} {n['calls']} calls, " + (f"{n['answered']} answered by the kernel, " if known else "") +
+              f"{n['trap']} trapped" + (f", {n['slow']} too slow to judge" if n["slow"] else "") +
+              (f". Only crashes are judged, since {why}" if why else ""))
+        deeper = hostile.deeper_test(hooks.root, symbol)
+        if known and not n["answered"] and deeper:
+            print(f"    declined every call, so only {deeper} tests what follows its first checks")
+        elif known and not n["answered"]:
+            hooks.uncovered.append(("", symbol, f"its kernel declined all {n['calls']} calls, so nothing behind its first checks ran"))
 
 
 def main():
@@ -221,7 +249,7 @@ def main():
         if args.hooks or args.replay or not args.names:
             hooks = Hooks(root, work, words)
             hooks.build()
-            uncovered = hooks.uncovered
+            uncovered = hooks.uncovered  # the round may add to it
         if args.replay:
             for kind, got in zip(("kernel", "plain"), hooks.both(args.replay[0], [args.replay[1:]])):
                 print(kind, got)
