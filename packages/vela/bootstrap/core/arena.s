@@ -78,8 +78,9 @@ vc_bytes:
     mov x1, #2
     b .Asave
 
-// The same for at least 1 MiB and at most 1 GiB, but return zero if
-// no mapping is available even after a collection.
+// The same for 4 KiB to 1 GiB. Below 1 MiB only the padding behind the
+// last byte is cleared. From there on, return zero if no mapping is
+// available even after a collection.
 .Atry_bytes_v1:
     stp x0, x1, [sp, #-256]!
     mov x1, #3
@@ -417,6 +418,14 @@ vc_bytes:
     // Clear recycled contents, including padding and old headers.
     sub x9, x20, #16
     mov x12, x0
+    ldr x11, [sp, #248]
+    cmp x11, #3
+    b.ne .Aallocate_clear
+    // The caller fills the logical bytes, so start at the last 16.
+    and x10, x10, #-16
+    add x12, x12, x10
+    sub x9, x9, x10
+.Aallocate_clear:
     bl .Azero_payload
     b .Arestore
 

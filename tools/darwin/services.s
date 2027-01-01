@@ -454,7 +454,7 @@ Lread_storage:
     str x30, [sp, #-16]!
     mov x0, x23
     mov x26, #1
-    cmp x0, #256, lsl #12
+    cmp x0, #4, lsl #12
     b.hs 1f
     bl vc_bytes
     b 2f
