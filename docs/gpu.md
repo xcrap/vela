@@ -185,7 +185,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 - No sum or other reduction over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
 - Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
 - A loop with fewer than about 20 iterations, or with iterations that would each need more than a tenth of a second on the device, stays on the CPU by default. `VELA_GPU=force` and `VELA_GPU=require` run it on the device anyway, where it can [freeze the screen](#controls-and-evidence) until it ends.
-- The first run of a long loop starts in small pieces if the planner cannot bound its length, so that it cannot block the device. It can take noticeably longer than in one piece. A loop with a known bound starts whole, unless it is very long.
+- The first run of a long loop starts in small pieces if the planner cannot bound its length, to keep the device free for the screen. It can take noticeably longer than in one piece. If some iterations run far longer than the ones before them, a single piece can still hold the device for longer than intended. A loop with a known bound starts whole, unless it is very long.
 - If the planner fails, the build prints one warning and produces the ordinary program. Like any program without an eligible loop, it then contains no GPU code, so even `VELA_GPU=require` has no effect on it.
 - The CPU waits for the device after each loop or [group of steps](#loops-over-time-steps). Nothing runs on both at once.
 - Packed arrays hold at most 16,777,215 elements, see [32-bit numbers](packed.md).
