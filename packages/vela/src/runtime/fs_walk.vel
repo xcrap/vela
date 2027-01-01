@@ -59,6 +59,19 @@ fn walkWanted(filter: Filter, name: string, kind: Kind) -> bool {
     return kind != Kind.File || filter.endings.len == 0 || walkMatch(filter.endings, name, false)
 }
 
+// Drop the names the filter leaves out, then sort the rest.
+fn walkKeep(filter: Filter, kind: Kind, mut names: stringVector) {
+    kept = 0
+    for i in 0..names.len {
+        if walkWanted(filter, names[i], kind) {
+            if kept != i { names[kept] = names[i] }
+            kept = kept + 1
+        }
+    }
+    while names.len > kept { pop(mut names) }
+    sortStrings(mut names)
+}
+
 // Deliver an error as an entry or as the result of the whole walk.
 fn walkProblem(entry: Entry, code: u64, filter: Filter, load: bool, mut state: u64[], mut out: byteVector,
                visit: scoped fn(Entry, mut u64[], mut byteVector) -> Result<bool>,
@@ -199,9 +212,9 @@ fn walkFolder(parent: u64, name: string, path: string, filter: Filter, load: boo
         above[0] = above[0] + 1
         return walkProblem(Entry(path, Kind.Directory, depth, 0, ""), code, filter, load, mut state, mut out, visit, each)
     }
-    sortStrings(mut plain)
-    sortStrings(mut folders)
-    sortStrings(mut others)
+    walkKeep(filter, Kind.File, mut plain)
+    walkKeep(filter, Kind.Directory, mut folders)
+    walkKeep(filter, Kind.Other, mut others)
     settled = above[above.len - 1] == 1
     prefix = path
     if path[path.len - 1] != '/' { prefix = path + "/" }
@@ -225,7 +238,6 @@ fn walkFolder(parent: u64, name: string, path: string, filter: Filter, load: boo
         if kind == Kind.File { a = a + 1 }
         else if kind == Kind.Directory { b = b + 1 }
         else { c = c + 1 }
-        if !walkWanted(filter, child, kind) { continue }
         full = prefix + child
         entry = Entry(full, kind, depth + 1, 0, "")
         if full.len >= 4096 {
