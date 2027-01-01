@@ -1,6 +1,6 @@
 // The Rust side of map.vel. "mmap" is memmap2 as documented, "advised" adds
-// its WillNeed hint, "read" is std::fs::read, "reuse" fills one Vec again and
-// again and "stream" reads through one 1 MiB buffer.
+// its WillNeed hint, "read" is std::fs::read and "stream" reads through one
+// 1 MiB buffer.
 use memmap2::{Advice, Mmap};
 use std::fs::File;
 use std::io::Read;
@@ -9,7 +9,8 @@ fn work(kind: &str, data: &[u8]) -> u64 {
     let n = data.len() as u64;
     match kind {
         "sum" => n + data.iter().map(|&b| b as u64).sum::<u64>(),
-        "touch" => n + data.iter().step_by(4096).map(|&b| b as u64).sum::<u64>(),
+        "page" => n + data.iter().step_by(4096).map(|&b| b as u64).sum::<u64>(),
+        "line" => n + data.iter().step_by(64).map(|&b| b as u64).sum::<u64>(),
         _ => n + data.get(data.len() / 2).map_or(0, |&b| b as u64),
     }
 }
@@ -29,11 +30,6 @@ fn main() -> std::io::Result<()> {
                 work(kind, &map)
             }
             "read" => work(kind, &std::fs::read(path)?),
-            "reuse" => {
-                buffer.clear();
-                File::open(path)?.read_to_end(&mut buffer)?;
-                work(kind, &buffer)
-            }
             _ => {
                 // Blocks are multiples of 4096 bytes except the last one.
                 buffer.resize(1 << 20, 0);

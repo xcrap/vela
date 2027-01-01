@@ -4,7 +4,7 @@ Each sample reads a new APFS clone. A clone shares the blocks of its
 original on disk but has a page cache of its own, so the first read goes to
 the SSD and nothing else on the machine loses its cache. The SSD can still
 have a cache. Programs and answers come from cases/map.py. The benchmark
-lock is held for one sample of every program at a time."""
+lock is held for one round, a few seconds, at a time."""
 import argparse
 import fcntl
 import json
@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 import harness  # noqa: E402
 
 MIB = 1 << 20
-SIZES = [("64 KiB", 1 << 16, 15), ("1 MiB", MIB, 15), ("16 MiB", 16 * MIB, 9), ("256 MiB", 256 * MIB + 5, 5), ("1 GiB", 1024 * MIB, 3)]
+SIZES = [("1 MiB", MIB), ("16 MiB", 16 * MIB + 777), ("256 MiB", 256 * MIB + 5), ("1 GiB", 1024 * MIB)]
 
 
 def sample(argv, env, out):
@@ -43,7 +43,8 @@ def show(row):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", default=harness.ROOT / ".build/io-bench")
-    parser.add_argument("--kind", choices=("sum", "touch", "head"), default="sum")
+    parser.add_argument("--kind", choices=("line", "page", "one"), default="line")
+    parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--only", help="run sizes whose name contains this text")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
@@ -52,28 +53,31 @@ def main():
     if not (ctx.bin / "map_blood").exists():
         area.build(ctx)
     clone, out, rows = ctx.data / "map-cold", ctx.work / "stdout-cold", []
-    for name, size, rounds in SIZES:
+    for name, size in SIZES:
         if args.only and args.only not in name:
             continue
         path, block = area.fixture(ctx, size)
-        want = f"{area.answer(args.kind, size, block)}\n".encode()
         commands = area.commands(ctx, args.kind, 1, clone)
-        samples = {n: [] for n in commands}
-        for turn in range(rounds):
-            names = list(commands)
-            names = names[turn % len(names):] + names[:turn % len(names)]
-            with open(harness.LOCK, "a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+        rows.append({"case": f"cold {args.kind} {name}", "bytes": size, "native": list(area.NATIVE), "path": path,
+                     "want": f"{area.answer(args.kind, size, block)}\n".encode(), "commands": commands,
+                     "samples": {n: [] for n in commands}})
+    for turn in range(args.rounds):
+        with open(harness.LOCK, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for row in rows:
+                names = list(row["commands"])
+                names = names[turn % len(names):] + names[:turn % len(names)]
                 for method in names:
                     clone.unlink(missing_ok=True)
-                    subprocess.run(["cp", "-c", path, clone], check=True)
-                    status, taken = sample([str(a) for a in commands[method]], ctx.env, out)
-                    if status or out.read_bytes() != want:
-                        raise ValueError(f"{name} {method} is wrong")
-                    samples[method].append(taken)
+                    subprocess.run(["cp", "-c", row["path"], clone], check=True)
+                    status, taken = sample([str(a) for a in row["commands"][method]], ctx.env, out)
+                    if status or out.read_bytes() != row["want"]:
+                        raise ValueError(f"{row['case']} {method} is wrong")
+                    row["samples"][method].append(taken)
         clone.unlink(missing_ok=True)
-        row = {"case": f"cold {args.kind} {name}", "bytes": size, "native": list(area.NATIVE), "samples": samples}
-        rows.append(row)
+    for row in rows:
+        for key in ("path", "want", "commands"):
+            del row[key]
         show(row)
     if args.json:
         args.json.write_text(json.dumps({"load": os.getloadavg(), "rows": rows}, indent=1) + "\n")

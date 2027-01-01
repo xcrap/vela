@@ -111,7 +111,7 @@
     b.ne .Nmap_budget
     add x23, x23, #4, lsl #12       // never the extent of a buffer
 
-// Collect when arena.s would. Live files may use at most 3 of its 4 GiB
+// Collect on the limits of arena.s. Live files may use at most 3 of its 4 GiB
 // of address space, which leaves room for buffers.
 .Nmap_budget:
     adrp x16, .Amaps
@@ -217,7 +217,16 @@
     ldp x17, x10, [x16, #-24]
     ldur x11, [x16, #-8]
     add x10, x10, x23
-    add x11, x11, x23
+    // A collection scans the arena, while a dead file mapping only keeps
+    // clean pages. Collect after 128 MiB of files plus 8 times the arena
+    // in use, by counting fewer bytes towards the limit that buffers share.
+    adrp x12, .Kused
+    ldr x12, [x12, :lo12:.Kused]
+    mov x13, #134217728
+    add x12, x13, x12, lsl #3
+    lsl x13, x23, #27
+    udiv x12, x13, x12
+    add x11, x11, x12
     add x12, x17, #1
     stp x12, x10, [x16, #-24]
     stur x11, [x16, #-8]

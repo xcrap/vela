@@ -1,5 +1,5 @@
 /// The Blood side of map.vel. "mmap" is a read-only map from the standard
-/// library, "read" the whole file in fresh memory, "reuse" in kept memory.
+/// library and "read" the whole file in fresh memory.
 namespace iomap
 
 pub fn work(kind: str, data: [u8]) -> u64 {
@@ -7,11 +7,12 @@ pub fn work(kind: str, data: [u8]) -> u64 {
     let sum = n
     if kind == "sum" {
         for b in data { sum = sum + b.to_u64() }
-    } else if kind == "touch" {
+    } else if kind == "page" || kind == "line" {
+        let step: u64 = if kind == "page" { 4096 } else { 64 }
         let at: u64 = 0
         while at < n {
             sum = sum + data[at].to_u64()
-            at = at + 4096
+            at = at + step
         }
     } else if n > 0 { sum = sum + data[n / 2].to_u64() }
     sum
@@ -25,7 +26,6 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.os.Errno
         let repeat = std.num.parse_u64(a[2])?
         let path = a[3]
         let sum: u64 = 0
-        let into = std.bytes.Bytes.new()
         for turn in 0..repeat {
             if method == "mmap" {
                 let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
@@ -33,12 +33,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.os.Errno
                 let map = std.sys.Fs.mmap_ro_fd(fd)?
                 sum = sum + work(kind, map.view_of())
                 std.ReadMap.close(move map)?
-            } else if method == "read" {
-                sum = sum + work(kind, std.sys.Fs.read(path)?)
             } else {
-                into.clear()
-                std.sys.Fs.read_into(path, mut into)?
-                sum = sum + work(kind, into.view_of())
+                sum = sum + work(kind, std.sys.Fs.read(path)?)
             }
         }
         std.sys.Stdio.write_out("$sum\n")?
