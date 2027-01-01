@@ -10,8 +10,14 @@ Each domain folder (`matrix`, `image`, `particles`) holds one program per langua
 | --- | --- |
 | `DOMAIN/vela/main.vel` | `./vela build`, once plain and once with `--with-gpu` |
 | `DOMAIN/rust/main.rs` | `rustc -C opt-level=3 -C target-cpu=native`, standard library only |
-| `DOMAIN/blood/main.blood` | Blood's optimized native build |
+| `DOMAIN/blood/main.blood`, `DOMAIN/blood/package.blood` | `blood build DOMAIN.main --release --opt 3`, so the namespace and the package name are the domain |
 | `DOMAIN/metal/main.m` | `clang -O3 -fobjc-arc` with Metal and Foundation, shader source embedded |
+
+`DOMAIN/workloads.json` lists what to measure. `reps` is the number of repetitions in one warm process.
+
+```json
+{"blur": {"about": "3 by 3 box blur of packed pixels", "sizes": [1024, 65536, 1048576], "reps": 20}}
+```
 
 ## Arguments
 
@@ -48,6 +54,8 @@ metal: dispatch kernel=blur place=blur n=1048576 gpu_ns=210000 wall_ns=480000 ze
 ```
 
 `gpu_ns` is `GPUEndTime - GPUStartTime` of the command buffer.
+
+Every kernel function in the Metal program has a name that starts with `bench_`, and the shader source is plain ASCII. For a cold start the runner copies the executable, replaces that prefix (`vela_k` in Vela programs) with random letters of the same length and signs the copy again. macOS keys its shader cache by the generated code, so the copy compiles from nothing while the caches of all other programs stay as they are.
 
 ## Clock in Vela
 
