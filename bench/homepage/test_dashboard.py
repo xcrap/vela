@@ -1,4 +1,5 @@
 """Keep compiler comparisons separate from three-language elapsed times."""
+import json
 from pathlib import Path
 from statistics import median
 import sys
@@ -10,6 +11,40 @@ from tools import home_comparisons as charts
 
 
 class Dashboard(unittest.TestCase):
+    def test_direct_board(self):
+        for group in json.loads(charts.render()):
+            for row in group["rows"]:
+                self.assertNotIn("paired", row)
+                names = [entry["label"].split()[0] for entry in row["series"]]
+                self.assertEqual(names[:3], ["Vela", "Blood", "Rust"])
+        full = (charts.CURRENT / "full.json").read_bytes()
+        repeat = json.loads((charts.CURRENT / "repeat.json").read_bytes())
+        board = charts.native_table(full, repeat)
+        gaps = []
+        for case in json.loads(full)["cases"].values():
+            ns = case["median_ns"]
+            gaps.append(ns["vela"] / min(ns["blood"], ns["rust"]) - 1)
+        self.assertEqual(board.count('data-result="ahead"'), sum(x < 0 for x in gaps))
+        self.assertEqual(board.count('data-result="behind"'), sum(x > 0 for x in gaps))
+        self.assertEqual(board.count('data-result="tied"'), gaps.count(0))
+        self.assertEqual(board.count('<th scope="row">'), 41 + 10)
+        with self.assertRaises(ValueError):
+            charts.native_table(full + b" ", repeat)
+        next(iter(repeat["cases"].values()))["checksum"] = "changed"
+        with self.assertRaises(ValueError):
+            charts.native_table(full, repeat)
+
+    def test_direct_orders(self):
+        def read(name):
+            report = json.loads((charts.CURRENT / "public" / name).read_bytes())
+            series = report["rows"]["source"] if name == charts.CLI else report
+            series["order"][0] = series["order"][1]
+            return report
+        with self.assertRaises(ValueError):
+            list(charts.commands(read))
+        with self.assertRaises(ValueError):
+            charts.streams(read)
+
     def test_native_medians(self):
         full = charts.read("full.json")
         paired = charts.read("runtime/paired.json")

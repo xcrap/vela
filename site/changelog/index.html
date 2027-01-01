@@ -155,20 +155,25 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-fbdaf50" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/fbdaf507725197ac72c8be414e10886dc4c739b6">fbdaf50 ↗</a></div>
+     <h4><a href="#change-fbdaf50">Scan bytes and decimal digits in parallel</a></h4>
+     <p>On x86-64, Vela can scan 32 search positions at once, parse up to 19 digits in one vector and remove branches from selected integer folds. See all 41 workloads ranked by the gap to the faster rival.</p><a href="../benchmarks/#builds" class="under">Compare Vela, Blood and Rust <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-8d93a88" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/8d93a889eb40185ae48b6c4acc7e2d472a7f9dfa">8d93a88 ↗</a></div>
      <h4><a href="#change-8d93a88">Pair square roots and fill new vectors directly</a></h4>
-     <p>On Linux x86-64, pairing independent square roots and divisions cut N-body time by 8.4%. JSON events took 7.8% less time. Mixed allocation changed little across twelve pairs.</p><a href="../benchmarks/#speed" class="under">Compare the builds <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>On Linux x86-64, pairing independent square roots and divisions cut N-body time by 8.4%. JSON events took 7.8% less time. Mixed allocation changed little across twelve pairs.</p><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/README.md" class="under">View archived measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-da2a67f" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/da2a67fde261fc32cf46f2562a6448787a24db4f">da2a67f ↗</a></div>
      <h4><a href="#change-da2a67f">Fetch the next branch of a tree early</a></h4>
-     <p>On Linux x86-64, bounded prefetch cut the heapsort median from 643 to 327 ms across twelve pairs. N-body and mixed allocations also took less time in eight of twelve pairs each.</p><a href="../benchmarks/#speed" class="under">Compare the builds <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>On Linux x86-64, bounded prefetch cut the heapsort median from 643 to 327 ms across twelve pairs. N-body and mixed allocations also took less time in eight of twelve pairs each.</p><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md" class="under">View archived measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-cede0ae" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/cede0ae1947480bd999550895cbf195c067ce91c">cede0ae ↗</a></div>
      <h4><a href="#change-cede0ae">Read two values directly into arithmetic</a></h4>
-     <p>On x86-64, a pair of adjacent values can feed one vector instruction. The optimizer checks that both lanes have their last use there.</p><a href="../benchmarks/#nbody" class="under">Compare three builds <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>On x86-64, a pair of adjacent values can feed one vector instruction. The optimizer checks that both lanes have their last use there.</p><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/README.md" class="under">View archived measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-2459f8c" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/2459f8c94c316d4ee1252eaa1f5e55ce139f8947">2459f8c ↗</a></div>
@@ -193,7 +198,7 @@
     <article id="change-dadc86d" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/dadc86d2896a9be53ceafa82b24f49b98641b936">dadc86d ↗</a></div>
      <h4><a href="#change-dadc86d">Keep floating-point intermediates in registers</a></h4>
-     <p>Checked division on x86-64 can skip writes that later instructions replace before use. Both signs of zero still reach the original error path.</p><a href="../benchmarks/#memory" class="under">Compare n-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>Checked division on x86-64 can skip writes that later instructions replace before use. Both signs of zero still reach the original error path.</p><a href="../benchmarks/#nbody" class="under">Compare n-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-32cb217" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/32cb2174bceb136305a06a6d5347dab1147e9920">32cb217 ↗</a></div>
@@ -213,7 +218,7 @@
     <article id="change-8af4ff0" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/8af4ff08089c774ec223e824e3d2628f4fa59dcd">8af4ff0 ↗</a></div>
      <h4><a href="#change-8af4ff0">Update two floating-point fields together</a></h4>
-     <p>The compiler can use two lanes of an SSE2 instruction when adjacent fields are independent. Each lane keeps its original order of operations and rounding.</p><a href="../benchmarks/#memory" class="under">Compare n-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>The compiler can use two lanes of an SSE2 instruction when adjacent fields are independent. Each lane keeps its original order of operations and rounding.</p><a href="../benchmarks/#nbody" class="under">Compare n-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-3d07466" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3d07466fdbdc9cd62aebdc5d3ec08a1fce62ddd1">3d07466 ↗</a></div>
@@ -228,7 +233,7 @@
     <article id="change-92961a5" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/92961a5cf7fa82770bcc06679d0399e846fb580d">92961a5 ↗</a></div>
      <h4><a href="#change-92961a5">Count bits without a temporary array</a></h4>
-     <p>Vela can combine two checked loops into one pass on x86-64. It also groups four histogram updates at a time and reuses both fields of a successful result.</p><a href="../benchmarks/#memory" class="under">Compare bitset intersection <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>Vela can combine two checked loops into one pass on x86-64. It also groups four histogram updates at a time and reuses both fields of a successful result.</p><a href="../benchmarks/#bitset_and" class="under">Compare bitset intersection <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-4e1c3b0" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/4e1c3b09aadd0b13e2c30cf9afed08478fd09d2c">4e1c3b0 ↗</a></div>
@@ -243,7 +248,7 @@
     <article id="change-28bc9be" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/28bc9bed65e727b7545818859f5833a7e687269f">28bc9be ↗</a></div>
      <h4><a href="#change-28bc9be">Process several array elements per instruction</a></h4>
-     <p>Vela checks three array lengths before entering a vector loop on x86-64. It can count set bits with AVX-512 or POPCNT when available. Overlapping ranges that depend on the order of writes keep the original loop.</p><a href="../benchmarks/#memory" class="under">Compare bitset intersection <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>Vela checks three array lengths before entering a vector loop on x86-64. It can count set bits with AVX-512 or POPCNT when available. Overlapping ranges that depend on the order of writes keep the original loop.</p><a href="../benchmarks/#bitset_and" class="under">Compare bitset intersection <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-0ee80a1" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/0ee80a1f358613e7ee5a237b09ef8b27543e7868">0ee80a1 ↗</a></div>
@@ -253,7 +258,7 @@
     <article id="change-badc106" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/badc1060868363615693f0d387bdfc97eb776c87">badc106 ↗</a></div>
      <h4><a href="#change-badc106">Inline more arithmetic helpers</a></h4>
-     <p>A small function can now use its first input twice before reading other local values. Vela keeps the original order when evaluating arguments with side effects.</p><a href="../benchmarks/#memory" class="under">Compare arena records <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>A small function can now use its first input twice before reading other local values. Vela keeps the original order when evaluating arguments with side effects.</p><a href="../benchmarks/#array-reuse" class="under">Compare arena records <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-cddfc5b" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/cddfc5b93ce9a04da04bb831ca624c41af1c3b89">cddfc5b ↗</a></div>
@@ -268,7 +273,7 @@
     <article id="change-a57771a" data-area="language">
      <div class="sub mono"><span>Numbers</span><a class="hash" href="https://github.com/xcrap/vela/commit/a57771ab86d33447f65ba2aa9aa504e1223827ed">a57771a ↗</a></div>
      <h4><a href="#change-a57771a">Convert integers in groups</a></h4>
-     <p>The x86-64 formatter computes four quotients independently and writes the last 16 digits together. The unsigned reader groups digits within the supplied byte range.</p><a href="../benchmarks/#memory" class="under">Compare integer conversion <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>The x86-64 formatter computes four quotients independently and writes the last 16 digits together. The unsigned reader groups digits within the supplied byte range.</p><a href="../benchmarks/#str_to_u64" class="under">Compare integer conversion <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-e652757" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/e65275779e713d78675718509f66df3b02812471">e652757 ↗</a></div>
@@ -278,12 +283,12 @@
     <article id="change-7766bf9" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/7766bf9ebbd8be6f605c021bfc787bab59f83118">7766bf9 ↗</a></div>
      <h4><a href="#change-7766bf9">Inline small arithmetic functions</a></h4>
-     <p>Vela can move a helper’s arithmetic into its caller while preserving argument order. Calls with side effects and checked division keep their original evaluation path.</p><a href="../benchmarks/#memory" class="under">Compare service dispatch <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>Vela can move a helper’s arithmetic into its caller while preserving argument order. Calls with side effects and checked division keep their original evaluation path.</p><a href="../benchmarks/#service_dispatch" class="under">Compare service dispatch <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-f77b4de" data-area="language">
      <div class="sub mono"><span>Strings</span><a class="hash" href="https://github.com/xcrap/vela/commit/f77b4de54eace6578871fc3ae66c4b794c2b3d54">f77b4de ↗</a></div>
      <h4><a href="#change-f77b4de">Speed up short string copies</a></h4>
-     <p>The x86-64 runtime can append text directly when a buffer has room. It checks the total size before joining strings and handles short copies without reading past their ends.</p><a href="../benchmarks/#memory" class="under">Compare string operations <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>The x86-64 runtime can append text directly when a buffer has room. It checks the total size before joining strings and handles short copies without reading past their ends.</p><a href="../benchmarks/#str_join" class="under">Compare string operations <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-06bf0ee" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/06bf0ee6c3712b66e5f973a546e3ea133315e9ff">06bf0ee ↗</a></div>
@@ -298,7 +303,7 @@
     <article id="change-96fb5de" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/96fb5debd3c2e73d7899db9981f992fa3cf02225">96fb5de ↗</a></div>
      <h4><a href="#change-96fb5de">Count byte matches in parallel</a></h4>
-     <p>On x86-64 a loop that counts a chosen byte can compare 16 at once. The last iteration still runs byte by byte, preserving the final value and loop condition.</p><a href="../benchmarks/#memory" class="under">Compare text processing <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>On x86-64 a loop that counts a chosen byte can compare 16 at once. The last iteration still runs byte by byte, preserving the final value and loop condition.</p><a href="../benchmarks/#str_split_lines" class="under">Compare text processing <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-d6c3b3f" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/d6c3b3fe0a3a689adaee521d9f850b49a61262c4">d6c3b3f ↗</a></div>
@@ -328,7 +333,7 @@
     <article id="change-2e03dd4" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/2e03dd48ebf75a394c26dd79f82f022913011683">2e03dd4 ↗</a></div>
      <h4><a href="#change-2e03dd4">Reuse space between large requests</a></h4>
-     <p>A request for 256 KiB to 2 MiB can trigger one early collection if the arena holds about that much data. A dead buffer can give its space back sooner. A live buffer may incur an extra scan. The x86-64 collector also skips runs of words outside the arena when no mapped blocks are live.</p><a href="../benchmarks/#memory" class="under">Compare arena allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>A request for 256 KiB to 2 MiB can trigger one early collection if the arena holds about that much data. A dead buffer can give its space back sooner. A live buffer may incur an extra scan. The x86-64 collector also skips runs of words outside the arena when no mapped blocks are live.</p><a href="../benchmarks/#array-reuse" class="under">Compare arena allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-5023c6c" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/5023c6c9c98997a45a11b004e8b5aa3530a1efcd">5023c6c ↗</a></div>
@@ -338,7 +343,7 @@
     <article id="change-8ecfe4d" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/8ecfe4dea53d0b6c53a7f8cda78379f65aa5294b">8ecfe4d ↗</a></div>
      <h4><a href="#change-8ecfe4d">Expand small loops over pairs</a></h4>
-     <p>The compiler can expand a short, fixed set of row pairs after a capacity check. The larger block saves address calculations while preserving arithmetic order. On x86-64, more updates stay in floating-point registers.</p><a href="../benchmarks/#memory" class="under">Inspect N-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>The compiler can expand a short, fixed set of row pairs after a capacity check. The larger block saves address calculations while preserving arithmetic order. On x86-64, more updates stay in floating-point registers.</p><a href="../benchmarks/#nbody" class="under">Inspect N-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-b857143" data-area="language">
      <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/b85714331dfb5b667bb8dfbe951a05bf4637e3e3">b857143 ↗</a></div>
@@ -388,7 +393,7 @@
     <article id="change-0a39155" data-area="language">
      <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/0a39155a87beec3920f83d5deed7b3d8b0d60466">0a39155 ↗</a></div>
      <h4><a href="#change-0a39155">Read JSON arrays directly and stream decoded strings</a></h4>
-     <p>The filter reads the original array, checks repeated keys in groups of up to eight bytes and rejects trailing data. The stream benchmark hashes decoded text while scanning it and checks numbers against the same decimal reader as the compiler.</p><a href="../benchmarks/#json" class="under">See the paired results <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>The filter reads the original array, checks repeated keys in groups of up to eight bytes and rejects trailing data. The stream benchmark hashes decoded text while scanning it and checks numbers against the same decimal reader as the compiler.</p><a href="../benchmarks/#json" class="under">Compare the JSON streams <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-205e589" data-area="language">
      <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/205e5898b45de2b7fd74d79479dec926bea1a170">205e589 ↗</a></div>

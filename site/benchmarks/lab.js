@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/public/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-rivals/public/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -13,27 +13,6 @@ function item(parent,tag,className,value) {
   if (value !== undefined) el.textContent = value;
   parent.append(el);
   return el;
-}
-
-function historyChart(label, pair, show) {
-  const box = item(label,'details','compare history');
-  const percent = 100 * (pair.after / pair.before - 1);
-  const delta = Math.abs(percent);
-  const change = delta < .05 ? 'less than 0.1% change' :
-    delta.toFixed(1) + (percent < 0 ? '% less time' : '% more time');
-  item(box,'summary','','Vela · ' + change);
-  const plot = item(box,'div','paired-bars');
-  const peak = Math.max(pair.before, pair.after);
-  for (const [name, time] of [['Before', pair.before], ['After', pair.after]]) {
-    const row = item(plot,'div','paired-line');
-    item(row,'span','',name);
-    const track = item(row,'span','track');
-    track.setAttribute('aria-hidden','true');
-    widths(item(track,'span','fill'),'--width',time,peak);
-    item(row,'span','value',show(time));
-  }
-  item(box,'p','','The new build was quicker in ' + pair.improved + ' of ' + pair.rounds + ' pairs.');
-  item(box,'a','',pair.report === 'search/wall.json' ? 'Paired trials ↗' : 'Separate paired trials ↗').href = reports + pair.report;
 }
 
 function rowChart(parent,row,n,alternate,size) {
@@ -61,7 +40,6 @@ function rowChart(parent,row,n,alternate,size) {
     item(pair,'span','',other.label);
     item(pair,'span','',sign + magnitude + '%');
   });
-  if (row.paired) historyChart(label,row.paired,show);
   const chart = item(box,'div','chart');
   for (const [i,s] of row.series.entries()) {
     const line = item(chart,'div','metric');
@@ -150,54 +128,54 @@ function render(groups) {
   show(fromHash()>=0 ? fromHash() : groups.findIndex(g=>g.id === 'json'));
 }
 
-// The generated rows and notes remain visible without JavaScript.
-function prepareBuilds() {
-  const picker = document.getElementById('pair-picker');
-  const sets = [...document.querySelectorAll('.pair-set')];
-  const selectSet = active => {
-    sets.forEach((section,i) => {
-      section.hidden = section !== active;
-      picker.children[i].setAttribute('aria-pressed',String(section === active));
-    });
-  };
+// Keep the full table readable without JavaScript and on direct links.
+function prepareRivals() {
+  const picker = document.getElementById('rival-picker');
+  const rows = [...document.querySelectorAll('#speed [data-result]')];
   picker.className = 'switch';
-  sets.forEach(section => {
-    const button = item(picker,'button','',section.querySelector('h3').textContent);
-    button.setAttribute('aria-controls',section.id);
+  const filters = [['all','All'],['behind','Trailing'],['ahead','Leading']];
+  if (rows.some(row => row.dataset.result === 'tied')) filters.push(['tied','Tied']);
+  function select(key) {
+    for (const row of rows) row.hidden = key !== 'all' && row.dataset.result !== key;
+    for (const button of picker.children) button.setAttribute('aria-pressed',String(button.value === key));
+  }
+  for (const [key,label] of filters) {
+    const count = rows.filter(row => key === 'all' || row.dataset.result === key).length;
+    const button = item(picker,'button','',label + ' ' + count);
+    button.value = key;
+    button.setAttribute('aria-controls','speed');
     button.onclick = () => {
-      selectSet(section);
-      history.replaceState(null,'','#'+section.id);
+      select(key);
+      if (document.getElementById(location.hash.slice(1))?.hidden) {
+        history.replaceState(null,'','#builds');
+      }
     };
-  });
+  }
   arrowKeys(picker);
-  const target = () => document.getElementById(location.hash.slice(1));
-  const switchSet = () => {
-    const anchor = target();
-    const requested = anchor?.closest('.pair-set');
-    if (requested) selectSet(requested);
-    if (requested && anchor.matches('details')) {
-      anchor.open = true;
-      anchor.scrollIntoView();
-    } else if (requested || location.hash === '#builds') {
-      document.getElementById('builds').scrollIntoView();
+  select('all');
+  function reveal() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (target?.matches('#speed [data-result], #speed, #builds, #repeat')) {
+      if (target.hidden) select('all');
+      if (target.id === 'repeat') target.open = true;
+      target.scrollIntoView();
     }
-  };
-  selectSet(target()?.closest('.pair-set') || sets[0]);
-  window.addEventListener('hashchange',switchSet);
-  return switchSet;
+  }
+  window.addEventListener('hashchange',reveal);
+  return reveal;
 }
 
-const showBuilds = prepareBuilds();
+const revealRival = prepareRivals();
 
 fetch('lab.json').then(response=>{
   if (!response.ok) throw Error(response.statusText);
   return response.json();
 }).then(groups=>{
   render(groups);
-  showBuilds();
+  revealRival();
 }).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-churn/arrays';
-  showBuilds();
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-rivals';
+  revealRival();
 });

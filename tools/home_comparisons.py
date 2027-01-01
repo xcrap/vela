@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the 21 published comparisons from this checkout's raw samples."""
+"""Build the public and native head-to-head charts from the recorded samples."""
 import argparse
 import json
 import sys
@@ -13,9 +13,10 @@ from statistics import median
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from bench.homepage import paired as trials
+from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
+CURRENT = REPORTS.with_name("v0.9-linux-rivals")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -64,22 +65,24 @@ def group(key, label, title, description, report, rows):
 LANGS = [("vela", "Vela"), ("blood", "Blood"), ("rust", "Rust")]
 
 
-def commands(changes, sample=read):
+def commands(sample):
     report = sample(CLI)
     require(report["checks"]["scale"] == "full" and report["checks"]["source"] == "supplied", "CLI inputs")
+    require(report["descriptive_wall_includes_process_start"] and report["rounds"] == 20, "CLI protocol")
+    require(not report["checks"]["build_errors"], "CLI workers")
     data = report["rows"]
 
     def task(key, title, detail, *other):
         row = data[key]
+        names = {language for language, _ in LANGS + list(other)}
+        names.update({"filter": ("jq", "jaq"), "column": ("gawk", "mawk")}.get(key, ()))
+        require(all(set(row[field]) == names for field in ("commands", "seconds", "median")), key)
+        cycle = commands_run.orders_for(row["commands"])
+        require(row["order"] == [list(cycle[i % len(cycle)]) for i in range(20)], key)
         for name in row["seconds"]:
             status = report["checks"]["rows"][key][name]
             require(status in ("ok", "ok (normalized order)") and len(row["seconds"][name]) == 20, key)
-        result = comparison(title, detail, times(LANGS + list(other), row["seconds"], row["median"], 1000))
-        if key == "filter":
-            result["paired"] = changes[key]
-        if key in ("source", "folder"):
-            result["paired"] = paired(CLI, row["seconds"]["baseline"], row["seconds"]["vela"], 1000)
-        return result
+        return comparison(title, detail, times(LANGS + list(other), row["seconds"], row["median"], 1000))
 
     rg = ("rg", "ripgrep")
     yield group("grep", "Grep", "Search files.",
@@ -120,11 +123,12 @@ RUNTIME = {
 }
 
 
-def streams(sample=read):
+def streams(sample):
     primary = sample(JSON)
-    comparison_file = "streams/paired.json"
-    previous = sample(comparison_file)
-    require(primary["binaries_sha256"]["vela"] == previous["binaries_sha256"]["after"], "Vela binary")
+    require(primary["rounds"] == 12, "stream orders")
+    require(set(primary["commands"]) == {"vela", "blood", "rust", "simdjson"}, "stream workers")
+    cycle = commands_run.orders_for(primary["commands"])
+    require(primary["order"] == [list(turn) for turn in cycle] * 3, "stream schedule")
     data = primary["rows"]
     rows = []
     for key, title in STREAMS:
@@ -133,17 +137,15 @@ def streams(sample=read):
         require(n == (30 if key == "citm_catalog" else 20), key)
         rows.append(comparison(title, f"{row['bytes']:,} bytes · {n} passes per process",
                                times(LANGS + [("simdjson", "simdjson")], row["ns"], row["median_ns"], 1e-6 / n)))
-        pair = previous["rows"][key + ".json"]
-        require(pair["passes"] == n and pair["stdout"] == row["stdout"], key)
-        require(all(len(s) == 12 for run in (row, pair) for s in run["ns"].values()), key)
-        rows[-1]["paired"] = paired(comparison_file, pair["ns"]["before"], pair["ns"]["after"], 1e-6 / n)
+        require(set(row["ns"]) == set(primary["commands"]) == set(row["median_ns"]), key)
+        require(all(len(s) == 12 for s in row["ns"].values()), key)
     return group("json", "JSON", "Stream JSON.",
                  "Time per full pass, including a share of startup and file loading. Every reader checks all keys, strings "
                  "and numbers against the same 13 counters. Blood uses Pull, Rust uses serde_json and simdjson reuses "
                  "its On Demand parser.", JSON, rows)
 
 
-def media(changes, sample=read):
+def media(sample):
     data = sample(MEDIA)["cases"]
 
     def task(key, title, detail, library, iterations=1):
@@ -158,10 +160,7 @@ def media(changes, sample=read):
         names = LANGS + [("library", library)]
         samples = {k: [r["results"][k]["elapsed_ns"] for r in row["samples"]] for k, _ in names}
         series = times(names, samples, row["median_ns"], 1e-6 / iterations, adapters=library != "fast_float")
-        result = comparison(title, detail, series)
-        if key in ("canada", "decimals"):
-            result["paired"] = changes[key]
-        return result
+        return comparison(title, detail, series)
 
     yield group("zlib", "Zlib", "Compress files.",
                 "Time per pass over 12 Silesia files, 211,938,580 bytes in total. Vela and Rust call libdeflate through "
@@ -184,7 +183,7 @@ def media(changes, sample=read):
                 ])
 
 
-def sizes(sample=read):
+def sizes(sample):
     data = sample(SIZE)
     require(len(data["fixtures"]) == 6, "Wasm fixtures")
     rows = []
@@ -542,86 +541,62 @@ def repeat_chart(group, base):
     return "\n".join(out)
 
 
-def build_table(groups):
-    by_id = {group["id"]: group["rows"] for group in groups}
-    def pairs(key):
-        rows = []
-        for r in by_id[key]:
-            if "paired" in r:
-                competitors = r["series"][:3]
-                require([s["label"] for s in competitors] == [label for _, label in LANGS], key)
-                rows.append((r["name"], dict(r["paired"], rivals=[s["value"] for s in competitors])))
-        return rows
-
-    # jq and jaq share the same two Vela executables and samples.
-    filters = pairs("tools")
-    require(len(filters) == 2 and filters[0][1] == filters[1][1], "shared filter")
-    base = f"https://github.com/xcrap/vela/blob/main/bench/results/{REPORTS.name}/"
-    sections = [
-        ("speed", "Latest", latest_changes(),
-         f'Twelve pairs per workload on one CPU. We alternated <a href="{base}arrays/README.md#two-vela-builds">'
-         'the two builds</a> and checked the answers on every run. Compare all three languages below or '
-         f'see <a href="{base}arrays/README.md#whole-process-cpu-time">whole-process CPU time</a>.'),
-        ("parsing", "Parsing", pairs("floats") + [("JSON filter", filters[0][1])] + pairs("json"),
-         "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
-        ("memory", "Runtime", native_changes(),
-         "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "The new build can keep local vector headers on the stack and pair independent floating-point operations on x86-64. Expand the CPU comparison to include initialization and all five passes."),
-        ("search", "Search", pairs("grep"),
-         "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
-    ]
-    require([len(rows) for _, _, rows, _ in sections] == [len(LATEST), 6, len(RUNTIME), 2], "pair coverage")
-    out = []
-    for key, title, rows, note in sections:
-        out.append(f'<section class="pair-set" id="{key}"><h3>{title}</h3>')
-        out.append(f'<p>{note}</p>')
-        out.append('<div class="build-row label" aria-hidden="true"><span>Workload ↗</span>'
-                   '<span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>')
-        # Share a zero line and use one scale for both sides in a group.
-        cap = max(50, max(abs(100 * (p["after"] / p["before"] - 1)) for _, p in rows))
-        for name, pair in rows:
-            change = 100 * (pair["after"] / pair["before"] - 1)
-            label = f"{change:+.1f}%".replace("-", "−") if abs(change) >= 0.05 else "≈ 0%"
-            side = "less" if change < 0 else "more"
-            out.append(f'<div class="build-row"><a href="{base}{pair["report"]}">{escape(name)} ↗</a>'
-                       f'<span><b>Before </b>{pair["before"]:,.3f} ms</span>'
-                       f'<span><b>After </b>{pair["after"]:,.3f} ms</span>'
-                       f'<span class="change {side}"><i aria-hidden="true" style="--span:{50 * abs(change)/cap:.3f}%"></i>'
-                       f'<b>Time change </b>{label}</span>'
-                       f'<span><b>Quicker pairs </b>{pair["improved"]} / {pair["rounds"]}</span></div>')
-        out.append(nbody_table(base) if key == "speed" else rival_table(rows))
-        if key in ("parsing", "memory"):
-            out.append(repeat_chart(key, base))
-        if key == "memory":
-            out.append(process_table(cpu=True))
-            out.append(process_table(cpu=False))
-            out.append(packet_table(base))
-            out.append(arena_table(base))
-        out.append('</section>')
+def native_table(full, repeat):
+    """Use only the three implementations timed in the same schedule."""
+    report = json.loads(full)
+    require(report["samples_per_process"] == 5 and len(report["cases"]) == 41, "full suite")
+    require(sha256(full).hexdigest() == repeat["full_sha256"], "repeat source")
+    require(len(repeat["cases"]) == 10 and repeat["cases"].keys() <= report["cases"].keys(), "repeat suite")
+    rankings = []
+    for name, case in report["cases"].items():
+        values = native_medians(case)
+        ns = case["median_ns"]
+        gap = ns["vela"] / min(ns["blood"], ns["rust"]) - 1
+        rankings.append((gap, name, values))
+    # Preserve the old section fragments as links to the relevant workloads.
+    targets = {"bytes_find_any": "search", "alloc_churn_mixed": "memory", "arena_alloc_20k": "array-reuse",
+               "f64_parse_and_fmt": "parsing"}
+    out = ['<div class="rivals" id="speed"><div class="rival-scroll" tabindex="0" '
+           'role="region" aria-label="All 41 elapsed medians in milliseconds">',
+           '<table><thead><tr><th scope="col">Workload</th>'
+           '<th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th>'
+           '<th scope="col">Vela gap</th></tr></thead><tbody>']
+    for gap, name, values in sorted(rankings, reverse=True):
+        result = "behind" if gap > 0 else "ahead" if gap < 0 else "tied"
+        out.append(f'<tr id="{escape(targets.get(name, name))}" data-result="{result}">'
+                   f'<th scope="row">{escape(name)}</th>')
+        for value in values:
+            tag = "strong" if value == min(values) else "span"
+            out.append(f'<td><{tag} style="--extent:{100 * value/max(values):.2f}%">'
+                       f'{value:,.4f}</{tag}></td>')
+        delta = f"{abs(gap):.1%}" if abs(gap) >= .0005 else "&lt;0.1%"
+        sign = "+" if gap > 0 else "−"
+        label = sign + delta if gap else "Equal"
+        out.append(f'<td>{label}</td></tr>')
+    out.append('</tbody></table></div></div>')
+    extra = []
+    for key, case in repeat["cases"].items():
+        require(case["checksum"] == report["cases"][key]["checksum"], key)
+        extra.append((key, {"rivals": native_medians(case, rotations=2)}))
+    out.append(rival_table(extra, title="Repeat on one CPU · 10 workloads", anchor=' id="repeat"',
+                           note="The same Vela, Blood and Rust binaries ran in each order twice. "
+                                "Times are median elapsed milliseconds. "))
     return "\n".join(out)
 
 
-def with_builds(html, groups):
+def with_results(html, current=CURRENT):
     start, end = "<!-- measured builds -->", "<!-- end measured builds -->"
-    require(html.count(start) == html.count(end) == 1, "build markers")
-    return html[:html.index(start)+len(start)] + "\n" + build_table(groups) + "\n" + html[html.index(end):]
+    require(html.count(start) == html.count(end) == 1, "measurement markers")
+    table = native_table((current / "full.json").read_bytes(),
+                         json.loads((current / "repeat.json").read_bytes()))
+    return html[:html.index(start)+len(start)] + "\n" + table + "\n" + html[html.index(end):]
 
 
-def render(current=REPORTS / "arrays/public", previous=REPORTS / "speed/public"):
+def render(current=CURRENT / "public"):
     def sample(path):
         return json.loads((current / path).read_bytes())
 
-    report = sample(PAIRS)
-    trials.replay(report, previous, current)
-    changes = {name: paired(PAIRS, row["seconds"]["before"], row["seconds"]["after"], 1000)
-               for name, row in report["rows"].items()}
-    baseline = json.loads((previous / JSON).read_bytes())
-    require(sample("streams/paired.json")["binaries_sha256"]["before"] == baseline["binaries_sha256"]["vela"],
-            "previous stream reader")
-    baseline = json.loads((previous / CLI).read_bytes())
-    require(sample(CLI)["checks"]["binaries_sha256"]["baseline"] == baseline["checks"]["binaries_sha256"]["vela-cli"],
-            "previous CLI")
-    groups = [*commands(changes, sample), streams(sample), *media(changes, sample), sizes(sample)]
+    groups = [*commands(sample), streams(sample), *media(sample), sizes(sample)]
     require([len(g["rows"]) for g in groups] == [3, 4, 3, 4, 2, 2, 3], "category coverage")
     return json.dumps(groups, indent=2, allow_nan=False, ensure_ascii=False) + "\n"
 
@@ -632,8 +607,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     output = render()
     page = SITE.with_name("index.html")
-    # The repeat and process charts refer to the original matched runs.
-    html = with_builds(page.read_text(), json.loads(render(REPORTS, PRIOR)))
+    html = with_results(page.read_text())
     if args.check:
         if SITE.read_text() != output or page.read_text() != html:
             raise SystemExit("Stale comparison board, run tools/home_comparisons.py")

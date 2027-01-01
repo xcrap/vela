@@ -1,0 +1,38 @@
+"""Repeat selected head-to-head workloads on one logical CPU and verify the samples."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "v0.9-linux-churn/runtime"))
+import repeat
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", type=Path, help="directory with the three full-suite workers")
+    parser.add_argument("--report", type=Path, default=HERE / "repeat.json")
+    args = parser.parse_args()
+    repeat.ROWS = ("closure_hof_chain", "bytes_eq", "bytes_find_any", "str_to_u64",
+                   "u64_to_str", "vec_push", "vec_push_pop", "alloc_churn_mixed",
+                   "nbody", "json_parse")
+    raw = (HERE / "full.json").read_bytes()
+    full = json.loads(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    if args.run:
+        repeat.require(not args.report.exists(), "choose a fresh output file")
+        data = repeat.collect(args.run.resolve(), full)
+        data["full_sha256"] = digest
+    else:
+        data = json.loads(args.report.read_bytes())
+    repeat.replay(data, full, digest)
+    if args.run:
+        with args.report.open("x") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+
+
+if __name__ == "__main__":
+    main()
