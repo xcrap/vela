@@ -1,0 +1,80 @@
+import inputs
+import linear
+import scan
+
+// ./vela run examples/gpu/matrix/main.vel [--with-gpu] -- [ELEMENTS ROWS INNER COLS]
+//
+// Runs each operation in linear.vel once and prints a checksum of every result.
+// The output is the same with and without --with-gpu. Set VELA_GPU_TRACE=1 in a
+// flagged build to see which loops the device ran.
+
+fn size(at: u64, usual: u64) -> u64 {
+    given = arg(at)
+    if given == "" { return usual }
+    n = scan.integer(given, 0)
+    if n.end != given.len || n.value < 0 { fail("sizes are whole numbers, as in 1000000 512 384 448") }
+    return u64(n.value)
+}
+
+fn show(name: string, hash: u64) {
+    print(name + " " + text(hash))
+}
+
+fn vectorResults(elements: u64) {
+    x = f32s(elements)
+    y = f32s(elements)
+    inputs.numbers(1, mut x)
+    inputs.numbers(2, mut y)
+    out = f32s(elements)
+    linear.multiply(x, y, mut out)
+    show("multiply", inputs.checksum(out))
+    linear.scaleAdd(f32(1.7), x, mut y)
+    show("scaleAdd", inputs.checksum(y))
+
+    // The device flushes subnormal numbers and changes NaN bits, so this call
+    // must end up on the CPU.
+    inputs.unusual(mut x)
+    linear.multiply(x, y, mut out)
+    show("unusual", inputs.checksum(out))
+}
+
+fn matrixResults(rows: u64, inner: u64, cols: u64) {
+    a = f32s(rows * inner)
+    b = f32s(inner * cols)
+    inputs.numbers(3, mut a)
+    inputs.numbers(4, mut b)
+
+    x = f32s(inner)
+    inputs.numbers(5, mut x)
+    moved = f32s(rows)
+    linear.timesVector(a, x, mut moved)
+    show("timesVector", inputs.checksum(moved))
+
+    out = f32s(rows * cols)
+    linear.product(a, b, rows, inner, cols, mut out)
+    show("product", inputs.checksum(out))
+
+    turned = f32s(rows * inner)
+    linear.transpose(a, rows, inner, mut turned)
+    show("transpose", inputs.checksum(turned))
+}
+
+fn wordResults(rows: u64, inner: u64, cols: u64) {
+    a = u32s(rows * inner)
+    b = u32s(inner * cols)
+    inputs.words(6, mut a)
+    inputs.words(7, mut b)
+    out = u32s(rows * cols)
+    linear.productWords(a, b, rows, inner, cols, mut out)
+    show("productWords", inputs.checksumWords(out))
+}
+
+fn main() {
+    elements = size(1, 1000000)
+    rows = size(2, 512)
+    inner = size(3, 384)
+    cols = size(4, 448)
+    vectorResults(elements)
+    matrixResults(rows, inner, cols)
+    wordResults(rows, inner, cols)
+}

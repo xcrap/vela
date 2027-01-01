@@ -1,0 +1,83 @@
+import inputs
+import linear
+import scan
+
+// Writes every result element for matrix_test.py:
+//
+//     results PATH ELEMENTS ROWS INNER COLS
+//
+// PATH receives little-endian 32-bit words, operation after operation, in the
+// order of the calls in main.
+
+fn size(at: u64) -> u64 {
+    given = arg(at)
+    n = scan.integer(given, 0)
+    if given == "" || n.end != given.len || n.value < 0 { fail("usage: results PATH ELEMENTS ROWS INNER COLS") }
+    return u64(n.value)
+}
+
+fn putWord(mut file: byteVector, n: u64) {
+    push(mut file, n & 255)
+    push(mut file, (n >> 8) & 255)
+    push(mut file, (n >> 16) & 255)
+    push(mut file, n >> 24)
+}
+
+fn put(mut file: byteVector, values: f32[]) {
+    for i in 0..values.len { putWord(mut file, u64(f32Bits(values[i]))) }
+}
+
+fn putWords(mut file: byteVector, values: u32[]) {
+    for i in 0..values.len { putWord(mut file, u64(values[i])) }
+}
+
+fn main() {
+    path = arg(1)
+    elements = size(2)
+    rows = size(3)
+    inner = size(4)
+    cols = size(5)
+    file = byteVector()
+
+    x = f32s(elements)
+    y = f32s(elements)
+    inputs.numbers(1, mut x)
+    inputs.numbers(2, mut y)
+    each = f32s(elements)
+    linear.multiply(x, y, mut each)
+    put(mut file, each)
+    linear.scaleAdd(f32(1.7), x, mut y)
+    put(mut file, y)
+    inputs.unusual(mut x)
+    linear.multiply(x, y, mut each)
+    put(mut file, each)
+
+    a = f32s(rows * inner)
+    b = f32s(inner * cols)
+    column = f32s(inner)
+    inputs.numbers(3, mut a)
+    inputs.numbers(4, mut b)
+    inputs.numbers(5, mut column)
+    moved = f32s(rows)
+    linear.timesVector(a, column, mut moved)
+    put(mut file, moved)
+    out = f32s(rows * cols)
+    linear.product(a, b, rows, inner, cols, mut out)
+    put(mut file, out)
+    turned = f32s(rows * inner)
+    linear.transpose(a, rows, inner, mut turned)
+    put(mut file, turned)
+
+    left = u32s(rows * inner)
+    right = u32s(inner * cols)
+    inputs.words(6, mut left)
+    inputs.words(7, mut right)
+    whole = u32s(rows * cols)
+    linear.productWords(left, right, rows, inner, cols, mut whole)
+    putWords(mut file, whole)
+
+    data = heap(file.len)
+    for i in 0..file.len { data[i] = file[i] }
+    written = writeBlob(path, freeze(data))
+    if !written.ok { fail(written.error) }
+}
