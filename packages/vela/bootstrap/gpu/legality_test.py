@@ -455,6 +455,25 @@ for i in 0..n {
     for j in 0..m { t = t * q }
     out[i] = out[i] + t
 }""", [Run(n=299, device=True), Run()]),
+    "trap before a loop without checks": ("""
+for i in 0..out.len {
+    t = a[i + k]
+    sum = u32(1)
+    for j in 0..3 { sum = sum * q + t }
+    out[i] = sum
+}""", runs(0) + runs(1, device=False)),
+    "trap before a loop over elements": ("""
+for mut e in out {
+    t = e / (e / u32(65536) + u32(1)) + a[k + 400 * u64(e & u32(k & 1))]
+    for j in 0..3 { t = t * q + u32(j) }
+    e = t
+}""", runs(0) + runs(1, 400, device=False)),
+    "trap within a loop before the store": ("""
+for i in 0..out.len {
+    sum = u32(1)
+    for j in 0..3 { sum = sum * q + a[i + k * j] }
+    out[i] = sum
+}""", runs(0) + runs(1, 300, device=False)),
     "trap before continue": ("""
 for i in 0..n {
     t = a[i + 101]
