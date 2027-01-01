@@ -17,9 +17,11 @@ import sys
 SUBJECTS = ("vela-gpu", "vela-auto", "metal")
 MARGIN = 0.03
 ALPHA = 0.05
-RULE = (f"Each cell is the time of the rival divided by the time of the subject, so a number above 1 means "
-        f"that the subject is faster. W is a win and L a loss: an exact sign test over the paired rounds gives "
-        f"p <= {ALPHA} and the medians differ by at least {MARGIN:.0%}. Everything else is inconclusive, =.")
+RULE = (f"Ratios are the time of the rival divided by the time of the program in the title, so a number above 1 "
+        f"means that this program is faster. W is a win and L a loss: an exact sign test over the paired rounds gives "
+        f"p <= {ALPHA} and the medians differ by at least {MARGIN:.0%}. Everything else is inconclusive, =. The tables "
+        f"of first sizes name the smallest size that wins together with every larger one. The word only marks a win "
+        f"at nothing but the largest size.")
 
 
 def compare(ours, theirs):
@@ -142,7 +144,7 @@ def table(report, kind, ours):
     names = sorted(names, key=order)
     lines = markdown(["workload", "size", f"{ours} ms", *names],
                      [[title, size, time, *(cells.get(n, "") for n in names)] for title, size, time, cells in found])
-    return lines + [""] + ["- " + note for note in sorted(notes)] + ([""] if notes else [])
+    return lines + ([""] if notes else []) + ["- " + note for note in sorted(notes)]
 
 
 def crossover(results):
@@ -238,14 +240,14 @@ def render(report, subjects=("vela-gpu", "vela-auto")):
     facts = report["machine"]
     lines = [f"{facts['cpu']}, {facts['cores']} cores, macOS {facts['os']}, commit {report['revision']['commit'][:12]}"
              + ("" if report["revision"]["clean"] else " with local changes")
-             + f", load average {report['load_before'][0]:.1f} to {report['load_after'][0]:.1f}.", ""]
+             + f", load average {report['load_before'][0]:.1f} to {report['load_after'][0]:.1f}.", "", RULE, ""]
     sections = [("Not measured", rejections(report)), ("What ran on the device", places(report)),
                 ("Cold start, whole process", cold_table(report))]
     for ours in subjects:
         for kind, text in (("complete", "Complete process with one repetition"), ("warm", "One warm repetition")):
             lines_of = table(report, kind, ours)
             if lines_of:
-                sections.append((f"{text}, {ours}", [RULE, "", *lines_of]))
+                sections.append((f"{text}, {ours}", lines_of))
                 sections.append((f"{text}, first size from which {ours} always wins", crossings(report, kind, ours)))
     sections.append(("Device time per repetition", device_table(report)))
     for title, body in sections:
