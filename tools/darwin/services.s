@@ -95,7 +95,8 @@ Lservice_next:
     and x11, x11, #-8
     stp xzr, xzr, [x20]
     strh w11, [x20, #16]
-    strb wzr, [x20, #18]
+    ldrb w12, [x0, #20]             // DT values match Linux, zero is unknown
+    strb w12, [x20, #18]
     add x12, x20, #19
     add x20, x20, x11
     add x23, x23, x11
