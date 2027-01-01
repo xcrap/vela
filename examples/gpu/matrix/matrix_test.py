@@ -26,8 +26,10 @@ SIZES = [
     (2, 1, 9, 1), (17, 7, 1, 5), (63, 13, 17, 11), (1025, 33, 65, 31),
     (100003, 127, 129, 131), (1 << 20, 300, 257, 311),
 ]
-# The functions of linear.vel with one offered loop each.
-KERNELS = {"multiply", "scaleAdd", "timesVector", "product", "transpose", "productWords"}
+# The functions of linear.vel with one offered loop each. A trace names them with
+# the module in front.
+KERNELS = {"linear_" + name for name in
+           ("multiply", "scaleAdd", "timesVector", "product", "transpose", "productWords")}
 
 
 def run(*args, status=0, **env):
@@ -115,7 +117,7 @@ class Matrix(unittest.TestCase):
                 self.assertEqual(KERNELS - done, set(), stderr)
                 # multiply runs a second time with a NaN and subnormal numbers.
                 lost = [line["place"] for line in trace(stderr, "fallback")]
-                self.assertEqual(lost, ["multiply"], stderr)
+                self.assertEqual(lost, ["linear_multiply"], stderr)
 
     def test_the_flag_keeps_the_output(self):
         program = self.flagged("main")
