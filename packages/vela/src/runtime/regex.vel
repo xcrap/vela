@@ -723,8 +723,10 @@ fn follow(code: u64[], mut memo: u64[], first: u64, before: u64, after: u64) {
     count = memo[u64(Memo.Length)]
     memo[stack] = first
     top = 1
+    visited = 0
     while top != 0 {
         top = top - 1
+        visited = visited + 1
         at = memo[stack + top]
         if memo[memoSeen + at] == stamp { continue }
         memo[memoSeen + at] = stamp
@@ -753,6 +755,7 @@ fn follow(code: u64[], mut memo: u64[], first: u64, before: u64, after: u64) {
         }
     }
     memo[u64(Memo.Length)] = count
+    memo[u64(Memo.Work)] = memo[u64(Memo.Work)] + visited
 }
 
 fn freshList(mut memo: u64[]) {
@@ -790,7 +793,7 @@ fn advance(code: u64[], sets: u64[], entry: u64, mut memo: u64[], from: u64, cou
         for i in 0..total { memo[source + i] = memo[list + i] }
     }
     freshList(mut memo)
-    memo[u64(Memo.Work)] = memo[u64(Memo.Work)] + count + 1
+    memo[u64(Memo.Work)] = memo[u64(Memo.Work)] + count + total + 1
     matched = false
     for i in 0..total {
         word = code[memo[source + i]]
@@ -830,17 +833,39 @@ fn settle(code: u64[], mut memo: u64[], flags: u64, context: u64) -> u64 {
     return result
 }
 
-// Without preferences, states with the same instructions are the same.
+// Without preferences, states with the same instructions are the same. Mark
+// each instruction in a bitmap and read them back in order. The list has no
+// instruction twice. Nothing reads the entered instructions after settle, so
+// their place, one word for each instruction, can hold the bitmap.
 fn sortList(mut memo: u64[]) {
     list = memo[u64(Memo.List)]
-    for i in 1..memo[u64(Memo.Length)] {
-        value = memo[list + i]
-        j = i
-        while j > 0 && memo[list + j - 1] > value {
-            memo[list + j] = memo[list + j - 1]
-            j = j - 1
+    bits = memo[u64(Memo.Roots)]
+    last = 0
+    for i in 0..memo[u64(Memo.Length)] {
+        if memo[list + i] > last { last = memo[list + i] }
+    }
+    for i in 0..last / 64 + 1 { memo[bits + i] = 0 }
+    for i in 0..memo[u64(Memo.Length)] {
+        at = memo[list + i]
+        memo[bits + at / 64] = memo[bits + at / 64] | (1 << (at & 63))
+    }
+    count = 0
+    for i in 0..last / 64 + 1 {
+        word = memo[bits + i]
+        at = i * 64
+        while word != 0 {
+            if (word & 255) == 0 {
+                word = word >> 8
+                at = at + 8
+                continue
+            }
+            if (word & 1) != 0 {
+                memo[list + count] = at
+                count = count + 1
+            }
+            word = word >> 1
+            at = at + 1
         }
-        memo[list + j] = value
     }
 }
 
@@ -921,7 +946,10 @@ fn beginAll(code: u64[], entry: u64, columns: u64, searchFlag: u64, mut table: u
     memo[memoStart + 2] = begin(code, entry, columns, searchFlag, mut table, mut memo, byWord)
 }
 
-const workLimit = 300000
+// How many instructions to visit for one table. The states do not tell the
+// work, since one that waits for the next byte to decide an assertion is
+// short, but each of its entries can visit the whole program.
+const workLimit = 2000000
 
 // Fill a whole table. False if it needs more room or time.
 fn fill(code: u64[], sets: u64[], sample: u8[], entry: u64, columns: u64, searchFlag: u64, mut table: u32[], mut memo: u64[]) -> bool {
@@ -931,8 +959,8 @@ fn fill(code: u64[], sets: u64[], sample: u8[], entry: u64, columns: u64, search
     while id < memo[u64(Memo.Count)] {
         for column in 0..columns {
             if extend(code, sets, sample, entry, columns, mut table, mut memo, id * columns, column) == isUnknown { return false }
+            if memo[u64(Memo.Work)] > workLimit { return false }
         }
-        if memo[u64(Memo.Work)] > workLimit { return false }
         id = id + 1
     }
     return true
@@ -1909,29 +1937,37 @@ fn count(p: Pattern, data: u8[]) -> u64 {
         }
         return total
     }
-    if p.least == 0 {
-        last = none
-        while at <= data.len {
-            m = find(p, data, at)
-            if !m.found { return total }
-            if m.start == m.end && m.end == last {
-                at = at + 1
-                continue
-            }
-            total = total + 1
-            at = m.end
-            last = m.end
-        }
-        return total
+    if p.complete {
+        if p.least == 0 { return countEnds(p, data) }
+        return countTable(p, data)
     }
-    if p.complete { return countTable(p, data) }
     table = lazyRows(p.columns)
     memo = lazyMemo(p.code.len, p.columns)
-    end = lazyEnd(p, data, 0, false, mut table, mut memo)
-    while end != none && end > at {
-        total = total + 1
-        at = end
+    last = none
+    while at <= data.len {
         end = lazyEnd(p, data, at, false, mut table, mut memo)
+        if end == none { return total }
+        if end != last { total = total + 1 }
+        last = end
+        if end <= at { at = at + 1 }
+        else { at = end }
+    }
+    return total
+}
+
+// Count by the ends of the matches. One that ends where the last one did is
+// empty and right behind it, so it does not count.
+fn countEnds(p: Pattern, data: u8[]) -> u64 {
+    total = 0
+    at = 0
+    last = none
+    while at <= data.len {
+        end = endFrom(p, data, at, false)
+        if end == none { return total }
+        if end != last { total = total + 1 }
+        last = end
+        if end <= at { at = at + 1 }
+        else { at = end }
     }
     return total
 }

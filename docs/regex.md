@@ -103,7 +103,8 @@ A search works on bytes and accepts any data, including invalid UTF-8. A charact
 | `count` | `a(a{40})*z\|a` | 250,000 | 0.20 s |
 | `count` | `a(a{40})*z\|a` | 1,000,000 | 0.93 s |
 | `count` | `a(a{400})*z\|a` | 500,000 | 2.93 s |
-| `count` | `(a[^z]*z)?` | 20,000 | 0.12 s |
+| `count` | `(a[^z]*z)?` | 20,000 | 0.07 s |
+| `count` | `(a[^z]*z)?` | 40,000 | 0.26 s |
 
 `count` remembers where earlier searches read on in vain. The cost per match then depends on the number of states that the pattern can be in at one offset, 41 for `a(a{40})*z|a`, and hardly on the length of the text. This needs a complete table and a pattern that cannot match the empty text, so the time for `(a[^z]*z)?` grows by four when the text doubles. `count` also looks for such a pattern only once every 256 matches. For input from strangers use `lines` or `countLines`, or limit the text with `view`.
 
@@ -113,6 +114,6 @@ A loop over `line` has a fixed cost for each call. It is high for a pattern with
 
 `compile` returns a failure with the reason and the byte offset for an invalid pattern. It also refuses a pattern over 16,384 bytes, a program over 8,192 instructions, a repeat count over 1,000 and groups more than 128 deep. Backreferences, named groups and look-around are not supported.
 
-Most patterns get a complete table when they are compiled. If that table would pass 65,536 entries, each search builds the rows it needs in a table of that size. When the rows do not fit, the search continues without a table. It is slower then, but still linear.
+Most patterns get a complete table when they are compiled. If that table would pass 65,536 entries, each search builds the rows it needs in a table of that size. When the rows do not fit, the search continues without a table. It is slower then, but still linear. The time for each byte grows with the size of the program, so a pattern close to the limit of 8,192 instructions can take milliseconds for a short text. `compile` also limits its own work, whatever the nesting of the pattern.
 
 The search looks for byte sequences that every match must contain and only examines the places or lines that have one. On Apple silicon the scanning loops use NEON. Every other target runs the same search in Vela and gives the same answers.
