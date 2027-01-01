@@ -25,7 +25,7 @@ fn main() {
 
 `limit` is the largest output that you accept. A small input can expand about a thousand times, so choose it from what the program can use. One byte buffer holds at most 1 GiB, and a larger limit acts like 1 GiB. Stream anything larger.
 
-Every problem is a failure with one of these messages. None of them traps, and none reads or writes outside the buffers. After a failure the contents of `out` are unspecified.
+Every problem is a failure with one of these messages. None of them traps, and none reads or writes outside the buffers. Bytes of `out` behind the returned size are unspecified. After a failure all of its contents are.
 
 - `truncated stream`
 - `output is larger than the limit`, or `output buffer is too small` from the `Into` forms
@@ -75,7 +75,8 @@ fn main() {
 ```
 
 - Pass the same `out`, of at least 64 KiB, in every call and do not change it. Later matches copy from it. A larger buffer moves less data.
-- The new bytes lie from `step.start` up to `step.stop`. Use them before the next call.
+- The whole of `out` belongs to the decoder until the stream ends. Each call may change any byte of it from `step.stop` to its end, and a slide moves older bytes. Keep nothing else in it.
+- The new bytes lie from `step.start` up to `step.stop`. The bytes of a step are valid only until the next call.
 - `step.read` bytes of the piece were consumed. Pass the rest again. When `step.stop` equals `out.len`, more output may be waiting even if all input was read.
 - `step.done` reports the end of a stream with a valid checksum. For gzip, more input after that starts another member. The caller decides what an input that ends without `done` means.
 - The state is a word array whose layout is private. A program that changes it gets unspecified output, a failure or a failed bounds check. The call still ends and stays inside the buffers.

@@ -169,6 +169,8 @@ int main(void) {
         room = room + 7 & ~7ull;
         for (size_t i = 0; i < room; i++) out[i] = next();
         ((uint64_t *)out)[-1] = room;
+        uint64_t before[16];  // an unmapped page follows out, and these words precede its length
+        for (int i = 0; i < 16; i++) before[i] = ((uint64_t *)out)[-2 - i] = next();
         memset(&z, 0, sizeof z);
         need(!inflateInit2(&z, -15), "inflateInit2");
         z.next_in = in + from; z.avail_in = n + spare; z.next_out = wanted; z.avail_out = room + 1;
@@ -186,6 +188,8 @@ int main(void) {
         if (bad == 5) { cell[1] = (uint64_t)out; cell[0] = room; at = 0; }
         uint64_t found = kernel_whole(data, at, to);
         need(!bad || found == 1, "whole accepted a bad argument");
+        need(((uint64_t *)out)[-1] == room, "whole changed the length of the output");
+        for (int i = 0; i < 16; i++) need(((uint64_t *)out)[-2 - i] == before[i], "whole wrote before the output");
         if (bad) { odd++; continue; }
         if (found == 1) continue;
         need(good && found == (read << 32 | wrote) && !memcmp(out, wanted, wrote), "whole decoded something else than zlib");

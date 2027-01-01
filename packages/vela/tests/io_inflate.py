@@ -310,6 +310,71 @@ fn main() {
 """
 
 
+# Prints what every call reports and a checksum of the bytes it vouches for.
+# The buffers around out must keep their contents. Bytes of out behind the end
+# are left out, since the kernel may change them and the Vela body does not.
+REPORTS = """import MODULE
+
+fn intact(data: u8[]) -> bool {
+    for b in data { if b != 170 { return false } }
+    return true
+}
+
+fn fill(mut data: u8[]) { for i in 0..data.len { data[i] = 170 } }
+
+fn into(kind: u64, data: u8[], mut out: u8[]) -> Result<u64> {
+    if kind == 0 { return MODULE.inflateInto(data, mut out) }
+    if kind == 1 { return MODULE.unzlibInto(data, mut out) }
+    return MODULE.gunzipInto(data, mut out)
+}
+
+fn start(kind: u64) -> u64[] {
+    if kind == 0 { return MODULE.decoder(MODULE.Format.Raw) }
+    if kind == 1 { return MODULE.decoder(MODULE.Format.Zlib) }
+    return MODULE.decoder(MODULE.Format.Gzip)
+}
+
+fn number(digits: string) -> u64 {
+    n = 0
+    for c in digits { n = n * 10 + c - '0' }
+    return n
+}
+
+// PROGRAM FILE KIND OUT PIECE, where a piece of 0 bytes stands for an Into form
+fn main() {
+    data = readBlob(arg(1))?
+    kind = number(arg(2))
+    before = heap(4096)
+    out = heap(number(arg(3)))
+    after = heap(4096)
+    fill(mut before)
+    fill(mut out)
+    fill(mut after)
+    piece = number(arg(4))
+    if piece == 0 {
+        size = into(kind, data, mut out)?
+        print(text(size) + " " + text(MODULE.crc32(view(out, 0, size), 0)))
+    } else {
+        state = start(kind)
+        at = 0
+        while true {
+            n = piece
+            if n > data.len - at { n = data.len - at }
+            step = MODULE.decode(mut state, view(data, at, n), mut out)?
+            at = at + step.read
+            new = step.stop - step.start
+            done = 0
+            if step.done { done = 1 }
+            print(text(step.start) + " " + text(step.stop) + " " + text(step.read) + " " + text(done) + " " +
+                text(MODULE.crc32(view(out, step.start, new), 0)))
+            if at == data.len && step.stop < out.len { break }
+        }
+    }
+    if !intact(before) || !intact(after) { print("changed a neighbour") }
+}
+"""
+
+
 def forged_state(rng):
     """A decoder state that no stream can produce."""
     def value():
@@ -338,9 +403,13 @@ class Decompression(unittest.TestCase):
         (cls.work / "plain.vel").write_text((RUNTIME / "inflate.vel").read_text() + "\n" + (RUNTIME / "checksum.vel").read_text())
         cls.programs = []
         for module in ("flate", "plain"):
-            (cls.work / f"{module}_main.vel").write_text(DECODE.replace("MODULE", module))
-            run(ROOT / "vela", "build", cls.work / f"{module}_main.vel", "-o", cls.work / module)
-            cls.programs.append(cls.work / module)
+            cls.programs.append(cls.build(module, DECODE, "main"))
+
+    @classmethod
+    def build(cls, module, source, name):
+        (cls.work / f"{module}_{name}.vel").write_text(source.replace("MODULE", module))
+        run(ROOT / "vela", "build", cls.work / f"{module}_{name}.vel", "-o", cls.work / f"{module}-{name}")
+        return cls.work / f"{module}-{name}"
 
     @classmethod
     def tearDownClass(cls):
@@ -402,6 +471,32 @@ class Decompression(unittest.TestCase):
                 form = rng.randrange(3)
                 streams.append((form, pack(body, level, form, strategy, memory, window)))
         self.assertEqual(self.agree(streams), 3 * len(streams))
+
+    def test_reports_of_both_builds(self):
+        """Every step and every returned size must agree, and so must the bytes
+        they vouch for. What lies behind them in out is unspecified."""
+        programs = [self.build(module, REPORTS, "reports") for module in ("flate", "plain")]
+        rng = random.Random(8)
+        text, noise = dictionary_text(rng, 300000), rng.randbytes(90000)
+        bodies = [text[:1000], text[:16384], text, noise, text[:50000] + noise[:70000] + text[50000:120000]]
+        slides = 0
+        for i, body in enumerate(bodies):
+            form = i % 3
+            path = self.work / "stream"
+            path.write_bytes(pack(body, 6, form, memory=1 + i * 2))
+            whole = f"{len(body)} {zlib.crc32(body)}\n"
+            for spare in (0, 1, 7, 40, 200, 5000):
+                for program in programs:
+                    self.assertEqual(run(program, path, form, len(body) + spare, 0).decode(), whole, (program.name, i, spare))
+            for room in (65536, 70001, 400000):
+                for piece in (97, 1000, 4096, 65536):
+                    first, second = (run(program, path, form, room, piece, timeout=120).decode() for program in programs)
+                    self.assertEqual(first, second, (i, room, piece))
+                    steps = [line.split() for line in first.splitlines()]
+                    self.assertEqual(sum(int(s[1]) - int(s[0]) for s in steps), len(body), (i, room, piece))
+                    self.assertEqual(steps[-1][3], "1", (i, room, piece))
+                    slides += sum(int(a[1]) > int(b[0]) for a, b in zip(steps, steps[1:]))
+        self.assertGreater(slides, 50)
 
     def test_every_truncation(self):
         rng = random.Random(3)

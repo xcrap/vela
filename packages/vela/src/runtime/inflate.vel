@@ -1,5 +1,7 @@
-// Public: Format, Step, inflate, inflateInto, unzlib, unzlibInto, gunzip,
-//   gunzipInto, decoder, decode
+// Public: Format, Step, inflate, unzlib, gunzip, decoder
+// Public into out (bytes behind the returned size are unspecified): inflateInto,
+//   unzlibInto, gunzipInto
+// Public in pieces (out belongs to the decoder, a step is valid until the next call): decode
 // Decompression of RFC 1951 streams and their zlib and gzip wrappers.
 //
 // Every entry point drives one resumable decoder whose state is a word array.
@@ -724,7 +726,8 @@ fn unzlib(data: u8[], limit: u64) -> Result<Blob> { return inflateOwned(data, li
 fn gunzip(data: u8[], limit: u64) -> Result<Blob> { return inflateOwned(data, limit, 2) }
 
 // Decode a whole stream into out and return the number of bytes written.
-// After a failure the contents of out are unspecified.
+// Bytes of out behind the returned size are unspecified, and after a failure
+// all of them are.
 fn inflateInto(data: u8[], mut out: u8[]) -> Result<u64> { return inflateFill(data, mut out, 0) }
 fn unzlibInto(data: u8[], mut out: u8[]) -> Result<u64> { return inflateFill(data, mut out, 1) }
 fn gunzipInto(data: u8[], mut out: u8[]) -> Result<u64> { return inflateFill(data, mut out, 2) }
@@ -744,7 +747,9 @@ fn inflateSlide(mut out: u8[], from: u64, count: u64) {
 
 // Decode as much of the next piece as fits. Pass the same out every time
 // and leave its contents alone, because later matches copy from them. The
-// new bytes lie between start and stop. Call again with the unread rest of
+// whole of out belongs to the decoder until the stream ends, and any byte
+// from stop on may change. The new bytes lie between start and stop, and are
+// valid only until the next call. Call again with the unread rest of
 // the piece until read covers it and stop is below out.len. done reports
 // the end of a stream. For gzip, more input then starts another member.
 fn decode(mut state: u64[], data: u8[], mut out: u8[]) -> Result<Step> {
