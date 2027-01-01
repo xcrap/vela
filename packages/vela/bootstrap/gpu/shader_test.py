@@ -6,6 +6,7 @@ function, testing/device.m runs the kernels, and the same source compiled by
 one bad element hides no other.
 """
 import itertools
+import os
 from pathlib import Path
 import random
 import re
@@ -764,6 +765,165 @@ class Control(unittest.TestCase):
             kernel = text.split(f"// {name}\n")[1].split("\n}\n")[0]
             self.assertNotIn("trap", kernel)
             self.assertNotIn("len_", kernel)
+
+
+# Metal's compiler crashes on the closed form of a 64-bit sum over counters. A
+# crash also breaks the other kernels that the same program compiles.
+SUMS = """
+fn sumTo(n: u64) -> u64 {
+    t = 0
+    for j in 0..n { t = t + j }
+    return t
+}
+fn k_sum(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..i { t = t + j }
+        big[i] = t
+    }
+}
+fn k_scaled(k: u64, mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..i { t = t + j * k }
+        big[i] = t
+    }
+}
+fn k_squares(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..i { t = t + j * j }
+        big[i] = t
+    }
+}
+fn k_signed(mut big: u64[]) {
+    for i in 0..big.len {
+        t = i64(0)
+        for j in 0..i { t = t - i64(j) }
+        big[i] = u64(t)
+    }
+}
+fn k_while(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        j = 0
+        while j < i {
+            t = t + j
+            j = j + 1
+        }
+        big[i] = t
+    }
+}
+fn k_called(mut big: u64[]) {
+    for i in 0..big.len { big[i] = sumTo(i) }
+}
+fn k_masked(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..(i & 3) { t = t + j }
+        big[i] = t
+    }
+}
+fn k_left(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..i {
+            t = t + j
+            if t > 5000 { break }
+        }
+        big[i] = t
+    }
+}
+fn k_swapped(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..i {
+            s = t + j
+            t = s
+        }
+        big[i] = t
+    }
+}
+fn k_twoCounters(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        c = 1
+        for j in 0..i {
+            t = t + c
+            c = c + 2
+        }
+        big[i] = t
+    }
+}
+fn k_nested(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..(i & 31) {
+            for k in 0..j { t = t + k + j }
+        }
+        big[i] = t
+    }
+}
+fn k_twoSums(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        w = 0
+        for j in 0..i {
+            t = t + j
+            w = w + t
+        }
+        big[i] = w
+    }
+}
+fn k_loads(a: u64[], mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..a.len {
+            x = a[j]
+            t = t + x
+        }
+        big[i] = t
+    }
+}
+"""
+
+
+class Sums(unittest.TestCase):
+    def test_sums_over_counters_compile_and_match(self):
+        program = Program(SUMS)
+        for name in program.order:
+            with self.subTest(name):
+                values = [[3 << 40, 5, TOP]] if name == "k_loads" else [7 << 33] if name == "k_scaled" else []
+                values += [[0] * 300]
+                faults, got = program.on_device(name, values, 300)
+                self.assertEqual(set(faults), {0})
+                self.assertEqual(got, program.on_cpu(name, values))
+
+    def test_whole_program(self):
+        # The planner also reads main, whose statements never occur in a kernel.
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "sum.vel"
+            source.write_text("""
+fn work(mut big: u64[]) {
+    for i in 0..big.len {
+        t = 0
+        for j in 0..i { t = t + j }
+        big[i] = t
+    }
+}
+
+fn main() {
+    big = array(300)
+    work(mut big)
+    print(big[299])
+}
+""")
+            run([ROOT / "vela", "build", source, "--with-gpu", "-o", Path(folder) / "sum"])
+            clean = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+            done = subprocess.run([Path(folder) / "sum"], capture_output=True, timeout=60,
+                                  env={**clean, "VELA_GPU": "force", "VELA_GPU_TRACE": "1"})
+            self.assertEqual(done.stdout, b"44551\n")
+            self.assertRegex(done.stderr, rb"dispatches=1 fallbacks=0")
 
 
 class Written:

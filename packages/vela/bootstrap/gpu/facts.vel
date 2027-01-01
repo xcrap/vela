@@ -12,7 +12,7 @@
 // once, when it is assigned.
 //
 // kinds belongs to the planner except for bit 36, set here on a node whose
-// subtree contains a check. info runs parallel to the declarations d. At a
+// subtree contains a check, and for bits 31 and 38, see prove. info runs parallel to the declarations d. At a
 // function it has bit 0 after emission, bit 1 if it takes the trap word, bit
 // 2 if it can set it and bit 3 if it returns a checked float. At each of its
 // parameters it has bit 0 for a checked float.
@@ -56,6 +56,65 @@ fn prove(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: u
         if key == "u32" && most <= 0xffffffff { kinds[n] = kinds[n] | (1 << 34) }
         if key == "f32" && most >> 53 == 0 { kinds[n] = kinds[n] | (1 << 38) }
     }
+    sums(d, nodes, mut kinds, links, b)
+}
+
+// Metal's compiler replaces a sum over loop counters by its closed form. In 64
+// bits that takes a product of 65 bits, on which the compiler crashes. Bit 31
+// marks the assignments that may be part of such a sum, and the shader then
+// hides their value. Anything loaded from an array prevents the replacement by
+// itself.
+fn sums(d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[]) {
+    counting = array(b[0] + 1)
+    // A name may follow a counter through others that are assigned later.
+    for turn in 0..3 {
+        for n in 1..d[1] {
+            kind = nodes[5*n] & 255
+            g = links[n]
+            if g == 0 { continue }
+            if kind == tree.kindRange() { counting[g] = 1 }
+            item = nodes[5*n+3]
+            if kind != tree.kindAssign() || !plain(nodes, item) { continue }
+            follows = mentions(nodes, links, counting, item, g)
+            // j = j + 1 makes a counter too.
+            before = counting[g]
+            counting[g] = 1
+            if !mentions(nodes, links, counting, item, 0) { counting[g] = before }
+            t = kinds[item] & 255
+            if follows && (t == 1 || t == 2) && kinds[n] >> 35 & 1 == 0 { kinds[n] = kinds[n] | (1 << 31) }
+        }
+    }
+}
+fn hides(kinds: u64[], n: u64) -> bool { return kinds[n] >> 31 & 1 == 1 }
+
+// Only numbers, names, operators and calls. Other kinds of nodes load
+// something or cannot occur in a kernel, and their words may not be nodes.
+fn plain(nodes: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindNum() || kind == tree.kindVar() || kind == tree.kindLen() { return true }
+    if kind == tree.kindBinary() { return plain(nodes, nodes[5*n+2]) && plain(nodes, nodes[5*n+3]) }
+    if kind != tree.kindUnary() && kind != tree.kindCall() { return false }
+    child = nodes[5*n+3]
+    while child != 0 {
+        if !plain(nodes, child) { return false }
+        child = nodes[5*child+4]
+    }
+    return true
+}
+
+// Whether a plain expression reads a counting name besides one.
+fn mentions(nodes: u64[], links: u64[], counting: u64[], n: u64, besides: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindVar() { return links[n] != besides && counting[links[n]] == 1 }
+    if kind == tree.kindNum() || kind == tree.kindLen() { return false }
+    if kind == tree.kindBinary() && mentions(nodes, links, counting, nodes[5*n+2], besides) { return true }
+    child = nodes[5*n+3]
+    while child != 0 {
+        if mentions(nodes, links, counting, child, besides) { return true }
+        if kind == tree.kindBinary() { return false }
+        child = nodes[5*child+4]
+    }
+    return false
 }
 
 fn line(mut out: byteVector, p: u64[]) {

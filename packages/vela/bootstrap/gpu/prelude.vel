@@ -18,7 +18,8 @@ fn fromSigned() -> u64 { return 12 }
 fn toWord() -> u64 { return 13 }
 fn toSigned() -> u64 { return 14 }
 fn quiet() -> u64 { return 15 }
-fn count() -> u64 { return 16 }
+fn apart() -> u64 { return 16 }
+fn count() -> u64 { return 17 }
 
 // Metal fuses a product and a sum even in its safe mode unless contraction
 // is off. Vela rounds each operation.
@@ -116,6 +117,11 @@ fn code(id: u64) -> string {
             "    const ulong digits = (size & 0x007fffffu) | 0x00800000u;\n" +
             "    const ulong whole = power > 150u ? digits << (power - 150u) : digits >> (150u - power);\n" +
             "    return long(negative ? 0ul - whole : whole);\n}\n"
+    }
+    if id == apart() {
+        // The same number. See sums in facts.vel.
+        return "\nstatic ulong vela_apart(ulong x) { return as_type<ulong>(uint2(uint(x), uint(x >> 32))); }\n" +
+            "static long vela_apart(long x) { return long(vela_apart(ulong(x))); }\n"
     }
     return "\nstatic uint vela_quiet(uint bits) {\n" +
         "    return (bits & 0x7fffffffu) > 0x7f800000u ? bits | 0x00400000u : bits;\n}\n"

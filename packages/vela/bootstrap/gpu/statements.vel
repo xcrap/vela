@@ -109,7 +109,12 @@ fn assign(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
     }
     spelling.variable(words, mut out, name)
     spelling.add(mut out, " = ")
+    if facts.hides(kinds, n) {
+        facts.helper(mut p, prelude.apart())
+        spelling.add(mut out, "vela_apart(")
+    }
     expressions.formed(words, d, nodes, kinds, info, mut p, mut out, item, slot >> 8 & 1 == 1)
+    if facts.hides(kinds, n) { spelling.add(mut out, ")") }
     spelling.add(mut out, ";")
     if slot >> 9 & 1 == 0 { return }
     // An assignment to the element of a mutable loop reaches the array at once.
