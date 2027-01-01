@@ -135,6 +135,8 @@ class Generated(unittest.TestCase):
         # This also builds the planner, which the other tests run directly.
         subprocess.run([ROOT / "vela", "build", start, "--with-gpu", "-o", cls.work / "start"], check=True, capture_output=True, env=environment())
         cls.seen = Counter()
+        # The Vela text behind each Metal text, for sanitizer_test.py.
+        cls.programs = {}
 
     @classmethod
     def tearDownClass(cls):
@@ -154,6 +156,7 @@ class Generated(unittest.TestCase):
             source = metal(assembly)
             if source:
                 self.assertEqual(silent(assembly, source), [], path)
+                self.programs[source] = outputs[1].read_text()
             return source
 
     def read(self, name, source):
@@ -189,6 +192,7 @@ class Generated(unittest.TestCase):
             paths = [self.work / f"{name}.{end}" for end in ("vel", "metal", "s")]
             paths[0].write_text(text)
             subprocess.run([shader_test.Program.fixture, *paths], check=True, capture_output=True)
+            self.programs[paths[1].read_text()] = text
             self.read(name, paths[1].read_text())
             self.assertEqual(silent(paths[2].read_bytes(), paths[1].read_text()), [], name)
 
