@@ -122,7 +122,7 @@ fn dependency(owner: string, name: string, mut modules: stringVector, mut index:
         fail("duplicate import " + name)
     }
     target = name
-    if (owner == "~reactor" || owner == "~jobs") && name == "sockets" { target = "~sockets" }
+    if (owner == "~reactor" || owner == "~jobs" || owner == "batch") && name == "sockets" { target = "~sockets" }
     else if owner == "~reactor" && name == "jobs" { target = "~jobs" }
     else if (owner == "http" || privateModule(owner)) && name != "scan" && name != "json" &&
         name != "net" && name != "hex" && name != "linuxsys" {
@@ -844,7 +844,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if dependencyName == "sqlite" && meta[8] == 0 {
                 fail("sqlite." + member + " requires vx_sql, unavailable in a Vela-only build")
             }
-            if meta[target+9] != 0 && owner != "http" && owner != "fs" && !privateModule(owner) {
+            if meta[target+9] != 0 && owner != "http" && owner != "fs" && owner != "batch" && !privateModule(owner) {
                 fail("host-only kernel operation " + member)
             }
             qualified(s, i-1, spans, target, mut meta, mut edits)

@@ -1550,7 +1550,8 @@ fn socketCall(key: string) -> bool {
            key == "net_accept" || key == "net_port" || key == "net_peerPort" || key == "net_bind" ||
            key == "net_listen" || key == "net_listenReusable" || key == "net_connect" ||
            key == "net_cancel" || key == "net_close" || key == "net_sendTo" || key == "net_join" ||
-           key == "net_dispatch" || key == "net_spawn" || key == "net_readBatch"
+           key == "net_dispatch" || key == "net_spawn" || key == "net_readBatch" ||
+           key == "net_private_socketBegin" || key == "net_private_socketWord"
 }
 
 fn loadField(s: string, mut p: u64[], record: u64) -> u64 {
