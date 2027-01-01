@@ -23,19 +23,55 @@ def apple(source):
     return source.replace(".section .rodata", ".section __TEXT,__const")
 
 
+# One mistake for every path of the decoder that works on whole windows.
+PLANTED = {
+    "text margin": ("sub x11, x7, #128", "sub x11, x7, #120"),
+    "buffer margin": ("sub x10, x10, #128", "sub x10, x10, #56"),
+    "flags past the range": ("bic x9, x10, x13", "mov x9, x10"),
+    "escape across windows": ("lsr x10, x10, x13", "nop"),
+    "flags past the range after one": ("bic x10, x10, x13", "nop"),
+    "range that ends in an escape": ("cmp x5, x12\n    b.hi .Njson_string_unescape_other", "cmp x5, x12"),
+    "room left in the buffer": ("add x9, x3, x9\n    b .Njson_string_unescape_start",
+                                "add x9, x8, x9\n    b .Njson_string_unescape_start"),
+    "escaped backslash": ("lsl x9, x9, #2\n", "lsl x9, x9, #1\n"),
+    "four units at most": ("orr x13, x13, #0x20000000000", "orr x13, x13, #0x8000000000"),
+    "two or three bytes": ("movi v4.4s, #8, lsl #8", "movi v4.4s, #4, lsl #8"),
+    "letter after f": ("cmhi v7.16b, v30.16b, v5.16b", "cmhs v7.16b, v30.16b, v5.16b"),
+    "units before a pair": ("sub x13, x15, #2", "sub x13, x15, #1"),
+    "second half of a pair": ("lsl x9, x9, #10", "lsl x9, x9, #4"),
+}
+
+
 class StringKernels(NativeCase):
-    @unittest.skipUnless(APPLE, "Apple Silicon kernels")
-    def test_kernels_against_scalar_references(self):
-        source = apple(KERNELS.read_text())
+    def link(self, source, name="kernels"):
+        """Link the kernels with the references. Return the program and the hooked functions."""
         names = re.findall(r"(?m)^// hook user_9600_json_(\w+) ", source)
-        for name in names:
-            source += f"\n.globl _k_{name}\n_k_{name}:\n    b .Njson_{name}\n"
-            source += f".Njson_{name}_body:\n    b _body_{name}\n"
-        listing = self.base / "string.s"
+        for hooked in names:
+            source += f"\n.globl _k_{hooked}\n_k_{hooked}:\n    b .Njson_{hooked}\n"
+            source += f".Njson_{hooked}_body:\n    b _body_{hooked}\n"
+        listing = self.base / f"{name}.s"
         listing.write_text(source)
-        program = self.base / "kernels"
+        program = self.base / name
         self.run_cmd("clang", "-O2", "-Wall", "-Werror", Path(__file__).with_suffix(".c"), listing,
                      "-o", program)
+        return program, names
+
+    @unittest.skipUnless(APPLE, "Apple Silicon kernels")
+    def test_planted_mistakes(self):
+        """The references notice a mistake in every path of the fast decoder."""
+        source = apple(KERNELS.read_text())
+        for number, (name, (right, wrong)) in enumerate(PLANTED.items()):
+            with self.subTest(name):
+                self.assertEqual(source.count(right), 1)
+                program, _ = self.link(source.replace(right, wrong), f"planted{number}")
+                # Only the decoder runs, which takes a few seconds without a mistake.
+                done = subprocess.run([program, "unescape"], capture_output=True, text=True, timeout=300)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertNotIn("ok", done.stdout)
+
+    @unittest.skipUnless(APPLE, "Apple Silicon kernels")
+    def test_kernels_against_scalar_references(self):
+        program, names = self.link(apple(KERNELS.read_text()))
         code = self.run_cmd("objdump", "-d", "--no-show-raw-insn", program).stdout
         # Skip the C code. It may name the kernels' tables in its comments.
         code = code[code.index(f"<.Njson_{names[0]}>:"):code.index(f"<_k_{names[0]}>:")]

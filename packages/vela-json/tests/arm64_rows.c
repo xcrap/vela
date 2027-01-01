@@ -132,6 +132,10 @@ static u64 scan(const char *s, u64 i, int depth) {
     return 0;
 }
 
+u64 body_scan(const char *doc, u64 start, u64 depth) {
+    return scan(doc, start, (int)depth);
+}
+
 // portableRepeat and portableRepeats from portable.vel.
 u64 body_repeat(const char *doc, const char *data, u64 start, u64 count, const Vector *plan, u64 *row) {
     u64 i = start, slot = 0;
@@ -244,7 +248,13 @@ static int value(char *p, int k) {
     }
     case 5: return sprintf(p, "%s", (const char *[]){"true", "false", "null"}[rnd(12) ? rnd(2) : 2]);
     case 6: return sprintf(p, "%s", numbers[rnd(10)]);
-    case 7: return sprintf(p, "%s", nested[rnd(5)]);
+    case 7:
+        if (rnd(40)) return sprintf(p, "%s", nested[rnd(5)]);
+        // Around the limit of 128 levels, of which the record leaves 125.
+        size_t levels = 123 + rnd(5);
+        memset(p, '[', levels);
+        memset(p + levels, ']', levels);
+        return 2 * levels;
     default: return sprintf(p, "%s", bad[rnd(23)]);
     }
 }

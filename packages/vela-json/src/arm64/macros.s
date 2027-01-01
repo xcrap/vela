@@ -41,7 +41,7 @@
     .byte -32, -31, -30, -29, -28, -27, -26, -25, -24, -23, -22, -21, -20, -19, -18, -17
     .byte -16, -15, -14, -13, -12, -11, -10, -9, -8, -7, -6, -5, -4, -3, -2, -1
     .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
-    .byte 16, 17, 18, 19
+    .byte 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
 .endm
 
 // table = address of an njson_float_table, scale8 = register for 10^8. Set
@@ -181,6 +181,466 @@
     njson_float_join \table, \scale8
     add x12, x12, #1
     njson_float_divide x11, x13, \table, x14
+.endm
+
+// Any other number of up to 19 significant digits: with an exponent, with
+// many zeros behind the point or with more than 16 digits and no point. This
+// needs a third table of 800 bytes, in .rodata, 8-byte aligned and under a
+// label of the kernel's own.
+//
+// 10^q = 10^(16k) * 10^b with 0 <= b < 16. The first 42 rows hold 5^(16k) for
+// 16k = -352 to 304, truncated to 128 bits with the top bit set, high word
+// first. At 672 follow 5^0 to 5^15, shifted to the top of 64 bits. Powers of
+// two only change the exponent. number_test.py compares every word with
+// Python integers.
+.macro njson_float_scale_table
+    .quad 0xcd42a11346f34f7d, 0x0092757bf2623727 // -352
+    .quad 0xe3e27a444d8d98b7, 0xfd1b1b2308169b25 // -336
+    .quad 0xfd00b897478238d0, 0x8920b098955522b4 // -320
+    .quad 0x8c71dcd9ba0b4925, 0x9ff0c08b7f1d0b14 // -304
+    .quad 0x9becce62836ac577, 0x4ee367f9430aec32 // -288
+    .quad 0xad1c8eab5ee43b66, 0xda3243650005eecf // -272
+    .quad 0xc0314325637a1939, 0xfa911155fefb5308 // -256
+    .quad 0xd5605fcdcf32e1d6, 0xfb1e4a9a90880a64 // -240
+    .quad 0xece53cec4a314ebd, 0xa4f8bf5635246428 // -224
+    .quad 0x8380dea93da4bc60, 0x4247cb9e59f71e6d // -208
+    .quad 0x91ff83775423cc06, 0x7b6306a34627ddcf // -192
+    .quad 0xa21727db38cb002f, 0xb8ada00e5a506a7c // -176
+    .quad 0xb3f4e093db73a093, 0x59ed216765690f56 // -160
+    .quad 0xc7caba6e7c5382c8, 0xfe64a52ee96b8fc0 // -144
+    .quad 0xddd0467c64bce4a0, 0xac7cb3f6d05ddbde // -128
+    .quad 0xf64335bcf065d37d, 0x4d4617b5ff4a16d5 // -112
+    .quad 0x88b402f7fd75539b, 0x11dbcb0218ebb414 // -96
+    .quad 0x97c560ba6b0919a5, 0xdccd879fc967d41a // -80
+    .quad 0xa87fea27a539e9a5, 0x3f2398d747b36224 // -64
+    .quad 0xbb127c53b17ec159, 0x5560c018580d5d52 // -48
+    .quad 0xcfb11ead453994ba, 0x67de18eda5814af2 // -32
+    .quad 0xe69594bec44de15b, 0x4c2ebe687989a9b3 // -16
+    .quad 0x8000000000000000, 0x0000000000000000 // 0
+    .quad 0x8e1bc9bf04000000, 0x0000000000000000 // 16
+    .quad 0x9dc5ada82b70b59d, 0xf020000000000000 // 32
+    .quad 0xaf298d050e4395d6, 0x9670b12b7f410000 // 48
+    .quad 0xc2781f49ffcfa6d5, 0x3cbf6b71c76b25fb // 64
+    .quad 0xd7e77a8f87daf7fb, 0xdc33745ec97be906 // 80
+    .quad 0xefb3ab16c59b14a2, 0xc5cfe94ef3ea101e // 96
+    .quad 0x850fadc09923329e, 0x03e2cf6bc604ddb0 // 112
+    .quad 0x93ba47c980e98cdf, 0xc66f336c36b10137 // 128
+    .quad 0xa402b9c5a8d3a6e7, 0x5f16206c9c6209a6 // 144
+    .quad 0xb616a12b7fe617aa, 0x577b986b314d6009 // 160
+    .quad 0xca28a291859bbf93, 0x7d7b8f7503cfdcfe // 176
+    .quad 0xe070f78d3927556a, 0x85bbe253f47b1417 // 192
+    .quad 0xf92e0c3537826145, 0xa7709a56ccdf8a82 // 208
+    .quad 0x8a5296ffe33cc92f, 0x82bd6b70d99aaa6f // 224
+    .quad 0x9991a6f3d6bf1765, 0xacca6da1e0a8ef29 // 240
+    .quad 0xaa7eebfb9df9de8d, 0xddbb901b98feeab7 // 256
+    .quad 0xbd49d14aa79dbc82, 0x4b2d8644d8a74e18 // 272
+    .quad 0xd226fc195c6a2f8c, 0x73832eec6fff3111 // 288
+    .quad 0xe950df20247c83fd, 0x47c6b82ef32a2069 // 304
+    .quad 0x8000000000000000, 0xa000000000000000, 0xc800000000000000, 0xfa00000000000000
+    .quad 0x9c40000000000000, 0xc350000000000000, 0xf424000000000000, 0x9896800000000000
+    .quad 0xbebc200000000000, 0xee6b280000000000, 0x9502f90000000000, 0xba43b74000000000
+    .quad 0xe8d4a51000000000, 0x9184e72a00000000, 0xb5e620f480000000, 0xe35fa931a0000000
+.endm
+
+// Read an unsigned JSON number at a cursor.
+//
+// at      = address of the first digit, after any sign. 40 bytes have to be
+//           readable there.
+// table   = address of an njson_float_table, scale8 = 10^8 and scales =
+//           address of an njson_float_scale_table. v16 to v21 come from
+//           njson_float_constants.
+// careful = label for a result close to the middle of two values.
+// other   = label for what this cannot decide: malformed numbers, more than
+//           19 significant or 30 written digits, more than four digits in
+//           the exponent, results below 2^-1022 or from 2^1023, and ties with
+//           a negative power of ten.
+//
+// The caller supplies the labels and this frame:
+//     njson_float_any at, table, scale8, scales, careful, other
+// finish:
+//     njson_float_any_finish other
+//     ...
+// careful:
+//     njson_float_any_careful scales, other
+//     b finish
+//
+// Result after the finish: d0 = correctly rounded magnitude, x12 = bytes
+// consumed. The byte after the number is not checked. Change x11 to x17, v0
+// to v7 and the flags, so none of the arguments may be among them. They and
+// v16 to v21 are intact at every label.
+//
+// With the coefficient w and both powers scaled to fill 64 bits, two high
+// products give H with H <= w * 10^q < H + 3, up to a power of two. H has at
+// most two leading zeros. So a 53-bit result is certain unless its remaining
+// 11 bits lie in the 12 steps up to the middle.
+.macro njson_float_any at, table, scale8, scales, careful, other
+    njson_float_ends \at
+    ldrb w15, [\at, x14]
+    ldrb w17, [\at]
+    // x13 = digits after the point, x16 = 1 for a point. It needs digits.
+    cmp w15, #46
+    csel w13, w13, wzr, eq
+    cset x16, eq
+    ccmp w13, #0, #0, eq
+    b.eq \other
+    // One digit before the point at least, and only one after a zero.
+    cbz w14, \other
+    cmp w17, #48
+    ccmp w14, #1, #4, eq
+    b.ne \other
+    add w12, w14, w13
+    cmp w12, #30
+    b.hi \other
+    // Right-align all digits in v6:v5 and close the gap of the point, as
+    // njson_float_join does.
+    dup v4.16b, w14
+    add x15, \table, x12
+    ldr q5, [x15, #272]
+    ldr q6, [x15, #256]
+    add x12, x12, x16
+    cmge v7.16b, v5.16b, v4.16b
+    cmge v3.16b, v6.16b, v4.16b
+    sub v5.16b, v5.16b, v7.16b
+    sub v6.16b, v6.16b, v3.16b
+    tbl v5.16b, {v0.16b, v1.16b}, v5.16b
+    tbl v6.16b, {v0.16b, v1.16b}, v6.16b
+    njson_float_group v5
+    njson_float_group v6
+    uzp1 v7.4s, v5.4s, v6.4s
+    uzp2 v5.4s, v5.4s, v6.4s
+    mla v5.4s, v7.4s, v21.4s
+    // v5 = numbers below 10^8: digits 1 to 8 and 9 to 16 of the last 16, then
+    // the 16 in front of them. All but three of those have to be zero.
+    umov x11, v5.d[1]
+    ror x11, x11, #32
+    cmp x11, #1000
+    b.hs \other
+    fmov x15, d5
+    mov w14, w15
+    lsr x15, x15, #32
+    madd x11, x11, \scale8, x14
+    madd x11, x11, \scale8, x15
+    // Read an exponent of 0 where none is written. x14 = eight bytes after
+    // the 'e', x16 = 8 for a sign, x17 = bytes of 'e' and sign.
+    add x16, \at, x12
+    ldrb w15, [x16]
+    ldur x14, [x16, #1]
+    orr w15, w15, #32
+    mov w17, #48
+    cmp w15, #101
+    csel x14, x14, x17, eq
+    cset x17, eq
+    and w15, w14, #0xff
+    sub w15, w15, #43
+    cmp w15, #0
+    ccmp w15, #2, #4, ne
+    cset x16, eq
+    add x12, x12, x17
+    add x12, x12, x16
+    lsl x16, x16, #3
+    lsr x14, x14, x16
+    // x16 = 8 * digits. One to four are accepted.
+    eor x14, x14, #0x3030303030303030
+    mov x16, #0x0606060606060606
+    add x16, x14, x16
+    orr x16, x16, x14
+    and x16, x16, #0xf0f0f0f0f0f0f0f0
+    rbit x16, x16
+    clz x16, x16
+    and x16, x16, #0x38
+    neg x15, x16
+    lsl x14, x14, x15
+    sub x15, x16, #8
+    cmp x15, #24
+    b.hi \other
+    // Without an 'e' the digit read was not in the text.
+    cmp x17, #0
+    lsr x16, x16, #3
+    csel x16, x16, xzr, ne
+    lsr x14, x14, #32
+    mov w15, #2561
+    mul w14, w14, w15
+    // Bytes 1 and 3 hold the first and the last two digits.
+    ubfx w15, w14, #8, #8
+    mov w17, #100
+    lsr w14, w14, #24
+    madd w14, w15, w17, w14
+    // The sign is the byte in front of the digits.
+    add x15, \at, x12
+    ldurb w15, [x15, #-1]
+    add x12, x12, x16
+    cmp w15, #45
+    cneg x14, x14, eq
+    sub x13, x14, x13
+    // The coefficient is x11, the power of ten x13. Without a power d3 is
+    // the result. Otherwise scale.
+    ucvtf d3, x11
+    add x15, x13, #352
+    cmp x15, #672
+    b.hs \other
+    clz x14, x11
+    lsl x11, x11, x14
+    ubfiz x16, x15, #3, #4
+    and x15, x15, #0x3f0
+    add x16, \scales, x16
+    ldr x16, [x16, #672]
+    ldr x15, [\scales, x15]
+    umulh x16, x11, x16
+    umulh x15, x16, x15
+    clz x16, x15
+    lsl x15, x15, x16
+    and x16, x15, #0x7ff
+    sub x16, x16, #0x3f5
+    cmp x16, #12
+    ccmp x13, #0, #4, lo
+    b.ne \careful
+.endm
+
+// Round x15 and add the exponent. 1741651 / 2^19 is close enough to the
+// binary logarithm of ten for every power in the table. The result has one
+// more binary digit than both factors if it starts lower than the coefficient.
+// The last binade below infinity is left out, as rounding could leave it.
+.macro njson_float_any_finish other
+    mov x17, x13
+    sub x16, x11, #16
+    cmp x15, x16
+    lsr x15, x15, #10
+    add x15, x15, #1
+    lsr x15, x15, #1
+    mov w16, #0x9353
+    movk w16, #0x1a, lsl #16
+    add w13, w13, #848
+    mul w13, w13, w16
+    lsr w13, w13, #19
+    cinc w13, w13, lo
+    sub w13, w13, w14
+    sub w13, w13, #1732
+    cmp w13, #2045
+    b.hs \other
+    add x15, x15, x13, lsl #52
+    cmp x11, #0
+    csel x15, x15, xzr, ne
+    fmov d0, x15
+    cmp x17, #0
+    fcsel d0, d3, d0, eq
+.endm
+
+// Repeat the product with 128-bit factors. The exact value is less than four
+// units above the sum, 16 once it is normalized. Any dropped bit sets the
+// lowest one, so a sum right on the middle is exact as long as the power is,
+// from 10^0 to 10^31. That tie goes to the even neighbour. Give up if the
+// middle lies in the range otherwise. Change x11 to x17, v0 to v2.
+.macro njson_float_any_careful scales, other
+    fmov d0, x12
+    fmov d1, x13
+    fmov d2, x14
+    add x15, x13, #352
+    ubfiz x16, x15, #3, #4
+    and x15, x15, #0x3f0
+    add x16, \scales, x16
+    add x15, \scales, x15
+    ldr x16, [x16, #672]
+    ldp x12, x13, [x15]
+    mul x14, x11, x16
+    umulh x16, x11, x16
+    mul x17, x14, x12
+    umulh x14, x14, x12
+    umulh x13, x16, x13
+    mul x15, x16, x12
+    umulh x16, x16, x12
+    adds x15, x15, x14
+    cinc x16, x16, hs
+    adds x15, x15, x13
+    cinc x16, x16, hs
+    cmp x17, #0
+    cset x12, ne
+    orr x15, x15, x12
+    clz x17, x16
+    lsl x16, x16, x17
+    lsr x14, x15, #1
+    eor x13, x17, #63
+    lsr x14, x14, x13
+    orr x16, x16, x14
+    lsl x15, x15, x17
+    // x17 = 1 for a tie. Step below the middle if the last bit is even.
+    fmov x13, d1
+    and x14, x16, #0x7ff
+    sub x14, x14, #0x400
+    orr x14, x14, x15
+    cmp x13, #31
+    ccmp x14, #0, #0, ls
+    cset x17, eq
+    orr x15, x15, x17
+    lsr x14, x16, #11
+    bic x14, x17, x14
+    sub x16, x16, x14
+    adds x15, x15, #15
+    cinc x14, x16, hs
+    and x14, x14, #0x7ff
+    lsr x15, x15, #4
+    cmp x14, #0x400
+    ccmp x15, #0, #0, eq
+    b.eq \other
+    mov x15, x16
+    fmov x12, d0
+    fmov x14, d2
+.endm
+
+// Two decimals at once, for a reader that knows where both end. This needs
+// a second table, again in .rodata, 16-byte aligned and under a label of the
+// kernel's own. Byte offsets: 0 the powers of ten, 256 the negated powers,
+// 512 masks and 640 indexes. The 32 bytes at 528 + n keep the last n bytes of
+// a 32-byte window. The 32 indexes at 640 + 32 * n close the gap of a point
+// that has n bytes after it. Bytes up to the point move one to the right. A
+// point with nothing after it stays and fails as a digit.
+.macro njson_float_pair_table
+    njson_float_powers 0
+    .zero 72
+    njson_float_powers 0x8000000000000000
+    .zero 72
+    .quad 0, 0, 0, 0, 0, 0
+    .quad -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+.irp after, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+.irp at, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    .byte (\at - (((\at + \after - 32) >> 63) & 1) + (((\after - 1) >> 63) & 1)) & 255
+.endr
+.endr
+.endm
+
+// Convert two numbers such as -65.613616999999977 or 42, each a sign, up to
+// 19 digits and an optional point inside them. Up to three more zeros may
+// come first, as in 0.00065613616999999977. With 22 digits in all there are
+// at most 21 behind the point, as many as the division allows.
+//
+// start0, end0, start1, end1 = addresses of the first byte and of the byte
+//           after the last one. A start after its end is refused, like any range
+//           over 24 bytes, before anything is read. Otherwise both ends must lie
+//           at least 32 bytes after the start of the text, because the macro
+//           reads the 32 bytes before each end. It reads nothing at or
+//           after an end unless the number is empty or a lone sign. Then it
+//           reads the one byte at the end.
+// pairs   = address of an njson_float_pair_table. scale8 = 10^8.
+// other   = label for anything else in either number: any byte that cannot
+//           be part of it, an exponent, a zero before another whole digit,
+//           a missing digit, more digits, or no byte at all.
+//
+// Result: both correctly rounded values with their signs in v0.2d, the first
+// number in lane 0. The caller checks what stands at the ends. All arguments
+// and v16 to v21, set by njson_float_constants, are intact in both cases.
+// Change x11 to x17, v0 to v7 and the flags. None of them may be an argument.
+.macro njson_float_pair start0, end0, start1, end1, pairs, scale8, other
+    sub x12, \end0, \start0
+    sub x13, \end1, \start1
+    cmp x12, #24
+    ccmp x13, #24, #2, ls
+    b.hi \other
+    // One bit per point, the last byte of a window on top.
+    ldp q0, q1, [\end0, #-32]
+    ldp q2, q3, [\end1, #-32]
+    movi v4.16b, #46
+    cmeq v5.16b, v0.16b, v4.16b
+    cmeq v6.16b, v1.16b, v4.16b
+    cmeq v7.16b, v2.16b, v4.16b
+    cmeq v4.16b, v3.16b, v4.16b
+    and v5.16b, v5.16b, v18.16b
+    and v6.16b, v6.16b, v18.16b
+    and v7.16b, v7.16b, v18.16b
+    and v4.16b, v4.16b, v18.16b
+    addp v5.16b, v5.16b, v6.16b
+    addp v7.16b, v7.16b, v4.16b
+    addp v5.16b, v5.16b, v7.16b
+    addp v5.16b, v5.16b, v5.16b
+    fmov x11, d5
+    clz w14, w11
+    njson_float_pair_side \start0, x12, x17, 0, 1, 4, 5, 6, 7, \pairs, \scale8, \other
+    clz x14, x11
+    njson_float_pair_side \start1, x13, x11, 2, 3, 0, 1, 2, 3, \pairs, \scale8, \other
+    // v4 takes the up to three digits in front of the last 16 of both.
+    zip2 v4.2d, v4.2d, v0.2d
+    zip2 v6.2d, v6.2d, v2.2d
+    sub v4.16b, v4.16b, v16.16b
+    sub v5.16b, v5.16b, v16.16b
+    sub v1.16b, v1.16b, v16.16b
+    and v4.16b, v4.16b, v6.16b
+    and v5.16b, v5.16b, v7.16b
+    and v1.16b, v1.16b, v3.16b
+    // No byte may exceed 9, and only zeros may stand in front of the last 19.
+    movi v0.2d, #0x000000ffffffffff
+    cmtst v0.16b, v4.16b, v0.16b
+    umax v0.16b, v0.16b, v4.16b
+    umax v2.16b, v5.16b, v1.16b
+    umax v0.16b, v0.16b, v2.16b
+    umaxv b0, v0.16b
+    fmov w14, s0
+    cmp w14, #9
+    b.hi \other
+    njson_float_group v4
+    njson_float_group v5
+    njson_float_group v1
+    uzp1 v0.4s, v5.4s, v1.4s
+    uzp2 v2.4s, v5.4s, v1.4s
+    mla v2.4s, v0.4s, v21.4s
+    fmov x12, d2
+    umov x13, v2.d[1]
+    umov w14, v4.s[1]
+    umov w15, v4.s[3]
+    mov w16, w12
+    madd x14, x14, \scale8, x16
+    mov w16, w13
+    madd x15, x15, \scale8, x16
+    lsr x12, x12, #32
+    lsr x13, x13, #32
+    madd x12, x14, \scale8, x12
+    madd x13, x15, \scale8, x13
+    // njson_float_divide for two. A negated power gives the sign, also of
+    // zero.
+    fmov d0, x12
+    mov v0.d[1], x13
+    ldr d1, [x17]
+    ld1 {v1.d}[1], [x11]
+    ucvtf v2.2d, v0.2d
+    fcvtzu v3.2d, v2.2d
+    sub v3.2d, v0.2d, v3.2d
+    scvtf v3.2d, v3.2d
+    fdiv v4.2d, v2.2d, v1.2d
+    fmls v2.2d, v4.2d, v1.2d
+    fadd v2.2d, v2.2d, v3.2d
+    fdiv v2.2d, v2.2d, v1.2d
+    fadd v0.2d, v4.2d, v2.2d
+.endm
+
+// One side of njson_float_pair. length = bytes in the number, x14 = bytes
+// after the last point of the window vhi:vlo, which lies outside the number
+// if x14 >= length. Leave the bytes without the point in outhi and outlo, the
+// mask of the digits in keephi and keeplo, which may be the window, and the
+// address of the signed power of ten in power. Change length, x14 to x16.
+.macro njson_float_pair_side start, length, power, hi, lo, outhi, outlo, keephi, keeplo, pairs, scale8, other
+    ldrb w15, [\start]
+    cmp w15, #45
+    cset w16, eq
+    ldrb w15, [\start, x16]
+    // power = digits after the point, x14 = where to close the gap, if any,
+    // and length = all digits.
+    cmp x14, \length
+    csel \power, x14, xzr, lo
+    csel x14, x14, \length, lo
+    sbc \length, \length, x16
+    add x14, \pairs, x14, lsl #5
+    ldp q\outhi, q\outlo, [x14, #640]
+    // Digits before the point minus one: 0 after a zero, never negative.
+    sub x14, \length, \power
+    sub x14, x14, #1
+    add x16, \pairs, x16, lsl #8
+    add \power, x16, \power, lsl #3
+    cmp w15, #48
+    csel x15, xzr, \scale8, eq
+    cmp x14, x15
+    ccmp \length, #22, #2, ls
+    b.hi \other
+    add x14, \pairs, \length
+    tbl v\outhi\().16b, {v\hi\().16b, v\lo\().16b}, v\outhi\().16b
+    tbl v\outlo\().16b, {v\hi\().16b, v\lo\().16b}, v\outlo\().16b
+    ldp q\keephi, q\keeplo, [x14, #528]
 .endm
 
 

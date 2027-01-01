@@ -294,8 +294,10 @@ _{0}_call:
     ldp x23, x24, [x29, #48]
     ldp x21, x22, [x29, #32]
     ldp x19, x20, [x29, #16]
-    add sp, x29, #192
-    ldp x29, x30, [x29]
+    // Nothing may be read below sp: a signal handler uses that memory.
+    mov x9, x29
+    ldp x29, x30, [x9]
+    add sp, x9, #192
     ret
 .section __DATA,__const
 .p2align 3
@@ -561,8 +563,13 @@ class Probe:
 
     def request(self, name, text, *args, mode=0, salt=0, counts=None):
         """Pack one call. Skip the text itself in args. A buffer is either its
-        length, filled with zeroes, or its contents as a list or bytes."""
-        args, values, key, data = list(args), [], b"", b""
+        length, filled with zeroes, or its contents as a list or bytes.
+        counts[i] is the used part of vector i, by default all of it. For a
+        stream it holds the three settings of its driver, all mandatory."""
+        args, values, key, data, counts = list(args), [], b"", b"", dict(counts or {})
+        allowed = {1, 2, 3} if name in ("stream", "portableStream") else {i for i, token in enumerate(self.layout[name]) if token[0] in "VY"}
+        if set(counts) - allowed or (1 in allowed and len(allowed) == 3 and set(counts) != allowed):
+            raise ValueError(f"{name} takes counts for {sorted(allowed)}, not {sorted(counts)}")
         for token in self.layout[name]:
             if token[0] in "TB":
                 values.append(0)
@@ -584,7 +591,7 @@ class Probe:
             raise ValueError("too many arguments for " + name)
         values += [0] * (8 - len(values))
         return struct.pack("<21Q", self.names.index(name), mode, salt, len(text), len(key), *values,
-                           *((counts or {}).get(i, n) for i, n in enumerate(values))) + text + key + data
+                           *(counts.get(i, n if i in allowed else 0) for i, n in enumerate(values))) + text + key + data
 
     def call(self, requests):
         """Yield (kernel, portable, reason) for each request, where each form

@@ -19,13 +19,13 @@ BASIS = 14695981039346656037
 PRIME = 1099511628211
 MASK = (1 << 64) - 1
 
-# Call the kernel with known values in every register that belongs to the
-# caller, and return a flag for each one that changed.
+# Call a kernel with known values in every register that belongs to the
+# caller. Return its results and count the registers that changed.
 CHECKED = """
-.globl _checked_hashSpans
+.globl _checked_NAME
 .p2align 4
-_checked_hashSpans:
-    stp x29, x30, [sp, #-176]!
+_checked_NAME:
+    stp x29, x30, [sp, #-192]!
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
     stp x23, x24, [sp, #48]
@@ -39,7 +39,8 @@ _checked_hashSpans:
     str x9, [sp, #160]
 """ + "".join(f"    mov x{n}, #{n * 257}\n" for n in range(19, 30)) + \
     "".join(f"    fmov d{n}, x{n + 11}\n" for n in range(8, 16)) + """
-    bl .Njson_hashSpans
+    bl .Njson_NAME
+    stp x0, x1, [sp, #168]
     mov x0, #0
     ldr x9, [sp, #160]
     mov x10, sp
@@ -48,6 +49,9 @@ _checked_hashSpans:
 """ + "".join(f"    mov x9, #{n * 257}\n    cmp x{n}, x9\n    cinc x0, x0, ne\n" for n in range(19, 30)) + \
     "".join(f"    fmov x9, d{n}\n    mov x10, #{(n + 11) * 257}\n    cmp x9, x10\n    cinc x0, x0, ne\n"
             for n in range(8, 16)) + """
+    adrp x9, _changed@PAGE
+    str x0, [x9, _changed@PAGEOFF]
+    ldp x0, x1, [sp, #168]
     ldp x19, x20, [sp, #16]
     ldp x21, x22, [sp, #32]
     ldp x23, x24, [sp, #48]
@@ -57,7 +61,7 @@ _checked_hashSpans:
     ldp d10, d11, [sp, #112]
     ldp d12, d13, [sp, #128]
     ldp d14, d15, [sp, #144]
-    ldp x29, x30, [sp], #176
+    ldp x29, x30, [sp], #192
     ret
 """
 
@@ -78,9 +82,9 @@ def fold(data, seed, factor):
 class HashKernels(NativeCase):
     @unittest.skipUnless(APPLE, "Apple Silicon kernels")
     def test_kernels_against_scalar_references(self):
-        source = apple(KERNELS.read_text()) + CHECKED
+        source = apple(KERNELS.read_text())
         for name in re.findall(r"(?m)^// hook user_9600_json_(\w+) ", source):
-            source += f"\n.Njson_{name}_body:\n    b _body_{name}\n"
+            source += f"\n.Njson_{name}_body:\n    b _body_{name}\n" + CHECKED.replace("NAME", name)
         listing = self.base / "hash.s"
         listing.write_text(source)
         program = self.base / "kernels"
@@ -92,10 +96,16 @@ class HashKernels(NativeCase):
     def test_names_are_private_to_the_file(self):
         """All linked kernels share one assembly unit with the runtime."""
         source = KERNELS.read_text()
-        for name in re.findall(r"(?m)^(\.J\w+):", source) + re.findall(r"\.set (\.J\w+)", source):
-            self.assertRegex(name, r"^\.J(hash_|entry_)")
+        entries = re.findall(r"(?m)^// hook user_9600_json_\w+ \.Njson_(\w+)$", source)
+        names = re.findall(r"(?m)^\.Njson_(\w+):", source) + re.findall(r"\.set \.Njson_(\w+)", source)
+        self.assertEqual(len(names), len(re.findall(r"(?m)^[._A-Za-z]\w*:|\.set ", source)))
+        self.assertGreater(len(names), 50)
+        for name in names:
+            self.assertTrue(name.startswith("hash_") or name in entries, name)
         for name in re.findall(r"(?m)^\.macro (\w+)", source):
             self.assertRegex(name, r"^hash_")
+        # The platform owns x18.
+        self.assertIsNone(re.search(r"\b[xw]18\b", source))
 
     def test_spans_against_python(self):
         exe = self.build("""
@@ -152,6 +162,61 @@ fn main() {
         text.write_bytes(doc)
         spans.write_bytes(struct.pack(f"<{len(words)}Q", *words))
         self.assertEqual(self.run_cmd(exe, text, spans).stdout.splitlines(), expected)
+
+    def test_runs_against_python(self):
+        exe = self.build("""
+import json
+import scan
+fn main() {
+    data = readBlob(arg(1))?
+    seed = scan.integer(arg(2), 0)
+    factor = scan.integer(arg(3), 0)
+    removed = array(2)
+    i = 0
+    while i < data.len {
+        run = json.portableHashRun(data, i, u64(seed.value), u64(factor.value))
+        removed[0] = 0
+        simple = json.portableHashSimple(data, i, u64(seed.value), u64(factor.value), mut removed)
+        print(text(run.value) + " " + text(run.end) + " " + text(simple.value) + " " + text(simple.end) +
+            " " + text(removed[0] + removed[1]))
+        i = simple.end + 1
+    }
+}
+""")
+        rng = random.Random(16)
+        letters = {"n": 10, "r": 13, "t": 9, "b": 8, "f": 12, '"': 34, "\\": 92, "/": 47}
+        for seed, factor in ((BASIS - 2**64, PRIME), (0, 3), (-1, -1), (7, 6), (1, 0)):
+            doc = bytearray()
+            expected = []
+            for n in [*range(0, 420, 3), 511, 512, 1023, 1024, 1025, 1037, 1038, 1039, 2100, 5000, 70000]:
+                start = len(doc)
+                first = None
+                value = bytearray()
+                escapes = 0
+                while len(value) < n:
+                    part = bytes(rng.choice(b"abc xyz\x7f\x80\xc3\xff'~!#") for _ in range(rng.choice((3, 40, 700, n))))
+                    part = part[:n - len(value)]
+                    doc += part
+                    value += part
+                    if len(value) < n and rng.random() < 0.8:
+                        if first is None:
+                            first = (bytes(value), len(doc))
+                        letter = rng.choice(list(letters))
+                        doc += b"\\" + letter.encode()
+                        value.append(letters[letter])
+                        escapes += 1
+                plain, end = first or (bytes(value), len(doc))
+                expected.append(f"{fold(plain, seed & MASK, factor & MASK)} {end} "
+                                f"{fold(value, seed & MASK, factor & MASK)} {len(doc)} {escapes}")
+                # An invalid escape, a control byte or the closing quote.
+                doc += rng.choice((b'"', b"\x00", b"\x1f")) if n % 2 else b"\\"
+                if n % 2 == 0:
+                    # The next string starts after the backslash.
+                    doc += b"" if doc[-1:] != b"\\" else b"\x01"
+                    expected.append(f"{seed & MASK} {len(doc) - 1} {seed & MASK} {len(doc) - 1} 0")
+            text = self.base / "runs"
+            text.write_bytes(doc)
+            self.assertEqual(self.run_cmd(exe, text, str(seed), str(factor)).stdout.splitlines(), expected)
 
     def test_bad_calls_fail_like_the_portable_body(self):
         """Fewer than eight strings always run the Vela body."""

@@ -21,6 +21,8 @@
 //
 // hook user_9600_json_hashDecode .Njson_hashDecode
 // hook user_9600_json_hashSpans .Njson_hashSpans
+// hook user_9600_json_portableHashRun .Njson_portableHashRun
+// hook user_9600_json_portableHashSimple .Njson_portableHashSimple
 .section .rodata
 .p2align 4
 // The 16 bytes at offset n move the first n bytes of a vector to its end
@@ -29,6 +31,10 @@
     .byte 255, 255, 255, 255, 255, 255, 255, 255
     .byte 255, 255, 255, 255, 255, 255, 255, 255
     .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+
+// Cut a single string from this many bytes on. Measured. 78 is the least
+// that leaves every segment a byte and room for a vector.
+.set .Njson_hash_CUT, 142
 
 // Offsets in the frame of .Njson_hashSpans. Strings of up to 16 bytes go
 // to SHORT, already lined up. Longer ones wait in LONG as address and size.
@@ -51,6 +57,25 @@
 .set .Njson_hash_TEXT, 15760         // decoded strings, length before
 .set .Njson_hash_ROOM, 65536
 .set .Njson_hash_FRAME, .Njson_hash_TEXT + .Njson_hash_ROOM
+
+// The byte that a one-letter escape stands for, or zero.
+.Njson_hash_escapes:
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 47
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 92, 0, 0, 0
+    .byte 0, 0, 8, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 10, 0
+    .byte 0, 0, 13, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 
 .text
 .p2align 4
@@ -384,16 +409,20 @@
     add x11, x11, :lo12:.Njson_hash_slide
     b .Njson_hash_spans_string
 
-// Too long for the block counts of a group. Follow the chain itself.
+// Too long for the block counts of a group. Hash it alone.
 .Njson_hash_spans_huge:
-    mov x9, x23
-.Njson_hash_spans_byte:
-    ldrb w12, [x8], #1
-    eor x9, x9, x12
-    mul x9, x9, x24
-    subs x10, x10, #1
-    b.ne .Njson_hash_spans_byte
-    add x27, x27, x9
+    stp x15, x16, [x29, #192]
+    str x17, [x29, #208]
+    mov x0, x8
+    mov x1, x10
+    mov x2, x23
+    mov x3, x24
+    bl .Njson_hash_chain
+    add x27, x27, x2
+    ldp x15, x16, [x29, #192]
+    ldr x17, [x29, #208]
+    adrp x11, .Njson_hash_slide
+    add x11, x11, :lo12:.Njson_hash_slide
     b .Njson_hash_spans_resume
 
 // Leave the rare short string in the last 16 bytes of the text, and one with
@@ -705,3 +734,422 @@
     madd x27, x5, x24, x27
     cbnz x16, .Njson_hash_long_group
     ret
+
+// One string has a single chain, but it can still be cut. Take 64 segments.
+// As h ^ byte = h + d depends on h only through its low byte, a segment that
+// starts from that byte alone gives the rest by h = (h - l) * p^n + result.
+// So the low byte at each cut is enough to hash the pieces side by side.
+//
+// Bit k of the low byte after a segment is bit k of the byte before it,
+// flipped or not by the lower bits. Two runs over a segment, with bit k clear
+// and set, show what it does to bits k and k + 1. An exclusive prefix XOR
+// over the segments then gives both bits at every cut. Four passes find all
+// eight, for any odd p.
+
+// Replace 16 flags, one per byte, by the XOR of v28 and all flags before
+// each. Leave the XOR of all in every byte of v28. v30 = 1 in every byte,
+// v27 = 0. Uses v29 and v31.
+.macro hash_prefix n
+    pmull v29.1q, v\n\().1d, v30.1d
+    pmull2 v31.1q, v\n\().2d, v30.2d
+    zip1 v29.2d, v29.2d, v31.2d
+    dup v31.16b, v29.b[7]
+    zip1 v31.2d, v27.2d, v31.2d
+    eor v29.16b, v29.16b, v28.16b
+    eor v29.16b, v29.16b, v31.16b
+    ext v\n\().16b, v28.16b, v29.16b, #15
+    dup v28.16b, v29.b[15]
+.endm
+
+// Advance one chain by the byte at an address.
+.macro hash_step lane, address:vararg
+    ldrb w20, \address
+    eor \lane, \lane, x20
+    mul \lane, \lane, x3
+.endm
+
+.macro hash_eight
+    hash_step x4, [x0]
+    hash_step x5, [x0, x15]
+    hash_step x6, [x0, x16]
+    hash_step x7, [x0, x17]
+    hash_step x8, [x14]
+    hash_step x9, [x14, x15]
+    hash_step x10, [x14, x16]
+    hash_step x11, [x14, x17]
+    mul x13, x13, x3
+    add x0, x0, #1
+    add x14, x14, #1
+.endm
+
+// x0 = bytes, x1 = their number, x2 = hash so far, x3 = factor. Return the
+// hash in x2. Change x0, x1, x4 to x17, v0 to v7, v16 to v31 and the high
+// halves of v8 to v15.
+.Njson_hash_chain:
+    tbz x3, #0, .Njson_hash_chain_bytes
+    cmp x1, #.Njson_hash_CUT
+    b.lo .Njson_hash_chain_bytes
+    stp x19, x20, [sp, #-96]!
+    stp x21, x22, [sp, #16]
+    stp d8, d9, [sp, #32]
+    stp d10, d11, [sp, #48]
+    stp d12, d13, [sp, #64]
+    stp d14, d15, [sp, #80]
+    sub sp, sp, #1024
+.Njson_hash_chain_cut:
+    // x22 = bytes in a segment, at most 16. The last segment is loaded as a
+    // whole vector. With 64 * x22 <= x1 - 14 it ends inside the string.
+    sub x22, x1, #14
+    lsr x22, x22, #6
+    cmp x22, #16
+    mov x8, #16
+    csel x22, x22, x8, lo
+    mov x8, x0
+    mov x9, sp
+    mov x10, #4
+.Njson_hash_chain_rows:
+    ldr q0, [x8]
+    ldr q1, [x8, x22]
+    add x8, x8, x22, lsl #1
+    ldr q2, [x8]
+    ldr q3, [x8, x22]
+    add x8, x8, x22, lsl #1
+    ldr q4, [x8]
+    ldr q5, [x8, x22]
+    add x8, x8, x22, lsl #1
+    ldr q6, [x8]
+    ldr q7, [x8, x22]
+    add x8, x8, x22, lsl #1
+    ldr q8, [x8]
+    ldr q9, [x8, x22]
+    add x8, x8, x22, lsl #1
+    ldr q10, [x8]
+    ldr q11, [x8, x22]
+    add x8, x8, x22, lsl #1
+    ldr q12, [x8]
+    ldr q13, [x8, x22]
+    add x8, x8, x22, lsl #1
+    ldr q14, [x8]
+    ldr q15, [x8, x22]
+    add x8, x8, x22, lsl #1
+    hash_transpose
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    str q\n, [x9, #64 * \n]
+    .endr
+    add x9, x9, #16
+    subs x10, x10, #1
+    b.ne .Njson_hash_chain_rows
+
+    // v20 to v23 = the bits found so far at the start of each segment, v8 =
+    // those after the last one, v25 = the next bit, v26 = low byte of h.
+    dup v24.16b, w3
+    dup v26.16b, w2
+    movi v25.16b, #1
+    movi v30.16b, #1
+    movi v27.16b, #0
+    movi v8.16b, #0
+    movi v20.16b, #0
+    movi v21.16b, #0
+    movi v22.16b, #0
+    movi v23.16b, #0
+    mov x10, #4
+.Njson_hash_chain_pass:
+    mov v0.16b, v20.16b
+    mov v1.16b, v21.16b
+    mov v2.16b, v22.16b
+    mov v3.16b, v23.16b
+    eor v4.16b, v20.16b, v25.16b
+    eor v5.16b, v21.16b, v25.16b
+    eor v6.16b, v22.16b, v25.16b
+    eor v7.16b, v23.16b, v25.16b
+    mov x8, sp
+    mov x9, x22
+.Njson_hash_chain_row:
+    ldp q16, q17, [x8]
+    ldp q18, q19, [x8, #32]
+    add x8, x8, #64
+    eor v0.16b, v0.16b, v16.16b
+    eor v1.16b, v1.16b, v17.16b
+    eor v2.16b, v2.16b, v18.16b
+    eor v3.16b, v3.16b, v19.16b
+    eor v4.16b, v4.16b, v16.16b
+    eor v5.16b, v5.16b, v17.16b
+    eor v6.16b, v6.16b, v18.16b
+    eor v7.16b, v7.16b, v19.16b
+    mul v0.16b, v0.16b, v24.16b
+    mul v1.16b, v1.16b, v24.16b
+    mul v2.16b, v2.16b, v24.16b
+    mul v3.16b, v3.16b, v24.16b
+    mul v4.16b, v4.16b, v24.16b
+    mul v5.16b, v5.16b, v24.16b
+    mul v6.16b, v6.16b, v24.16b
+    mul v7.16b, v7.16b, v24.16b
+    subs x9, x9, #1
+    b.ne .Njson_hash_chain_row
+    and v10.16b, v0.16b, v25.16b
+    and v11.16b, v1.16b, v25.16b
+    and v12.16b, v2.16b, v25.16b
+    and v13.16b, v3.16b, v25.16b
+    and v28.16b, v26.16b, v25.16b
+    hash_prefix 10
+    hash_prefix 11
+    hash_prefix 12
+    hash_prefix 13
+    orr v8.16b, v8.16b, v28.16b
+    // Choose the run that started from the right bit, for the next one.
+    shl v9.16b, v25.16b, #1
+    cmtst v16.16b, v10.16b, v25.16b
+    cmtst v17.16b, v11.16b, v25.16b
+    cmtst v18.16b, v12.16b, v25.16b
+    cmtst v19.16b, v13.16b, v25.16b
+    bsl v16.16b, v4.16b, v0.16b
+    bsl v17.16b, v5.16b, v1.16b
+    bsl v18.16b, v6.16b, v2.16b
+    bsl v19.16b, v7.16b, v3.16b
+    and v16.16b, v16.16b, v9.16b
+    and v17.16b, v17.16b, v9.16b
+    and v18.16b, v18.16b, v9.16b
+    and v19.16b, v19.16b, v9.16b
+    orr v20.16b, v20.16b, v10.16b
+    orr v21.16b, v21.16b, v11.16b
+    orr v22.16b, v22.16b, v12.16b
+    orr v23.16b, v23.16b, v13.16b
+    and v28.16b, v26.16b, v9.16b
+    hash_prefix 16
+    hash_prefix 17
+    hash_prefix 18
+    hash_prefix 19
+    orr v8.16b, v8.16b, v28.16b
+    orr v20.16b, v20.16b, v16.16b
+    orr v21.16b, v21.16b, v17.16b
+    orr v22.16b, v22.16b, v18.16b
+    orr v23.16b, v23.16b, v19.16b
+    shl v25.16b, v25.16b, #2
+    subs x10, x10, #1
+    b.ne .Njson_hash_chain_pass
+
+    // Follow eight chains through eight segments each, and a ninth through
+    // the bytes after them. The first one starts from the whole hash. x13 =
+    // p^(steps), x15 to x17 and x19 = one to four times the bytes of a chain.
+    stp q20, q21, [sp]
+    stp q22, q23, [sp, #32]
+    mov x4, x2
+    ldrb w5, [sp, #8]
+    ldrb w6, [sp, #16]
+    ldrb w7, [sp, #24]
+    ldrb w8, [sp, #32]
+    ldrb w9, [sp, #40]
+    ldrb w10, [sp, #48]
+    ldrb w11, [sp, #56]
+    umov w12, v8.b[0]
+    mov x13, #1
+    lsl x15, x22, #3
+    lsl x16, x22, #4
+    add x17, x15, x16
+    lsl x19, x22, #5
+    add x14, x0, x19
+    sub x1, x1, x22, lsl #6
+    cmp x1, x15
+    csel x2, x1, x15, lo
+    sub x1, x1, x2
+    add x21, x0, x15
+    add x2, x0, x2
+    str x2, [sp, #64]
+.Njson_hash_chain_nine:
+    hash_step x12, [x14, x19]
+    hash_eight
+    cmp x0, x2
+    b.ne .Njson_hash_chain_nine
+    mov x2, x13
+    cmp x0, x21
+    b.eq .Njson_hash_chain_join
+.Njson_hash_chain_eight:
+    hash_eight
+    cmp x0, x21
+    b.ne .Njson_hash_chain_eight
+.Njson_hash_chain_join:
+    ldrb w20, [sp, #8]
+    sub x4, x4, x20
+    madd x4, x4, x13, x5
+    ldrb w20, [sp, #16]
+    sub x4, x4, x20
+    madd x4, x4, x13, x6
+    ldrb w20, [sp, #24]
+    sub x4, x4, x20
+    madd x4, x4, x13, x7
+    ldrb w20, [sp, #32]
+    sub x4, x4, x20
+    madd x4, x4, x13, x8
+    ldrb w20, [sp, #40]
+    sub x4, x4, x20
+    madd x4, x4, x13, x9
+    ldrb w20, [sp, #48]
+    sub x4, x4, x20
+    madd x4, x4, x13, x10
+    ldrb w20, [sp, #56]
+    sub x4, x4, x20
+    madd x4, x4, x13, x11
+    umov w20, v8.b[0]
+    sub x4, x4, x20
+    madd x2, x4, x2, x12
+    // Go on where the ninth chain ended, 64 segments after its counterpart.
+    ldr x8, [sp, #64]
+    add x0, x8, x22, lsl #6
+    cmp x1, #.Njson_hash_CUT
+    b.hs .Njson_hash_chain_cut
+    add sp, sp, #1024
+    ldp x21, x22, [sp, #16]
+    ldp d8, d9, [sp, #32]
+    ldp d10, d11, [sp, #48]
+    ldp d12, d13, [sp, #64]
+    ldp d14, d15, [sp, #80]
+    ldp x19, x20, [sp], #96
+.Njson_hash_chain_bytes:
+    cbz x1, .Njson_hash_chain_end
+.Njson_hash_chain_byte:
+    ldrb w4, [x0], #1
+    eor x2, x2, x4
+    mul x2, x2, x3
+    subs x1, x1, #1
+    b.ne .Njson_hash_chain_byte
+.Njson_hash_chain_end:
+    ret
+
+// Leave four bits in x5 for each byte of v0 that ends a run: a quote, a
+// control or a backslash. XOR with 2 maps the quote to 32 and permutes the
+// controls. v4, v5 and v6 = 2, 32 and 92 in every byte.
+.macro hash_special
+    eor v1.16b, v0.16b, v4.16b
+    cmeq v2.16b, v0.16b, v6.16b
+    cmhs v1.16b, v5.16b, v1.16b
+    orr v1.16b, v1.16b, v2.16b
+    shrn v1.8b, v1.8h, #4
+    fmov x5, d1
+.endm
+
+// x0 = text, x1 = start, x2 = hash so far, x3 = factor. Fold bytes up to the
+// next quote, backslash or control and return the hash and the offset.
+.Njson_portableHashRun:
+    mov x4, #0
+    b .Njson_hash_run
+
+// The same with x4 = an array whose first word counts escapes. Go on after
+// the eight escapes of one letter. An empty array fails in the Vela body.
+.Njson_portableHashSimple:
+    ldur x5, [x4, #-8]
+    cbnz x5, .Njson_hash_run
+    b .Njson_portableHashSimple_body
+
+// x9 = cursor, x10 = end of the text, x11 = escapes, x12 = end of the run.
+.Njson_hash_run:
+    ldur x6, [x0, #-8]
+    cmp x1, x6
+    b.hs .Njson_hash_run_none
+    add x9, x0, x1
+    add x10, x0, x6
+    mov x11, #0
+    movi v4.16b, #2
+    movi v5.16b, #32
+    movi v6.16b, #92
+.Njson_hash_run_next:
+    sub x5, x10, x9
+    cmp x5, #16
+    b.lo .Njson_hash_run_tail
+    ldr q0, [x9]
+    hash_special
+    cbz x5, .Njson_hash_run_long
+    rbit x5, x5
+    clz x5, x5
+    add x12, x9, x5, lsr #2
+    cmp x9, x12
+    b.eq .Njson_hash_run_stop
+.Njson_hash_run_byte:
+    ldrb w5, [x9], #1
+    eor x2, x2, x5
+    mul x2, x2, x3
+    cmp x9, x12
+    b.ne .Njson_hash_run_byte
+.Njson_hash_run_stop:
+    cbz x4, .Njson_hash_run_end
+    sub x5, x10, x9
+    cmp x5, #2
+    b.lo .Njson_hash_run_end
+    ldrb w5, [x9]
+    cmp w5, #92
+    b.ne .Njson_hash_run_end
+    ldrb w5, [x9, #1]
+    adrp x6, .Njson_hash_escapes
+    add x6, x6, :lo12:.Njson_hash_escapes
+    ldrb w5, [x6, x5]
+    cbz w5, .Njson_hash_run_end
+    eor x2, x2, x5
+    mul x2, x2, x3
+    add x11, x11, #1
+    add x9, x9, #2
+    b .Njson_hash_run_next
+.Njson_hash_run_end:
+    sub x1, x9, x0
+    cbz x11, .Njson_hash_run_none
+    ldr x5, [x4]
+    add x5, x5, x11
+    str x5, [x4]
+.Njson_hash_run_none:
+    mov x0, x2
+    ret
+
+// The first 16 bytes at x9 go by without a stop.
+.Njson_hash_run_long:
+    add x12, x9, #16
+.Njson_hash_run_block:
+    sub x7, x10, x12
+    cmp x7, #16
+    b.lo .Njson_hash_run_last
+    ldr q0, [x12], #16
+    hash_special
+    cbz x5, .Njson_hash_run_block
+    sub x12, x12, #16
+.Njson_hash_run_found:
+    rbit x5, x5
+    clz x5, x5
+    add x12, x12, x5, lsr #2
+.Njson_hash_run_fold:
+    sub x1, x12, x9
+    cmp x1, #.Njson_hash_CUT
+    b.lo .Njson_hash_run_byte
+    stp x0, x30, [sp, #-48]!
+    stp x4, x10, [sp, #16]
+    stp x11, x12, [sp, #32]
+    mov x0, x9
+    bl .Njson_hash_chain
+    ldp x4, x10, [sp, #16]
+    ldp x11, x9, [sp, #32]
+    ldp x0, x30, [sp], #48
+    movi v4.16b, #2
+    movi v5.16b, #32
+    movi v6.16b, #92
+    b .Njson_hash_run_stop
+.Njson_hash_run_last:
+    // Load the last 16 bytes of the text and drop the 16 - x7 before x12.
+    cbz x7, .Njson_hash_run_fold
+    ldur q0, [x10, #-16]
+    hash_special
+    neg x7, x7, lsl #2
+    lsr x5, x5, x7
+    cbnz x5, .Njson_hash_run_found
+    mov x12, x10
+    b .Njson_hash_run_fold
+
+// Fewer than 16 bytes are left in the text.
+.Njson_hash_run_tail:
+    cmp x9, x10
+    b.eq .Njson_hash_run_stop
+    ldrb w5, [x9]
+    eor w6, w5, #2
+    cmp w5, #92
+    b.eq .Njson_hash_run_stop
+    cmp w6, #32
+    b.ls .Njson_hash_run_stop
+    eor x2, x2, x5
+    mul x2, x2, x3
+    add x9, x9, #1
+    b .Njson_hash_run_tail

@@ -9,8 +9,9 @@
 // member is checked beside that path.
 //
 // The kernel reads unsigned integers, other numbers, strings, true, false
-// and null. It gives a record with anything else, or one that differs, to
-// the Vela body of portableRepeat. Arguments and plans that portableLayout
+// and null, and calls the Vela body of portableScan for an array or object.
+// It gives a record with anything else, or one that differs, to the Vela
+// body of portableRepeat. Arguments and plans that portableLayout
 // and portableRecords never produce go to the body of portableRepeats.
 //
 // Memory: a member starts at most at the limit in x21, 128 bytes before
@@ -35,6 +36,7 @@
 //
 // hook user_9600_json_portableRepeat .Njson_portableRepeat
 // hook user_9600_json_portableRepeats .Njson_portableRepeats
+// hook user_9600_json_portableScan .Njson_portableScan
 .section .rodata
 .p2align 5
 .Njson_row_keep:
@@ -102,9 +104,11 @@
 9:
 .endm
 
-// This entry only gives the kernel a name for the Vela body.
+// These entries only give the kernel names for the Vela bodies.
 .Njson_portableRepeat:
     b .Njson_portableRepeat_body
+.Njson_portableScan:
+    b .Njson_portableScan_body
 
 .p2align 4
 .Njson_portableRepeats:
@@ -125,7 +129,7 @@
     cbz x10, .Njson_row_body
     ldr x9, [x4]
     cbz x9, .Njson_row_body
-    stp x29, x30, [sp, #-128]!
+    stp x29, x30, [sp, #-144]!
     mov x29, sp
     sub sp, sp, #4096
 
@@ -574,7 +578,7 @@
     row_next
 .Njson_row_negative:
     cmp w5, #45
-    b.ne .Njson_row_slow
+    b.ne .Njson_row_nested
     add x4, x4, #1
 
 // A whole JSON number from its first digit at x4, of any length.
@@ -616,6 +620,30 @@
     cmp x0, x8
     b.eq .Njson_row_slow
 .Njson_row_numbered:
+    row_next
+
+// An array or object. Check the prefixes up to here first. Otherwise a
+// record that differs could lead to a long value that is not its own, and
+// every attempt would read that again.
+.Njson_row_nested:
+    orr w6, w5, #32
+    cmp w6, #123
+    b.ne .Njson_row_slow
+    umaxv b0, v7.16b
+    fmov w2, s0
+    cbnz w2, .Njson_row_slow
+    str x10, [x29, #104]
+    stp x1, x9, [x29, #120]
+    mov x0, x19
+    sub x1, x4, x19
+    mov x2, #3
+    bl .Njson_portableScan_body
+    ldr x10, [x29, #104]
+    ldp x1, x9, [x29, #120]
+    row_constants
+    movi v7.16b, #0
+    cbz x0, .Njson_row_slow
+    add x0, x19, x0
     row_next
 
 .Njson_row_spaces:
@@ -680,11 +708,11 @@
     ldp x25, x26, [x29, #64]
     ldp x27, x28, [x29, #80]
     mov sp, x29
-    ldp x29, x30, [sp], #128
+    ldp x29, x30, [sp], #144
     ret
 
 .Njson_row_refuse:
     mov sp, x29
-    ldp x29, x30, [sp], #128
+    ldp x29, x30, [sp], #144
 .Njson_row_body:
     b .Njson_portableRepeats_body

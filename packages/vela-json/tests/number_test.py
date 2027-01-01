@@ -5,11 +5,13 @@ directly against inaccessible pages. Python's float() and exact fractions
 supply the expected bits. A Vela program then compares the linked kernels
 with a copy of their portable bodies, including calls out of contract.
 
-Set VELA_NUMBER_VALUES to change how many random values the batch reads.
+Set VELA_NUMBER_VALUES and VELA_EXPONENT_VALUES to change how many random
+values the batches read.
 """
 from array import array
 import ctypes
 from fractions import Fraction
+import math
 import os
 from pathlib import Path
 import platform
@@ -31,6 +33,7 @@ KERNELS = ROOT / "packages/vela-json/src/arm64"
 PORTABLE = ROOT / "packages/vela-json/src/portable.vel"
 NATIVE = platform.system() == "Darwin" and platform.machine() == "arm64"
 VALUES = int(os.environ.get("VELA_NUMBER_VALUES", 4_000_000))
+EXPONENT_VALUES = int(os.environ.get("VELA_EXPONENT_VALUES", 2_500_000))
 MASK = (1 << 64) - 1
 DELEGATED = (MASK, MASK - 1)
 
@@ -49,6 +52,11 @@ _binary:
 .globl _rows
 _rows:
     b .Njson_portableNumberRows
+.globl _pairs
+_pairs:
+    adrp x0, .Njson_number_pairs_table
+    add x0, x0, :lo12:.Njson_number_pairs_table
+    ret
 .globl _table
 _table:
     adrp x0, .Njson_number_table
@@ -56,6 +64,8 @@ _table:
     ret
 """
 KEPT = [f"x{i}" for i in range(19, 29)] + [f"d{i}" for i in range(8, 16)]
+TOKEN = re.compile(rb"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
+DECIMAL = re.compile(rb"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
 def checked():
@@ -73,6 +83,82 @@ def checked():
     return "\n".join(lines + ["    ldp x29, x30, [sp], #176", "    ret"]) + "\n"
 
 
+def first_hit(a, m, low, high):
+    """Least x >= 0 with low <= a * x mod m <= high, or None. The range may
+    wrap around zero. Each step reduces the modulus as Euclid does."""
+    if low > high or low == 0:
+        return 0
+    if a == 0:
+        return None
+    if 2 * a > m:
+        a, low, high = m - a, m - high, m - low
+    x = (low + a - 1) // a
+    if a * x <= high:
+        return x
+    y = first_hit(a - m % a if m % a else 0, a, low % a, high % a) if m % a else None
+    if y is None:
+        return None
+    return (low + m * y + a - 1) // a
+
+
+def guarded(name, arguments, body, result):
+    """uint64_t name(const uint64_t *arguments, uint64_t *out), a shell around
+    a macro. The arguments go to x0 and up. The body branches to
+    .Njson_name_refused or falls through, then `result` stores to [x11].
+    Return 1 or 0 for a refusal, plus 2 if any register changed that the
+    macros promise to leave alone."""
+    plain_ = [f"x{i}" for i in (*range(arguments, 8), *range(19, 28))]
+    vectors = [*range(8, 16), *range(22, 32)]
+    tables = {"x9": ".Njson_number_table", "x10": ".Njson_number_pairs_table", "x28": ".Njson_test_scales"}
+    lines = [f".globl _{name}", f"_{name}:", "    stp x29, x30, [sp, #-320]!", "    stp x0, x1, [sp, #16]"]
+    lines += [f"    str {r}, [sp, #{32 + 8 * i}]" for i, r in enumerate(KEPT)]
+    for r, label in tables.items():
+        lines += [f"    adrp {r}, {label}", f"    add {r}, {r}, :lo12:{label}"]
+    lines += ["    njson_float_constants x9, x8", "    stp q16, q17, [sp, #192]", "    stp q18, q19, [sp, #224]",
+              "    stp q20, q21, [sp, #256]", "    str x8, [sp, #288]"]
+    lines += [f"    mov {r}, #{2000 + i}" for i, r in enumerate(plain_)]
+    lines += [f"    movi v{v}.16b, #{100 + v}" for v in vectors]
+    lines += [f"    ldr x{i}, [x0, #{8 * i}]" for i in reversed(range(arguments))]
+    lines += [*body, "    ldr x11, [sp, #24]", *result, "    mov x11, #1", f"    b .Njson_{name}_registers",
+              f".Njson_{name}_refused:", "    mov x11, #0", f".Njson_{name}_registers:", "    mov x12, xzr"]
+    differs = ["    eor x13, x13, x14", "    orr x12, x12, x13"]
+    lines += ["    ldr x15, [sp, #16]"]
+    for i in range(arguments):
+        lines += [f"    mov x13, x{i}", f"    ldr x14, [x15, #{8 * i}]", *differs]
+    lines += ["    mov x13, x8", "    ldr x14, [sp, #288]", *differs]
+    for r, label in tables.items():
+        lines += [f"    mov x13, {r}", f"    adrp x14, {label}", f"    add x14, x14, :lo12:{label}", *differs]
+    for i, r in enumerate(plain_):
+        lines += [f"    mov x13, {r}", f"    mov x14, #{2000 + i}", *differs]
+    for v in vectors:
+        lines += [f"    movi v0.16b, #{100 + v}", f"    eor v0.16b, v0.16b, v{v}.16b", "    umaxv b0, v0.16b",
+                  "    fmov w13, s0", "    orr x12, x12, x13"]
+    for i, v in enumerate(range(16, 22)):
+        lines += [f"    ldr q0, [sp, #{192 + 16 * i}]", f"    eor v0.16b, v0.16b, v{v}.16b", "    umaxv b0, v0.16b",
+                  "    fmov w13, s0", "    orr x12, x12, x13"]
+    lines += [f"    ldr {r}, [sp, #{32 + 8 * i}]" for i, r in enumerate(KEPT)]
+    return "\n".join(lines + ["    cmp x12, #0", "    cset x12, ne", "    orr x0, x11, x12, lsl #1",
+                              "    ldp x29, x30, [sp], #320", "    ret"]) + "\n"
+
+
+SHELLS = """
+.section .rodata
+.p2align 3
+.Njson_test_scales:
+    njson_float_scale_table
+.text
+.globl _scales
+_scales:
+    adrp x0, .Njson_test_scales
+    add x0, x0, :lo12:.Njson_test_scales
+    ret
+""" + guarded("pair", 4, ["    njson_float_pair x0, x1, x2, x3, x10, x8, .Njson_pair_refused"], ["    str q0, [x11]"])
+SHELLS += guarded("any", 1, ["    njson_float_any x0, x9, x8, x28, .Njson_any_careful, .Njson_any_refused", ".Njson_any_finish:",
+                             "    njson_float_any_finish .Njson_any_refused", "    b .Njson_any_done", ".Njson_any_careful:",
+                             "    njson_float_any_careful x28, .Njson_any_refused", "    b .Njson_any_finish", ".Njson_any_done:"],
+                  ["    str d0, [x11]", "    str x12, [x11, #8]"])
+
+
 DRIVER = r"""
 #include <stdint.h>
 #include <stdlib.h>
@@ -84,6 +170,10 @@ typedef struct { uint64_t value, end; } Scanned;
 extern Scanned binary(const char *s, uint64_t start);
 extern Scanned rows(const char *s, uint64_t start, uint64_t *values);
 extern const void *table(void);
+extern const void *pairs(void);
+extern const void *scales(void);
+extern uint64_t pair(const uint64_t *ends, uint64_t *out);
+extern uint64_t any(const uint64_t *at, uint64_t *out);
 
 // Call an entry with three arguments and store its two results. Nonzero
 // means that a register the ABI preserves has changed.
@@ -109,6 +199,56 @@ int records(const char *text, const uint64_t *lengths, const uint64_t *starts, l
         text += lengths[i];
         uint64_t args[3] = {(uint64_t)at, starts[i], 0};
         bad |= checked(binary, args, out + i) != 0;
+    }
+    return bad;
+}
+
+// Four offsets for each pair: start and end of both numbers. With `walled`
+// each text of lengths[i] bytes is placed on its own, right before the wall,
+// then right after another inaccessible page. Otherwise all offsets are in the same text.
+int pairRecords(const char *text, const uint64_t *lengths, const uint64_t *offsets, long n, int walled,
+                uint64_t *out, unsigned char *taken) {
+    size_t page = getpagesize();
+    char *end = wall(1 << 16), *front = mmap(0, page + (1 << 16), PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    int bad = 0;
+    if (front == MAP_FAILED || mprotect(front, page, PROT_NONE)) abort();
+    front += page;
+    for (long i = 0; i < n; i++) {
+        for (int side = 0; side < (walled ? 2 : 1); side++) {
+            const char *at = text;
+            if (walled) at = memcpy(side ? front : end - lengths[i], text, lengths[i]);
+            uint64_t ends[4], got[2] = {0, 0};
+            for (int j = 0; j < 4; j++) ends[j] = (uint64_t)at + offsets[4 * i + j];
+            uint64_t result = pair(ends, got);
+            if (result & 2) bad |= 1;
+            if (side && (taken[i] != (result & 1) || memcmp(out + 2 * i, got, 16))) bad |= 2;
+            taken[i] = result & 1;
+            memcpy(out + 2 * i, got, 16);
+        }
+        if (walled) text += lengths[i];
+    }
+    return bad;
+}
+
+// Read each token in place of `text`. With `walled` every token, followed by
+// the bytes in `after` up to 40 in all, ends right before the wall. Otherwise
+// 40 bytes have to follow the last token.
+int anyRecords(const char *text, const uint64_t *offsets, long n, int walled, const char *after, uint64_t *out, unsigned char *taken) {
+    char *end = wall(1 << 16);
+    int bad = 0;
+    for (long i = 0; i < n; i++) {
+        const char *at = text + offsets[i];
+        size_t size = offsets[i + 1] - offsets[i];
+        if (walled) {
+            size_t whole = size < 40 ? 40 : size;
+            memcpy(end - whole, at, size);
+            if (size < 40) memcpy(end - whole + size, after, whole - size);
+            at = end - whole;
+        }
+        uint64_t args[1] = {(uint64_t)at}, got[2] = {0, 0}, result = any(args, got);
+        bad |= (result & 2) != 0;
+        taken[i] = result & 1;
+        memcpy(out + 2 * i, got, 16);
     }
     return bad;
 }
@@ -246,13 +386,13 @@ class Kernels(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
         base = Path(work.name)
-        source = "\n".join((KERNELS / name).read_text() for name in ("macros.s", "number.s")) + ENTRIES + checked()
+        source = "\n".join((KERNELS / name).read_text() for name in ("macros.s", "number.s")) + ENTRIES + checked() + SHELLS
         (base / "kernels.s").write_text("\n".join(apple(source)) + "\n")
         (base / "driver.c").write_text(DRIVER)
         subprocess.run(["clang", "-O2", "-dynamiclib", "driver.c", "kernels.s", "-o", "kernels.dylib"], cwd=base, check=True)
         cls.lib = ctypes.CDLL(str(base / "kernels.dylib"))
         cls.lib.stream.restype = cls.lib.rowStream.restype = ctypes.c_long
-        cls.lib.table.restype = ctypes.c_void_p
+        cls.lib.table.restype = cls.lib.pairs.restype = cls.lib.scales.restype = ctypes.c_void_p
         cls.random = random.Random(20270101)
 
     def check(self, texts, starts=None):
@@ -299,16 +439,339 @@ class Kernels(unittest.TestCase):
             total += rows
         return total
 
+    def check_pairs(self, pairs, walled=True):
+        """Convert pairs of tokens with njson_float_pair. Return how many it
+        took. It must take exactly the pairs of two decimals with 19 digits
+        after any zeros in front, and 22 in all."""
+        texts, lengths, offsets, at = [], [], [], 0
+        for a, b in pairs:
+            # Digits in front must not count. A token that may make the macro
+            # read at its end gets a byte there.
+            lead = b"8.5,-71234567890.12345678901234567[" + b"[" * (len(texts) % 3)
+            tail = b"]" if b in (b"", b"-") or not walled else b""
+            text = lead + a + b"," + b + tail
+            start = at + len(lead)
+            offsets += [start, start + len(a), start + len(a) + 1, start + len(a) + 1 + len(b)]
+            texts.append(text)
+            lengths.append(len(text))
+            at += 0 if walled else len(text)
+        n = len(pairs)
+        out, taken = (ctypes.c_uint64 * (2 * n))(), (ctypes.c_ubyte * n)()
+        bad = self.lib.pairRecords(b"".join(texts), (ctypes.c_uint64 * n)(*lengths), (ctypes.c_uint64 * (4 * n))(*offsets),
+                                   ctypes.c_long(n), int(walled), out, taken)
+        self.assertEqual(bad, 0, "a register changed, or two places gave two results")
+        for i, tokens in enumerate(pairs):
+            digits = [t.replace(b"-", b"").replace(b".", b"") for t in tokens]
+            plain_ = all(DECIMAL.fullmatch(t) and len(d) <= 22 and len(d.lstrip(b"0")) <= 19 for t, d in zip(tokens, digits))
+            self.assertEqual(taken[i], plain_, tokens)
+            if plain_:
+                self.assertEqual(out[2 * i:2 * i + 2], [bits(float(t)) for t in tokens], tokens)
+        return sum(taken)
+
+    def check_any(self, tokens, walled=True, after=b",1e5]}-.5,12345,E+9, 77777777777777777777777"):
+        """Read tokens with njson_float_any. Every value it returns must be
+        the one of the longest number there and equal Python's. Return the
+        tokens it refused."""
+        n = len(tokens)
+        gap = 0 if walled else 1
+        offsets = [0]
+        for t in tokens:
+            offsets.append(offsets[-1] + len(t) + gap)
+        out, taken = (ctypes.c_uint64 * (2 * n))(), (ctypes.c_ubyte * n)()
+        bad = self.lib.anyRecords((b"," * gap).join(tokens) + after, (ctypes.c_uint64 * (n + 1))(*offsets), ctypes.c_long(n),
+                                  int(walled), after, out, taken)
+        self.assertEqual(bad, 0, "a register changed")
+        refused = []
+        for token, value, size, ok in zip(tokens, out[::2], out[1::2], taken):
+            if not ok:
+                refused.append(token)
+                continue
+            text = TOKEN.match(token if walled is False else token + after)
+            self.assertTrue(text, token)
+            self.assertEqual((value, size), (bits(float(text[0])), len(text[0])), token)
+        return refused
+
     def digits(self, n):
         return "".join(self.random.choice("0123456789") for _ in range(n)).encode()
 
     def test_table(self):
-        raw = ctypes.string_at(self.lib.table(), 308)
+        raw = ctypes.string_at(self.lib.table(), 320)
         self.assertEqual(raw[:64], struct.pack("<16B8H4I4I", *[1 << i % 8 for i in range(16)], *[10 * 256 + 1] * 8,
                                                *[100 * 65536 + 1] * 4, *[10 ** 4] * 4))
         powers = struct.unpack("<23d", raw[64:248])
         self.assertEqual([Fraction(p) for p in powers], [Fraction(10) ** k for k in range(23)])
-        self.assertEqual(struct.unpack("<52b", raw[256:]), tuple(range(-32, 20)))
+        self.assertEqual(struct.unpack("<64b", raw[256:]), tuple(range(-32, 32)))
+
+    def test_pair_table(self):
+        raw = ctypes.string_at(self.lib.pairs(), 1664)
+        for at, sign in (0, 1), (256, -1):
+            powers = struct.unpack("<23d", raw[at:at + 184])
+            self.assertEqual([Fraction(p) for p in powers], [sign * Fraction(10) ** k for k in range(23)])
+        for n in range(22):
+            self.assertEqual(raw[528 + n:560 + n], bytes(32 - n) + b"\xff" * n)
+        for after in range(32):
+            # Apply each row to a window that has a point there.
+            window = bytes(range(32))
+            moved = bytes(window[i] if i < 32 else 0 for i in raw[640 + 32 * after:672 + 32 * after])
+            point = 31 - after
+            want = window if after == 0 else bytes(1) + window[:point] + window[point + 1:]
+            self.assertEqual(moved, want, after)
+
+    def test_pairs_of_every_shape(self):
+        # Every count of digits with every position of the point, on both
+        # sides of a partner that varies as well.
+        shapes = []
+        for zeros in range(0, 8):
+            for n in range(1, 20):
+                text = b"0." + b"0" * zeros + b"8" + self.digits(n - 1)
+                shapes += [text, b"-" + text]
+        for n in range(1, 26):
+            for places in range(n + 1):
+                for first in b"1", b"0", b"9":
+                    digits = first + self.digits(n - 1)
+                    text = digits[:n - places] + (b"." + digits[n - places:] if places else b"")
+                    shapes += [text, b"-" + text]
+        partners = [b"0", b"-0", b"0.0", b"-0.000", b"7", b"-65.613616999999977", b"1234567890123456789", b"-123456789.0123456789"]
+        pairs = [(a, partners[i % 8]) for i, a in enumerate(shapes)] + [(partners[i % 7], a) for i, a in enumerate(shapes)]
+        self.assertGreater(self.check_pairs(pairs), 1000)
+
+    def test_pairs_refuse_everything_else(self):
+        odd = [b"", b"-", b".", b"-.", b"+1", b"1.", b"-1.", b".5", b"-.5", b"01", b"-01", b"00", b"00.5", b"-00.5", b"1e5", b"1E5",
+               b"1.5e3", b"1.5e-3", b"1.2.3", b"1..2", b"..1", b"1.2.", b"--1", b"1-", b"1-2", b"-1-2", b"1.-2", b" 1", b"1 ", b"1\n",
+               b"1,2", b"[1", b"1]", b"12/4", b"12:4", b"1_0", b"0x10", b"NaN", b"Infinity", b"true", b"null", b'"1"', b"1\x00", b"\xff1",
+               b"12345678901234567890", b"1234567890.1234567890", b"0." + b"0" * 22, b"0.00" + b"1" * 20, b"9" * 40, b"1" * 200, b"1." + b"3" * 2000]
+        good = [b"1.5", b"-65.613616999999977", b"0", b"-0"]
+        pairs = [(a, b) for a in odd for b in good + odd] + [(b, a) for a in odd for b in good]
+        self.assertEqual(self.check_pairs(pairs), 0)
+        # Any single byte put in place of any byte of a number.
+        pairs = []
+        for text in b"-65.613616999999977", b"0.5", b"-7", b"1234567890.123456789":
+            for at in range(len(text)):
+                for byte in range(256):
+                    changed = text[:at] + bytes([byte]) + text[at + 1:]
+                    pairs += [(changed, good[byte % 4]), (good[byte % 4], changed)]
+        self.assertGreater(self.check_pairs(pairs), 500)
+
+    def test_pairs_refuse_ranges_before_reading(self):
+        # A start after its end, or an end too far away. The text is shorter
+        # than the 32 bytes the macro reads before an end, so any read before
+        # the refusal meets the inaccessible page in front of the text. Ends
+        # outside the text stand for a wrong guess of the caller.
+        text = b"12,34,56,78,90]"
+        good = (3, 5)
+        wrong = [(5, 4), (4, 0), (1, 0), (0, MASK), (40, 5), (38, 5), (36, 5), (1000, 5), (5, 5 - 33 & MASK), (5, 5 - 5000 & MASK),
+                 (0, 25), (0, 32), (0, 1 << 20), (1 << 40, 3), (0, 1 << 63)]
+        pairs = [(a, good) for a in wrong] + [(good, a) for a in wrong] + [(a, b) for a in wrong for b in wrong]
+        n = len(pairs)
+        out, taken = (ctypes.c_uint64 * (2 * n))(*[7] * (2 * n)), (ctypes.c_ubyte * n)()
+        bad = self.lib.pairRecords(text * n, (ctypes.c_uint64 * n)(*[len(text)] * n),
+                                   (ctypes.c_uint64 * (4 * n))(*[at for a, b in pairs for at in (*a, *b)]),
+                                   ctypes.c_long(n), 1, out, taken)
+        self.assertEqual((bad, sum(taken), sum(out)), (0, 0, 0))
+
+    def test_pairs_round_correctly(self):
+        r, texts = self.random, []
+        for _ in range(60000):
+            places = r.randrange(1, 5)
+            n = (r.randrange(1 << 53, 1 << 54) | 1) * 5 ** places
+            texts += [plain(n + d, places) for d in (-1, 0, 1) if n + 1 < 10 ** 19]
+        for _ in range(60000):
+            texts.append(plain(r.randrange(1 << 63, 10 ** 19), r.randrange(0, 19)))
+        for power in range(64):
+            texts += [plain((1 << power) + d, places) for d in (-1, 0, 1) for places in range(19) if (1 << power) + d < 10 ** 19]
+        texts += [self.number() for _ in range(300000)]
+        texts += [b"0." + b"0" * zeros + b"%d" % r.randrange(1, 10 ** min(19, 21 - zeros)) for _ in range(20000) for zeros in (2, 3, 4)]
+        texts = [b"-" + t if r.random() < 0.5 and t[:1] != b"-" else t for t in texts]
+        r.shuffle(texts)
+        self.assertGreater(self.check_pairs(list(zip(texts[::2], texts[1::2])), walled=False), 150000)
+
+    def test_scale_table(self):
+        words = struct.unpack("<100Q", ctypes.string_at(self.lib.scales(), 800))
+        for i in range(42):
+            power = Fraction(5) ** (16 * i - 352)
+            got = words[2 * i] << 64 | words[2 * i + 1]
+            self.assertEqual(got >> 127, 1)
+            # The only power of two that brings it into range, rounded down.
+            shift = 127 - ((power.numerator.bit_length() - power.denominator.bit_length()) if i >= 22 else -power.denominator.bit_length())
+            self.assertEqual(got, int(power * Fraction(2) ** shift), i)
+        self.assertEqual(list(words[84:]), [5 ** i << 64 - (5 ** i).bit_length() for i in range(16)])
+
+    def test_scale_bounds(self):
+        # The comment of njson_float_any in exact arithmetic: the two products
+        # stay less than three units below the value, and the exponent holds.
+        words = struct.unpack("<100Q", ctypes.string_at(self.lib.scales(), 800))
+        for q in range(-352, 320):
+            ten = Fraction(10) ** q
+            log = (q + 848) * 1741651 // (1 << 19) - 2817
+            self.assertTrue(Fraction(2) ** log <= ten < Fraction(2) ** (log + 1), q)
+            row, low = (q + 352) // 16, (q + 352) % 16
+            factor = ten / Fraction(2) ** log
+            for w in (1 << 63, (1 << 64) - 1, *(self.random.getrandbits(63) | 1 << 63 for _ in range(6))):
+                product = ((w * words[84 + low] >> 64) * words[2 * row]) >> 64
+                zeros = 64 - product.bit_length()
+                self.assertLessEqual(zeros, 2)
+                # w * factor lies in [2^63, 2^65) and product * 2^zeros in [2^63, 2^64).
+                value = w * factor
+                carry = value >= 1 << 64
+                self.assertEqual((product << zeros) < w - 16, carry, (q, w))
+                scaled = value / 2 if carry else value
+                self.assertTrue(0 <= scaled - (product << zeros) < 3 << zeros, (q, w))
+
+    def must_accept(self, token):
+        """What njson_float_any has to decide itself: everything in its
+        comment except ties with a negative power of ten."""
+        whole, _, power = token.lower().partition(b"e")
+        digits = whole.replace(b".", b"")
+        if not TOKEN.fullmatch(token) or len(digits) > 30 or len(digits.lstrip(b"0")) > 19 or len(power.lstrip(b"+-")) > 4:
+            return False
+        power = int(power or 0) - len(whole.partition(b".")[2])
+        value = float(token)
+        if int(digits) == 0:
+            return abs(power) < 290
+        if not 2.3e-308 < value < 8.98e307:
+            return False
+        return power >= 0 or not self.tie(token, value)
+
+    def tie(self, token, value):
+        gap = abs(Fraction(token.decode()) - Fraction(value)) * 2
+        return gap in (Fraction(math.ulp(value)), Fraction(math.ulp(math.nextafter(value, 0))))
+
+    def test_any_of_every_shape(self):
+        tokens = []
+        for n in range(1, 33):
+            for places in range(n):
+                for first in b"1", b"9", b"0":
+                    digits = first + self.digits(n - 1)
+                    text = digits[:n - places] + (b"." + digits[n - places:] if places else b"")
+                    for e in b"", b"e0", b"E5", b"e-7", b"e+12", b"E-003", b"e+0021", b"e-120", b"e250":
+                        tokens.append(text + e)
+        for zeros in range(0, 24):
+            for n in range(1, 20):
+                tokens += [b"0." + b"0" * zeros + b"7" + self.digits(n - 1) + e for e in (b"", b"e-5", b"e30")]
+        refused = self.check_any(tokens)
+        for token in refused:
+            # A leading zero, or outside the promised forms.
+            self.assertFalse(self.must_accept(token), token)
+        self.assertGreater(len(tokens) - len(refused), 4000)
+
+    def test_any_refuses_malformed_numbers(self):
+        odd = [b"", b"-", b"-1", b"+1", b".", b".5", b"1.", b"1.e5", b"01", b"00", b"01.5", b"00e1", b"1e", b"1E+", b"1e-", b"1e+-5",
+               b"1e--5", b"1e 5", b"1e.5", b"e5", b"E", b"x", b'"1"', b"[1", b" 1", b"1.-5", b"1. 5", b"1.e", b"1e+x", b"NaN", b"null"]
+        for after in b"]" + b" " * 40, b"," + b"x" * 40, b"\x00" * 41, b"\xff" * 41, b"}" + b"/" * 40, b":" * 41:
+            self.assertEqual(self.check_any(odd, after=after), odd)
+        # Any byte in place of any other, and the same after the number.
+        tokens = []
+        for text in b"1.25e-7", b"0.00001234567890123", b"123456789012345678", b"9E+305", b"1.7976931348623157e308":
+            for at in range(len(text)):
+                tokens += [text[:at] + bytes([byte]) + text[at + 1:] + b" " * 40 for byte in range(256)]
+            tokens += [text + bytes([byte]) + b" " * 40 for byte in range(256)]
+        bad, good = [], []
+        for token in tokens:
+            text = TOKEN.match(token)
+            size = len(text[0]) if text else 0
+            follows = token[size:size + 1].lower()
+            # The macro reads on after an 'e' and after the first point, and
+            # a digit that follows can only come after a leading zero.
+            if not text or follows.isdigit() or follows == b"e" and b"e" not in text[0].lower() or (
+                    follows == b"." and not set(b".eE") & set(text[0])):
+                bad.append(token)
+            elif self.must_accept(text[0]):
+                good.append(token)
+        self.assertEqual(self.check_any(bad, after=b""), bad)
+        self.assertEqual(self.check_any(good, after=b""), [])
+        self.assertGreater(min(len(bad), len(good)), 3000)
+
+    def test_any_at_the_limits(self):
+        largest = (1 << 1024) - (1 << 971)
+        middle = largest + (1 << 970)
+        tokens = [b"9007199254740993", b"9007199254740995", b"9007199254740993e0", b"9007199254740992e5", b"0e0", b"0.0E+00", b"0.000e-5", b"0e-300", b"0e299", b"8.98846567431157e307",
+                  b"2.2250738585072014e-308", b"2.2250738585072015e-308", b"1e307", b"1e-307", b"0.000000000000000000000012345e23", b"1e22", b"1e23", b"8.41e21",
+                  b"9007199254740993e1", b"9007199254740993e22", b"9007199254740993e23", b"5e-20", b"6.0221e23", b"18446744073709551615e9"]
+        self.assertEqual(self.check_any([t for t in tokens if len(t.split(b"e")[0]) <= 20 and t != b"18446744073709551615e9"]), [])
+        # The last binade, infinity, subnormals, zero by underflow and halves
+        # of negative powers go to the exact reader, and so do long exponents.
+        other = [b"1.7976931348623157e308", b"1.7976931348623158e308", b"1e308", b"1.7976931348623159e308", b"1e309", b"2e308", b"1e9999", b"%de291" % (middle // 10 ** 291 + 1), b"2.225073858507201e-308",
+                 b"2.2250738585072009e-308", b"4.9406564584124654e-324", b"5e-324", b"2.4703282292062327e-324", b"2.4703282292062328e-324",
+                 b"1e-310", b"1e-400", b"1e-9999", b"9007199254740995.0e0", b"1e00005", b"0e500"]
+        self.assertEqual(self.check_any(other), other)
+
+    def test_any_next_to_halves(self):
+        # The hardest coefficients for a power of ten come closest to the
+        # middle of two doubles, far closer than random ones. Ask for some
+        # within 2^-k of it, on either side.
+        r, tokens = self.random, []
+        for q in range(-320, 290):
+            for top in 10 ** 19, 10 ** 17 * r.randrange(2, 100):
+                low = top - top // 9
+                value = Fraction(low) * Fraction(10) ** q
+                e = math.floor(math.log2(low) + q * math.log2(10))
+                e += (Fraction(2) ** (e + 1) <= value) - (Fraction(2) ** e > value)
+                step = Fraction(10) ** q / Fraction(2) ** (e - 52)
+                a, m = step.numerator, step.denominator
+                for k in range(40, 64, 2):
+                    for side in 0, 1:
+                        near = m >> k
+                        first, last = (m // 2 - near, m // 2) if side == 0 else (m // 2, m // 2 + near)
+                        shift = a * low % m
+                        x = first_hit(a % m, m, (first - shift) % m, (last - shift) % m)
+                        if x is not None and low + x < top:
+                            tokens.append(b"%de%d" % (low + x, q))
+        self.assertGreater(len(tokens), 10000)
+        self.assertEqual([t for t in self.check_any(tokens, walled=False) if self.must_accept(t)], [])
+        # Exact ties and one unit to either side.
+        ties, near, high = [], [], []
+        for _ in range(30000):
+            k = r.randrange(1, 4)
+            w = (r.randrange(1 << 53, 1 << 54) | 1) * 5 ** k
+            if w < 10 ** 19 - 1:
+                ties.append(b"%de-%d" % (w, k))
+                near += [b"%de-%d" % (w - 1, k), b"%de-%d" % (w + 1, k)]
+            # w * 10^k with 54 significant bits, for every power that allows it.
+            k = r.randrange(0, 23)
+            low = (1 << 53) // 5 ** k + 1
+            w = r.randrange(low, 2 * low) | 1
+            shift = r.randrange(0, 1 + max(0, 63 - w.bit_length()))
+            high += [b"%de%d" % ((w << shift) + d, k) for d in (-1, 0, 1) if (w << shift) + d < 10 ** 19]
+        self.assertEqual(self.check_any(ties, walled=False), ties)
+        self.assertEqual(self.check_any(near, walled=False), [])
+        self.assertEqual(self.check_any(high + [b"1e23", b"8.41e21"], walled=False), [])
+
+    def test_any_batches(self):
+        """Random values in five spellings."""
+        r, done, refused = self.random, 0, 0
+        while done < EXPONENT_VALUES:
+            n = min(500000, EXPONENT_VALUES - done)
+            kind = done // 500000 % 5
+            bits_ = r.getrandbits
+            if kind == 0:  # any finite normal double, shortest form
+                tokens = [repr(v) for v in struct.unpack(f"<{n}d", b"".join(struct.pack("<Q", r.randrange(1 << 52, 2047 << 52)) for _ in range(n)))]
+            elif kind == 1:  # 19 random digits, any power
+                tokens = [f"{bits_(63) % 10 ** r.randrange(1, 20)}e{r.randrange(-320, 300)}" for _ in range(n)]
+            elif kind == 2:  # a point somewhere and a smaller power
+                tokens = [f"{r.randrange(1, 10)}.{bits_(60) % 10 ** k:0{k}}E{r.randrange(-40, 40):+03}" for k in r.choices(range(1, 19), k=n)]
+            elif kind == 3:  # zeros behind the point
+                tokens = [f"0.{'0' * r.randrange(0, 7)}{bits_(56)}"[:25] for _ in range(n)]
+            else:  # integers
+                tokens = [str(bits_(64) % 10 ** k) for k in r.choices(range(1, 20), k=n)]
+            raw = [t.encode() for t in tokens]
+            offsets = array("Q", [0])
+            for t in raw:
+                offsets.append(offsets[-1] + len(t) + 1)
+            out, taken = (ctypes.c_uint64 * (2 * n))(), (ctypes.c_ubyte * n)()
+            bad = self.lib.anyRecords(b",".join(raw) + b"," + b" " * 40, (ctypes.c_uint64 * (n + 1)).from_buffer(offsets), ctypes.c_long(n), 0, None,
+                                      out, taken)
+            self.assertEqual(bad, 0)
+            want = array("Q", array("d", map(float, tokens)).tobytes())
+            got, accepted = array("Q", bytes(out)), bytes(taken)
+            if got[::2] != want or got[1::2] != array("Q", map(len, raw)):
+                for i in range(n):
+                    if accepted[i]:
+                        self.assertEqual((got[2 * i], got[2 * i + 1]), (want[i], len(raw[i])), raw[i])
+                    else:
+                        self.assertFalse(self.must_accept(raw[i]), raw[i])
+                        refused += 1
+            done += n
+        self.assertLess(refused, done // 50)
 
     def test_rounding_model(self):
         # float() and the integer oracle have to agree before either is used.
@@ -596,6 +1059,140 @@ fn main() {
             self.assertEqual(wrong, 0)
             if size == 1:
                 self.assertGreater(count, 0)
+
+    def test_portable_reader_against_python(self):
+        """portableNumber, portableExact and the 128-bit step between them on
+        their own, for numbers that no kernel decides."""
+        program = self.build("""
+import json
+
+fn word(data: Blob, at: u64) -> u64 {
+    n = 0
+    for i in 0..8 { n = n | (data[at + i] << (8 * i)) }
+    return n
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    want = readBlob(arg(2))?
+    i = 0
+    k = 0
+    wrong = 0
+    undecided = 0
+    while i < doc.len {
+        bits = word(want, 8 * k)
+        found = json.portableNumber(doc, i)
+        stop = json.numberEnd(doc, i)
+        near = json.portableNear(doc, i, stop)
+        if found.end != stop || doc[stop] != ',' || found.value != bits || json.portableExact(doc, i, stop) != bits || (near != ~0 && near != bits) {
+            wrong = wrong + 1
+            if wrong < 5 { print("number " + text(k) + " at " + text(i)) }
+        }
+        if near == ~0 { undecided = undecided + 1 }
+        i = stop + 1
+        k = k + 1
+    }
+    print(text(k) + " " + text(wrong) + " " + text(undecided))
+}
+""")
+        r = random.Random(11)
+        digits = lambda n: str(r.randrange(10 ** (n - 1), 10 ** n))
+        doubles = lambda low, high: [struct.unpack("<d", struct.pack("<Q", r.randrange(low, high)))[0] for _ in range(6000)]
+
+        def middle(value, extra):
+            """The exact decimal between a double and the next, and a digit
+            more or less far behind it."""
+            x = (Fraction(value) + Fraction(math.nextafter(value, math.inf))) / 2
+            places = x.denominator.bit_length() - 1
+            text = str(x.numerator * 5 ** places).rjust(places + 1, "0")
+            text = text[:-places] + "." + text[-places:] if places else text + ".0"
+            below = text[:-1] + str(int(text[-1]) - 1) + "9" if text[-1] != "0" else text
+            return [text, text + "0" * extra + "1", below]
+
+        smallest = ["4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "2.47032822920623272e-324", "3e-324",
+                    "2e-324", "1e-325", "1e-400", "0e9999", "1e-99999999999999999999", "2.2250738585072011e-308", "2.2250738585072014e-308",
+                    "2.225073858507201e-308", "0." + "0" * 400 + "1", "0." + "0" * 320 + "123456789"]
+        largest = ["1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "1.797693134862315807e308",
+                   "1.797693134862315808e308", "1e309", "9e307", "1e99999999999999999999", "1" + "0" * 308, "1" + "0" * 309, "0.0" + "1" * 30 + "e310"]
+        def written_ties():
+            """Middles of 54 bits that 19 digits can spell, with a power of
+            ten on either side, and the same with digits far behind."""
+            for _ in range(4000):
+                n = 2 * r.randrange(1 << 52, 1 << 53) + 1
+                down = r.randrange(0, 5)
+                up = r.randrange(0, 20)
+                if n * 5 ** down < 10 ** 19:
+                    yield f"{n * 5 ** down}e-{down}"
+                    whole = str(n * 5 ** down).rjust(down + 1, "0")
+                    plain = whole[:-down] + "." + whole[-down:] if down else whole + ".0"
+                    yield plain + "0" * 20
+                    yield plain + "0" * r.randrange(14, 30) + "1"
+                    below = str(int(whole.ljust(19, "0")) - 1)
+                    point = len(whole) - down
+                    if len(below) == 19 and len(whole) < 19:
+                        yield below[:point] + "." + below[point:] + "9" * r.randrange(1, 20)
+                m = n << up
+                if m % 5 ** up == 0 or up < 8:
+                    yield f"{m}e0"
+            for p in range(1, 23):
+                # n * 10^p with n * 5^p of 54 bits.
+                n = r.randrange((1 << 53) // 5 ** p + 1, (1 << 54) // 5 ** p + 2) | 1
+                yield f"{n}e{p}"
+                yield f"{n}" + "0" * p + "." + "0" * 20
+                yield f"{n}" + "0" * p + "." + "0" * 20 + "1"
+            for p in range(1, 27):
+                # A multiple of 5^p that leaves a few bits, and its neighbours.
+                for m in (5 ** p, 3 * 5 ** p, 5 ** p * ((10 ** 19 - 1) // 5 ** p), 5 ** p + 1, 5 ** p - 1):
+                    if m < 10 ** 19:
+                        yield f"{m}e-{p}"
+                        yield f"{m}" + "0" * 20 + f"1e-{p + 21}"
+
+        def closest():
+            """All 19-digit coefficients within 2^-66 of a middle, in units of
+            the last binary digit. Only they tell whether the bound on the
+            dropped bits is used. Powers with exact middles have too many."""
+            for q in (*range(-325, -27), *range(28, 290)):
+                low = 10 ** 18
+                while low < 10 ** 19:
+                    value = Fraction(low) * Fraction(10) ** q
+                    e = math.floor(math.log2(low) + q * math.log2(10))
+                    e += (Fraction(2) ** (e + 1) <= value) - (Fraction(2) ** e > value)
+                    top = min(10 ** 19, math.ceil(Fraction(2) ** (e + 1) / Fraction(10) ** q))
+                    step = Fraction(10) ** q / Fraction(2) ** (e - 52)
+                    a, m = step.numerator, step.denominator
+                    while m > 1 and low < top:
+                        shift = a * low % m
+                        x = first_hit(a % m, m, (m // 2 - (m >> 66) - shift) % m, (m // 2 + (m >> 66) - shift) % m)
+                        if x is None or low + x >= top:
+                            break
+                        yield f"{low + x}e{q}"
+                        low += x + 1
+                    low = top
+
+        groups = {
+            "closest to a middle": list(closest()),
+            "the limits": smallest + largest,
+            "written ties": list(written_ties()),
+            "subnormal": [repr(v) for v in doubles(1, 1 << 52)] + [f"{r.randrange(1, 10 ** 19)}e-{r.randrange(325, 345)}" for _ in range(6000)],
+            "over 19 digits": [digits(r.randrange(20, 60)) + r.choice(["", "." + digits(5), "e-20", "E+200", "e-330"]) for _ in range(9000)]
+            + ["0.000" + digits(r.randrange(20, 40)) for _ in range(3000)],
+            "any double": [f"{v!r}" for v in doubles(1, 2047 << 52)] + [f"{v:.25e}" for v in doubles(1, 2047 << 52)],
+            "19 against 20 digits": [t for _ in range(4000) for t in (lambda d: (d, d + "0", d + "1", d + "9"))(digits(19))],
+            "halves": [t for low, high in ((1, 1 << 52), (900 << 52, 1100 << 52)) for v in doubles(low, high)[:400] for t in middle(v, r.choice([0, 3, 800]))],
+        }
+        for name, tokens in groups.items():
+            with self.subTest(name):
+                (self.base / "numbers").write_text(",".join(tokens) + ",")
+                (self.base / "bits").write_bytes(array("d", map(float, tokens)).tobytes())
+                output = self.run_cmd(program, self.base / "numbers", self.base / "bits").stdout.split("\n")
+                count, wrong, undecided = map(int, output[-2].split())
+                self.assertEqual((count, wrong), (len(tokens), 0), (name, output[:5]))
+                # A 19-digit coefficient and the next one are about 2^-62
+                # apart, so a middle rarely lies between them by chance.
+                if name == "written ties":
+                    self.assertEqual(undecided, 0)
+                elif name not in ("halves", "the limits", "closest to a middle"):
+                    self.assertLess(undecided, count / 100, name)
 
 
 if __name__ == "__main__":

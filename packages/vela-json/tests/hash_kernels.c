@@ -1,8 +1,8 @@
 // Compare the hash kernels with a byte-at-a-time reference written for
 // this test. Every object sits against a protected page, at its end or at
 // its start, so an access outside it faults. hash_kernels.py links this
-// file with the assembly and provides checked_hashSpans, which also
-// verifies the registers that belong to the caller.
+// file with the assembly and provides a checked_ function for each kernel,
+// which also counts the registers of the caller that changed.
 #include <assert.h>
 #include <setjmp.h>
 #include <stdint.h>
@@ -15,7 +15,12 @@
 typedef uint8_t u8;
 typedef uint64_t u64;
 
-u64 checked_hashSpans(const u8 *, u64 *, u64, u64, u64, u64 *);
+typedef struct { u64 value, end; } Scanned;
+
+u64 changed;
+void checked_hashSpans(const u8 *, u64 *, u64, u64, u64, u64 *);
+Scanned checked_portableHashRun(const u8 *, u64, u64, u64);
+Scanned checked_portableHashSimple(const u8 *, u64, u64, u64, u64 *);
 
 enum { ROOM = 1 << 18, SPANS = 1 << 13 };
 static const u64 BASIS = 14695981039346656037ull, PRIME = 1099511628211ull;
@@ -112,6 +117,37 @@ u64 body_hashDecode(const u8 *doc, u64 start, u64 end, u8 *out, u64 at) {
     return decode(doc + start, end - start, out + at) + at;
 }
 
+// One string, byte by byte, with the letter escapes if asked for.
+static Scanned run_reference(const u8 *s, u64 i, u64 h, u64 p, u64 *removed) {
+    for (u64 n = length(s); i < n; ++i) {
+        u8 c = s[i];
+        if (c < 32 || c == '"') break;
+        if (c == '\\') {
+            const char *from = "\"\\/bfnrt", *to = "\"\\/\b\f\n\r\t", *at;
+            if (!removed || i + 1 == n || !s[i + 1] || !(at = strchr(from, s[i + 1]))) break;
+            c = (u8)to[at - from];
+            ++*removed;
+            ++i;
+        }
+        h = (h ^ c) * p;
+    }
+    return (Scanned){h, i};
+}
+
+Scanned body_portableHashRun(const u8 *s, u64 start, u64 seed, u64 factor) {
+    ++delegated;
+    return run_reference(s, start, seed, factor, NULL);
+}
+
+Scanned body_portableHashSimple(const u8 *s, u64 start, u64 seed, u64 factor, u64 *removed) {
+    u64 count = 0;
+    ++delegated;
+    Scanned r = run_reference(s, start, seed, factor, &count);
+    if (count && !length(removed)) longjmp(trap, 4);
+    removed[0] += count;
+    return r;
+}
+
 static u8 *text_low, *text_high, *doc;
 static u64 *spans_high, *out_high;
 
@@ -132,7 +168,8 @@ static void check(const u64 *list, u64 count, u64 seed, u64 factor) {
     out[0] = first;
     out[1] = second;
     if (setjmp(trap)) assert(!"valid spans were rejected");
-    u64 damaged = checked_hashSpans(doc, spans, used, seed, factor, out);
+    checked_hashSpans(doc, spans, used, seed, factor, out);
+    u64 damaged = changed;
     if (damaged || out[0] - first != hashes || out[1] - second != size) {
         printf("count %llu seed %llx factor %llx: %llx %llu, expected %llx %llu, registers %llx\n", count, seed,
                factor, out[0] - first, out[1] - second, hashes, size, damaged);
@@ -169,6 +206,76 @@ static u64 pick(int mix) {
     }
 }
 
+static void check_run(u64 start, u64 seed, u64 factor) {
+    u64 want_removed = 5, *removed = value((u8 *)(out_high - 1), 1);
+    Scanned want = run_reference(doc, start, seed, factor, NULL);
+    Scanned got = checked_portableHashRun(doc, start, seed, factor);
+    u64 bad = changed;
+    Scanned want_simple = run_reference(doc, start, seed, factor, &want_removed);
+    *removed = 5;
+    Scanned simple = checked_portableHashSimple(doc, start, seed, factor, removed);
+    bad += changed;
+    if (bad || got.value != want.value || got.end != want.end || simple.value != want_simple.value ||
+        simple.end != want_simple.end || *removed != want_removed) {
+        printf("run at %llu of %llu, factor %llx: ends %llu and %llu, expected %llu and %llu, %llu registers\n",
+               start, length(doc), factor, got.end, simple.end, want.end, want_simple.end, bad);
+        exit(1);
+    }
+}
+
+static void runs(const u64 *seeds, const u64 *factors) {
+    static u8 bytes[ROOM];
+    const char *stops = "\"\\\n\x1f";
+    delegated = 0;
+    // Every length and alignment, ended by a stop or by the text.
+    for (u64 n = 0; n <= 1200; ++n)
+        for (u64 align = 0; align < 16; ++align)
+            for (int after = 0; after < 3; ++after) {
+                for (u64 i = 0; i < align + n + 40; ++i)
+                    do bytes[i] = (u8)(32 + rnd(224)); while (bytes[i] == '"' || bytes[i] == '\\');
+                if (after) bytes[align + n] = (u8)stops[rnd(4)];
+                document(bytes, align + n + (after ? 1 + rnd(after == 1 ? 3 : 39) : 0), (int)(n + align) & 1);
+                check_run(align, rnd(9) ? rnd(~0ull) : seeds[rnd(8)], rnd(9) ? 2 * rnd(~0ull >> 1) + 1 : factors[rnd(12)]);
+                if (n > 400 && align > 2) after = 3;
+            }
+    // Every byte value next to others, and dense escapes.
+    for (int round = 0; round < 40000; ++round) {
+        u64 n = 1 + rnd(round % 9 ? 90 : 1500);
+        for (u64 i = 0; i < n; ++i) {
+            bytes[i] = (u8)rnd(round % 3 ? 224 : 256) + (round % 3 ? 32 : 0);
+            if (round % 2 && !rnd(6)) bytes[i] = '\\';
+            else if (i && bytes[i - 1] == '\\') bytes[i] = (u8)"\"\\/bfnrtux"[rnd(round % 4 ? 8 : 10)];
+        }
+        document(bytes, n, round & 1);
+        check_run(rnd(4) ? 0 : rnd(n), BASIS, round % 5 ? PRIME : factors[rnd(12)]);
+    }
+    for (int s = 0; s < 8; ++s)
+        for (int f = 0; f < 12; ++f)
+            for (int fill = 32; fill < 256; fill += 37) {
+                memset(bytes, fill, 3000);
+                document(bytes, 270 + rnd(2700), fill & 1);
+                check_run(0, seeds[s], factors[f]);
+            }
+    for (u64 i = 0; i < ROOM; ++i) bytes[i] = (u8)(128 + rnd(128));
+    document(bytes, ROOM, 1);
+    for (u64 i = 0; i < 20; ++i) check_run(rnd(5000), rnd(~0ull), PRIME);
+    // A start at the end, past it, or near the largest number.
+    for (u64 n = 0; n < 40; ++n) {
+        document(bytes, n, n & 1);
+        const u64 wild[] = {n, n + 1, n + 16, 1ull << 63, ~0ull, ~0ull - 15, 0 - n};
+        for (int i = 0; i < (n ? 7 : 6); ++i) check_run(wild[i], 7, PRIME);
+    }
+    assert(delegated == 0);
+    // Without a word for the count, only the body may decide.
+    u64 *none = value((u8 *)out_high, 0);
+    document((const u8 *)"ab\\n", 4, 0);
+    if (!setjmp(trap)) {
+        checked_portableHashSimple(doc, 0, 1, 3, none);
+        assert(!"no trap");
+    }
+    assert(delegated == 1);
+}
+
 int main(void) {
     static u8 bytes[ROOM];
     text_low = guarded(ROOM + 8);
@@ -179,6 +286,7 @@ int main(void) {
     const u64 seeds[] = {BASIS, 0, 1, ~0ull, 128, 255, 1ull << 63, 0x8000000000000080};
     const u64 factors[] = {PRIME, 0, 1, 2, 3, 256, ~0ull, ~0ull - 1, 0x93, 1ull << 63, (1ull << 63) | 1, 0xff01};
 
+    runs(seeds, factors);
     for (u64 i = 0; i < ROOM; ++i) bytes[i] = (u8)(1 + rnd(255));
     // Every length up to 300 at every alignment, in batches of one length.
     for (u64 n = 0; n <= 300; ++n)
@@ -192,6 +300,16 @@ int main(void) {
             list[14] = length(doc) - n;
             check(list, 8, BASIS, PRIME);
             check(list, 1 + n % 8, BASIS, PRIME);
+        }
+    // Texts too small for a vector, with enough spans for the lanes.
+    for (u64 n = 0; n <= 40; ++n)
+        for (int round = 0; round < 60; ++round) {
+            document(bytes + rnd(1000), n, round & 1);
+            for (u64 i = 0; i < 30; ++i) {
+                list[2 * i] = rnd(n + 1);
+                list[2 * i + 1] = 2 * rnd(n - list[2 * i] + 1);
+            }
+            check(list, 8 + rnd(23), BASIS, PRIME);
         }
     // Extreme seeds and factors, and batches of every small size.
     document(bytes, 20000, 0);
@@ -266,7 +384,9 @@ int main(void) {
     }
     const u64 wild[][2] = {
         {5001, 0}, {5000, 2}, {0, 2 * 5001}, {4999, 4}, {~0ull, 0}, {~0ull, 2}, {~0ull - 7, 32}, {1, ~0ull},
-        {1, ~0ull - 1}, {16, 2 * (~0ull >> 1)}, {1ull << 63, 2}, {4990, 2 * 11}, {5000, 1ull << 63}, {~0ull, ~0ull}};
+        {1, ~0ull - 1}, {16, 2 * (~0ull >> 1)}, {1ull << 63, 2}, {4990, 2 * 11}, {5000, 1ull << 63}, {~0ull, ~0ull},
+        // These start well inside the text and have an ordinary size.
+        {4984, 2 * 17}, {4900, 2 * 101}, {4000, 2 * 1001}, {1000, 2 * 4001}, {4970, 2 * 31 + 1}};
     for (u64 used = 2; used <= 2400; used = used < 40 ? used + 2 : used * 3 / 2 / 2 * 2) {
         u64 *spans = value((u8 *)(spans_high - used), used), *out = value((u8 *)(out_high - 2), 2);
         out[0] = 77;

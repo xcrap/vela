@@ -52,6 +52,23 @@
 .Njson_string_simple:
     .byte 0, 0, 13, 0, 8, 0, 4, 0, 0, 0, 0, 0, 2, 0, 4, 1
     .byte 0, 0, 1, 0, 0, 2, 4, 8, 0, 0, 0, 0, 0, 0, 0, 0
+// Constants for four \uXXXX at a time, 592 bytes after
+// .Njson_string_letters. First the places of the digits, last one first, and
+// of the letters.
+.Njson_string_four:
+    .byte 5, 4, 3, 2, 11, 10, 9, 8, 17, 16, 15, 14, 23, 22, 21, 20
+    .byte 1, 1, 1, 1, 7, 7, 7, 7, 13, 13, 13, 13, 19, 19, 19, 19
+    .fill 16, 1, 32
+    .fill 16, 1, 48
+    .fill 16, 1, 97
+    .fill 16, 1, 10
+    .fill 16, 1, 6
+    .fill 16, 1, 117
+    // Bits 6 to 11 and 0 to 5 of a code unit in three bytes of UTF-8, and
+    // the marks of those bytes.
+    .fill 4, 4, 0x3f00
+    .fill 4, 4, 0x3f0000
+    .fill 4, 4, 0x8080e0
 
 .text
 .p2align 4
@@ -156,6 +173,51 @@
     orr w14, w12, w14, lsl #24
     mov x15, #4
 3:
+.endm
+
+// Decode the next escape and copy the 64 raw bytes after it. x7 = next raw
+// byte and x8 = the distance from a raw byte to its decoded place. x9 flags
+// the backslashes from x7 on, first byte highest. Without a flag this changes
+// nothing that counts, so two calls in a row take one or two escapes without
+// a branch. A zero letter goes to \unicode, with the backslash at x12 and x9
+// flagging the bytes after the letter. x17 holds .Njson_string_letters.
+.macro string_decode unicode
+    clz x12, x9
+    cmp x9, #0
+    lsl x9, x9, x12
+    add x12, x7, x12
+    lsl x9, x9, #2
+    ldrb w14, [x12, #1]
+    ldrb w14, [x17, x14]
+    csinc w14, w14, wzr, ne
+    cbz w14, \unicode
+    csel x12, x12, x7, ne
+    cset x13, ne
+    strb w14, [x12, x8]
+    add x7, x12, x13, lsl #1
+    sub x8, x8, x13
+    string_copy
+.endm
+
+// Load the window \at bytes after x5 and flag its backslashes in x10.
+// Change v0 to v3.
+.macro string_window at
+    ldp q20, q21, [x5, #\at]
+    ldp q22, q23, [x5, #\at + 32]
+    cmeq v0.16b, v20.16b, v16.16b
+    cmeq v1.16b, v21.16b, v16.16b
+    cmeq v2.16b, v22.16b, v16.16b
+    cmeq v3.16b, v23.16b, v16.16b
+    string_flags x10, 0, 1, 2, 3, 19
+.endm
+
+// Copy the 64 raw bytes at x7. Change x14 and v4 to v7.
+.macro string_copy
+    add x14, x7, x8
+    ldp q4, q5, [x7]
+    ldp q6, q7, [x7, #32]
+    stp q4, q5, [x14]
+    stp q6, q7, [x14, #32]
 .endm
 
 // Flag quotes, backslashes and control bytes in v\out. XOR with 2 permutes
@@ -564,7 +626,7 @@
 // position after the last decoded byte. Everything from there to the end
 // of the buffer is scratch. Ranges that are not valid and buffers that are
 // too small go to the Vela body, which starts over and reports the error.
-// Keep x0 to x4 for it. Change only x0, x5 to x17, v0 to v7, v16 to v19
+// Keep x0 to x4 for it. Change only x0, x5 to x17, v0 to v7, v16 to v31
 // and the flags.
 .Njson_portableUnescape:
     cmp x1, x2
@@ -581,12 +643,289 @@
     add x7, x0, x7                  // end of the text
     add x8, x3, x4                  // next decoded byte
     add x9, x3, x9                  // end of the buffer
-    sub x10, x7, #80
-    sub x11, x9, #80
     adrp x17, .Njson_string_letters
     add x17, x17, :lo12:.Njson_string_letters
     ldr q19, [x17, #544]
     movi v16.16b, #92
+
+// Decode windows of 64 raw bytes at fixed places. The flags of a window then
+// do not wait for the escapes before it. x6 is the first raw byte that is
+// left to the loops below: nothing here reads 128 bytes or more past it, or
+// writes as far past its decoded place, which is never later than its raw
+// distance from the start.
+.Njson_string_unescape_start:
+    sub x10, x9, x8
+    sub x10, x10, #128
+    add x10, x5, x10                // the buffer has room up to here
+    sub x11, x7, #128
+    cmp x10, x11
+    csel x10, x10, x11, lo
+    cmp x10, x6
+    b.hs 1f
+    add x11, x5, #64
+    cmp x10, x11
+    b.lo .Njson_string_unescape_slow
+    mov x6, x10
+1:  sub x8, x8, x5
+    ldp q24, q25, [x17, #592]
+    ldp q26, q27, [x17, #624]
+    ldp q28, q29, [x17, #656]
+    ldp q30, q31, [x17, #688]
+    string_window 0
+    sub x16, x6, #64
+    cmp x5, x16
+    b.hi .Njson_string_unescape_cut
+// v20 to v23 hold the window at x5 and x10 flags its backslashes. Load the
+// next one before the branch on the flags, so that a wrong guess does not
+// wait for them too. x16 = the last place of a whole window.
+.Njson_string_unescape_block:
+    add x14, x5, x8
+    mov x7, x5
+    stp q20, q21, [x14]
+    stp q22, q23, [x14, #32]
+.Njson_string_unescape_copied:
+    mov x9, x10
+    string_window 64
+    cbnz x9, .Njson_string_unescape_found
+    add x5, x5, #64
+    cmp x5, x16
+    b.ls .Njson_string_unescape_block
+.Njson_string_unescape_last:
+    cmp x5, x6
+    b.hs .Njson_string_unescape_finish
+.Njson_string_unescape_cut:
+    // Drop flags past the end. There is no window after this one.
+    sub x14, x6, x5
+    mov x13, #-1
+    lsl x13, x13, x14
+    bic x9, x10, x13
+    mov x7, x5
+    add x14, x5, x8
+    stp q20, q21, [x14]
+    stp q22, q23, [x14, #32]
+    cbz x9, .Njson_string_unescape_finish
+.Njson_string_unescape_found:
+    rbit x9, x9
+.Njson_string_unescape_pair:
+    string_decode .Njson_string_unescape_wide
+    string_decode .Njson_string_unescape_wide
+.Njson_string_unescape_more:
+    cbnz x9, .Njson_string_unescape_pair
+    add x5, x5, #64
+    cmp x7, x5
+    b.hi .Njson_string_unescape_crossed
+    cmp x5, x16
+    b.ls .Njson_string_unescape_block
+    b .Njson_string_unescape_last
+.Njson_string_unescape_crossed:
+    // The last escape ends x13 bytes into this window.
+    cmp x7, x6
+    b.hs .Njson_string_unescape_finish
+    sub x14, x6, x5
+    mov x13, #-1
+    lsl x13, x13, x14
+    cmp x5, x16
+    csel x13, x13, xzr, hi
+    bic x10, x10, x13
+    sub x13, x7, x5
+    lsr x10, x10, x13
+    string_copy
+    b .Njson_string_unescape_copied
+.Njson_string_unescape_finish:
+    add x12, x0, x2
+    cmp x7, x6
+    csel x5, x7, x6, hi
+    add x8, x5, x8
+    cmp x5, x12
+    b.hi .Njson_string_unescape_other
+    b.ne .Njson_string_unescape_again
+    sub x0, x8, x3
+    ret
+.Njson_string_unescape_again:
+    mov x6, x12
+    ldur x7, [x0, #-8]
+    ldur x9, [x3, #-8]
+    add x7, x0, x7
+    add x9, x3, x9
+    b .Njson_string_unescape_start
+.Njson_string_unescape_wide:
+    // Surrogates are not for the vector code.
+    ldrh w14, [x12, #2]
+    and w14, w14, #0xdfdfdfdf
+    rev16 w14, w14
+    sub w14, w14, #4, lsl #12
+    sub w14, w14, #0x418            // "D8" without the bits of 0x20
+    cmp w14, #0x2a                  // to "DB"
+    b.ls .Njson_string_unescape_single
+    // Take n = 1 to 4 escapes that follow each other from x12 on. x9 starts
+    // behind the first letter. In it, 6n - 2 is the first place for another
+    // backslash that has none. The fifth place always counts as empty.
+    mov x13, #0x0820000000000000
+    movk x13, #0x8000, lsl #32
+    ldp q0, q1, [x12]
+    bic x13, x13, x9
+    orr x13, x13, #0x20000000000
+    clz x13, x13
+    // The digits of each, last one first, and its second character.
+    tbl v2.16b, {v0.16b, v1.16b}, v24.16b
+    tbl v3.16b, {v0.16b, v1.16b}, v25.16b
+    orr v5.16b, v2.16b, v26.16b
+    sub v4.16b, v2.16b, v27.16b
+    sub v5.16b, v5.16b, v28.16b
+    cmhi v6.16b, v29.16b, v4.16b    // 0 to 9
+    cmhi v7.16b, v30.16b, v5.16b    // a to f
+    add v5.16b, v5.16b, v29.16b
+    cmeq v3.16b, v3.16b, v31.16b
+    orr v7.16b, v7.16b, v6.16b
+    bsl v6.16b, v4.16b, v5.16b
+    and v3.16b, v3.16b, v7.16b
+    usra v6.8h, v6.8h, #4
+    xtn v6.8b, v6.8h
+    movi v0.4s, #27
+    uxtl v6.4s, v6.4h               // the code units
+    ushr v7.4s, v6.4s, #11
+    cmeq v7.4s, v7.4s, v0.4s
+    orn v3.16b, v7.16b, v3.16b      // surrogates and errors
+    shrn v3.8b, v3.8h, #4
+    fmov x14, d3
+    add x15, x13, #2                // 6n
+    mov w16, #43
+    mul w16, w15, w16
+    lsr w16, w16, #5                // 8n
+    neg w11, w16, lsl #1
+    lsl x14, x14, x11
+    cbnz x14, .Njson_string_unescape_fewer
+.Njson_string_unescape_encode:
+    lsl x9, x9, x13
+    // Three bytes, or two from them, or one.
+    ushr v0.4s, v6.4s, #12
+    shl v1.4s, v6.4s, #2
+    shl v2.4s, v6.4s, #16
+    ldr q3, [x17, #720]
+    ldr q4, [x17, #736]
+    bit v0.16b, v1.16b, v3.16b
+    bit v0.16b, v2.16b, v4.16b
+    ldr q7, [x17, #752]
+    orr v0.16b, v0.16b, v7.16b
+    movi v4.4s, #8, lsl #8
+    movi v5.4s, #128
+    ushr v1.4s, v0.4s, #8
+    cmhs v4.4s, v6.4s, v4.4s
+    orr v1.4s, #0x40
+    cmhs v5.4s, v6.4s, v5.4s
+    movi v3.4s, #1
+    bit v1.16b, v0.16b, v4.16b
+    add v4.4s, v4.4s, v5.4s
+    bsl v5.16b, v1.16b, v6.16b
+    sub v3.4s, v3.4s, v4.4s
+    xtn v3.4h, v3.4s
+    xtn v3.8b, v3.8h
+    // Sum the lengths up to each.
+    fmov w14, s3
+    mov w13, #0x01010101
+    umull x14, w14, w13
+    add x13, x12, x8
+    str s5, [x13]
+    add x11, x13, w14, uxtb
+    st1 {v5.s}[1], [x11]
+    ubfx w11, w14, #8, #8
+    add x11, x13, x11
+    st1 {v5.s}[2], [x11]
+    ubfx w11, w14, #16, #8
+    add x11, x13, x11
+    st1 {v5.s}[3], [x11]
+    lsl x14, x14, #8
+    lsr x14, x14, x16
+    and x14, x14, #255
+    add x7, x12, x15
+    add x8, x13, x14
+    sub x8, x8, x7
+    b .Njson_string_unescape_after
+.Njson_string_unescape_fewer:
+    // Take those before the first that is unfit.
+    lsr x14, x14, x11
+    rbit x14, x14
+    clz x14, x14
+    lsr w14, w14, #4
+    cbz w14, .Njson_string_unescape_single
+    lsl w16, w14, #3
+    add w15, w14, w14, lsl #1
+    lsl w15, w15, #1
+    sub x13, x15, #2
+    b .Njson_string_unescape_encode
+.Njson_string_unescape_single:
+    // One \uXXXX or a surrogate pair at x12.
+    ldrb w14, [x12, #1]
+    cmp w14, #117
+    b.ne .Njson_string_unescape_other
+    add x16, x17, #256
+    string_hex 14, x12, 2, 16, 13, 15
+    tbnz w14, #31, .Njson_string_unescape_other
+    add x15, x12, x8
+    lsr w13, w14, #10
+    cmp w13, #0x36
+    b.eq 3f
+    add x7, x12, #6
+    lsl x9, x9, #4
+    cmp w14, #0x800
+    b.hs 2f
+    cmp w14, #0x80
+    b.lo 1f
+    lsr w13, w14, #6
+    bfi w13, w14, #8, #6
+    mov w16, #0x80c0
+    orr w14, w13, w16
+    strh w14, [x15]
+    sub x8, x8, #4
+    b .Njson_string_unescape_after
+1:  strb w14, [x15]
+    sub x8, x8, #5
+    b .Njson_string_unescape_after
+2:  lsr w13, w14, #12
+    lsr w16, w14, #6
+    bfi w13, w16, #8, #6
+    bfi w13, w14, #16, #6
+    mov w16, #0x80e0
+    movk w16, #0x80, lsl #16
+    orr w14, w13, w16
+    str w14, [x15]
+    sub x8, x8, #3
+    b .Njson_string_unescape_after
+    // A pair takes four bytes. Malformed digits fail the range test.
+3:  and w7, w14, #1023
+    add w7, w7, #64
+    string_hex 14, x12, 8, 16, 13, 15
+    lsr w13, w14, #10
+    cmp w13, #0x37
+    b.ne .Njson_string_unescape_other
+    and w14, w14, #1023
+    orr w14, w14, w7, lsl #10
+    lsr w13, w14, #18
+    lsr w16, w14, #12
+    bfi w13, w16, #8, #6
+    lsr w16, w14, #6
+    bfi w13, w16, #16, #6
+    bfi w13, w14, #24, #6
+    mov w16, #0x80f0
+    movk w16, #0x8080, lsl #16
+    orr w14, w13, w16
+    str w14, [x12, x8]
+    lsl x9, x9, #10
+    add x7, x12, #12
+    sub x8, x8, #8
+.Njson_string_unescape_after:
+    sub x16, x6, #64
+    clz x13, x9
+    cmp x13, #16
+    b.hi 1f
+    ldr q0, [x7]
+    str q0, [x7, x8]
+    b .Njson_string_unescape_pair
+1:  string_copy
+    b .Njson_string_unescape_more
+.Njson_string_unescape_slow:
+    sub x10, x7, #80
+    sub x11, x9, #80
 // Copy 64 bytes at a time while 80 remain on both sides. What lies past the
 // range or behind an escape is overwritten or left as scratch.
 .Njson_string_unescape_window:
@@ -609,7 +948,7 @@
     fmov x13, d17
     cbnz x13, .Njson_string_unescape_flags
     cmp x12, #64
-    b.ls .Njson_string_unescape_last
+    b.ls .Njson_string_unescape_rest
     add x5, x5, #64
     add x8, x8, #64
     b .Njson_string_unescape_window
@@ -621,7 +960,7 @@
     cmp x12, #64
     csel x14, xzr, x14, hs
     bic x13, x13, x14
-    cbz x13, .Njson_string_unescape_last
+    cbz x13, .Njson_string_unescape_rest
     rbit x14, x13
     clz x14, x14
 // x14 plain bytes are in place already and a backslash follows them.
@@ -665,7 +1004,7 @@
     b.lo .Njson_string_unescape_window
     sub x0, x8, x3
     ret
-.Njson_string_unescape_last:
+.Njson_string_unescape_rest:
     add x8, x8, x12
     sub x0, x8, x3
     ret

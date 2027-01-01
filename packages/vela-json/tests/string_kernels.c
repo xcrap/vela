@@ -160,7 +160,8 @@ static void stops(void) {
 }
 
 // Decode raw as bytes [before, before + n) of a longer text, into a buffer
-// with exactly enough room, with a little more and with plenty.
+// with exactly enough room, with a little more and with plenty. The kernel
+// takes whole windows once 128 bytes more than the raw ones fit.
 static void unescape(const u8 *raw, u64 n, u64 before, u64 after, u64 at) {
     static u8 want[ROOM];
     u64 size = decode(raw, 0, n, want, ROOM, 0);
@@ -168,8 +169,9 @@ static void unescape(const u8 *raw, u64 n, u64 before, u64 after, u64 at) {
     memset(s, '\\', before);
     memcpy(s + before, raw, n);
     memset(s + before + n, '\\', after);
-    const u64 extra[] = {0, 1, 15, 16, 79, 200};
-    for (unsigned j = 0; j < 6; ++j) {
+    const u64 most = size == TRAP ? 0 : n - size + 128;
+    const u64 extra[] = {0, 1, 15, 16, 79, 127 + rnd(80), most - 1, most, most + rnd(100)};
+    for (unsigned j = 0; j < sizeof extra / sizeof *extra; ++j) {
         if (size == TRAP) break;
         u8 *out = value(out_end, at + size + extra[j]);
         memset(out, 0xa5, at + size + extra[j]);
@@ -212,24 +214,55 @@ static u64 plain(u8 *p, u64 n) {
     return n;
 }
 
+// Text after the range, often just enough for whole windows or one byte less.
+static u64 rest(void) {
+    const u64 after[] = {rnd(8), 80 + rnd(8), 126 + rnd(4), 128 + rnd(100)};
+    return after[rnd(4)];
+}
+
+// Escapes in close order, with units of every length, pairs, short escapes
+// and a little text between them, and now and then one mistake.
+static void runs(void) {
+    static u8 raw[ROOM];
+    static const char *const few[] = {"", " ", ", ", "abc", "é", "0123456789abcdef", "0123456789abcdef!"};
+    for (unsigned i = 0; i < 300000; ++i) {
+        u64 n = plain(raw, rnd(70)), count = 1 + rnd(rnd(4) ? 14 : 60);
+        unsigned other = 1 + (unsigned)rnd(20), mixed = (unsigned)rnd(4);
+        for (u64 k = 0; k < count; ++k) {
+            char *to = (char *)raw + n;
+            unsigned kind = mixed ? (unsigned)rnd(4) : i % 4;
+            if (!rnd(other)) n += sprintf(to, "%s", ESCAPES[rnd(8)]);
+            else if (kind == 0) n += sprintf(to, "\\u%04x", (unsigned)rnd(128));
+            else if (kind == 1) n += sprintf(to, "\\u%04X", 128 + (unsigned)rnd(1920));
+            else if (kind == 2) n += sprintf(to, "\\u%04x", 2048 + (unsigned)rnd(63488));
+            else n += sprintf(to, "\\uD%X%02x\\ud%x%02X", 8 + (unsigned)rnd(4), (unsigned)rnd(256),
+                              12 + (unsigned)rnd(4), (unsigned)rnd(256));
+            if (!rnd(other)) n += sprintf((char *)raw + n, "%s", few[rnd(7)]);
+        }
+        if (!rnd(8)) raw[rnd(n)] = (u8)"\\u\"gG/:@`\x80"[rnd(10)];
+        if (!rnd(8)) n -= rnd(12) % n;
+        unescape(raw, n, rnd(17), rest(), rnd(17));
+    }
+}
+
 static void unescapes(void) {
     static u8 raw[ROOM];
-    for (u64 n = 0; n <= 300; ++n) unescape(raw, plain(raw, n), rnd(20), rnd(100), rnd(20));
+    for (u64 n = 0; n <= 300; ++n) unescape(raw, plain(raw, n), rnd(20), rest(), rnd(20));
     for (unsigned k = 0; k < KINDS; ++k) {
         u64 m = strlen(ESCAPES[k]);
-        for (u64 pos = 0; pos <= 80; ++pos) {
+        for (u64 pos = 0; pos <= 140; ++pos) {
             for (u64 tail = 0; tail <= 80; tail += pos < 20 ? 1 : 1 + rnd(9)) {
                 plain(raw, pos);
                 memcpy(raw + pos, ESCAPES[k], m);
                 plain(raw + pos + m, tail);
-                unescape(raw, pos + m + tail, rnd(17), rnd(3) ? rnd(8) : 80 + rnd(8), rnd(18));
+                unescape(raw, pos + m + tail, rnd(17), rest(), rnd(18));
             }
         }
     }
     for (unsigned cp = 0; cp < 65536; ++cp) {
         u64 pos = plain(raw, rnd(70));
         u64 n = pos + sprintf((char *)raw + pos, cp & 1 ? "\\u%04x" : "\\u%04X", cp);
-        unescape(raw, n + plain(raw + n, rnd(20)), rnd(16), rnd(100), rnd(4));
+        unescape(raw, n + plain(raw + n, rnd(20)), rnd(16), rest(), rnd(4));
     }
     const unsigned edges[] = {0xd7ff, 0xd800, 0xd801, 0xdbff, 0xdc00, 0xdc01, 0xdfff, 0xe000};
     for (unsigned i = 0; i < 200000; ++i) {
@@ -237,7 +270,7 @@ static void unescapes(void) {
         unsigned lo = i < 64 ? edges[i % 8] : 0xdc00 + (unsigned)rnd(1024);
         u64 pos = plain(raw, rnd(70));
         u64 n = pos + sprintf((char *)raw + pos, "\\u%04X\\u%04x", hi, lo);
-        unescape(raw, n + plain(raw + n, rnd(20)), rnd(16), rnd(100), 0);
+        unescape(raw, n + plain(raw + n, rnd(20)), rnd(16), rest(), 0);
     }
     for (unsigned i = 0; i < 200000; ++i) {
         u64 n = 0, density = 1 + rnd(40), limit = rnd(rnd(8) ? 200 : 2000);
@@ -253,7 +286,7 @@ static void unescapes(void) {
         // Some ranges end inside an escape or contain a damaged one.
         if (!rnd(4)) n -= rnd(n + 1);
         if (!rnd(4) && n) raw[rnd(n)] = "\\u\"n0g"[rnd(6)];
-        unescape(raw, n, rnd(33), rnd(2) ? rnd(20) : rnd(200), rnd(40));
+        unescape(raw, n, rnd(33), rnd(2) ? rest() : rnd(200), rnd(40));
     }
 }
 
@@ -454,12 +487,16 @@ static void tokens(void) {
     }
 }
 
-int main(void) {
+// With an argument, test only the decoder.
+int main(int count, char **args) {
+    (void)args;
     text_end = guarded(&text_start);
     out_end = guarded(&out_start);
-    stops();
     unescapes();
+    runs();
     hostile();
+    if (count > 1) return puts("ok") < 0;
+    stops();
     tokens();
     assert(accepted > 100000 && rejected > 100000);
     puts("ok");

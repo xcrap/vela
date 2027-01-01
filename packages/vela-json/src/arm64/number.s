@@ -299,24 +299,9 @@
 .p2align 4
 .Njson_number_table:
     njson_float_table
-// Tables for number_gather. First the powers of ten, then at byte 256 the
-// negated ones.
 .p2align 4
 .Njson_number_pairs_table:
-    njson_float_powers 0
-    .zero 72
-    njson_float_powers 0x8000000000000000
-    .zero 72
-// For each count of bytes after the point, 0 to 31, the indexes that close
-// its gap in a 32-byte window. Bytes up to the point move one to the right.
-.irp after, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-.irp at, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-    .byte (\at - (((\at + \after - 32) >> 63) & 1)) & 255
-.endr
-.endr
-// The 32 bytes at 16 + n keep the last n bytes of a window.
-    .quad 0, 0, 0, 0, 0, 0
-    .quad -1, -1, -1, -1, -1, -1, -1, -1
+    njson_float_pair_table
 // 2^53, the binary64 value 2^35 and 2^12.
 .Njson_number_pairs_limits:
     .quad 0x20000000000000, 0x20000000000000
@@ -529,10 +514,10 @@
     add \power, x24, x16, lsl #8
     add \power, \power, x12, lsl #3
     ldp q0, q1, [x11, #-32]
-    add x15, x25, x15, lsl #5
-    ldp q2, q3, [x15]
-    add x16, x26, x14
-    ldp q\keephi, q\keeplo, [x16]
+    add x15, x24, x15, lsl #5
+    ldp q2, q3, [x15, #640]
+    add x16, x24, x14
+    ldp q\keephi, q\keeplo, [x16, #528]
     tbl v\hi\().16b, {v0.16b, v1.16b}, v2.16b
     tbl v\lo\().16b, {v0.16b, v1.16b}, v3.16b
     // Whole digits minus one must be 0 after a zero, and not negative.
@@ -732,7 +717,7 @@
     stp x4, x13, [sp, #96]
 
     // Second pass. x20 = end of a number at offset zero, x21 and x23 = words
-    // of delimiters and points, x22 = list, x24 to x26 = tables, x27 = 7,
+    // of delimiters and points, x22 = list, x24 = tables, x27 = 7,
     // x28 = pairs left, x17 = errors, v29 = largest digit, v30 = refusals.
     add x20, x1, #2
     add x21, sp, #113
@@ -740,8 +725,6 @@
     add x23, sp, #185
     adrp x24, .Njson_number_pairs_table
     add x24, x24, :lo12:.Njson_number_pairs_table
-    add x25, x24, #512
-    add x26, x25, #1040
     adrp x10, .Njson_number_pairs_limits
     add x10, x10, :lo12:.Njson_number_pairs_limits
     ldp q26, q27, [x10]

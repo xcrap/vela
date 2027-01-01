@@ -10,9 +10,10 @@
 //   portableAppendRange(out, s, start, end)    bytes as they are
 //   portableAppendCompact(out, s, start, end)  without outer whitespace
 //
-// Loads stay inside the string. Every store is checked against the end of
-// the buffer or of the vector's capacity, never against a size supplied by
-// the caller. Stores may write up to 16 bytes past the encoded text.
+// Loads stay inside the string and its length word. Every store is checked
+// against the end of the buffer or of the vector's capacity, never against
+// a size supplied by the caller. Stores may write up to 16 bytes past the
+// encoded text.
 // Nothing here calls or allocates. Change only x0, x3 to x17, v0 to v7,
 // v16 to v23 and the flags.
 //
@@ -100,41 +101,44 @@
     shrn v7.8b, \flags\().8h, #4
     fmov \reg, d7
 .endm
-// Load a whole string of x12 = 1 to 15 bytes at x9 into q0. Lanes past
-// its end hold anything.
+// Set \reg to nonzero if any lane of v0 to v3 needs an escape. XOR with 2
+// leaves only the quote and the control bytes at 32 or below.
+.macro quote_any reg
+    eor v4.16b, v0.16b, v17.16b
+    eor v5.16b, v1.16b, v17.16b
+    eor v6.16b, v2.16b, v17.16b
+    eor v7.16b, v3.16b, v17.16b
+    umin v4.16b, v4.16b, v5.16b
+    umin v6.16b, v6.16b, v7.16b
+    cmeq v0.16b, v0.16b, v18.16b
+    cmeq v1.16b, v1.16b, v18.16b
+    cmeq v2.16b, v2.16b, v18.16b
+    cmeq v3.16b, v3.16b, v18.16b
+    umin v4.16b, v4.16b, v6.16b
+    orr v0.16b, v0.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    cmhs v4.16b, v16.16b, v4.16b
+    orr v0.16b, v0.16b, v2.16b
+    orr v0.16b, v0.16b, v4.16b
+    umaxp v0.4s, v0.4s, v0.4s
+    fmov \reg, d0
+.endm
+// Load the last x12 = 1 to 15 bytes of a string from x9 into q0. Lanes
+// past its end hold anything. Random short lengths defeat the branch
+// predictor, so select instead. The eight bytes before the end of the text
+// start no earlier than the string's own length word.
 .macro quote_short
-    tbz x12, #3, 1f
-    ldr d0, [x9]
     add x14, x9, x12
-    ldur x14, [x14, #-8]
+    sub x14, x14, #8
     neg x15, x12, lsl #3
-    lsr x14, x14, x15
-    mov v0.d[1], x14
-    b 3f
-1:  tbz x12, #2, 2f
-    ldr w14, [x9]
-    add x15, x9, x12
-    ldur w15, [x15, #-4]
-    lsl x8, x12, #3
-    sub x8, x8, #32
-    lsl x15, x15, x8
-    orr x14, x14, x15
-    fmov d0, x14
-    b 3f
-2:  ldrb w14, [x9]
-    lsr x15, x12, #1
-    ldrb w8, [x9, x15]
-    lsl x15, x15, #3
-    lsl x8, x8, x15
-    orr x14, x14, x8
-    add x15, x9, x12
-    ldurb w8, [x15, #-1]
-    lsl x15, x12, #3
-    sub x15, x15, #8
-    lsl x8, x8, x15
-    orr x14, x14, x8
-    fmov d0, x14
-3:
+    ldr x4, [x14]
+    cmp x12, #8
+    csel x14, x9, x14, hs
+    lsr x4, x4, x15
+    ldr x5, [x14]
+    csel x5, x5, x4, hs
+    fmov d0, x5
+    mov v0.d[1], x4
 .endm
 
 // x0 = s. Control bytes add five bytes, quotes and backslashes one.
@@ -353,51 +357,69 @@
     lsr x15, x15, x14
     b .Njson_quote_scalar
 
+// At least 16 bytes remain. Text without an escape does not grow, so if it
+// fits, one check covers every store. All of it is copied in overlapping
+// vectors, with few branches on its length. At the first flag, x9, x11 and
+// x12 still describe the last whole step.
 .p2align 4
 .Njson_quote_long:
-    subs x12, x12, #64
-    b.lo .Njson_quote_blocks
-.Njson_quote_wide:
     sub x14, x13, x11
-    cmp x14, #64
-    b.lo .Njson_quote_full
+    cmp x14, x12
+    b.lo .Njson_quote_careful
+    add x4, x9, x12
+    add x5, x11, x12
+    cmp x12, #64
+    b.ls .Njson_quote_middle
+.Njson_quote_wide:
     ldp q0, q1, [x9]
     ldp q2, q3, [x9, #32]
-    eor v4.16b, v0.16b, v17.16b
-    eor v5.16b, v1.16b, v17.16b
-    eor v6.16b, v2.16b, v17.16b
-    eor v7.16b, v3.16b, v17.16b
     stp q0, q1, [x11]
     stp q2, q3, [x11, #32]
-    umin v4.16b, v4.16b, v5.16b
-    umin v6.16b, v6.16b, v7.16b
-    cmeq v0.16b, v0.16b, v18.16b
-    cmeq v1.16b, v1.16b, v18.16b
-    cmeq v2.16b, v2.16b, v18.16b
-    cmeq v3.16b, v3.16b, v18.16b
-    umin v4.16b, v4.16b, v6.16b
-    orr v0.16b, v0.16b, v1.16b
-    orr v2.16b, v2.16b, v3.16b
-    cmhs v4.16b, v16.16b, v4.16b
-    orr v0.16b, v0.16b, v2.16b
-    orr v0.16b, v0.16b, v4.16b
-    umaxp v0.4s, v0.4s, v0.4s
-    fmov x14, d0
-    cbnz x14, .Njson_quote_four
+    quote_any x14
+    cbnz x14, .Njson_quote_careful
     add x9, x9, #64
     add x11, x11, #64
-    subs x12, x12, #64
-    b.hs .Njson_quote_wide
-// x12 + 64 bytes remain, 0 to 63 of them.
-.Njson_quote_blocks:
-    add x12, x12, #64
+    sub x12, x12, #64
+    cmp x12, #64
+    b.hi .Njson_quote_wide
+    // 1 to 64 bytes remain. Earlier bytes get the same value again.
+    ldp q0, q1, [x4, #-64]
+    ldp q2, q3, [x4, #-32]
+    stp q0, q1, [x5, #-64]
+    stp q2, q3, [x5, #-32]
+    quote_any x14
+    cbnz x14, .Njson_quote_careful
+    mov x11, x5
+    b .Njson_quote_close
+.Njson_quote_middle:
+    // 16 to 64 bytes. Two vectors from each end, closer together below 32.
+    sub x14, x12, #16
+    mov w15, #16
+    cmp x14, #16
+    csel x14, x14, x15, lo
+    sub x6, x4, x14
+    sub x7, x5, x14
+    ldr q0, [x9]
+    ldr q1, [x9, x14]
+    ldur q2, [x6, #-16]
+    ldur q3, [x4, #-16]
+    str q0, [x11]
+    str q1, [x11, x14]
+    stur q2, [x7, #-16]
+    stur q3, [x5, #-16]
+    quote_any x14
+    cbnz x14, .Njson_quote_careful
+    mov x11, x5
+    b .Njson_quote_close
+
+// At least 16 bytes of the text end at x9 + x12, and x12 is not zero. Take
+// up to four blocks of 16, then try the wide steps again.
+.Njson_quote_careful:
     lsr x8, x12, #4
+    mov w14, #4
+    cmp x8, x14
+    csel x8, x8, x14, lo
     cbz x8, .Njson_quote_tail
-    b .Njson_quote_block
-// The next 64 bytes need an escape. Take them 16 at a time.
-.Njson_quote_four:
-    add x12, x12, #64
-    mov w8, #4
 .Njson_quote_block:
     sub x14, x13, x11
     cmp x14, #16

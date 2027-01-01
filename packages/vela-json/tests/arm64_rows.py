@@ -14,8 +14,23 @@ import assembly
 KERNELS = HERE.parent / "src/arm64"
 # Every register that a function must preserve holds a known value.
 ENTRIES = """
+// A Vela body may change every register that a caller has to save.
+.macro test_body function
+    stp x29, x30, [sp, #-16]!
+    bl \\function
+    ldp x29, x30, [sp], #16
+    .irp r, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
+    mov x\\r, #-3
+    .endr
+    .irp r, 0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    fmov d\\r, x17
+    .endr
+    ret
+.endm
 .Njson_portableRepeat_body:
-    b _body_repeat
+    test_body _body_repeat
+.Njson_portableScan_body:
+    test_body _body_scan
 .Njson_portableRepeats_body:
     b _body_repeats
 .globl _kernel_repeats

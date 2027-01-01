@@ -5,6 +5,7 @@
 // this file, written from RFC 8259 alone, checks the results that matter.
 //
 // Modes: fuzz SEED FIRST COUNT [NAME], sweep [NAME], call, eval, dump.
+#include <dlfcn.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <setjmp.h>
@@ -30,7 +31,7 @@ u64 k_call(const void *, const u64 *, u64 *);
 u64 v_call(const void *, const u64 *, u64 *);
 extern const void *const k_table[], *const v_table[];
 static const Entry entries[] = { ENTRIES };
-enum { COUNT = sizeof entries / sizeof *entries, TEXT = 1 << 16, WORDS = 1 << 13, ARGS = 8 };
+enum { COUNT = sizeof entries / sizeof *entries, TEXT = 1 << 17, WORDS = 1 << 13, ARGS = 8 };
 
 // ---- Random numbers. One stream per document, so a seed replays it.
 static u64 state;
@@ -117,18 +118,25 @@ static sigjmp_buf escape;
 static volatile sig_atomic_t armed;
 static volatile u64 ticks;
 static u64 lastTick;
-static void *volatile faultAt;
-static volatile int faultSignal;
+typedef struct { siginfo_t info; u64 pc, lr, sp; } Fault;
+static Fault faults[2]; // the last two, for the body and the kernel
+static unsigned faultCount;
 static void on_fault(int sig, siginfo_t *info, void *context) {
-    (void)context;
     if (!armed) { signal(sig, SIG_DFL); raise(sig); return; }
-    faultAt = info->si_addr;
-    faultSignal = sig;
+    const ucontext_t *at = context;
+    faults[faultCount++ % 2] = (Fault){*info, at->uc_mcontext->__ss.__pc, at->uc_mcontext->__ss.__lr, at->uc_mcontext->__ss.__sp};
     siglongjmp(escape, FAULT);
 }
+// A call is stuck if it spans two ticks of 0.4 s of CPU time. PROBE_TICK sets
+// a real-time interval in microseconds instead, for finding code that a signal
+// can disturb. Then a call is stuck after 20 s.
+static int tickEvery;
+static unsigned long tickSame, tickCount;
 static void on_tick(int sig) {
     (void)sig;
-    if (armed && ticks == lastTick) siglongjmp(escape, HUNG);
+    tickCount++;
+    tickSame = ticks == lastTick ? tickSame + 1 : 0;
+    if (armed && tickSame >= (tickEvery ? 20000000ul / (unsigned long)tickEvery : 1)) siglongjmp(escape, HUNG);
     lastTick = ticks;
 }
 // The Vela runtime reports a failure with write and leaves through _exit.
@@ -151,13 +159,26 @@ static void handlers(void) {
     for (int i = 0; i < 4; i++) sigaction(list[i], &fault, NULL);
     struct sigaction tick = {.sa_handler = on_tick, .sa_flags = SA_NODEFER | SA_RESTART};
     sigaction(SIGVTALRM, &tick, NULL);
-    struct itimerval every = {{0, 400000}, {0, 400000}};
-    setitimer(ITIMER_VIRTUAL, &every, NULL);
+    sigaction(SIGALRM, &tick, NULL);
+    const char *set = getenv("PROBE_TICK");
+    tickEvery = set ? atoi(set) : 0;
+    if (tickEvery < 1 || tickEvery > 400000) tickEvery = 0;
+    int microseconds = tickEvery ? tickEvery : 400000;
+    struct itimerval every = {{0, microseconds}, {0, microseconds}};
+    setitimer(tickEvery ? ITIMER_REAL : ITIMER_VIRTUAL, &every, NULL);
 }
-typedef struct { int outcome; u64 result[2], clobbered; } Answer;
+typedef struct { int outcome; u64 result[2], clobbered; const Fault *fault; } Answer;
 typedef u64 (*Caller)(const void *, const u64 *, u64 *);
+// Fill the stack that the next call will use. A read of a word it never wrote
+// then gives the same answer every time, and not what an earlier call left.
+static u64 stackFill;
+static __attribute__((noinline)) void fill_stack(void) {
+    volatile u64 below_[4096];
+    for (int i = 0; i < 4096; i++) below_[i] = stackFill;
+}
 static Answer run(Caller call, const void *fn, const u64 *args, int results, int shim) {
     Answer a = {0};
+    fill_stack();
     ticks++;
     int how = sigsetjmp(escape, 0);
     if (!how) {
@@ -168,6 +189,7 @@ static Answer run(Caller call, const void *fn, const u64 *args, int results, int
     // The program wrappers report a rejected document by failing.
     a.outcome = how == STOPPED && shim ? RETURNED : how;
     if (how) a.result[0] = a.result[1] = a.clobbered = 0;
+    if (how == FAULT) a.fault = &faults[(faultCount - 1) % 2];
     if (results < 2) a.result[1] = 0;
     return a;
 }
@@ -554,6 +576,8 @@ static void matrix(void) {
 static void records(void) {
     static const char *const names[] = {"n", "p", "x", "id", "counter", "a longer field", "a field name over sixteen", "\\u006e", "q"};
     int order[6], columns = 1 + (int)below(6), wrapped = chance(85);
+    // Kernels learn the length of a prefix and of a string.
+    int wide = chance(30) ? 12 + (int)below(10) : 0, fixed = chance(30) ? (int)below(45) : 0;
     for (int i = 0; i < columns; i++) order[i] = (int)below(chance(97) ? 7 : 9);
     if (wrapped) { put('{'); space(); if (chance(10)) { puts_("\"data\":"); tree(5); put(','); } puts_("\"data\""); space(); put(':'); space(); }
     put('[');
@@ -565,9 +589,14 @@ static void records(void) {
         for (int j = 0; j < columns; j++) {
             if (j) put(',');
             if (chance(2)) space();
-            fmt("\"%s\":", names[chance(99) ? order[j] : (int)below(9)]);
+            if (wide && chance(97)) fmt("\"%.*s%d\":", wide, "abcdefghijklmnopqrstuvwxyz", j);
+            else fmt("\"%s\":", names[chance(99) ? order[j] : (int)below(9)]);
             if (width == 1) put(' ');
-            if (chance(60)) fmt("%" PRIu64, rnd() >> below(64));
+            if (fixed && chance(85)) {
+                put('"');
+                for (int k = fixed + (chance(5) ? (int)below(3) : 0); k > 0; k--) put(chance(99) ? 'a' + (u8)below(26) : '\\');
+                put('"');
+            } else if (chance(60)) fmt("%" PRIu64, rnd() >> below(64));
             else if (chance(40)) string();
             else tree(chance(90) ? 9 : 5);
         }
@@ -668,7 +697,7 @@ static void wrap(void) {
 static void make_document(u64 seed, u64 index) {
     state = mix(seed ^ mix(index + 1));
     docLen = 0;
-    room = chance(3) ? TEXT - 200 : chance(20) ? 8000 : 1200;
+    room = chance(3) ? 65000 : chance(20) ? 8000 : 1200;
     spacing = chance(50) ? 0 : (int)below(101);
     width = chance(50) ? below(3) : below(40);
     binary = 0;
@@ -734,7 +763,7 @@ static void show(const u8 *p, size_t n) {
 }
 static u64 total, perEntry[COUNT], stopsPer[COUNT], notes, bentCalls;
 static const char *const outcomes[] = {"returned", "FAULT", "stopped", "trapped", "HUNG"};
-static char reason[400];
+static char reason[600];
 static Answer last[2];
 #define BECAUSE(...) (snprintf(reason, sizeof reason, __VA_ARGS__), 1)
 
@@ -787,10 +816,9 @@ static int stray(const Case *c) {
     return 0;
 }
 // Name the argument closest to a fault.
-static const char *nearest(const Case *c) {
+static const char *nearest(const Case *c, const u8 *at) {
     static char text[120];
     unsigned long best = ~0ul;
-    const u8 *at = faultAt;
     for (int i = 0; i < toks[c->entry]; i++) {
         char k = tok[c->entry][i][0];
         const Placed *v = is_buffer(k) ? &bufferAt[0][i] : k == 'T' || k == 'B' ? &placed[0] : k == 'K' || k == 'W' ? &keyAt[0] : NULL;
@@ -803,10 +831,24 @@ static const char *nearest(const Case *c) {
     }
     return best > 1ul << 33 ? "far from every argument" : text;
 }
+// Everything that separates a bad access from a signal sent by a process, and
+// from a fault outside the function under test.
+static const char *fault(const Case *c, const Fault *f) {
+    static char text[400];
+    Dl_info in = {0}, from = {0};
+    dladdr((void *)f->pc, &in);
+    dladdr((void *)f->lr, &from);
+    snprintf(text, sizeof text, "signal %d, code %d, address %p, sent by %d, pc %#" PRIx64 " %s+%ld, lr %#" PRIx64 " %s+%ld, sp %#" PRIx64 ", %s",
+             f->info.si_signo, f->info.si_code, f->info.si_addr, (int)f->info.si_pid,
+             f->pc, in.dli_sname ? in.dli_sname : "?", in.dli_saddr ? (long)(f->pc - (u64)in.dli_saddr) : 0l,
+             f->lr, from.dli_sname ? from.dli_sname : "?", from.dli_saddr ? (long)(f->lr - (u64)from.dli_saddr) : 0l, f->sp, nearest(c, f->info.si_addr));
+    return text;
+}
 static int same_outcome(const Case *c, const Answer *a, const Answer *b) {
-    if (b->outcome == HUNG || b->outcome == FAULT) return !BECAUSE("portable body: %s", outcomes[b->outcome]);
+    if (b->outcome == FAULT) return !BECAUSE("portable body: FAULT, %s", fault(c, b->fault));
+    if (b->outcome == HUNG) return !BECAUSE("portable body: %s", outcomes[b->outcome]);
     if (a->outcome == b->outcome) return 1;
-    if (a->outcome == FAULT) return !BECAUSE("kernel died of signal %d, %s, portable body %s", faultSignal, nearest(c), outcomes[b->outcome]);
+    if (a->outcome == FAULT) return !BECAUSE("kernel died of %s, portable body %s", fault(c, a->fault), outcomes[b->outcome]);
     return !BECAUSE("kernel %s (%" PRIu64 " %" PRIu64 "), portable body %s (%" PRIu64 " %" PRIu64 ")", outcomes[a->outcome],
                     a->result[0], a->result[1], outcomes[b->outcome], b->result[0], b->result[1]);
 }
@@ -1252,6 +1294,15 @@ static int wrong(const Case *c) {
         u64 hash = 0, size = 0;
         for (u64 i = 0; i + 1 < c->value[2]; i += 2) {
             u64 at = contents[1][i], shape = contents[1][i + 1];
+            if (!(shape & 1)) {
+                // Without escapes any bytes are hashed as they are.
+                if (at > n || shape >> 1 > n - at) return 0;
+                u64 h = c->value[3];
+                for (u64 j = 0; j < shape >> 1; j++) h = (h ^ s[at + j]) * c->value[4];
+                hash += h;
+                size += shape >> 1;
+                continue;
+            }
             Str r = at && at <= n ? read_string(s, n, at - 1, c->value[3], c->value[4]) : (Str){0};
             // Only whole strings have a meaning outside of Vela.
             if (!r.end || r.end - at - 1 != shape >> 1 || (r.escapes && !(shape & 1))) return 0;
@@ -1260,6 +1311,22 @@ static int wrong(const Case *c) {
         }
         out = (const u64 *)bufferAt[0][5].p;
         if (out[0] != contents[5][0] + hash || out[1] != contents[5][1] + size) return BECAUSE("span totals differ from the grammar");
+    } else if (!strcmp(name, "portableHashRun") || !strcmp(name, "portableHashSimple")) {
+        int simple = name[12] == 'S';
+        u64 h = c->value[2], i = p, count = 0;
+        for (; i < n; i++) {
+            u8 b = s[i];
+            if (b == '\\' && simple && i + 1 < n && s[i + 1] && strchr("\"\\/bfnrt", s[i + 1])) {
+                b = s[++i];
+                b = b == 'b' ? 8 : b == 'f' ? 12 : b == 'n' ? 10 : b == 'r' ? 13 : b == 't' ? 9 : b;
+                count++;
+            } else if (b < 32 || b == '"' || b == '\\') break;
+            h = (h ^ b) * c->value[3];
+        }
+        want[0] = h;
+        want[1] = i;
+        u64 *removed = (u64 *)bufferAt[0][4].p;
+        if (simple && c->value[4] && removed[0] != contents[4][0] + count) return BECAUSE("counted %" PRIu64 " escapes, the grammar says %" PRIu64, removed[0] - contents[4][0], count);
     } else if (!strcmp(name, "hashEscaped")) {
         Str r = p && p <= n ? read_string(s, n, p - 1, c->value[3], c->value[4]) : (Str){0};
         if (!r.end || r.end - 1 != c->value[2]) return 0;
@@ -1278,6 +1345,8 @@ static int wrong(const Case *c) {
     return BECAUSE("both forms returned %" PRIu64 " %" PRIu64 ", the grammar says %" PRIu64 " %" PRIu64, a->result[0], a->result[1], want[0], want[1]);
 }
 static int fails(const Case *c, int fresh) {
+    const u64 fills[] = {0, ~0ull, 0x5c5c5c5c5c5c5c5c, c->salt % 251, c->salt};
+    stackFill = fills[c->salt / 8 % 5];
     if (fresh) put_text(c);
     return differs(c) || wrong(c);
 }
@@ -1691,15 +1760,170 @@ static void stream_cuts(int entry) {
         }
     cut = 0;
 }
+// Pairs of numbers, containers that close into the other kind, and escapes
+// at every offset of a block and of the kernel's window of 2 KB.
+// Coefficients and powers of ten whose value lies next to the middle of two
+// neighbours: all below 10^19 within 2^-121 of one, apart from exact ties, and
+// some that need the whole error bound of a 64-bit product.
+static const struct { u64 w; int q; } middles[] = {
+    {272104041512242479u, 200}, {544208083024484958u, 200}, {792644927852378159u, 79}, {899810892172646163u, 283},
+    {988604177511166241u, -347}, {1088416166048969916u, 200}, {1360520207561212395u, 199}, {1585289855704756318u, 79},
+    {1799621784345292326u, 283}, {1859887555230199653u, 158}, {1904728290585697353u, 199}, {1977208355022332482u, -347},
+    {2176832332097939832u, 200}, {2377934783557134477u, 78}, {2721040415122424790u, 199}, {3007273377140036463u, 209},
+    {3140220177380599931u, 307}, {3170579711409512636u, 79}, {3507665085003296281u, -73}, {3599243568690584652u, 283},
+    {3719775110460399306u, 158}, {3809456581171394706u, 199}, {3954416710044664964u, -347}, {3963224639261890795u, 78},
+    {4353664664195879664u, 200}, {4499054460863230815u, 282}, {4755869567114268954u, 78}, {4943020887555831205u, -348},
+    {5442080830244849580u, 199}, {5529436763613147623u, 138}, {6012387399222131223u, 318}, {6014546754280072926u, 209},
+    {6280440354761199862u, 307}, {6341159422819025272u, 79}, {6536997556035455193u, -184}, {6802601037806061975u, 198},
+    {7015330170006592562u, -73}, {7120190517612959703u, 120}, {7198487137381169304u, 283}, {7322325862592278999u, 74},
+    {7439550220920798612u, 158}, {7555784487484408317u, 227}, {7618913162342789412u, 199}, {7908833420089329928u, -347},
+    {7926449278523781590u, 78}, {8531063483820583261u, 195}, {8643988913946659879u, 115}, {8707329328391759328u, 200},
+    {8998108921726461630u, 282}, {9299437776150998265u, 157}, {9511739134228537908u, 78}, {9523641452928486765u, 198},
+    {9886041775111662410u, -348}, {9400422815642311390u, -140}, {9458173934489818147u, -137}, {9839286450005068942u, -134},
+    {9639173126029523462u, -131}, {9358807596605820259u, -227}, {9610200710704179010u, -227}, {9436143628383076370u, -252},
+    {9984681535470180439u, -249}, {9532347821514280373u, -246}, {9986399569094291315u, -243}, {9447916336063833262u, 93}};
+// Write a number of any kind and return its length.
+static size_t any_number(char *out) {
+    char digits[40];
+    int n, q, kind = (int)below(8);
+    if (kind < 3) {
+        size_t i = below(sizeof middles / sizeof *middles);
+        n = sprintf(digits, "%" PRIu64, middles[i].w + below(3) % 2);
+        q = middles[i].q;
+    } else if (kind == 3) { // 54 bits with the last one set, a tie if the power is small
+        static const u64 five[] = {1, 5, 25, 125, 625};
+        int down = (int)below(5);
+        n = sprintf(digits, "%" PRIu64, ((1ull << 53 | (rnd() >> 11) | 1) * five[down] / (down == 4 ? 2 : 1)));
+        q = -down;
+    } else if (kind == 4) {
+        return (size_t)sprintf(out, "%s%" PRIu64, chance(30) ? "-" : "", below(2000));
+    } else {
+        n = 1 + (int)below(kind == 5 ? 25 : 18);
+        for (int i = 0; i < n; i++) digits[i] = (char)('0' + (chance(85) ? below(10) : chance(50) ? 0 : 9));
+        if (digits[0] == '0' && n > 1) digits[0] = '7';
+        q = kind == 5 ? (int)below(801) - 400 : (int)below(30) - 25;
+    }
+    size_t k = 0;
+    if (chance(30)) out[k++] = '-';
+    int point = chance(40) ? n : chance(50) ? 1 : (int)below((u64)n + 12) - 11;
+    if (kind == 6 && q <= 0) point = n + q; // no exponent
+    if (point <= 0 && point > -26) {
+        out[k++] = '0'; out[k++] = '.';
+        for (int i = point; i < 0; i++) out[k++] = '0';
+        memcpy(out + k, digits, (size_t)n); k += (size_t)n;
+    } else {
+        if (point > n || point <= 0) point = n;
+        for (int i = 0; i < n; i++) { if (i == point) out[k++] = '.'; out[k++] = digits[i]; }
+    }
+    q += n - point;
+    if (q || chance(10)) k += (size_t)sprintf(out + k, "%c%s%s%d", chance(50) ? 'e' : 'E', q < 0 ? "-" : chance(30) ? "+" : "", chance(10) ? "00" : "", q < 0 ? -q : q);
+    return k;
+}
+// Arrays of numbers, flat or in rows of one to four, with the same gap behind
+// every comma. One item or one gap may differ.
+static void stream_arrays(int entry) {
+    static const char *const odd[] = {"", "-", "01", "-01", "1.", ".5", "1e", "1e+", "1.5.5", "1e5e5", "+1", "1x", "\"1\"", "null", "[]", "{}", "[1]", "1 2", "1e400", "1:2", "1]", "1}", "nul", "/", ":"};
+    for (int round = 0; round < 24000; round++) {
+        state = mix((u64)round + 77777);
+        int row = (int)below(5), rows = row ? 1 + (int)below(14) : 1, flat = row ? row : (int)below(60);
+        int total = rows * flat, at = chance(45) && total ? (int)below((u64)total) : -1, plain = chance(50);
+        int gap = chance(50) ? 0 : (int)below(14), wide = chance(50) ? 0 : (int)below(10), other = chance(25) && total ? (int)below((u64)total) : -1;
+        int line = chance(25);
+        size_t k = (size_t)sprintf((char *)doc, "%*s%s", (int)below(70), "", row ? "[" : "");
+        size_t first = k;
+        for (int r = 0, item = 0; r < rows; r++) {
+            if (r) { doc[k++] = ','; if (line) doc[k++] = '\n'; memset(doc + k, ' ', (size_t)wide); k += (size_t)wide; }
+            doc[k++] = '[';
+            for (int i = 0; i < flat; i++, item++) {
+                if (i) { doc[k++] = ','; if (line && gap) doc[k++] = '\n'; size_t g = (size_t)gap + (item == other ? 1 + below(3) : 0); memset(doc + k, item == other && chance(20) ? '\t' : ' ', g); k += g; }
+                if (item == at && chance(50)) k += (size_t)sprintf((char *)doc + k, "%s", odd[below(sizeof odd / sizeof *odd)]);
+                else if (item == at || !plain) k += any_number((char *)doc + k);
+                else k += (size_t)sprintf((char *)doc + k, "%s%d.%0*d", chance(30) ? "-" : "", (int)below(200), 1 + (int)below(15), (int)below(9));
+                if (item == other && chance(30)) doc[k++] = ' ';
+            }
+            doc[k++] = ']';
+        }
+        size_t last = k;
+        if (row) doc[k++] = ']';
+        // The kernel leaves the last 176 bytes to the body.
+        if (chance(80)) { memset(doc + k, ' ', 200); k += 200; }
+        stream_case(entry, k);
+        if (round % 12) continue;
+        for (size_t c = first + !first; c <= last && c < first + 400; c++) { cut = 1ull << 63 | c; stream_case(entry, k); }
+        cut = 0;
+    }
+}
+static void stream_shapes(int entry) {
+    static const char *const numbers[] = {
+        "1", "0", "-0", "-1.5", "65.613616999999977", "-120.5e-17", "1E+5", "0.000001", "12345678901234567", "123456789012345678",
+        "1234567890123456789", "-9223372036854775808", "18446744073709551615", "98765432109876543210", "1.234567890123456789012345", "-0.1234567890123456789012",
+        "1234567890123456789012345", "9007199254740993", "1.7976931348623157e308", "01", "-01", "00.5", "1.", ".5", "-", "1e", "1e400", "+1", "1.5.5", "--1", "1x", ""};
+    enum { MANY = sizeof numbers / sizeof *numbers };
+    static const char *const gaps[] = {"[%s,%s]", "[%s, %s]", "[ %s ,%s ]", "[%s,%s", "[%s,%s,7]", "[%s,%s}", "[%s:%s]", "[%s,%s],"};
+    static u8 tail[600];
+    size_t t = 0;
+    while (t < 320) t += (size_t)sprintf((char *)tail + t, ",[%zu,-2.25]", t);
+    tail[t++] = ']';
+    for (int a = 0; a < MANY; a++) for (int b = 0; b < MANY; b++) for (int g = 0; g < 8; g++) {
+        state = mix((u64)a * 64 + (u64)b * 4096 + (u64)g);
+        // The pair between two ordinary ones, or as the first.
+        size_t k = (size_t)sprintf((char *)doc, "[%*s", (int)below(70), "");
+        if (chance(70)) k += (size_t)sprintf((char *)doc + k, "[1,2],");
+        size_t from = k;
+        k += (size_t)sprintf((char *)doc + k, gaps[g], numbers[a], numbers[b]);
+        size_t to = k;
+        memcpy(doc + k, tail, t);
+        k += t;
+        stream_case(entry, k);
+        // Cut a few of them everywhere, and with the cut close to the end.
+        if (g < 2 && (a * 7 + b) % 5 == 0) for (int close = 0; close < 2; close++) for (size_t at = from; at <= to + 1; at++) {
+            cut = 1ull << 63 | at;
+            stream_case(entry, close ? to + 12 : k);
+        }
+        cut = 0;
+    }
+    static const char *const closes[] = {
+        "{\"a\":[1,2]}", "{\"a\":[{}]}", "[{\"a\":1}]", "[{\"a\":[]}]", "{\"a\":{\"b\":[[],{}]}}", "[[{}],[[]]]", "{\"a\":[{\"b\":[1]}],\"c\":{}}",
+        "{\"a\":[1,2}]", "[{\"a\":1]}", "{\"a\":[{]}}", "[{}}", "[[]}", "{\"a\":{}]", "{\"a\":\"b\"]", "[\"b\"}", "[true}", "{\"a\":null]"};
+    for (size_t i = 0; i < sizeof closes / sizeof *closes; i++) for (size_t j = 0; j < sizeof closes / sizeof *closes; j++) for (int object = 0; object < 2; object++)
+        for (int shift = 0; shift < 66; shift++) {
+            state = mix(i * 4096 + j * 64 + (u64)shift);
+            size_t k = (size_t)sprintf((char *)doc, object ? "{%*s\"p\":%s%s\"q\":%s%s" : "[%*s%s%s%s%s", shift, "", closes[i], chance(50) ? "," : " ,\n", closes[j], chance(50) ? "" : "  ");
+            for (int m = 0; m < 50; m++) k += (size_t)sprintf((char *)doc + k, object ? ",\"r\":%d" : ",%d", m);
+            doc[k++] = object ? '}' : ']';
+            stream_case(entry, k);
+        }
+    static const char *const escapes[] = {"\\n", "\\\\", "\\\"", "\\u00e9", "\\ud83d\\ude00", "\\\\\\\\\\\"", "\\ud83d", "\\x", "\\", "\x1f", "\\u12g4"};
+    for (size_t i = 0; i < sizeof escapes / sizeof *escapes; i++) for (size_t shift = 0; shift < 2200; shift++) {
+        // Blocks of 64 bytes start at any offset, windows after 2048.
+        if (shift > 140 && shift < 1900 && shift % 64 > 2 && shift % 64 < 50) continue;
+        state = mix(shift * 16 + i);
+        int key = chance(30);
+        size_t k = (size_t)sprintf((char *)doc, key ? "{\"" : "[\"");
+        memset(doc + k, 's', shift);
+        k += shift;
+        k += (size_t)sprintf((char *)doc + k, "%s%s\"%s", escapes[i], chance(50) ? "" : escapes[below(6)], key ? ":0" : "");
+        for (int m = 0; m < 70; m++) k += (size_t)sprintf((char *)doc + k, key ? ",\"r\":%d" : ",%d", m);
+        doc[k++] = key ? '}' : ']';
+        stream_case(entry, k);
+        if (shift % 3) continue;
+        // The same with the end of a window inside the escape.
+        for (size_t at = shift + 2; at < shift + 15; at++) { cut = 1ull << 63 | at; stream_case(entry, k); }
+        cut = 0;
+    }
+}
 static void stream_sweep(int entry) {
+    stream_shapes(entry);
+    stream_arrays(entry);
     stream_cuts(entry);
     stream_states(entry);
     static const char *const heads[] = {
         "{\"a\" : 1 , \"b\\n\":\"c\" ,\"d\":[ ],\"e\":{ } ,\"f\":[true , false,null],\"g\":-2.5 ,\"h\":[\"x\\u00e9\\ud83c\\udf0a\"]",
-        "[ 1 ,\"b\" ,[ ] ,{ \"a\":1 } ,true,\"\\\\\",[1.5],[-7 ],0.1e1 ,[[]],[{}],\"\\\"\",12345678901234567890"};
+        "[ 1 ,\"b\" ,[ ] ,{ \"a\":1 } ,true,\"\\\\\",[1.5],[-7 ],0.1e1 ,[[]],[{}],\"\\\"\",12345678901234567890",
+        "[[[0]],[1,2],[30,4.5],[-6.25,7] ,[0,-0.5],[1234567890.123456789,8],[12345678901234567.25,1]"};
     static const char hex[] = "09/:AFG@afg`8dDcC";
     static char tail[400], text[1200];
-    for (int h = 0; h < 2; h++) {
+    for (int h = 0; h < 3; h++) {
         size_t n = strlen(heads[h]), t = 0;
         while (t < 300) t += (size_t)sprintf(tail + t, h ? ",1" : ",\"q\":1");
         tail[t++] = h ? ']' : '}';
@@ -1735,6 +1959,64 @@ static int seek(u64 seed, u64 count, int only) {
     return 0;
 }
 static int find(const char *name);
+// Every length up to 2100 and those around 65536, at any alignment against
+// both guard pages, with all byte values, factors and starting hashes.
+static void hash_sweep(int only) {
+    int run = find("portableHashRun"), simple = find("portableHashSimple"), spans = find("hashSpans");
+    for (size_t i = 0; i < 2101 + 300; i++) for (int round = 0; round < (i > 120 && i < 330 ? 102 : 6); round++) {
+        size_t n = i < 2101 ? i : 65536 - 150 + (i - 2101);
+        state = mix(i * 64 + (u64)round);
+        const u64 factors[] = {PRIME, 1, rnd() | 1, rnd() & ~1ull, rnd() | 1, chance(50) ? 0 : ~0ull};
+        const u64 factor = factors[round < 6 ? round : 2 * (int)below(3)];
+        const u64 seeds[] = {FNV, rnd(), 0, ~0ull};
+        size_t before = below(40), after = chance(50) ? 0 : 1 + below(40);
+        // Near the shortest strings cut into segments, take every alignment.
+        if (round >= 6) { before = (size_t)(round - 6) / 2 % 16; after = round >= 70 ? 1 + (size_t)round % 16 : 0; }
+        docLen = before + n + after;
+        for (size_t j = 0; j < docLen; j++) doc[j] = (u8)rnd();
+        Case c = {.text = doc, .n = docLen, .mode = round < 6 ? round % 3 : round % 2, .salt = rnd()};
+        if (spans >= 0 && (only < 0 || only == spans)) {
+            // Spans enough for the kernel, all near this length.
+            c.entry = spans;
+            u64 most = n > 2100 ? 9 : 8 + below(40), *w = contents[1];
+            for (u64 k = 0; k < most; k++) {
+                size_t size = k ? n - below(n < 9 ? n + 1 : 9) : n, from = k ? below(docLen - size + 1) : before;
+                if (n > 2100 && k > 1) size = below(300);
+                w[2 * k] = from;
+                w[2 * k + 1] = size << 1;
+            }
+            c.value[1] = c.value[2] = 2 * most;
+            c.value[3] = seeds[below(4)];
+            c.value[4] = factor;
+            c.value[5] = 2;
+            contents[5][0] = rnd();
+            contents[5][1] = rnd();
+            put_text(&c);
+            if (fails(&c, 0)) report(&c, 0, i);
+            memset(c.value, 0, sizeof c.value);
+        }
+        // A run has no quotes, backslashes or control bytes.
+        for (size_t j = before; j < before + n; j++) if (doc[j] < 32 || doc[j] == '"' || doc[j] == '\\') doc[j] ^= 0x80;
+        if (after && chance(70)) doc[before + n] = (u8)"\"\\\x1f"[below(3)];
+        put_text(&c);
+        c.value[1] = before;
+        c.value[2] = seeds[below(4)];
+        c.value[3] = factor;
+        c.entry = run;
+        if (run >= 0 && (only < 0 || only == run) && fails(&c, 0)) report(&c, 0, i);
+        if (simple < 0 || (only >= 0 && only != simple)) continue;
+        for (u64 k = below(4); k-- && n > 2;) {
+            size_t j = before + below(n - 1);
+            doc[j] = '\\';
+            doc[j + 1] = (u8)"\"\\/bfnrtux"[below(10)];
+        }
+        put_text(&c);
+        c.entry = simple;
+        c.value[4] = 1;
+        contents[4][0] = rnd();
+        if (fails(&c, 0)) report(&c, 0, i);
+    }
+}
 // Every short text over the alphabet of numbers, at the end of the text and
 // well before it, where kernels read whole vectors.
 static void number_sweep(int only) {
@@ -1763,6 +2045,43 @@ static void number_sweep(int only) {
         }
     }
 }
+// Records that end at the end of the text, for every width of a prefix and
+// every length of a string that a kernel learns.
+static void record_sweep(int only) {
+    static const char *const names[] = {"portableRepeats", "portableRepeat", "x_rows"};
+    for (int key = 1; key < 23; key++) for (int length = 0; length < 52; length++) for (int shape = 0; shape < 6; shape++) {
+        state = mix((u64)key * 1024 + (u64)length * 8 + (u64)shape);
+        size_t k = 0;
+        int wrapped = shape & 1;
+        if (wrapped) k += (size_t)sprintf((char *)doc, "{\"data\":");
+        doc[k++] = '[';
+        for (int i = 0; i < 9; i++) {
+            if (i) doc[k++] = ',';
+            doc[k++] = '{';
+            if (shape / 2 == 1) k += (size_t)sprintf((char *)doc + k, "\"n\":%d,", i * 7919);
+            k += (size_t)sprintf((char *)doc + k, "\"%.*s\":\"", key, "abcdefghijklmnopqrstuvwxyz");
+            memset(doc + k, 's', (size_t)length);
+            k += (size_t)length;
+            doc[k++] = '"';
+            if (shape / 2 == 2) k += (size_t)sprintf((char *)doc + k, ",\"p\":%d", i);
+            doc[k++] = '}';
+        }
+        doc[k++] = ']';
+        if (wrapped) doc[k++] = '}';
+        // Also without the brackets, in the middle of a string.
+        for (int lost = 0; lost < 12; lost++) {
+            docLen = k - (size_t)lost;
+            Case c = {.text = doc, .n = docLen, .mode = AT_END, .salt = rnd()};
+            put_text(&c);
+            for (int f = 0; f < 3; f++) {
+                c.entry = find(names[f]);
+                if (c.entry < 0 || (only >= 0 && c.entry != only)) continue;
+                arguments(&c);
+                if (fails(&c, 0)) report(&c, 0, (u64)key);
+            }
+        }
+    }
+}
 static int sweep(int only) {
     static const char fillers[] = " a7\"\\[0";
     static const char special[] = "\"\\ ,]}:.e-09\t\n\x0b\x0c\r\x01\x1f\x7f/u";
@@ -1785,6 +2104,8 @@ static int sweep(int only) {
             }
         }
     number_sweep(only);
+    hash_sweep(only);
+    record_sweep(only);
     for (int e = 0; e < COUNT; e++) if (isStream[e] && (only >= 0 ? e == only : entries[e].hooked)) stream_sweep(e);
     printf("total calls=%" PRIu64 " scratch=%" PRIu64 " failures=%" PRIu64 "\n", total, notes, failures);
     return failures != 0;

@@ -625,6 +625,21 @@ fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
     return stringEnd(doc, start)
 }
 
+// Find the column of an unescaped key without copying it. Most keys of a
+// changed record are not wanted, so a few comparisons cost less than a
+// temporary string and a dictionary lookup.
+fn portableColumn(doc: string, start: u64, size: u64, fields: dict) -> u64 {
+    if size > doc.len || start > doc.len - size { return 0 }
+    for j in 0..fields.len {
+        name = keyAt(fields, j)
+        if name.len != size { continue }
+        k = 0
+        while k < size && doc[start + k] == name[k] { k = k + 1 }
+        if k == size { return valueAt(fields, j) }
+    }
+    return 0
+}
+
 // Field values are temporary one-based column numbers. A new spelling
 // needs one lookup, including ignored keys. A repeated spelling needs none.
 fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict, mut layout: u64[], mut row: u64[]) -> u64 {
@@ -662,9 +677,13 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
             if key.end == 0 { return 0 }
             colon = skip(doc, key.end)
             if colon >= doc.len || doc[colon] != ':' { return 0 }
-            name = portableToken(doc, i, key)
-            if !name.ok { return 0 }
-            column = fields[name.value]
+            if fields.len <= 8 && key.size == key.end - i - 2 {
+                column = portableColumn(doc, i + 1, key.size, fields)
+            } else {
+                name = portableToken(doc, i, key)
+                if !name.ok { return 0 }
+                column = fields[name.value]
+            }
             i = skip(doc, colon + 1)
             if slot < layout.len {
                 width = i - prefix
@@ -1264,15 +1283,177 @@ fn portableScale(mut limbs: u64[], used: u64, factor: u64, addend: u64) -> u64 {
     return used + 1
 }
 
+// The high word of a 128-bit product.
+fn portableHigh(a: u64, b: u64) -> u64 {
+    low = (a & 0xffffffff) * (b & 0xffffffff)
+    left = (a >> 32) * (b & 0xffffffff) + (low >> 32)
+    right = (a & 0xffffffff) * (b >> 32) + (left & 0xffffffff)
+    return (a >> 32) * (b >> 32) + (left >> 32) + (right >> 32)
+}
+
+// Round value * 10^(scale - 432) to binary64, with value > 0 and scale from 87
+// to 742. Return ~0 if 128 bits cannot decide between two results. An exact
+// middle goes to the even neighbour for tie = 0, up for 1 and down for 2.
+// 5^(power - 432) starts from the nearest 5^(108 * row - 432) below, cut to 128
+// bits. Up to three factors 5^27, a smaller power and n follow, each shifted
+// to fill 64 bits. Every step drops less than one unit and may then double
+// the error, so the first error below 1 grows below 4, 10, 22, 46 and 94. The
+// value lies less than 256 units above high:low. From 5^0 to 5^27 there is one
+// factor besides n, and nothing is dropped.
+fn portableScaled(value: u64, scale: u64, tie: u64) -> u64 {
+    n = value
+    power = scale
+    halved = 0
+    // n * 10^-p is a middle only if 5^p divides n. Ten halves of n / 5 are n.
+    while power < 432 && n % 5 == 0 {
+        n = n / 5
+        power = power + 1
+        halved = halved + 1
+    }
+    row = power / 108
+    rest = power % 108
+    high = 0xf3611dad8ea309ed
+    low = 0xd054cd6262834da1
+    if row == 1 {
+        high = 0xcf42894a5dce35ea
+        low = 0x52064cac828675b9
+    }
+    if row == 2 {
+        high = 0xb080392cc4349dec
+        low = 0xbd8d794d96aacfb3
+    }
+    if row == 3 {
+        high = 0x964e858c91ba2655
+        low = 0x3a6a07f8d510f86f
+    }
+    if row == 4 {
+        high = 0x8000000000000000
+        low = 0x0
+    }
+    if row == 5 {
+        high = 0xda01ee641a708de9
+        low = 0xe80e6f4820cc9495
+    }
+    if row == 6 {
+        high = 0xb9a74a0637ce2ee1
+        low = 0x6d953e2bd7173692
+    }
+    left = 0
+    top = n
+    while top >> 63 == 0 {
+        top = top << 1
+        left = left + 1
+    }
+    done = false
+    while !done {
+        factor = top
+        if rest >= 27 {
+            factor = 14901161193847656250
+            rest = rest - 27
+        } else if rest != 0 {
+            factor = 1
+            for i in 0..rest { factor = factor * 5 }
+            while factor >> 63 == 0 { factor = factor << 1 }
+            rest = 0
+        } else { done = true }
+        carry = portableHigh(low, factor)
+        low = high * factor + carry
+        high = portableHigh(high, factor)
+        if low < carry { high = high + 1 }
+        if high >> 63 == 0 {
+            high = (high << 1) | (low >> 63)
+            low = low << 1
+        }
+    }
+    // The value is 1.x * 2^(exponent - 4096). The product has one more digit
+    // than its factors if it starts lower than n. 1741651 / 2^19 stands for the
+    // binary logarithm of ten.
+    exponent = 4096 + 63 - left - halved + ((power + 416) * 1741651 >> 19) - 2817
+    if high < top - 256 { exponent = exponent + 1 }
+    if exponent > 4096 + 1023 { return 0x7ff0000000000000 }
+    // Drop 11 bits, or more below the smallest normal exponent.
+    drop = 11
+    field = 0
+    if exponent >= 4096 - 1022 { field = exponent - (4096 - 1022) }
+    else {
+        drop = drop + (4096 - 1022) - exponent
+        // Below half of the smallest value, or between that and the value.
+        if drop > 65 || (drop == 65 && ~high != 0) { return 0 }
+        if drop == 64 && (high << 1 != 0 || low != 0) { return 1 }
+        if drop >= 64 { return ~0 }
+    }
+    half = 1 << (drop - 1)
+    cut = high & ((half << 1) - 1)
+    middle = cut == half && low == 0
+    if power < 432 || power >= 460 {
+        if middle || (cut == half - 1 && low >> 8 == ~0 >> 8) { return ~0 }
+    } else if middle && (tie == 2 || (tie == 0 && (high >> drop) & 1 == 0)) { cut = 0 }
+    bits = (field << 52) + (high >> drop)
+    if cut >= half { bits = bits + 1 }
+    return bits
+}
+
+// Round the token of portableExact from its first 19 significant digits, or
+// return ~0. If more digits follow, the value lies strictly between that
+// coefficient and the next one. The result stands if both round to the same.
+fn portableNear(s: string, start: u64, stop: u64) -> u64 {
+    n = 0
+    digits = 0
+    // Ten to the power `up` minus `down` completes the coefficient.
+    up = 0
+    down = 0
+    dot = false
+    more = false
+    i = start
+    while i < stop && (s[i] | 32) != 'e' {
+        c = s[i]
+        i = i + 1
+        if c == '.' {
+            dot = true
+            continue
+        }
+        if digits == 19 {
+            more = more || c != '0'
+            if !dot { up = up + 1 }
+            continue
+        }
+        n = n * 10 + c - '0'
+        if n != 0 { digits = digits + 1 }
+        if dot { down = down + 1 }
+    }
+    if n == 0 { return 0 }
+    if i < stop {
+        i = i + 1
+        negative = s[i] == '-'
+        if negative || s[i] == '+' { i = i + 1 }
+        power = 0
+        while i < stop {
+            // Past this bound no token can cancel it.
+            if power <= s.len + 1000 { power = power * 10 + s[i] - '0' }
+            i = i + 1
+        }
+        if negative { down = down + power } else { up = up + power }
+    }
+    // n has 1 to 19 digits. Below 10^-345 * 10^19 everything rounds to zero.
+    if up + 432 < down + 87 { return 0 }
+    scale = up + 432 - down
+    if scale > 432 + 309 { return 0x7ff0000000000000 }
+    if !more { return portableScaled(n, scale, 0) }
+    near = portableScaled(n, scale, 1)
+    if near != portableScaled(n + 1, scale, 2) { return ~0 }
+    return near
+}
+
 // Read an unsigned JSON number of any length. Zero end means it is
-// malformed. An exact coefficient and an exact power of ten need just one
-// rounding. Everything else beyond the short reader is rare.
+// malformed. Only values next to the middle of two others need all digits.
 fn portableNumber(s: string, start: u64) -> Scanned {
     short = portableBinary(s, start)
     if short.end != 0 { return short }
     if start < s.len && s[start] == '-' { return Scanned(0, 0) }
     end = numberEnd(s, start)
     if end == 0 { return Scanned(0, 0) }
+    near = portableNear(s, start, end)
+    if near != ~0 { return Scanned(near, end) }
     return Scanned(portableExact(s, start, end), end)
 }
 

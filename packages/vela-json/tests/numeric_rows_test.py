@@ -20,34 +20,29 @@ from native_case import NativeCase
 
 KERNELS = platform.system() == "Darwin" and platform.machine() == "arm64"
 LIMIT = 1 << 64
-# Each input line is a mode, the number of integer columns and the document.
+# The requested fields. Up to eight are compared in place, more are hashed.
+NAMES = ["id", "status", "n\u00e9", "x", "note", "t", "", "a longer key name", "missing"]
+# Each input is a mode, the number of integer columns, the number of fields
+# and the document.
 PROGRAM = r"""
 import json
 import scan
 
-fn run(doc: string, wrapped: bool, count: u64) -> string {
+fn run(doc: string, wrapped: bool, count: u64, width: u64, names: stringVector) -> string {
     fields = dict()
-    fields["id"] = 0
-    fields["status"] = 0
-    fields["n\u00e9"] = 0
-    out = array(3 * (doc.len / 2 + 2))
+    for i in 0..width { fields[names[i]] = 0 }
+    out = array(width * (doc.len / 2 + 2))
     rows = 0
     if wrapped { rows = json.portableNumericRows(doc, "rows", count, mut fields, mut out) }
     else { rows = json.portableNumericArray(doc, count, mut fields, mut out) }
-    line = text(rows)
     used = 0
-    if rows != 0 { used = 3 * (rows - 1) }
+    if rows != 0 { used = width * (rows - 1) }
     parts = stringVector()
-    push(mut parts, line)
+    push(mut parts, text(rows))
     for i in 0..used { push(mut parts, text(out[i])) }
     // Nothing may remain after the last row, or after a failure.
     for i in used..out.len { if out[i] != 0 { fail("scratch value left in the output") } }
-    for i in 0..3 {
-        name = "id"
-        if i == 1 { name = "status" }
-        if i == 2 { name = "n\u00e9" }
-        if fields[name] != 0 { fail("projection not reset") }
-    }
+    for i in 0..width { if fields[names[i]] != 0 { fail("projection not reset") } }
     return joinText(parts, " ")
 }
 
@@ -55,16 +50,18 @@ fn main() {
     s = readFile(arg(1))?
     data = scan.asBytes(s)?
     lines = stringVector()
+    names = stringVector()
+    for j in 3..12 { push(mut names, arg(j)) }
     i = 0
     while i < s.len {
         end = scan.find(data, i, "\u0001")
-        doc = slice(s, i + 2, end)?
-        push(mut lines, run(doc, s[i] == 'w', s[i + 1] - '0'))
+        doc = slice(s, i + 3, end)?
+        push(mut lines, run(doc, s[i] == 'w', s[i + 1] - '0', s[i + 2] - '0', names))
         i = end + 1
     }
     print(joinText(lines, "\n"))
 }
-""".replace(r"\u00e9", "\u00e9").replace('"\\u0001"', 'arg(2)')
+""".replace('"\\u0001"', 'arg(2)')
 
 
 def reject(name):
@@ -93,7 +90,7 @@ class Objects(list):
     pass
 
 
-def oracle(doc, wrapped, count):
+def oracle(doc, wrapped, count, width):
     """Return each row, with whether the key exists for an offset column."""
     try:
         value = json.loads(doc, object_pairs_hook=Objects, parse_int=Number, parse_float=Number,
@@ -114,7 +111,7 @@ def oracle(doc, wrapped, count):
     for record in value:
         last = dict(record)
         row = []
-        for i, name in enumerate(("id", "status", "n\u00e9")):
+        for i, name in enumerate(NAMES[:width]):
             item = last.get(name)
             if i < count:
                 if not isinstance(item, Number) or not item.isdigit() or int(item) >= LIMIT:
@@ -156,13 +153,14 @@ class Rows(NativeCase):
 
     def compare(self, cases):
         path = self.base / "cases"
-        path.write_bytes(b"".join(f"{'w' if w else 'a'}{count}".encode() + doc + b"\x01" for doc, w, count in cases))
-        outputs = {name: self.run_cmd(exe, path, "\x01").stdout.splitlines() for name, exe in self.exes.items()}
+        path.write_bytes(b"".join(f"{'w' if w else 'a'}{count}{width}".encode() + doc + b"\x01"
+                                   for doc, w, count, width in cases))
+        outputs = {name: self.run_cmd(exe, path, "\x01", *NAMES).stdout.splitlines() for name, exe in self.exes.items()}
         accepted = 0
         for name, lines in outputs.items():
             self.assertEqual(len(lines), len(cases), name)
-        for i, (doc, wrapped, count) in enumerate(cases):
-            want = oracle(doc.decode(), wrapped, count)
+        for i, (doc, wrapped, count, width) in enumerate(cases):
+            want = oracle(doc.decode(), wrapped, count, width)
             for name, lines in outputs.items():
                 got = list(map(int, lines[i].split()))
                 if want is None:
@@ -171,7 +169,7 @@ class Rows(NativeCase):
                 self.assertEqual(got[0], len(want) + 1, (name, count, doc))
                 for r, row in enumerate(want):
                     for c, item in enumerate(row):
-                        value = got[1 + 3 * r + c]
+                        value = got[1 + width * r + c]
                         if c < count:
                             self.assertEqual(value, item, (name, count, doc))
                         else:
@@ -196,7 +194,7 @@ class Rows(NativeCase):
                 for name in ("id", "x", "n\u00e9"):
                     rows = ['{"id":5,"status":200,"%s":%s}' % (name, number if r == place else "6") for r in range(5)]
                     for count in range(4):
-                        cases.append((("[" + ",".join(rows) + "]" + " " * 200).encode(), False, count))
+                        cases.append((("[" + ",".join(rows) + "]" + " " * 200).encode(), False, count, 3))
         # A byte of every value after an integer.
         for byte in range(1, 256):
             tail = bytes((byte,))
@@ -207,7 +205,7 @@ class Rows(NativeCase):
             if byte != 1:
                 for digits in (b"7", b"12345678", b"1234567890123456"):
                     row = b'{"id":1,"status":%s}'
-                    cases.append((b"[" + b",".join([row % b"3", row % (digits + tail), row % b"4"]) + b"]" + b" " * 200, False, 2))
+                    cases.append((b"[" + b",".join([row % b"3", row % (digits + tail), row % b"4"]) + b"]" + b" " * 200, False, 2, 3))
         accepted = self.compare(cases)
         self.assertGreater(accepted, 400)
 
@@ -255,7 +253,7 @@ class Rows(NativeCase):
                     doc.decode()
                 except UnicodeDecodeError:
                     continue
-            cases.append((doc, wrapped, rng.randrange(4)))
+            cases.append((doc, wrapped, rng.randrange(4), rng.choice((3, 3, 8, 9))))
         accepted = self.compare(cases)
         self.assertGreater(accepted, 800)
 
