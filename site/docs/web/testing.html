@@ -308,7 +308,7 @@ JSON
 </thead>
 <tbody><tr>
 <td><code>deploy</code></td>
-<td>Native Linux ARM64, or the <a href="../linux.html">Linux cross-build</a> toolchain with <code>VELA_LINUX_SYSROOT</code> on a Mac</td>
+<td>Native Linux ARM64, or the <a href="../linux.html">Linux cross-build</a> toolchain with a GNU ARM64 sysroot on a Mac</td>
 </tr>
 <tr>
 <td><code>databases</code></td>
@@ -339,10 +339,9 @@ JSON
 <td>Homebrew libsodium or Debian <code>libsodium-dev</code> for encryption checks</td>
 </tr>
 </tbody></table></div>
-<p>On Apple Silicon, install Zig and prepare a <a href="../linux.html#from-macos">GNU/Linux ARM64 sysroot</a> with the SQLite and llhttp headers and libraries. Pass the directory that contains <code>usr/</code> to exercise the concurrent starter’s deployment plan.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_LINUX_SYSROOT=/path/to/arm64-sysroot \
-  python3 -B packages/vela-web/ci.py --portable-only --require deploy</code></pre></div>
-<p>A manually triggered GitHub Actions job can run both platforms on preconfigured, trusted ARM64 runners. Configure the integration fixtures on each runner and set <code>VELA_LINUX_SYSROOT</code> on macOS. The job runs no benchmark or deployment.</p>
+<p>On Apple Silicon, install Zig and prepare a <a href="../linux.html#from-macos">GNU/Linux ARM64 sysroot</a> with the SQLite and llhttp headers and libraries. Install it at <code>~/.local/share/vela-sysroots/aarch64-linux-gnu</code> or set <code>VELA_LINUX_SYSROOT</code> to the directory containing <code>usr/</code>. An absolute <code>XDG_DATA_HOME</code> replaces <code>~/.local/share</code>. Setting <code>VELA_LINUX_SYSROOT</code> to an empty string disables automatic discovery. Use <code>--require deploy</code> to fail the run if the cross-build is skipped.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>python3 -B packages/vela-web/ci.py --portable-only --require deploy</code></pre></div>
+<p>A manually triggered GitHub Actions job can run both platforms on preconfigured, trusted ARM64 runners. Configure the integration fixtures on each runner and install the ARM64 sysroot on macOS. The job runs no benchmark or deployment.</p>
 <div class="snippet"><div class="caption"><span>YAML</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="YAML example"><code>name: Vela Web checks
 on: workflow_dispatch
 permissions:
