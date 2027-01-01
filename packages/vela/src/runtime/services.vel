@@ -60,12 +60,13 @@ fn sortStrings(mut items: stringVector) {
     }
 }
 
-// Sort the entries of linux_dirent64 records into regular files and
-// directories, dropping everything else. The trailing name is NUL
+// Sort the entries of linux_dirent64 records into regular files, directories
+// and, only if all is set, everything else. The trailing name is NUL
 // terminated, followed by padding to the next record boundary. Trust the
 // type byte at offset 18 unless the filesystem left it unknown. A readable
 // directory need not be searchable, so always look up the first name.
-fn directoryNames(fd: u64, mut buffer: u8[], mut plain: stringVector, mut folders: stringVector) -> u64 {
+fn directoryNames(fd: u64, mut buffer: u8[], all: bool, mut plain: stringVector, mut folders: stringVector,
+                  mut others: stringVector) -> u64 {
     info = bytes(128)
     searched = false
     while true {
@@ -83,7 +84,7 @@ fn directoryNames(fd: u64, mut buffer: u8[], mut plain: stringVector, mut folder
             if end == start || end == pos + width { return 0 - 5 }
             pos = pos + width
             // Skip links, pipes and devices before making any text.
-            if searched && kind != 0 && kind != 4 && kind != 8 { continue }
+            if searched && !all && kind != 0 && kind != 4 && kind != 8 { continue }
             name = scan.asText(view(buffer, start, end - start))
             if !name.ok || name.value == "." || name.value == ".." { continue }
             if kind == 0 || !searched {
@@ -94,7 +95,8 @@ fn directoryNames(fd: u64, mut buffer: u8[], mut plain: stringVector, mut folder
                 searched = true
             }
             if kind == 8 { push(mut plain, name.value) }
-            if kind == 4 { push(mut folders, name.value) }
+            else if kind == 4 { push(mut folders, name.value) }
+            else if all { push(mut others, name.value) }
         }
     }
     return 0
@@ -105,7 +107,8 @@ fn directoryNames(fd: u64, mut buffer: u8[], mut plain: stringVector, mut folder
 fn directoryVisit(fd: u64, path: string, mut above: vector, mut paths: stringVector, mut buffer: u8[]) -> u64 {
     plain = stringVector()
     folders = stringVector()
-    status = directoryNames(fd, mut buffer, mut plain, mut folders)
+    others = stringVector()
+    status = directoryNames(fd, mut buffer, false, mut plain, mut folders, mut others)
     if status != 0 { return status }
     sortStrings(mut plain)
     sortStrings(mut folders)

@@ -23,6 +23,69 @@ fn main() {
 }
 """
 
+# One line per entry: kind, depth, size, digest and path, then any error.
+WALK = r"""
+import fs
+
+fn digest(data: u8[]) -> u64 {
+    h = 5381
+    for c in data { h = (h * 33) ^ c }
+    return h
+}
+
+fn run(mut out: byteVector) -> Result<u64> {
+    flags = arg(3)
+    filter = fs.every()
+    filter.hidden = contains(flags, "h")
+    filter.folders = contains(flags, "d")
+    filter.others = contains(flags, "o")
+    filter.sizes = contains(flags, "s")
+    filter.errors = contains(flags, "e")
+    filter.endings = arg(4)
+    filter.skip = arg(5)
+    limit = 1_000_000
+    if arg(6) != "" { limit = arg(6).len }
+    refuse = contains(flags, "x")
+    state = array(2)
+    done = success(0)
+    if arg(1) == "walk" {
+        done = fs.walk(arg(2), filter, mut state, mut out, fn[limit, refuse](entry, mut state, mut out) {
+            state[0] = state[0] + 1
+            push(mut out, text(u64(entry.kind)) + " " + text(entry.depth) + " " + text(entry.size) + " 0 " + entry.path + "|" + entry.error + "\n")
+            if state[0] == limit && refuse { return failure("refused " + entry.path) }
+            return success(state[0] != limit)
+        })
+    } else {
+        done = fs.contents(arg(2), filter, mut state, mut out, fn[limit, refuse](entry, data, mut state, mut out) {
+            state[0] = state[0] + 1
+            if entry.size != data.len { return failure("size") }
+            push(mut out, text(u64(entry.kind)) + " " + text(entry.depth) + " " + text(data.len) + " " + text(digest(data)) + " " + entry.path + "|" + entry.error + "\n")
+            if state[0] == limit && refuse { return failure("refused " + entry.path) }
+            return success(state[0] != limit)
+        })
+    }
+    if done.ok && done.value != state[0] { return failure("count") }
+    return done
+}
+
+fn main() {
+    times = 1
+    if contains(arg(3), "r") { times = 200 }
+    for i in 1..times {
+        scratch = byteVector()
+        again = run(mut scratch)
+        if contains(again.error, "Too many open files") { fail("leak") }
+    }
+    out = byteVector()
+    done = run(mut out)
+    data = heap(out.len)
+    for i in 0..out.len { data[i] = out[i] }
+    lines = slice(scanText(data), 0, out.len)?
+    print(lines)
+    if !done.ok { fail("ERROR " + done.error) }
+}
+"""
+
 # A kernel made of Vela functions. Each letter of the scenario is one entry of
 # the root. Descriptor 9 is the root, 10 + i is the directory at entry i, and
 # the last byte of the buffer remembers which descriptor was just drained.
@@ -254,6 +317,31 @@ class Files(Base):
         finally:
             closed.chmod(0o700)
 
+    def test_failure_leaves_no_state(self):
+        """A listing that stops early must not affect the next one."""
+        if os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        for name in ("bad/x", "bad/y", "good/a", "good/b/c", "good/d"):
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / name).touch()
+        exe = build(self.base / "again.vel", """
+fn main() {
+    for i in 0..300 {
+        bad = files("tree/bad")
+        if bad.ok || !contains(bad.error, "Permission denied") { fail("bad " + bad.error) }
+        good = files("tree/good")
+        if !good.ok { fail(good.error) }
+        if good.value != "tree/good/a\\ntree/good/b/c\\ntree/good/d" { fail("stale " + good.value) }
+    }
+}
+""")
+        (self.tree / "bad").chmod(0o400)
+        try:
+            run = subprocess.run(["/bin/sh", "-c", 'ulimit -n 20; exec "$0"', exe], cwd=self.base, text=True, capture_output=True)
+            self.assertEqual((run.returncode, run.stderr), (0, ""))
+        finally:
+            (self.tree / "bad").chmod(0o700)
+
     def test_changing_tree(self):
         names = [self.tree / f"{i:03d}" for i in range(300)]
         for path in names:
@@ -267,6 +355,193 @@ class Files(Base):
                 lines = self.listing("tree").decode().split()
                 self.assertEqual(lines, sorted(set(lines)))
                 self.assertIn("tree/zz", lines)
+        finally:
+            worker.kill()
+            worker.wait()
+
+
+def model(top, flags="h", endings="", skip="", contents=False):
+    """What fs.walk should deliver, as tuples of kind, depth, size, digest, path."""
+    ends = tuple(e for e in endings.split("/") if e)
+    skips = {e for e in skip.split("/") if e}
+    found = []
+
+    def digest(path):
+        h = 5381
+        for c in Path(path).read_bytes():
+            h = (h * 33) % (1 << 64) ^ c
+        return h
+
+    def visit(path, name, depth):
+        info = os.lstat(path)
+        kind = 0 if stat.S_ISREG(info.st_mode) else 1 if stat.S_ISDIR(info.st_mode) else 2
+        if depth:
+            if name in skips or (name.startswith(".") and "h" not in flags):
+                return
+            if kind == 0 and endings and not name.endswith(ends):
+                return
+        if kind == 0:
+            size = info.st_size if contents or "s" in flags else 0
+            found.append((0, depth, size, digest(path) if contents else 0, path))
+        elif not contents and (kind == 1 and "d" in flags or kind == 2 and "o" in flags):
+            found.append((kind, depth, 0, 0, path))
+        if kind == 1:
+            for child in sorted(os.listdir(path), key=os.fsencode):
+                visit(path + ("" if path.endswith("/") else "/") + child, child, depth + 1)
+    visit(top, top, 0)
+    return found
+
+
+class Walk(Base):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        source = WALK.replace("slice(scanText(data), 0, out.len)?", "scan.asText(data)?").replace("import fs\n", "import fs\nimport scan\n")
+        source = source.replace("arg(6).len", "scan.integer(arg(6), 0).end")
+        source = source.replace("limit = scan.integer(arg(6), 0).end", "limit = number(arg(6))")
+        source += "\nfn number(s: string) -> u64 {\n    v = scan.integer(s, 0)\n    return u64(v.value)\n}\n"
+        cls.exe = build(cls.base / "walk.vel", source)
+
+    def call(self, what, top, flags="h", endings="", skip="", limit="", status=0, files=None):
+        def low():
+            import resource
+            resource.setrlimit(resource.RLIMIT_NOFILE, (files, files))
+        run = subprocess.run([self.exe, what, top, flags, endings, skip, limit], cwd=self.base, capture_output=True,
+                             text=True, timeout=120, preexec_fn=low if files else None)
+        self.assertEqual(run.returncode, status, run.stderr)
+        rows = []
+        for line in run.stdout.split("|"):
+            rows.append(line)
+        # Paths may hold spaces and newlines, never a bar. Errors end the line.
+        rows, text = [], run.stdout[:-1]
+        while text:
+            head, _, text = text.partition("|")
+            error, _, text = text.partition("\n")
+            kind, depth, size, digest, path = head.split(" ", 4)
+            rows.append((int(kind), int(depth), int(size), int(digest), path) + ((error,) if error else ()))
+        return (rows, run.stderr) if status else rows
+
+    def grow(self):
+        for name in ("z.c", "a.h", "a/y.c", "a/sub/one.c", "a/sub/.two.c", ".git/config", ".hid", "b.git/x.c", "new\nline.c",
+                     "é.c", "🌊/c", "target/t.c", "a/target/t.c", ".c", "c", "a!", "a0/k"):
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode() * len(name))
+        (self.tree / "empty").mkdir()
+        (self.tree / "none.c").touch()
+        (self.tree / "loop").symlink_to(self.tree)
+        (self.tree / "broken.c").symlink_to("absent")
+        os.mkfifo(self.tree / "pipe.c")
+
+    def test_filters(self):
+        self.grow()
+        os.chdir(self.base)
+        for flags in ("", "h", "hd", "ho", "hs", "hdose", "dos"):
+            for endings, skip in (("", ""), (".c", ""), (".c/.h", ".git"), ("/", "/"), ("", "target/a0/.git"), ("one.c", "sub"), (".c", "z.c")):
+                self.assertEqual(self.call("walk", "tree", flags, endings, skip), model("tree", flags, endings, skip), (flags, endings, skip))
+                self.assertEqual(self.call("contents", "tree", flags, endings, skip), model("tree", flags, endings, skip, True))
+
+    def test_roots(self):
+        self.grow()
+        os.chdir(self.base)
+        for top in ("tree", "tree/", "tree//", ".", "tree/z.c", "tree/empty", "tree/pipe.c", "/dev/null", str(self.tree), "tree/loop/"):
+            self.assertEqual(self.call("walk", top, "hdos"), model(top, "hdos"), top)
+            self.assertEqual(self.call("contents", top), model(top, "h", contents=True), top)
+        for what in ("walk", "contents"):
+            self.assertIn("symbolic link", self.call(what, "tree/loop", status=1)[1])
+            self.assertIn("absent: No such file", self.call(what, "absent", status=1)[1])
+            self.assertEqual(self.call(what, "absent", "he"), [(2, 0, 0, 0 if what == "walk" else 5381, "absent", "absent: No such file or directory")])
+            self.assertIn("No such file", self.call(what, "", status=1)[1])
+            self.assertIn("File name too long", self.call(what, "x/" * 3000, status=1)[1])
+
+    def test_early_exit_closes_directories(self):
+        folder = self.tree
+        for i in range(8):
+            folder = folder / "deep"
+            folder.mkdir()
+            (folder / "a").touch()
+        os.chdir(self.base)
+        for what in ("walk", "contents"):
+            whole = model("tree", contents=what == "contents")
+            for limit in range(1, 9):
+                # 200 walks with at most twenty descriptors would expose a leak.
+                self.assertEqual(self.call(what, "tree", "hr", limit=str(limit), files=20), whole[:limit])
+                rows, error = self.call(what, "tree", "hrx", limit=str(limit), status=1, files=20)
+                self.assertEqual(rows, whole[:limit])
+                self.assertIn("ERROR refused " + whole[limit - 1][4], error)
+            self.assertIn("Too many open files", self.call(what, "tree", status=1, files=8)[1])
+
+    def test_sizes_around_the_buffer(self):
+        edge = 1 << 20
+        for i, size in enumerate((0, 1, 4096, edge - 1, edge, edge + 1, 2 * edge - 1, 2 * edge, 2 * edge + 1, 5_000_001)):
+            (self.tree / f"{i}").write_bytes(os.urandom(1000) * (size // 1000) + b"x" * (size % 1000))
+        os.chdir(self.base)
+        self.assertEqual(self.call("contents", "tree"), model("tree", contents=True))
+
+    def test_huge_file_is_an_error(self):
+        with open(self.tree / "a", "wb") as sparse:
+            sparse.truncate(1 << 30)
+        (self.tree / "b").write_text("x")
+        self.assertIn("tree/a: File too large", self.call("contents", "tree", status=1)[1])
+        rows = self.call("contents", "tree", "he")
+        self.assertEqual([r[4:] for r in rows], [("tree/a", "tree/a: File too large"), ("tree/b",)])
+
+    def test_unreadable(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores permissions")
+        for name in ("a/x", "b", "c/y", "d"):
+            (self.tree / name).parent.mkdir(exist_ok=True)
+            (self.tree / name).write_text(name)
+        for mode in (0o400, 0o100, 0):
+            (self.tree / "a").chmod(mode)
+            (self.tree / "b").chmod(0)
+            try:
+                for what in ("walk", "contents"):
+                    self.assertIn("tree/a: Permission denied", self.call(what, "tree", status=1)[1])
+                    rows = self.call(what, "tree", "he")
+                    bad = [r[4:] for r in rows if len(r) > 5]
+                    self.assertEqual(bad, [("tree/a", "tree/a: Permission denied")] +
+                                     ([("tree/b", "tree/b: Permission denied")] if what == "contents" else []))
+                    self.assertEqual([r[4] for r in rows], ["tree/a", "tree/b", "tree/c/y", "tree/d"])
+            finally:
+                (self.tree / "a").chmod(0o700)
+                (self.tree / "b").chmod(0o600)
+
+    def test_compressed_files(self):
+        """macOS stores these system files compressed. A short read must still be the end."""
+        tested = 0
+        for top in ("/usr/share/sandbox", "/usr/lib/system/introspection"):
+            if sys.platform == "darwin" and os.path.isdir(top):
+                expected = model(top, contents=True)
+                tested += sum(bool(os.lstat(row[4]).st_flags & stat.UF_COMPRESSED) for row in expected)
+                self.assertEqual(self.call("contents", top), expected)
+        if not tested:
+            self.skipTest("no compressed files here")
+
+    def test_files_that_change(self):
+        """Truncation, growth and replacement by a pipe or a link never trap or hang."""
+        names = [str(self.tree / f"{i:02d}") for i in range(40)]
+        outside = self.base / "outside"
+        outside.write_text("secret")
+        self.addCleanup(outside.unlink)
+        worker = subprocess.Popen([sys.executable, "-c", """
+import os, random, sys
+outside, *names = sys.argv[1:]
+while True:
+    p = random.choice(names)
+    try: os.unlink(p)
+    except OSError: pass
+    k = random.randrange(5)
+    if k == 0: os.mkfifo(p)
+    elif k == 1: os.symlink(outside, p)
+    elif k == 2: os.mkdir(p); os.rmdir(p)
+    else:
+        with open(p, "wb") as f: f.write(b"y" * random.randrange(3 << 20)); f.truncate(random.randrange(1 << 20))
+""", str(outside), *names])
+        try:
+            for _ in range(40):
+                for row in self.call("contents", "tree", "he"):
+                    self.assertNotEqual(row[2], 6, "followed a link")
         finally:
             worker.kill()
             worker.wait()
