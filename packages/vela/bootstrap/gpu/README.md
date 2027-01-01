@@ -20,10 +20,17 @@ A matching declaration `extern fn vx_gpu_0(...) -> bool` is appended. `OUT.s` ho
 | --- | --- |
 | `main.vel` | Arguments and output files |
 | `program.vel` | Parse the flattened program into declarations, interned names and syntax trees |
-| `plan.vel` | Types, legality, free variables, cost and the choice of loops |
+| `typing.vel` | The type and binding of every expression and name |
+| `indices.vel` | Proofs about index values inside one loop |
+| `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
+| `cost.vel` | The work estimate as a Vela expression |
+| `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
 | `rewrite.vel` | The wrapped source and extern declarations |
 | `shader.vel` | Metal functions for a plan |
+| `prelude.vel` | Metal helpers for operations whose Vela meaning differs from the device's |
 | `table.vel` | The assembly tables |
+| `semantics.md` | CPU behavior at each edge that a shader must copy or report |
+| `testing/` | A fixture planner and a device runner for the shader tests |
 
 ## Shader calling convention
 
