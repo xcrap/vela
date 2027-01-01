@@ -5,6 +5,7 @@ import contextlib
 import io
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -111,8 +112,8 @@ class Planted(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.root = hostile.copy(fuzz.ROOT, Path(cls.folder.name, "tree"), False)
 
-    def attack(self, kernel, rounds=12):
-        """The failures found for one planted kernel file."""
+    def attack(self, kernel, rounds=12, first=False):
+        """The failures found for one planted kernel file, or just the first."""
         (self.root / "tools/darwin/native/planted.s").write_text(kernel)
         with tempfile.TemporaryDirectory(dir=self.folder.name) as work:
             hooks = fuzz.Hooks(self.root, Path(work), [])
@@ -122,7 +123,10 @@ class Planted(unittest.TestCase):
             (symbol, plan), = hooks.plans.items()
             rng = random.Random(1)
             make = (lambda: recorded.replay(plan, rng)) if plan.recorded else lambda: plan.arguments(rng)
-            found = [o for _ in range(rounds) for o in hooks.compare(symbol, [make() for _ in range(40)])]
+            tried = (o for _ in range(rounds) for o in hooks.compare(symbol, [make() for _ in range(40)]))
+            if first:  # Each runaway call costs seconds of processor time.
+                return next(([(c, w)] for c, w, _ in tried if w not in (None, "trap", "slow")), [])
+            found = list(tried)
             self.assertEqual(len(found), rounds * 40)  # Every call gets an outcome, also after a trap.
             self.answered = sum(a for _, _, a in found)
             return [(c, w) for c, w, _ in found if w not in (None, "trap", "slow")]
@@ -133,21 +137,21 @@ class Planted(unittest.TestCase):
         self.assertEqual(self.attack(PUT.format(check=CHECK)), [])
 
     def test_a_trusted_offset(self):
-        self.assertTrue(self.attack(FIND.format(view=VIEW, start="")))
-        self.assertTrue(self.attack(PUT.format(check="")))
+        self.assertTrue(self.attack(FIND.format(view=VIEW, start=""), first=True))
+        self.assertTrue(self.attack(PUT.format(check=""), first=True))
 
     def test_an_ignored_view(self):
-        self.assertTrue(self.attack(FIND.format(view="b 1f", start=START)))
+        self.assertTrue(self.attack(FIND.format(view="b 1f", start=START), first=True))
 
     def test_a_signed_comparison(self):
-        self.assertTrue(self.attack(FIND.format(view=VIEW, start="b.gt .Nfind_body")))
+        self.assertTrue(self.attack(FIND.format(view=VIEW, start="b.gt .Nfind_body"), first=True))
 
     def test_a_stray_write_behind_a_right_answer(self):
-        self.assertTrue(self.attack(STRAY))
+        self.assertTrue(self.attack(STRAY, first=True))
 
     def test_a_loop_that_needs_long_regular_input(self):
         with mock.patch.object(fuzz, "PATIENCE", (2, 1)):
-            found = self.attack(LOOPS)
+            found = self.attack(LOOPS, first=True)
         self.assertTrue(found)
         for arguments, what in found:
             self.assertIn("processor time and its Vela body did not", what)
@@ -180,6 +184,12 @@ class Planted(unittest.TestCase):
 
 
 class Plans(unittest.TestCase):
+    def test_every_class_here_is_in_a_part(self):
+        """check.py runs this file in two parts, which list their classes."""
+        listed = (fuzz.ROOT / "tools/darwin/io_parts.txt").read_text().split()
+        here = re.findall(r"^class (\w+)\(unittest", Path(__file__).read_text(), re.M)
+        self.assertEqual([c for c in here if listed.count(c) != 1], [])
+
     def test_every_hook_here_is_covered(self):
         library = hostile.Library(fuzz.ROOT)
         for file, symbol in hostile.hooks(fuzz.ROOT):
@@ -211,6 +221,20 @@ class Plans(unittest.TestCase):
     def test_unknown_driver_is_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
             fuzz_drivers.ready(hostile.Library(fuzz.ROOT), ["nothing"])
+
+
+class Limits(unittest.TestCase):
+    def test_programs_get_an_open_folder_and_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code = "import os, stat; print(stat.S_ISDIR(os.fstat(8).st_mode), os.pread(9, 99, 0))"
+            Path(folder, "jobs").write_text(code)
+            got = fuzz.limited([sys.executable, "jobs"], folder, 5)
+        self.assertEqual(got[:2], (0, b"True " + repr(code.encode()).encode() + b"\n"), got[2])
+
+    def test_a_busy_loop_does_not_finish(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "jobs").write_text("while True: pass")
+            self.assertIsNone(fuzz.limited([sys.executable, "jobs"], folder, 1))
 
 
 class Judging(unittest.TestCase):

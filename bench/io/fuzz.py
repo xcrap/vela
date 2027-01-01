@@ -86,8 +86,10 @@ def run(argv, cwd, seconds=10, **options):
 
 
 def limited(argv, cwd, seconds, blocks="unlimited", **options):
-    """Like run, with a limit on processor time and on the size of files."""
-    script = f'ulimit -t {seconds}; ulimit -f {blocks}; exec "$@"'
+    """Like run, with a limit on processor time and on the size of files. File 8
+    is the current folder and 9 the file named by the program's argument, so that
+    a function taking an open file gets one for some small numbers."""
+    script = f'ulimit -t {seconds}; ulimit -f {blocks}; exec "$@" 8<. 9<"$2"'
     got = run(["/bin/sh", "-c", script, "sh", *argv], cwd, 60 + 30 * seconds, **options)
     return None if got and got[0] == -signal.SIGXCPU else got
 

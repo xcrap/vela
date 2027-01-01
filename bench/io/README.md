@@ -56,7 +56,7 @@ Create `cases/AREA.py` with `build(ctx)`, which compiles the programs, and `case
 
 `fuzz.py` has two parts. The first calls every function that a file in `tools/darwin/native` hooks, with lengths, offsets, tables and read-only views that do not fit. It compares a build with kernels to one without. Output, trap message and exit status must match. Functions whose answer only the kernel can know are tested for crashes alone. The report says how many calls each kernel answered itself, and a kernel that answers none counts as uncovered.
 
-Compression and regex kernels read tables that random values never form. `recorded.py` runs these modules on long, regular input in a copy that prints what each hooked function receives. It replays those calls as they were and with a few entries changed, mostly to values just past the end of a table. A new kernel that needs tables needs a workload there.
+Compression and regex kernels read tables that random values never form. `recorded.py` runs these modules on long, regular input in a copy that prints what each hooked function receives. It replays those calls as they were and with a few entries changed, mostly to values just past the end of a table. A new kernel that needs tables needs a workload there. Every program starts with a folder open as file 8 and a regular file as 9, for functions that take an open file.
 
 Four tables in `hostile.py` name what a comparison leaves out, and every entry weakens the test for that kernel:
 
