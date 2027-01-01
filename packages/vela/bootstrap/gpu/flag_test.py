@@ -69,7 +69,10 @@ class Case(unittest.TestCase):
         return path
 
     def vela(self, *args, status=0, root=ROOT, **env):
-        base = {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
+        # Apple's python3 exports SDKROOT, which is part of the toolchain's
+        # stamp. Without this each run would rebuild the tools twice.
+        base = {k: v for k, v in os.environ.items()
+                if not k.startswith("VELA_") and k not in ("SDKROOT", "CPATH", "LIBRARY_PATH")}
         done = subprocess.run([root / "vela", *map(str, args)], cwd=self.work, env={**base, **env},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
         done.stderr = clean(done.stderr)
@@ -400,6 +403,35 @@ class Flagged(Case):
         # Trace output is opt-in.
         done = run(VELA_GPU="force")
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, triple_sum(), ""))
+
+    def test_exits(self):
+        # The summary comes from the hook before _exit, whatever ends the
+        # program. Status, messages and output match the ordinary executable.
+        file = self.write("exits.vel", """
+fn fill(mut a: u32[], k: u32) { for i in 0..a.len { a[i] = u32(i) ^ k } }
+fn main() {
+    for r in 0..3 {
+        a = u32s(1000000)
+        fill(mut a, u32(r))
+        print(u64(a[999999]))
+    }
+    b = u32s(2000)
+    if arg(1) == "fail" { fail("stopped") }
+    if arg(1) == "trap" { print(u64(b[b.len + 9])) }
+    if arg(1) == "fault" { for i in 0..3000 { b[i] = u32(i) } }
+}
+""")
+        self.vela("build", file, "--with-gpu", "-o", "gpu")
+        self.vela("build", file, "-o", "cpu")
+        for word, status, fallbacks in (("", 0, 0), ("fail", 1, 0), ("trap", 70, 0), ("fault", 70, 1)):
+            env = {"HOME": os.environ["HOME"], "VELA_GPU": "force", "VELA_GPU_TRACE": "1"}
+            gpu, cpu = (subprocess.run([self.work / name, word], env=env, capture_output=True, text=True, timeout=120)
+                        for name in ("gpu", "cpu"))
+            lines = gpu.stderr.splitlines(True)
+            self.assertEqual((gpu.returncode, cpu.returncode), (status, status), gpu.stderr)
+            self.assertEqual(gpu.stdout, cpu.stdout)
+            self.assertEqual("".join(line for line in lines if not line.startswith("vela-gpu: ")), cpu.stderr)
+            self.assertRegex(lines[-1], rf"^vela-gpu: summary device=Apple_\S+ dispatches=3 fallbacks={fallbacks} ")
 
     def test_option_positions(self):
         for args in (("-o", "out", "--with-gpu"), ("--self-hosted", "--with-gpu", "-o", "out")):
