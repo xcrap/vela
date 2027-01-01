@@ -97,7 +97,7 @@ python3 -B bench/gpu/run.py --domain matrix --workload product --json .build/pro
 
 `--check` compares checksums and times nothing. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock.
 
-The full comparison is split into parts that can run at different times. All parts use the same binaries. A part that already has a report is skipped, so the last command can be repeated after an interruption.
+The full comparison is split into parts that can run at different times. Planning runs every program once without the lock and estimates from CPU and device time, so it also compares every checksum. All parts use the same binaries. A part that already has a report is skipped, so the last command can be repeated after an interruption.
 
 ```sh
 python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/gpu-plan.json

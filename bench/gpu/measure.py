@@ -169,21 +169,14 @@ def measure(programs, workload, size, plan, options, turn, work):
     return {**row, "checksum": agreement.first[1]}
 
 
-def check(programs, workload, size, plan, turn=None):
-    """Run every program once. Under a turn the times serve as an estimate."""
+def check(programs, workload, size, plan):
+    """Run every program once to compare checksums, without the lock."""
     agreement = Agreement()
     programs, left = chosen(programs, plan.get("omit", {}).get(str(size), {}))
     runs = []
     try:
         for program in programs:
-            if turn:
-                with turn:
-                    result = agreement.run(program, workload, size, 1)
-            else:
-                result = agreement.run(program, workload, size, 1)
-            runs.append({"program": program.name, "round": 0, **result})
+            runs.append({"program": program.name, "round": 0, **agreement.run(program, workload, size, 1)})
     except Rejected as error:
-        if turn:
-            turn.close()
         return {"size": size, "rejected": str(error)}
     return {"size": size, "omitted": left, "complete": runs, "checksum": agreement.first[1]}

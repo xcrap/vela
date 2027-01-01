@@ -11,8 +11,9 @@ complete  a whole process with one repetition: start, inputs, copies, work and
           output, with the shader cache filled
 
 A full comparison takes long and other work shares the machine. --plan runs
-every program once, estimates the time and splits the work into parts. Each
-part is measured on its own with the same binaries and report.py joins them.
+every program once without the lock, estimates the time and splits the work
+into parts. Each part is measured on its own with the same binaries and
+report.py joins them.
 
     python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/plan.json
     python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/plan.json --json .build/parts
@@ -25,6 +26,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -34,6 +36,7 @@ import report
 from protocol import Rejected
 
 DOMAINS = ("matrix", "image", "particles")
+START = 0.05  # seconds to find the device, which use no CPU time of the process
 
 
 def listing(domain):
@@ -57,8 +60,8 @@ def blank(options, built):
             "domains": {}}
 
 
-def collect(options, built, folder, chosen, work, turn, single=False):
-    """Measure the chosen units, or run each program once. Return a report."""
+def collect(options, built, folder, chosen, work, turn=None):
+    """Measure the chosen units. Without a turn run each program only once."""
     result = blank(options, built)
     for domain, name, size in chosen:
         plan = listing(domain)[name]
@@ -68,10 +71,10 @@ def collect(options, built, folder, chosen, work, turn, single=False):
         if not entry["workloads"] or entry["workloads"][-1]["workload"] != name:
             entry["workloads"].append({"workload": name, "about": plan["about"],
                                        "reps": options.reps or plan["reps"], "rows": []})
-        if single:
-            row = measure.check(programs, name, size, plan, turn)
-        else:
+        if turn:
             row = measure.measure(programs, name, size, plan, options, turn, work)
+        else:
+            row = measure.check(programs, name, size, plan)
         entry["workloads"][-1]["rows"].append(row)
         print(f"{domain}/{name} at {size}: " + (f"REJECTED, {row['rejected']}" if "rejected" in row else
               "same checksum in " + ", ".join(sorted({r["program"] for r in row["complete"]}))))
@@ -86,13 +89,25 @@ def failed(result):
         any("rejected" in row for _, found in report.workloads(result) for row in found["rows"])
 
 
+def unloaded(run):
+    """Roughly the seconds this process takes on a free machine.
+
+    The dry run does not hold the lock, so its elapsed time means nothing.
+    CPU time and device time hardly depend on what else is running.
+    """
+    threads = int(re.match(r"(?:rust-)?(\d*)", run["program"])[1] or 1)
+    device = sum(s["gpu_ns"] for s in run["samples"])
+    return run["process_cpu_ns"] / threads / 1e9 + device / 1e9 + (START if device else 0)
+
+
 def estimate(row, plan, size, options):
     """Seconds under the lock that measuring this size will take."""
     large = size in plan.get("large", [])
     count = options.large_rounds if large else options.rounds
     total = 0
     for run in row["complete"]:
-        process, sample = run["process_ns"] / 1e9, run["samples"][0]["wall_ns"] / 1e9
+        process = unloaded(run)
+        sample = process * min(1, run["samples"][0]["wall_ns"] / run["process_ns"])
         total += count * process
         if not large:
             total += count * (process + ((options.reps or plan["reps"]) - 1) * sample)
@@ -153,9 +168,7 @@ def write(path, value):
 
 
 def plan_parts(options, built, folder, work):
-    turn = measure.Turn(measure.LOCK, held=[])
-    found = collect(options, built, folder, units(options), work, turn, single=True)
-    turn.close()
+    found = collect(options, built, folder, units(options), work)
     costs = []
     for domain, entry in found["domains"].items():
         for result in entry["workloads"]:
@@ -206,7 +219,7 @@ def main(arguments=None):
             if options.plan:
                 return plan_parts(options, built, folder, work)
             turn = None if options.check else measure.Turn(measure.LOCK, held=[])
-            found = collect(options, built, folder, units(options), work, turn, single=options.check)
+            found = collect(options, built, folder, units(options), work, turn)
         except Rejected as error:
             print(error, file=sys.stderr)
             return 1

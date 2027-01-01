@@ -377,6 +377,17 @@ class Commands(Workers):
             self.assertEqual(self.run_main("--binaries", binaries, "--parts", plan, "--json", self.tmp / "new")[0], 1)
         self.assertIn("changed since it was built", problem.getvalue())
 
+    def test_the_estimate_ignores_waiting(self):
+        ran = lambda name, cpu, gpu: {"program": name, "process_ns": 80 * 10 ** 9, "process_cpu_ns": cpu * 10 ** 9,
+                                      "samples": [{"wall_ns": 40 * 10 ** 9, "gpu_ns": gpu * 10 ** 9}]}
+        self.assertEqual([run.unloaded(r) for r in (ran("vela", 2, 0), ran("rust-4:byRows", 8, 0), ran("rust-1", 8, 0),
+                                                    ran("metal", 1, 3))], [2, 2, 8, 4 + run.START])
+        options = self.options(rounds=10, large_rounds=6, cold=0)
+        row = {"complete": [ran("vela", 2, 0)]}
+        # Ten processes of 2 s, and ten with two more repetitions of 1 s.
+        self.assertEqual(run.estimate(row, {"sizes": [8], "reps": 3}, 8, options), 10 * 2 + 10 * (2 + 2 * 1))
+        self.assertEqual(run.estimate(row, {"sizes": [8], "large": [64], "reps": 3}, 64, options), 12)
+
     def test_split(self):
         costs = [("a", 50), ("b", 60), ("c", 300), ("d", 10)]
         self.assertEqual([p["units"] for p in run.split([((n,), s) for n, s in costs], 120)],
