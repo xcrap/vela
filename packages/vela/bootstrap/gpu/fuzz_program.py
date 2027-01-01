@@ -26,7 +26,7 @@ SCALES = {
     "large": ((1000003, 1500000, 2097152, 2500001),
               ((1024, 1024), (1000, 2000), (3000, 700), (100000, 13), (50, 40000), (2000, 0), (1000000, 0), (1000000, 1))),
     "medium": ((32768, 32769, 40000, 65537, 100003, 262144),
-               ((200, 300), (1000, 70), (40000, 1), (3, 20000), (1, 50000), (256, 256), (40000, 2), (300, 0), (50000, 0))),
+               ((200, 300), (1000, 70), (40000, 1), (3, 20000), (1, 50000), (7, 9001), (63, 700), (256, 256), (40000, 2), (300, 0), (0, 300), (50000, 0))),
 }
 HAZARDS = (0, 1, 1, 2, 2, 3, 5, 2**32, 2**63, 2**64 - 1)
 # Zero, infinities, NaNs with payloads, subnormals and the limits of f32.
@@ -440,16 +440,55 @@ class Generator:
     def alone(self, array):
         """One store in which a single expression may trap or become tiny."""
         t, pick = ELEMENT[array["element"]], self.random.random()
-        if pick < 0.5:
+        if pick < 0.35:
             return self.skipped_store(array)
-        if pick < 0.75:
+        if pick < 0.5:
             return self.risky_index(array)
+        if pick < 0.8:
+            return self.before_or_after(array)
         value = self.risky("f32" if t == "f32" else "u64")
         if t != "f32":
             value = ["bin", "u64", self.random.choice(("<<", ">>", ">>")), value, const("u64", self.random.choice((32, 40, 56, 60, 63)))]
             value = value if t == "u64" else ["cast", t, value] if t == "i64" else binary("&", value, const("u64", 255))
             value = ["cast", t, value] if t == "u32" else value
         return [["store", array["name"], self.own(array), value]]
+
+    def before_or_after(self, array):
+        """A trap and a store with something harmless between them, or the
+        trap in one branch, in a function, at a limit or after the store."""
+        r, t = self.random, self.random.choice(("u64", "u64", "f32"))
+        name, pick, element = self.name("t"), r.random(), ELEMENT[array["element"]]
+        store = lambda value: ["store", array["name"], self.own(array), value]
+        plain = lambda: store(self.constant_for(array))
+        trap = ["let", name, self.risky(t)]
+        if pick < 0.25:
+            total, j = self.name("s"), self.name("j")
+            loop = ["for", j, const("u64", 0), r.choice((var("u64", "w"), const("u64", 3))), [["set", total, binary("+", var("u32", total), const("u32", 3))]]]
+            kept = ["store", array["name"], self.own(array), var("u32", total)] if element == "u32" else plain()
+            return [["let", total, const("u32", 1)], trap, loop, kept]
+        if pick < 0.5:
+            branches = [["let", name, self.constant(t)], ["if", self.value("bool", 1), [["set", name, trap[2]]], []]]
+            if self.chance(0.4):
+                branches[1][2], branches[1][3] = [["let", self.name("t"), self.constant(t)]], branches[1][2]
+            return branches + [plain()]
+        if pick < 0.65:
+            return [plain(), trap]
+        if pick < 0.85 and element in ("u64", "u32", "u8"):
+            divide = {"name": self.name("help"), "params": [("g1", "u64"), ("g2", "u64")], "result": "u64",
+                      "body": [["return", binary(r.choice("/%"), var("u64", "g1"), var("u64", "g2"))]]}
+            self.helpers.append(divide)
+            value = ["call", "u64", divide["name"], self.leaf("u64"), var("u64", r.choice(("w", "m")))]
+            value = value if element == "u64" else binary("&", value, const("u64", 255))
+            return [store(["cast", "u32", value] if element == "u32" else value)]
+        # Values that end one past what fits, near 2^32, 2^53 and 256.
+        i = self.loops[-1]
+        if element == "u32":
+            return [store(["cast", "u32", binary("%", binary("+", i, const("u64", 2**32 - r.choice((1, 20, 256)))), const("u64", 2**32 + 1))])]
+        if element == "f32":
+            return [store(["cast", "f32", binary("+", binary("*", i, const("u64", r.choice((1, 3)))), const("u64", r.choice((2**24, 2**25, 2**53 - 5, 2**53, 2**54 + 2**30 + 1))))])]
+        if array["element"] == "u8":
+            return [store(binary("%", i, const("u64", 257)))]
+        return [trap, plain()]
 
     def ended(self, outputs, mark, i, between, body, column):
         """Close a loop around a body that is complete."""
