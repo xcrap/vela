@@ -293,7 +293,7 @@ fn measure(work: &str, n: usize, steps: usize, reps: usize, team: &Team, blocked
             }, || { black_box(unsafe { &*now.get() }); });
             now.into_inner().iter().flatten().fold(14695981039346656037, |h, w| sum(h, *w))
         }
-        _ => panic!("unknown workload {work}"),
+        _ => panic!("unknown workload {}", work),
     }
 }
 
@@ -301,7 +301,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     assert!((4..=6).contains(&args.len()), "expected WORK[:STEPS] SIZE REPS [THREADS] [blocked]");
     let (work, steps) = args[1].split_once(':').unwrap_or((&args[1], "1"));
-    let number = |s: &str| s.parse::<usize>().unwrap_or_else(|_| panic!("expected a whole number, got {s}"));
+    let number = |s: &str| s.parse::<usize>().unwrap_or_else(|_| panic!("expected a whole number, got {}", s));
     let (n, steps, reps) = (number(&args[2]), number(steps), number(&args[3]));
     let threads = args.get(4).map_or(1, |s| number(s)).max(1);
     let blocked = args.get(5).is_some_and(|s| s == "blocked");
