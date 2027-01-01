@@ -1,4 +1,4 @@
-"""Compare the hosted unsigned array and vector sorts with Python's sorted."""
+"""Compare hosted array and vector sorts with Python's sorted."""
 from pathlib import Path
 import random
 import struct
@@ -71,6 +71,37 @@ def cases():
 
 
 class WordSort(unittest.TestCase):
+    def test_string_order_and_capacity(self):
+        # Repeated keys and shared references must survive alternating
+        # merge destinations. The second sort sees an ordered list.
+        names = ["雪", "", "é", "x", "xy", "x", "zz", "x1", "x10"]
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            source, app = folder / "main.vel", folder / "app"
+            source.write_text("""
+fn main() {
+    names = stringVector()
+    for i in 1..10 { push(mut names, arg(i)) }
+    for n in 0..67 {
+        items = stringVector(n + 2)
+        for i in 0..n { push(mut items, names[i % names.len]) }
+        sort(mut items)
+        sort(mut items)
+        if items.len != n { fail("length") }
+        push(mut items, "after")
+        for item in items { print(item) }
+    }
+}
+""")
+            subprocess.run([ROOT / "vela", "build", source, "--self-hosted", "-o", app],
+                           cwd=ROOT, timeout=90, check=True)
+            runner = ["qemu-aarch64", "-L", "/"] if EMULATE else []
+            proc = subprocess.run([*runner, app, *names], capture_output=True, timeout=30)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            expected = "".join(name + "\n" for n in range(67)
+                               for name in sorted((names * 8)[:n]) + ["after"])
+            self.assertEqual(proc.stdout, expected.encode())
+
     def test_unsigned_order_and_capacity(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)

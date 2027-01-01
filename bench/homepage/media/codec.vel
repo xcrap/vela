@@ -3,6 +3,7 @@ import scan
 
 extern fn sizeOfFile(path: string) -> u64
 extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64
+extern fn preferHugePages(mut data: u8[])
 extern fn beginCodec(mode: u64, mut out: u8[])
 extern fn transform(input: u8[], mut out: u8[]) -> u64
 extern fn closeCodec()
@@ -56,33 +57,36 @@ fn streams(mode: u64, rounds: u64, dir: string, mut out: u8[]) {
     while arg(n + 4) != "" { n = n + 1 }
     if n == 0 { fail("missing corpus") }
     raw = array(n + 1)
-    coded = array(n + 1)
+    offsets = array(n + 1)
     for i in 0..n {
         raw[i+1] = raw[i] + sizeOfFile(arg(i + 4))
-        if mode == 0 { coded[i+1] = coded[i] + sizeOfFile(packed(dir, i)) }
+        if mode == 0 { offsets[i+1] = offsets[i] + sizeOfFile(packed(dir, i)) }
+        else { offsets[i+1] = raw[i+1] }
     }
-    files = heap(raw[n])
-    compressed = heap(coded[n] + 1)
+    files = heap(offsets[n])
+    preferHugePages(mut files)
+    preferHugePages(mut out)
     for i in 0..n {
-        if loadPart(arg(i + 4), mut files, raw[i]) != raw[i+1] - raw[i] { fail("short input") }
+        path = arg(i + 4)
         if mode == 0 {
-            actual = loadPart(packed(dir, i), mut compressed, coded[i])
-            if actual != coded[i+1] - coded[i] { fail("short stream") }
+            // Only the lengths of the originals are needed after loading.
+            // Read each in full before beginCodec fills the output buffer.
+            if loadPart(path, mut out, 0) != raw[i+1] - raw[i] { fail("short input") }
+            path = packed(dir, i)
         }
+        if loadPart(path, mut files, offsets[i]) != offsets[i+1] - offsets[i] { fail("short stream") }
     }
+    beginCodec(mode, mut out)
     digest = 14695981039346656037
     total = 0
     for r in 0..rounds {
         total = 0
         for i in 0..n {
-            length = raw[i+1] - raw[i]
-            written = 0
+            written = transform(view(files, offsets[i], offsets[i+1] - offsets[i]), mut out)
             if mode == 0 {
-                written = transform(view(compressed, coded[i], coded[i+1] - coded[i]), mut out)
-                if written != length { fail("bad decoded length") }
+                if written != raw[i+1] - raw[i] { fail("bad decoded length") }
                 if r == 0 { digest = hash(view(out, 0, written), digest) }
             } else {
-                written = transform(view(files, raw[i], length), mut out)
                 if written == 0 { fail("compression failed") }
                 if r == 0 && dir != "-" { dump(packed(dir, i), out, written) }
             }
@@ -99,8 +103,11 @@ fn main() {
     if arg(1) != "0" { mode = number(arg(1)) }
     rounds = number(arg(2))
     out = heap(67108864)
-    beginCodec(mode, mut out)
-    if mode == 10 || mode == 11 { image(mode, rounds, arg(3), arg(4), mut out) }
-    else { streams(mode, rounds, arg(3), mut out) }
+    if mode == 10 || mode == 11 {
+        beginCodec(mode, mut out)
+        image(mode, rounds, arg(3), arg(4), mut out)
+    } else {
+        streams(mode, rounds, arg(3), mut out)
+    }
     closeCodec()
 }

@@ -18,12 +18,14 @@ const events = 133
 const simple = 134
 const binary = 135
 const rows = 136
+const flat = 137
 
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
-    for kind in ordinary..rows+1 {
+    for kind in ordinary..flat+1 {
         if kind > repeated && kind < events { continue }
         name = "portableStringStop"
+        if kind == flat { name = "portableFlat" }
         if kind == events { name = "portableEvents" }
         if kind == simple { name = "portableHashSimple" }
         if kind == binary { name = "portableBinary" }
@@ -696,6 +698,7 @@ fn escapedByte(mut out: u8[], at: u64, block: u64) -> u64 {
 // Preserve all arguments on fallback. Only full unaligned 16-byte loads
 // are allowed. The scalar tail also handles the last byte of a page.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == flat { return flatObject(mut out, at) }
     if kind == rows { return numberRows(mut out, at) }
     if kind == events { return eventTape(mut out, at) }
     if kind == repeated { return repeatRow(mut out, at) }
@@ -1006,5 +1009,120 @@ fn eventTape(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4c89e4415c4159)
     x86control.rel(mut out, tagged, p)
     x86control.rel(mut out, large, p)
+    return p
+}
+
+// Skip JSON whitespace and load the first token into EAX. Carry signals
+// EOF. After the first whitespace byte, skip complete blocks of spaces.
+fn flatSkip(mut out: u8[], at: u64) -> u64 {
+    end = x86.op(mut out, at, 0x4c39e673) // cmp rsi,r12 / jae
+    token = x86.op(mut out, end+1, 0x0fb604333c2077)
+    space = x86.op(mut out, token+1, 0x74)
+    p = x86.op(mut out, space+1, 0xb900260000)
+    other = x86.op(mut out, p, 0x0fa3c173)
+    out[space] = other-space
+    block = x86.op(mut out, other+1, 0x48ffc6)
+    p = x86.op(mut out, block, 0x488d46104c39e077)
+    p = x86.put(mut out, p, 1, at-p-1)
+    p = x86.op(mut out, p, 0xf30f6f0433)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    found = x86.op(mut out, p, 0x35ffff000075)
+    p = x86.op(mut out, found+1, 0x4883c610eb)
+    p = x86.put(mut out, p, 1, block-p-1)
+    out[found] = p-found-1
+    p = x86.op(mut out, p, 0x0fbcc04801c6eb)
+    p = x86.put(mut out, p, 1, at-p-1)
+    out[token] = p-token-1
+    out[other] = p-other-1
+    p = x86.op(mut out, p, 0xf8c3) // clc / ret
+    out[end] = p-end-1
+    return x86.op(mut out, p, 0xf9c3)
+}
+
+fn flatToken(mut out: u8[], at: u64, skip: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0xe8)
+    p = x86control.rel(mut out, p, skip)
+    return fallback(mut out, p, 0x0f82, mut misses)
+}
+
+// RBX = source, RSI = cursor, R12 = length, R8 = scratch, R9 = used.
+// Preserve the seed in R13 and multiplier in R11. RDX holds the key
+// length during value conversion. Commit only complete field triples.
+fn flatObject(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 8, 4)
+    p = x86.op(mut out, p, 0x4889d84c09c0)
+    tagged = x86.op(mut out, p, 0x0f88)
+    enter = x86.op(mut out, tagged+4, 0xe9)
+    skip = enter+4
+    p = flatSkip(mut out, skip)
+    x86control.rel(mut out, enter, p)
+    p = x86.op(mut out, p, 0x415141544155) // save r9,r12,r13
+    p = x86.op(mut out, p, 0x4c8b63f84989fd)
+    p = x86.load(mut out, p, 11, 3)
+    p = repeatByte(mut out, p, 1, 32)
+    p = x86.op(mut out, p, 0x4531c9)
+    misses = vector()
+    p = fallback(mut out, p, 0x4c39e60f83, mut misses)
+    p = fallback(mut out, p, 0x803c337b0f85, mut misses)
+    field = p
+    p = x86.op(mut out, p, 0x498d4103)
+    p = fallback(mut out, p, 0x493b40f80f87, mut misses)
+    p = x86.op(mut out, p, 0x48ffc6)
+    p = flatToken(mut out, p, skip, mut misses)
+    p = fallback(mut out, p, 0x3c220f85, mut misses)
+    p = x86.op(mut out, p, 0x488d56014c89ef) // begin = i+1, h = seed
+    key = p
+    p = fallback(mut out, p, 0x48ffc64c39e60f83, mut misses)
+    quote = x86.op(mut out, p, 0x0fb604333c2274)
+    p = fallback(mut out, quote+1, 0x3c200f82, mut misses)
+    p = fallback(mut out, p, 0x3c5c0f84, mut misses)
+    p = x86.op(mut out, p, 0x4831c7490faffbeb)
+    p = x86.put(mut out, p, 1, key-p-1)
+    out[quote] = p-quote-1
+    p = x86.op(mut out, p, 0x48f7da4801f2) // length = i - begin
+    p = x86.op(mut out, p, 0x48ffc6)
+    p = flatToken(mut out, p, skip, mut misses)
+    p = fallback(mut out, p, 0x3c3a0f85, mut misses)
+    p = x86.op(mut out, p, 0x48ffc6)
+    p = flatToken(mut out, p, skip, mut misses)
+    p = x86.op(mut out, p, 0x89c180c92080f97b) // '[' or '{'
+    container = x86.op(mut out, p, 0x74)
+    p = x86.op(mut out, container+1, 0x4989f283e830)
+    p = fallback(mut out, p, 0x83f8090f87, mut misses)
+    digitLoop = x86.op(mut out, p, 0x48ffc6)
+    stop = x86.op(mut out, digitLoop, 0x4c39e673)
+    p = x86.op(mut out, stop+1, 0x0fb60c3383e930)
+    delimiter = x86.op(mut out, p, 0x83f90977)
+    p = fallback(mut out, delimiter+1, 0x4885c00f84, mut misses)
+    p = x86.op(mut out, p, 0x488d0480488d0441)
+    p = x86.op(mut out, p, 0x48ffc6eb)
+    p = x86.put(mut out, p, 1, digitLoop-p-1)
+    out[stop] = p-stop-1
+    out[delimiter] = p-delimiter-1
+    p = x86.op(mut out, p, 0x4889f14c29d1)
+    p = fallback(mut out, p, 0x4883f9120f87, mut misses)
+    p = x86.op(mut out, p, 0x660fefc0)
+    p = x86.op(mut out, p, 0xf2480f2ac0) // 18 digits fit in signed 64 bits
+    ready = x86.op(mut out, p, 0x66480f7ec0eb)
+    out[container] = ready-container
+    p = fallback(mut out, ready+1, 0x48ffc64c39e60f83, mut misses)
+    p = fallback(mut out, p, 0x8d48023a0c330f85, mut misses)
+    p = x86.op(mut out, p, 0x480fbae83f48ffc6)
+    out[ready] = p-ready-1
+    p = x86.op(mut out, p, 0x4b893cc8) // hash
+    p = x86.op(mut out, p, 0x4b8954c808) // length
+    p = x86.op(mut out, p, 0x4b8944c810) // payload
+    p = x86.op(mut out, p, 0x4983c103)
+    p = flatToken(mut out, p, skip, mut misses)
+    p = x86.op(mut out, p, 0x3c2c0f84)
+    p = x86control.rel(mut out, p, field)
+    p = fallback(mut out, p, 0x3c7d0f85, mut misses)
+    done = x86.op(mut out, p, 0x4c89cb48ffc6eb)
+    for miss in misses { x86control.rel(mut out, miss, done+1) }
+    p = x86.op(mut out, done+1, 0x31db31f6)
+    out[done] = p-done-1
+    p = x86.op(mut out, p, 0x415d415c4159)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, tagged, p)
     return p
 }

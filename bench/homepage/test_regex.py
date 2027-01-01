@@ -60,6 +60,26 @@ class RegexTest(unittest.TestCase):
         self.verify(b"x" * 64 + b"y", "x" * 64 + ".*y")
         self.verify(b"a1\nb1\nz1", "(" + "|".join(["a"] * 63 + ["z"]) + ").*1")
 
+    def test_right_prefixes_in_order_and_on_one_line(self):
+        # The earliest right hit can precede the left. Keep later hits on
+        # that line eligible and never mix the bytes of two alternatives.
+        lines = [b"xb2", b"xa1", b"b2xa1", b"a1xb2", b"a1x", b"xa2xb1",
+                 b"xb2a1", b"xb2b2", b"xa1a1", b"xa1", b"xb2"]
+        self.verify(b"\n".join(lines), "x.*(a1|b2)")
+        for expr in ("x.*v[ab]", "x.*v[a]", "x.*v[abc]", "x.*v{2}"):
+            self.verify(b"xva\nxvb\nxvc\nxvva\nxavb", expr)
+        for width in (31, 32, 63):
+            prefix = "p" * width
+            self.verify(("x" + prefix + "b\nx" + prefix + "a").encode(),
+                        "x.*" + prefix + "[ab]")
+
+    def test_reverse_scan_word_boundaries(self):
+        # Backwards word loads may see vertical tabs adjacent to the LF
+        # or a partial first word. Only LF delimits a line.
+        lines = [b"x" + b"\x0b" * n + b"y" for n in range(35)]
+        lines.extend([b"x", b"\x0by", b"xy", b"y", b"xy"])
+        self.verify(b"\n".join(lines), "x.*y")
+
     def test_random_ascii(self):
         rng = random.Random(351)
         lines = [bytes(rng.choices(b" -aabbcc0123", k=rng.randrange(128))) for _ in range(1000)]

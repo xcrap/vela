@@ -29,6 +29,8 @@ python3 -B bench/homepage/media/run.py replay --json .build/media.json
 - Each zlib level runs once over the twelve Silesia members in name order, 211,938,580 raw bytes. Python’s zlib decompresses each validation stream and checks it against its entire original file. The three libdeflate callers also have to agree on encoded bytes. Blood may choose a different encoding. Timed runs check encoded sizes without writing output.
 - Inflate reads both the originals and the same twelve libdeflate level 6 streams in each process. It performs three passes and checks decoded sizes and the first pass’s FNV-1a digest.
 
+Vela loads every input before the first codec call. For compression it retains all original bytes. For inflate it reads each original in full into the 64 MiB output buffer and keeps its length. It stores all compressed bytes separately for the three passes. The shared adapter fills the entire output buffer before processing starts. Vela requests transparent huge pages for large stream buffers on Linux and uses ordinary pages if the hint is unavailable. All reads and buffer setup remain inside the measured process.
+
 ## Sampling and replay
 
 `check` validates the full fixtures and records answers in `checks.json`. `trial` verifies build and input hashes before and after the run. Each sample starts a new process and includes startup, input reads, allocation, codec or parser work, validation output and teardown. No file caches are flushed. A balanced four-way Latin square rotates execution order and all workers in one round share a single logical CPU. Images and Canada run eight rounds each. The other cases run four each.

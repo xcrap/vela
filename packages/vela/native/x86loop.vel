@@ -1,4 +1,4 @@
-// Public: candidate emit byteCount countPrefix wordCount wordPrefix stride stridePrefix
+// Public: candidate emit byteCount countPrefix wordCount wordPrefix stride stridePrefix byteFold bytePrefix
 // Specialize short scalar loops without changing alternate entry points.
 // Allow forward internal edges, one shared bounds exit and a final back edge.
 import x86
@@ -892,6 +892,106 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     return leave(homes, x86row.condition(x86row.word(src, last)), offsets[last+1], mut out, p)
 }
 
+// Match the exact accumulator operation and consecutive MOVZ/MOVK lanes.
+fn foldEnd(src: u8[], pos: u64) -> u64 {
+    op = x86row.word(src, pos)
+    if op != 0x8b010000 && op != 0xcb010000 && op != 0xca010000 &&
+       op != 0xaa010000 && op != 0x8a010000 { return 0 }
+    j = pos+1
+    if (x86row.word(src, j) & 0xffe0001f) == 0xd2800001 {
+        j = j+1
+        while j < pos+5 && (x86row.word(src, j) & 0xffe0001f) == (0xf2800001 | ((j-pos-1) << 21)) {
+            j = j+1
+        }
+        if x86row.word(src, j) != 0x9b017c00 { return 0 }
+        j = j+1
+    }
+    return j
+}
+
+fn multiplier(src: u8[], start: u64, end: u64) -> u64 {
+    n = 0
+    for k in start..end-1 {
+        n = n | (((x86row.word(src, k) >> 5) & 65535) << (16*(k-start)))
+    }
+    return n
+}
+
+fn reduceByte(op: u64, mut out: u8[], at: u64) -> u64 {
+    fold = logicalRegister(op)
+    if op == 0x8b010000 { fold = 1 }
+    if op == 0xcb010000 { fold = 0x29 }
+    return x86.registers(mut out, at, fold, 2, 11)
+}
+
+// A for-byte reduction starts with a checked read. Tag 16 is set only
+// after validating the complete vc_byte_at helper, including view access.
+// Accept five distinct locals that survive the call, one binary operator
+// and an optional constant multiplier. Return the accumulator write.
+fn byteFold(src: u8[], i: u64, scans: u64[]) -> u64 {
+    if i < 80 || i+19 >= scans.len || scans[i+2] >> 32 != 16 { return 0 }
+    ptr = (x86row.word(src, i+1) >> 16) & 31
+    byte = x86row.word(src, i+4) & 31
+    acc = (x86row.word(src, i+5) >> 16) & 31
+    if x86row.word(src, i) != 0xaa0003e1 ||
+       x86row.word(src, i+1) != (0xaa0003e0 | (ptr << 16)) ||
+       x86row.word(src, i+3) != 0x39400000 ||
+       x86row.word(src, i+4) != (0xaa0003e0 | byte) ||
+       x86row.word(src, i+5) != (0xaa0003e0 | (acc << 16)) ||
+       x86row.word(src, i+6) != (0xaa0003e1 | (byte << 16)) { return 0 }
+    j = foldEnd(src, i+7)
+    if j == 0 { return 0 }
+    index = x86row.word(src, j+2) & 31
+    limit = (x86row.word(src, j+3) >> 16) & 31
+    edge = x86row.word(src, j+5)
+    if x86row.word(src, j) != (0xaa0003e0 | acc) ||
+       x86row.word(src, j+1) != (0x91000400 | (index << 5)) ||
+       x86row.word(src, j+2) != (0xaa0003e0 | index) ||
+       x86row.word(src, j+3) != (0xaa0003e1 | (limit << 16)) ||
+       x86row.word(src, j+4) != 0xeb01001f ||
+       (edge & 0xff00001f) != 0x54000003 || target(edge, j+5) != i { return 0 }
+    if !independentCount(ptr, byte, acc, index, limit, 0xe007ffff) { return 0 }
+    for k in i..j+6 { if k != i+2 && scans[k] != 0 { return 0 } }
+    return j
+}
+
+// Keep one ordinary iteration to restore the value local, the call's
+// scratch registers, link register and final flags. A jump to the loop
+// with X0 different from the index must use the original first offset.
+fn bytePrefix(src: u8[], i: u64, j: u64, mut out: u8[], at: u64) -> u64 {
+    index = x86row.word(src, j+2) & 31
+    limit = (x86row.word(src, j+3) >> 16) & 31
+    ptr = (x86row.word(src, i+1) >> 16) & 31
+    acc = x86row.word(src, j) & 31
+    p = x86.load(mut out, at, 0, index)
+    other = x86.op(mut out, p, 0x4839d80f85) // cmp rax,rbx / jne
+    p = x86.load(mut out, other+4, 1, limit)
+    empty = x86.op(mut out, p, 0x4885c90f84)
+    p = x86.load(mut out, empty+4, 10, ptr)
+    p = x86.op(mut out, p, 0x490fbaf23f) // strip descriptor tag
+    p = x86.op(mut out, p, 0x498b42f87303) // rax = logical length
+    p = x86.op(mut out, p, 0x4d8b12) // resolve borrowed data
+    outside = x86.op(mut out, p, 0x4839c10f87) // limit > length
+    last = x86.op(mut out, outside+4, 0x48ffc94839cb0f83) // index >= limit-1
+    p = x86.load(mut out, last+4, 11, acc)
+    if j > i+8 {
+        p = x86integer.immediate(mut out, p, 6, multiplier(src, i+8, j), true)
+    }
+    loop = p
+    p = x86.op(mut out, p, 0x410fb6141a) // movzx edx,[r10+rbx]
+    p = reduceByte(x86row.word(src, i+7), mut out, p)
+    if j > i+8 { p = x86.op(mut out, p, 0x4c0fafde) } // imul r11,rsi
+    p = x86.op(mut out, p, 0x48ffc34839cb72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.store(mut out, p, 11, acc)
+    p = x86.store(mut out, p, 3, index)
+    x86control.rel(mut out, other, p)
+    x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, outside, p)
+    x86control.rel(mut out, last, p)
+    return p
+}
+
 // A checked while loop over a string, with a positive constant step.
 // Accept one binary fold and an optional constant multiplier. Both
 // bounds tests must compare the same index to the same string length.
@@ -915,18 +1015,8 @@ fn stride(src: u8[], i: u64, scans: u64[]) -> u64 {
        (x86row.word(src, i+14) & 0xff00001f) != 0x54000002 ||
        x86row.word(src, i+15) != 0x8b010000 || x86row.word(src, i+16) != 0x39400000 ||
        x86row.word(src, i+17) != 0xaa0003e1 || x86row.word(src, i+18) != 0xf84107e0 { return 0 }
-    op = x86row.word(src, i+19)
-    if op != 0x8b010000 && op != 0xcb010000 && op != 0xca010000 &&
-       op != 0xaa010000 && op != 0x8a010000 { return 0 }
-    j = i+20
-    if (x86row.word(src, j) & 0xffe0001f) == 0xd2800001 {
-        j = j+1
-        while j < i+24 && (x86row.word(src, j) & 0xffe0001f) == (0xf2800001 | ((j-i-20) << 21)) {
-            j = j+1
-        }
-        if x86row.word(src, j) != 0x9b017c00 { return 0 }
-        j = j+1
-    }
+    j = foldEnd(src, i+19)
+    if j == 0 { return 0 }
     add = x86row.word(src, j+2)
     if x86row.word(src, j) != (0xaa0003e0 | acc) ||
        x86row.word(src, j+1) != x86row.word(src, i) ||
@@ -961,19 +1051,11 @@ fn stridePrefix(src: u8[], i: u64, j: u64, mut out: u8[], at: u64) -> u64 {
     last = x86.op(mut out, p, 0x4839c80f83) // index >= len - step
     p = x86.load(mut out, last+4, 11, acc)
     if j > i+20 {
-        n = 0
-        for k in i+20..j-1 {
-            n = n | (((x86row.word(src, k) >> 5) & 65535) << (16*(k-i-20)))
-        }
-        p = x86integer.immediate(mut out, p, 3, n, true)
+        p = x86integer.immediate(mut out, p, 3, multiplier(src, i+20, j), true)
     }
     loop = p
     p = x86.op(mut out, p, 0x410fb61402) // movzx edx,[r10+rax]
-    op = x86row.word(src, i+19)
-    fold = logicalRegister(op)
-    if op == 0x8b010000 { fold = 1 }
-    if op == 0xcb010000 { fold = 0x29 }
-    p = x86.registers(mut out, p, fold, 2, 11)
+    p = reduceByte(x86row.word(src, i+19), mut out, p)
     if j > i+20 { p = x86.op(mut out, p, 0x4c0fafdb) }
     p = x86.op(mut out, p, 0x4805)
     p = x86.put(mut out, p, 4, step)

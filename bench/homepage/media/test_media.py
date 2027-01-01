@@ -26,6 +26,44 @@ class Rejections(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run.check_stream(stream, raw)
 
+    def test_stream_buffers(self):
+        # Vary lengths in both directions. An empty member must not hash
+        # any bytes left in the output by a previous stream.
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            dest = Path(directory)
+            members = [b"", b"\x00\xff", bytes(range(256)) * 17, b"abc", b""]
+            paths = [dest / f"raw{i}" for i in range(len(members))]
+            for path, data in zip(paths, members):
+                path.write_bytes(data)
+            raw = b"".join(members)
+            digest = 14695981039346656037
+            for byte in raw:
+                digest = (digest ^ byte) * 1099511628211 & 0xffffffffffffffff
+            for level, passes in [("1", "1"), ("6", "2"), ("9", "1")]:
+                encoded = run.run(WORK, ["bin/vcodec", level, passes, dest, *paths])
+                parts = [run.check_stream(dest / f"in{i}.zz", path) for i, path in enumerate(paths)]
+                self.assertEqual(list(map(int, encoded.stdout.split())),
+                                 [len(raw), sum(part["size"] for part in parts)])
+                cmd = ["bin/vcodec", "0", "3", dest, *paths]
+                decoded = run.run(WORK, cmd)
+                self.assertEqual(list(map(int, decoded.stdout.split())), [len(raw), len(raw), digest])
+
+            paths[1].write_bytes(b"\x00")
+            p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn(b"bad decoded length", p.stderr)
+
+    def test_preload_before_dump(self):
+        # The first dump replaces a later input. It must already be in memory.
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            dest = Path(directory)
+            first, last = dest / "first", dest / "in0.zz"
+            first.write_bytes(b"first")
+            last.write_bytes(b"last")
+            run.run(WORK, ["bin/vcodec", "6", "1", dest, first, last])
+            run.check_stream(last, first)
+            self.assertEqual(zlib.decompress((dest / "in1.zz").read_bytes()), b"last")
+
     def test_wrong_report(self):
         # Fabricated nanoseconds here only exercise the offline replay validator.
         row = "canada"

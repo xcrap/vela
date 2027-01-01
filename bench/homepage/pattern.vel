@@ -82,12 +82,39 @@ fn compile(s: string, mut table: u64[]) -> Result<Part> {
     return success(Part(literal, width))
 }
 
-fn find(data: u8[], start: u64, part: Part, table: u64[]) -> u64 {
+// A small class immediately after the literal can be searched with
+// one or two longer byte strings. Keep the original table to check
+// the class and its relationship to the remaining alternatives.
+struct Prefixes { first: string, second: string }
+
+fn prefixes(part: Part, table: u64[]) -> Result<Prefixes> {
     literal = part.literal
+    plainPrefix = Prefixes(literal, "")
+    if literal.len == part.width || literal.len >= 32 { return success(plainPrefix) }
+    first = ""
+    second = ""
+    byte = bytes(1)
+    for c in 0..256 {
+        if table[literal.len * 256 + c] != 0 {
+            if second != "" { return success(plainPrefix) }
+            byte[0] = c
+            suffix = scan.asText(byte)?
+            if first == "" { first = literal + suffix }
+            else { second = literal + suffix }
+        }
+    }
+    return success(Prefixes(first, second))
+}
+
+fn find(data: u8[], start: u64, part: Part, table: u64[]) -> u64 {
+    return findPrefix(data, start, part, table, part.literal)
+}
+
+fn findPrefix(data: u8[], start: u64, part: Part, table: u64[], literal: string) -> u64 {
     at = scan.find(data, start, literal)
     while at + part.width <= data.len {
         mask = 0xffffffffffffffff
-        i = literal.len
+        i = part.literal.len
         while i < part.width && mask != 0 {
             mask = mask & table[i * 256 + data[at + i]]
             i = i + 1

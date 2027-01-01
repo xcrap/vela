@@ -62,6 +62,29 @@ class SearchTest(unittest.TestCase):
         for needle in ("", "a\nb"):
             self.assertNotEqual(self.search(b"a\nb\n", needle).returncode, 0)
 
+    def test_short_needles_and_overlapping_candidates(self):
+        for needle in ("a", "ab", "aba"):
+            body = b"\n".join(b"a" * n + b"ababa" for n in range(96))
+            self.assert_lines(body + b"\n" + b"a" * 256, needle)
+
+    def test_sorted_directory_entries_and_skipped_links(self):
+        root = self.work / "tree"
+        root.mkdir()
+        expected = []
+        # Alternate even and odd merge pass counts, including incomplete runs.
+        for n in (0, 1, 2, 3, 5, 8, 9, 17, 33, 65):
+            folder = root / f"d{n:02}"
+            folder.mkdir()
+            names = [f"file-{i}-雪" for i in reversed(range(n))]
+            for name in names:
+                (folder / name).write_bytes(b"xyxy\nxy")
+            expected.extend(f"tree/{folder.name}/{name}:2\n" for name in sorted(names))
+        (root / "link").symlink_to("d01")
+        (root / "other").symlink_to("d01/file-0-雪")
+        (root / "bad\nname").write_bytes(b"xy")
+        actual = subprocess.check_output([self.exe, "count", root.name, "xy"], cwd=self.work)
+        self.assertEqual(actual, "".join(expected).encode())
+
     def test_random_newlines_and_utf8(self):
         rng = random.Random(351)
         body = "".join(rng.choices("xyø🚲\n\n\r", k=80000)).encode()

@@ -133,6 +133,19 @@ class Checks(unittest.TestCase):
                 doc = '{"a": [1, {}, [], false], "b": null}'.replace(" ", gap)
                 check(gap + doc + gap, ["vela"])
 
+            # Fit 85 triples into the 257-word scratch buffer, then force
+            # fallback. Keep duplicate names, non-ASCII and every tag.
+            for count in (1, 84, 85, 86):
+                fields = ['"京":' + ('[]', '{}', '999999999999999999')[i % 3] for i in range(count)]
+                obj = '{' + ',\r\n'.join(fields) + '}'
+                check('[' + obj + ',[1,2],[-0],{"n":1,"f":0.5},' + obj + ']', ["vela"])
+            for width in (0, 15, 16, 17, 31, 32, 63):
+                gap = "\n" + " " * width + "\t"
+                check(gap.join(['{', '"a"', ':', '42', ',', '"a"', ':', '[]', '}']), ["vela"])
+            for leaf in ('{"n":0}', '{"n":[]}'):
+                check("[" * 126 + leaf + "]" * 126, ["vela"])
+            check("[" * 127 + '{"n":0}' + "]" * 127, ["vela"])
+
             # Test the 19-digit cutoff and each short or partial digit
             # group both at EOF and with a full following word available.
             for n in range(1, 25):
@@ -156,6 +169,11 @@ class Checks(unittest.TestCase):
                          b'{"k":}', b'{"x":1]', b"{true:1}", b"null false", b"[,]", b"[1, ]",
                          b'["\\uDC00"]', b'["\\uD800\\u1234"]', b'["\\uFFFF\\"]',
                          b'{"k":[' * 64 + b"{}" + b"]}" * 64]
+            malformed.append(b"[" * 127 + b'{"a":[]}' + b"]" * 127)
+            for tail in (b'01}', b'1e}', b'1.}', b'0,}', b'[]x}', b'1, "b":}', b'1}[]', b'[]'):
+                malformed.append(b'{"a":3, "a":' + tail)
+            for width in (15, 16, 31, 32):
+                malformed.append(b'{"a":0,' + b' ' * width + b'\x0b"b":1}')
             for tail in (b"[1,]", b"[--1]", b"[1.]", b"[01]", b"[1e9999]", b"[1", b"[]]", b"[2] [3]"):
                 malformed.append(b"[[0,-2.5]," + tail + b"]")
             malformed.extend([b'{"k":[1],[2]}', b"[1],[2]", b"[[1],[2],]"])

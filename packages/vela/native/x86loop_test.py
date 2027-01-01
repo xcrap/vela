@@ -22,6 +22,58 @@ DIV = bytes.fromhex("31 d2 48 f7 f6 48 89 c7 48 89 d3")
 class ScalarLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
+    def test_byte_fold_keeps_checked_last_iteration(self):
+        pattern = bytes.fromhex("41 0f b6 14 1a 49 01 d3 48 ff c3")
+        body = """
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #3
+    bl vc_bytes
+    mov x21, x0
+    mov x1, #11
+    strb w1, [x0]
+    mov x1, #21
+    strb w1, [x0, #1]
+    mov x1, #31
+    strb w1, [x0, #2]
+    mov x20, #0
+    mov x23, #{limit}
+    mov x19, #0
+    mov x0, #{first}
+.Lrepeat9:
+    mov x1, x0
+    mov x0, x21
+    bl vc_byte_at
+    ldrb w0, [x0]
+    mov x{byte}, x0
+    mov x0, x19
+    mov x1, x{byte}
+    add x0, x0, x1
+    mov x19, x0
+    add x0, x20, #1
+    mov x20, x0
+    mov x1, x23
+    cmp x0, x1
+    b.lo .Lrepeat9
+    b.ne vc_trap
+    cmp x19, #{total}
+    b.ne vc_trap
+    cmp x{byte}, #31
+    b.ne vc_trap
+    cmp x2, x21
+    b.ne vc_trap
+    cmp x3, #3
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+        for first in (0, 1, 2):
+            for reg in (24, 17):
+                code = body.format(limit=3, first=first, byte=reg, total=63+10*first)
+                self.assertEqual(pattern in self.execute(code), reg == 24)
+        for limit, first in ((4, 0), (3, 3)):
+            code = body.format(limit=limit, first=first, byte=24, total=63)
+            self.assertIn(pattern, self.execute(code, status=70))
+
     def test_population_group_preserves_entries_result_and_flags(self):
         for entry in ("", "b .count", "b .reduce", "b .low"):
             word = 0xffc7a1517abc0101

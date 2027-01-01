@@ -33,6 +33,20 @@ vc_write_file:
     add x9, x9, #1
     b .Fvalidate
 .Fpath:
+    // A read only needs a terminated path until openat completes.
+    // Keep short paths on the stack, including across EINTR retries.
+    mov x22, sp
+    cbnz x21, .Fowned_path
+    cmp x2, #256
+    b.hs .Fowned_path
+    sub sp, sp, #256
+    mov x20, sp
+    strb wzr, [x20, x2]
+    mov x0, x20
+    mov x1, x19
+    bl .Kcopy
+    b .Fopen
+.Fowned_path:
     mov x1, x19
     bl .Kstring
     mov x20, x0
@@ -47,6 +61,7 @@ vc_write_file:
     svc #0
     cmn x0, #4
     b.eq .Fopen
+    mov sp, x22
     tbnz x0, #63, .Ferror
     mov x20, x0
     adrp x21, .Ksource

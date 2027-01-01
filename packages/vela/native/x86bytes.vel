@@ -559,11 +559,12 @@ fn sumBlocks(byte: bool, mut out: u8[], at: u64) -> u64 {
     return pos
 }
 
-// Scan a whole block of legal starts, comparing both endpoints. For
+// Scan a whole block of legal starts, comparing both endpoints. Up to
+// three bytes, only a possible middle byte remains to check. For
 // lengths 4..16, two overlapping dword or qword comparisons cover
 // the entire needle, even for a start in the last lane.
 fn blockFind(mut out: u8[], at: u64) -> u64 {
-    small = x86.op(mut out, at, 0x488d41fc83f80c)
+    small = x86.op(mut out, at, 0x83f910)           // nonempty needle <= 16
     other = x86.op(mut out, small, 0x0f87)
     p = x86.op(mut out, other+4, 0x4c89c04829f0)       // rax = legal starts remaining
     few = x86.op(mut out, p, 0x4883f8200f82)
@@ -584,7 +585,13 @@ fn blockFind(mut out: u8[], at: u64) -> u64 {
     tail = x86.op(mut out, p, 0xeb)
     out[hit] = tail-hit
     p = x86.op(mut out, tail+1, 0x0fbcd24801d6)      // first endpoint match
-    qword = x86.op(mut out, p, 0x4883f90877)
+    longer = x86.op(mut out, p, 0x83f90377)           // cmp ecx,3 / ja
+    endpoints = x86.op(mut out, longer+1, 0x72)     // one or two bytes
+    p = x86.op(mut out, endpoints+1, 0x8a4701)       // al = needle[1]
+    middle = x86.op(mut out, p, 0x3844330175)       // cmp [rbx+rsi+1],al
+    match3 = x86.op(mut out, middle+1, 0xeb)
+    out[longer] = match3-longer
+    qword = x86.op(mut out, match3+1, 0x4883f90877)
     mismatch = x86.op(mut out, qword+1, 0x8b073b043375)
     p = x86.op(mut out, mismatch+1, 0x8b440ffc)
     mismatchEnd = x86.op(mut out, p, 0x413b4433fd75)
@@ -594,8 +601,11 @@ fn blockFind(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, mismatch8+1, 0x488b440ff8)
     mismatchEnd8 = x86.op(mut out, p, 0x493b4433f975)
     out[match4] = mismatchEnd8-match4
+    out[match3] = mismatchEnd8-match3
+    out[endpoints] = mismatchEnd8-endpoints
     p = x86.op(mut out, mismatchEnd8+1, 0xc5f8774889f3)
     p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[middle] = p-middle-1
     out[mismatch8] = p-mismatch8-1
     out[mismatchEnd8] = p-mismatchEnd8-1
     out[mismatch] = p-mismatch-1

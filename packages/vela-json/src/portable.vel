@@ -912,3 +912,55 @@ fn portableNumericRows(doc: string, key: string, count: u64, mut fields: dict, m
 fn portableRows(doc: string, key: string, mut fields: dict, mut out: u64[]) -> u64 {
     return portableNumericRows(doc, key, 0, mut fields, mut out)
 }
+
+// Scan a flat object without allocating its member names. Each complete
+// member contributes three scratch words: key hash, key length, and the
+// binary64 bits of a nonnegative integer or a tag for an empty container.
+// The caller owns depth checks. Zero end leaves the whole object to the
+// general reader, even if a prefix was written to scratch.
+fn portableFlat(s: string, start: u64, seed: u64, factor: u64, mut fields: u64[]) -> Scanned {
+    miss = Scanned(0, 0)
+    if start >= s.len || s[start] != '{' { return miss }
+    used = 0
+    i = start
+    while fields.len - used >= 3 {
+        i = skip(s, i + 1)
+        if i >= s.len || s[i] != '"' { return miss }
+        i = i + 1
+        begin = i
+        h = seed
+        while i < s.len && s[i] != '"' {
+            byte = s[i]
+            if byte < 32 || byte == '\\' { return miss }
+            h = (h ^ byte) * factor
+            i = i + 1
+        }
+        length = i - begin
+        if i == s.len { return miss }
+        i = skip(s, i + 1)
+        if i >= s.len || s[i] != ':' { return miss }
+        i = skip(s, i + 1)
+        if i >= s.len { return miss }
+        payload = 0
+        tag = s[i]
+        if tag == '[' || tag == '{' {
+            if i + 1 >= s.len || s[i+1] != tag + 2 { return miss }
+            payload = (1 << 63) | tag
+            i = i + 2
+        } else {
+            n = portableDigits(s, i, 0)
+            if n.end == i || n.end - i > 18 || (tag == '0' && n.end > i + 1) { return miss }
+            payload = floatBits(f64(n.value))
+            i = n.end
+        }
+        fields[used] = h
+        fields[used+1] = length
+        fields[used+2] = payload
+        used = used + 3
+        i = skip(s, i)
+        if i >= s.len { return miss }
+        if s[i] == '}' { return Scanned(used, i + 1) }
+        if s[i] != ',' { return miss }
+    }
+    return miss
+}

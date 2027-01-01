@@ -46,6 +46,33 @@ vc_main:
             self.assertEqual(path.stat().st_mode & 0o077, 0)
             self.assertEqual(self.invoke(self.exe, path.name), value.encode() + b"\n\n")
 
+    def test_read_path_storage(self):
+        # Trap if the short read path allocates a terminated string before
+        # open. Keep the ordinary kernel for names beyond the stack buffer.
+        runtime = self.kernel.read_text()
+        start = runtime.index(".Fpath:")
+        end = runtime.index(".Fopen:", start)
+        self.kernel = self.work / "names-kernel.s"
+        self.kernel.write_text(runtime[:start] + runtime[start:end].replace(
+            "bl .Kstring", "bl vc_trap") + runtime[end:])
+        short = self.assemble("short-names", f"""
+.text
+vc_main:
+    stp x29, x30, [sp, #-16]!
+    {call("arg", 1)}
+    bl vc_read_blob
+    ldr x0, [x0]
+    bl vc_print
+    ldp x29, x30, [sp], #16
+    ret
+""")
+        for length in (1, 15, 16, 127, 254, 255, 256, 257):
+            name = "x" * length if length < 256 else "./" + "x" * (length - 2)
+            (self.work / name).write_bytes(b"ok")
+            if length < 256:
+                self.assertEqual(self.invoke(short, name), b"ok\n")
+            self.assertEqual(self.invoke(self.exe, name), b"ok\n\n")
+
     def test_links_and_errors(self):
         target = self.work / "regular"
         target.write_text("before")

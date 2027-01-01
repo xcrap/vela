@@ -414,11 +414,60 @@ fn main() {
             for label in ("fast", "sse2"):
                 self.assertEqual(self.run_cmd(self.base / label, path).stdout, want, (label, doc))
 
+    def test_flat_objects(self):
+        # A partial object can leave scratch entries. Match the portable
+        # prefix even if a later member or delimiter requires fallback.
+        src = self.base / "probe.vel"
+        src.write_text("""
+import json
+
+fn probe(doc: string, start: u64, n: u64) {
+    fields = array(n)
+    for i in 0..n { fields[i] = ~i }
+    flat = json.portableFlat(doc, start, n+17, ~n, mut fields)
+    print(flat.value)
+    print(flat.end)
+    for field in fields { print(field) }
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    probe(doc, ~0, 3)
+    for n in 0..13 { probe(doc, 0, n) }
+    for i in 0..doc.len+2 { probe(doc, i, 12) }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        for label, listing in (("fast", asm), ("slow", asm.replace("user_9600_json_", "user_9600_slow_"))):
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / label
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            self.assertEqual(bytes.fromhex("4b 89 3c c8 4b 89 54 c8 08 4b 89 44 c8 10")
+                             in exe.read_bytes(), label == "fast")
+        obj = '{"京":0, "":[], "京":{}, "🌊":999999999999999999}'
+        docs = [obj[:i] for i in range(len(obj)+1)]
+        docs += ['{"x":3, "z":' + token + '}' for token in
+                 ("", "1.5", "-1", "1e10", "0e1", "00", "01", "0,", "null", "true", "[]",
+                  "{}", "[ ]", "[1]", "1x", "[]x", "1234567890123456789", "9"*50)]
+        for width in (0, 1, 15, 16, 17, 31, 32, 63):
+            gap = "\r\n" + " " * width + "\t"
+            docs += [gap.join(['{', '"field"', ':', '7', ',', '"field"', ':', '[]', '}']),
+                     '{' + gap + '\x0b"f":1}', '{"' + 'x'*width + '\\n":3}', '{"x\n":0}']
+        path = self.base / "input"
+        for doc in docs:
+            path.write_text(doc)
+            want = self.run_cmd(self.base / "slow", path).stdout
+            self.assertEqual(self.run_cmd(self.base / "fast", path).stdout, want, doc)
+
     def test_reserved_identifiers(self):
         src = self.base / "probe.vel"
         for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits", "portableFixed",
                      "portableQuoted", "stringEnd", "numberEnd", "portableAtom", "portableRepeat", "portableEvents",
-                     "portableBinary", "portableNumberRows", "portableHashSimple"):
+                     "portableBinary", "portableNumberRows", "portableHashSimple", "portableFlat"):
             src.write_text(f"fn json_{name}() -> u64 {{ return 1 }}\nfn main() {{ print(42) }}\n")
             error = self.run_cmd(VELA, "check", src, "--self-hosted", status=1).stderr
             self.assertIn("reserved identifier", error)

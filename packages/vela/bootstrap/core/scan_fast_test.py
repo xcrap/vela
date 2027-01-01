@@ -558,6 +558,39 @@ fn main() {
 """, b"", ("48 8d 04 1b 49 3b 42 f8",),
                      (("scalar", "81 e1 00 00 00 18", 4),))
 
+    def test_borrowed_byte_reduction(self):
+        self.compare("""
+fn fold(data: u8[], seed: u64) -> u64 {
+    v = seed
+    for b in data { v = (v ^ b) * 4294967327 }
+    return v
+}
+fn subtract(data: u8[], seed: u64) -> u64 {
+    v = seed
+    for b in data { v = v - b }
+    return v
+}
+fn check(data: u8[], seed: u64) {
+    a = seed
+    b = seed
+    for i in 0..data.len {
+        a = (a ^ data[i]) * 4294967327
+        b = b - data[i]
+    }
+    if a != fold(data, seed) || b != subtract(data, seed) { fail("incorrect byte reduction") }
+}
+fn main() {
+    input = readBlob(arg(1))?
+    data = heap(input.len)
+    if !copyBytes(mut data, 0, input, 0, input.len) { fail("copy") }
+    check(data, 0)
+    for n in 0..data.len+1 {
+        check(view(data, data.len-n, n), ~n)
+    }
+    print(data.len)
+}
+""", bytes(range(256)) * 2, ("41 0f b6 14 1a 49 31 d3 4c 0f af de", "41 0f b6 14 1a 49 29 d3"), ())
+
     def test_strided_fold(self):
         self.compare("""
 fn main() {
@@ -675,6 +708,8 @@ fn main() {
                             "-x", "c", "-", "-o", host], input=GUARD, text=True, timeout=30, check=True)
             code = host.read_bytes()
             self.assertIn(bytes.fromhex("62 d2 75 48 8d c9"), code)
+            # Three-byte needles check just the middle byte after both endpoints.
+            self.assertIn(bytes.fromhex("8a 47 01 38 44 33 01 75"), code)
             # Resolve the view before the vector scan, after the fallback checks.
             self.assertIn(bytes.fromhex("48 0f ba f3 3f 4c 8b 43 f8 73 03 48 8b 1b"), code)
             subprocess.run([host], timeout=10, check=True)

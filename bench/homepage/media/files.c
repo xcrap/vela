@@ -1,8 +1,30 @@
-// File I/O only. Vela supplies the allocation, offset and capacity.
+// Vela supplies the allocation, offset and capacity.
+#ifdef __linux__
+#define _DEFAULT_SOURCE
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+
+// Restrict the hint to complete pages inside the loan. The kernel can
+// keep ordinary pages, including when transparent huge pages are disabled.
+void vx_ext_preferHugePages(uint8_t *data, uint64_t n) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+    if (n < 2 * 1024 * 1024) return;
+    long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) return;
+    size_t skip = (page - (uintptr_t)data % page) % page;
+    if (skip >= n) return;
+    size_t len = (n - skip) / page * page;
+    if (len) (void)madvise(data + skip, len, MADV_HUGEPAGE);
+#else
+    (void)data;
+    (void)n;
+#endif
+}
 
 uint64_t vx_ext_sizeOfFile(const char *path) {
     struct stat s;

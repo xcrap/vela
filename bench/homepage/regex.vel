@@ -3,26 +3,45 @@ import http
 import pattern
 import scan
 
-// For fixed-width parts, the earliest left hit leaves the most room
-// for a right hit on this line. Both search cursors only move forward.
-fn block(data: u8[], left: pattern.Part, first: u64[], right: pattern.Part, last: u64[], mut lines: stringVector) -> Result {
-    at = pattern.find(data, 0, left, first)
-    tail = 0
-    while at < data.len {
-        if tail < at + left.width { tail = pattern.find(data, at + left.width, right, last) }
-        if tail == data.len { break }
-        end = scan.find(data, at, "\n")
-        if tail < end {
-            begin = at
-            while begin > 0 && data[begin - 1] != '\n' { begin = begin - 1 }
-            value = scan.asText(view(data, begin, end - begin))
+// Skip complete words containing no LF, then find the exact line start
+// byte by byte. Only load a word that fits inside the current block.
+fn lineStart(data: u8[], at: u64) -> u64 {
+    begin = at
+    while begin >= 8 {
+        word = scan.little64(data, begin - 8) ^ 0x0a0a0a0a0a0a0a0a
+        if ((word - 0x0101010101010101) & ~word & 0x8080808080808080) != 0 { break }
+        begin = begin - 8
+    }
+    while begin > 0 && data[begin - 1] != '\n' { begin = begin - 1 }
+    return begin
+}
+
+// Skip lines without a right hit. The first fixed-width left hit on a
+// candidate line leaves the most room for a non-overlapping right hit.
+fn block(data: u8[], left: pattern.Part, first: u64[], right: pattern.Part, last: u64[], prefixes: pattern.Prefixes, mut lines: stringVector) -> Result {
+    // Advance the two searches independently. A later hit stays
+    // valid until its entire line has been examined.
+    a = pattern.findPrefix(data, 0, right, last, prefixes.first)
+    b = data.len
+    if prefixes.second != "" { b = pattern.findPrefix(data, 0, right, last, prefixes.second) }
+    while a < data.len || b < data.len {
+        tail = a
+        if b < a { tail = b }
+        begin = lineStart(data, tail)
+        end = scan.find(data, tail + right.width, "\n")
+        size = end - begin
+        after = pattern.find(view(data, begin, size), 0, left, first) + left.width
+        // If the first right hit was too early, another may still fit.
+        if after <= tail - begin || (after < size && pattern.find(view(data, begin, size), after, right, last) < size) {
+            value = scan.asText(view(data, begin, size))
             if !value.ok {
                 output.flush(mut lines)
                 return failure(value.error)
             }
             output.emit(mut lines, value.value)
         }
-        at = pattern.find(data, end + 1, left, first)
+        if a < end { a = pattern.findPrefix(data, end + 1, right, last, prefixes.first) }
+        if b < end { b = pattern.findPrefix(data, end + 1, right, last, prefixes.second) }
     }
     return success("")
 }
@@ -39,6 +58,7 @@ fn logSearch(file: string, expr: string) -> Result {
     last = array(64 * 256)
     left = pattern.compile(slice(expr, 0, split)?, mut first)?
     right = pattern.compile(slice(expr, split + 2, expr.len)?, mut last)?
+    prefixes = pattern.prefixes(right, last)?
     lines = stringVector()
     chunk = heap(262144)
     // Process complete lines in the read buffer. A line may cross any
@@ -57,14 +77,14 @@ fn logSearch(file: string, expr: string) -> Result {
             if !copyBytes(mut pending, used, chunk, 0, begin) { return failure("short read") }
             used = used + begin
             if at < length && chunk[begin - 1] != '\n' { continue }
-            block(view(pending, 0, used), left, first, right, last, mut lines)?
+            block(view(pending, 0, used), left, first, right, last, prefixes, mut lines)?
             used = 0
         }
         stop = count
         if at < length {
             while stop > begin && chunk[stop - 1] != '\n' { stop = stop - 1 }
         }
-        if stop > begin { block(view(chunk, begin, stop - begin), left, first, right, last, mut lines)? }
+        if stop > begin { block(view(chunk, begin, stop - begin), left, first, right, last, prefixes, mut lines)? }
         used = count - stop
         if used != 0 && !copyBytes(mut pending, 0, chunk, stop, used) { return failure("short read") }
     }
