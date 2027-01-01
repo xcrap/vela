@@ -136,10 +136,12 @@ def cases(ctx):
         "vela": [vela, "emit", lines], "rust tuned": [rust, "tuned", "emit", lines],
         "blood std": [blood, "std", "emit", lines],
     }, answer, len(answer), native))
-    lines //= 10
+    lines //= 50  # Two system calls per line in print, one in println.
     answer = b"".join(b"%d\n" % i for i in range(lines))
     found.append(Case("print short lines", {
         "vela print": [vela, "print", lines], "vela": [vela, "emit", lines],
         "rust std": [rust, "std", "emit", lines], "blood std": [blood, "std", "emit", lines],
     }, answer, len(answer), native))
+    for case in found:  # Only Written opens a file that the next program replaces.
+        case.stdout_only = not isinstance(case.expect, Written)
     return found

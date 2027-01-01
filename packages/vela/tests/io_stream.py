@@ -76,7 +76,7 @@ class Stream:
                     shutil.copy2(path, kept)
             (plain / "tools/darwin/native/stream.s").unlink(missing_ok=True)
             cls.programs.append(build(plain, cls.work / "bodies"))
-            kernels = [b"Nst_split" in subprocess.check_output(["/usr/bin/nm", p]) for p in cls.programs]
+            kernels = [b"Nstream_split" in subprocess.check_output(["/usr/bin/nm", p]) for p in cls.programs]
             assert kernels == [(ROOT / "tools/darwin/native/stream.s").exists(), False]
 
     @classmethod
@@ -342,6 +342,28 @@ fn main() {
         found = self.run_all("drain", 30000, 1000, make=lambda p, a: subprocess.run(
             [p, *a], stdout=open("/dev/full", "wb"), stderr=subprocess.PIPE), status=1)
         self.assertEqual(found[2], b"/dev/stdout: No space left on device\n")
+
+    def test_batch_error_without_other_writers(self):
+        """The line kernel falls back to streamEmit's body, which must survive
+        in a program that never names another function that writes."""
+        source = self.work / "only.vel"
+        source.write_text("""import fs
+fn each(line: u8[], mut n: u64[], mut out: byteVector) -> Result<bool> {
+    fs.put(mut out, line)
+    return success(true)
+}
+fn main() {
+    n = array(1)
+    print(fs.editLines(arg(1), "/dev/stdout", mut n, each)?)
+}
+""")
+        path = self.file(b"x" * 999 + b"\n" + b"y" * 999 + b"\n" * 2 + b"z" * 400000 + b"\n" + b"w\n" * 200000)
+        subprocess.run([ROOT / "vela", "build", source, "-o", self.work / "only"], check=True, capture_output=True, cwd=ROOT)
+        r, w = os.pipe()
+        os.close(r)
+        done = subprocess.run([self.work / "only", path], stdout=w, stderr=subprocess.PIPE, timeout=60, restore_signals=False)
+        os.close(w)
+        self.assertEqual((done.returncode, done.stderr), (1, b"/dev/stdout: Broken pipe\n"))
 
     @unittest.skipUnless(DARWIN, "needs a small disk image")
     def test_full_disk(self):
