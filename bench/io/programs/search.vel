@@ -1,5 +1,7 @@
 // search MODE FILE NEEDLE REPEAT SIZE prints how many matches it found and
-// the sum of their offsets, so a skipped or repeated match shows.
+// the sum of their offsets, so a skipped or repeated match shows. The loops
+// count in locals, as the other programs do. Assigning a record field copies
+// the record.
 import scan
 
 struct Total {
@@ -14,45 +16,49 @@ fn number(s: string) -> u64 {
 
 // Every match that does not overlap the one before.
 fn every(data: u8[], needle: string) -> Total {
-    t = Total(0, 0)
+    count = 0
+    sum = 0
     at = scan.find(data, 0, needle)
     while at < data.len {
-        t.count = t.count + 1
-        t.sum = t.sum + at
+        count = count + 1
+        sum = sum + at
         at = scan.find(data, at + needle.len, needle)
     }
-    return t
+    return Total(count, sum)
 }
 
 // Lines that hold the needle, as grep -c counts them.
 fn lines(data: u8[], needle: string) -> Total {
-    t = Total(0, 0)
+    count = 0
+    sum = 0
     at = scan.find(data, 0, needle)
     while at < data.len {
-        t.count = t.count + 1
-        t.sum = t.sum + at
+        count = count + 1
+        sum = sum + at
         end = scan.find(data, at + needle.len, "\n")
         at = scan.find(data, end, needle)
     }
-    return t
+    return Total(count, sum)
 }
 
 // The first match in each block of a fixed size.
 fn blocks(data: u8[], needle: string, size: u64) -> Total {
-    t = Total(0, 0)
+    count = 0
+    sum = 0
     for i in 0..data.len / size {
         at = scan.find(view(data, i * size, size), 0, needle)
         if at < size {
-            t.count = t.count + 1
-            t.sum = t.sum + i * size + at
+            count = count + 1
+            sum = sum + i * size + at
         }
     }
-    return t
+    return Total(count, sum)
 }
 
 // Matches with their line numbers and line starts, as grep -n needs them.
 fn numbered(data: u8[], needle: string) -> Total {
-    t = Total(0, 0)
+    count = 0
+    sum = 0
     line = 1
     counted = 0
     at = scan.find(data, 0, needle)
@@ -61,23 +67,24 @@ fn numbered(data: u8[], needle: string) -> Total {
         if begin == data.len { begin = 0 } else { begin = begin + 1 }
         line = line + scan.count(data, counted, begin, 10)
         counted = begin
-        t.count = t.count + 1
-        t.sum = t.sum + line + begin
+        count = count + 1
+        sum = sum + line + begin
         at = scan.find(data, scan.findByte(data, at, 10), needle)
     }
-    return t
+    return Total(count, sum)
 }
 
 // The offsets of one byte from the last to the first.
 fn backward(data: u8[], value: u64) -> Total {
-    t = Total(0, 0)
+    count = 0
+    sum = 0
     at = scan.findLast(data, data.len, value)
     while at < data.len {
-        t.count = t.count + 1
-        t.sum = t.sum + at
+        count = count + 1
+        sum = sum + at
         at = scan.findLast(data, at, value)
     }
-    return t
+    return Total(count, sum)
 }
 
 // The number of lines and the sum of the squares of their lengths.
@@ -90,14 +97,15 @@ fn lengths(data: u8[]) -> Total {
 
 // How many blocks hold the same bytes as the block after them.
 fn repeated(data: u8[], size: u64) -> Total {
-    t = Total(0, 0)
+    count = 0
+    sum = 0
     for i in 1..data.len / size {
         if scan.equal(view(data, (i - 1) * size, size), view(data, i * size, size)) {
-            t.count = t.count + 1
-            t.sum = t.sum + i
+            count = count + 1
+            sum = sum + i
         }
     }
-    return t
+    return Total(count, sum)
 }
 
 fn main() {
@@ -119,7 +127,7 @@ fn main() {
         else if mode == "backward" { t = backward(data, 10) }
         else if mode == "lengths" { t = lengths(data) }
         else if mode == "repeated" { t = repeated(data, size) }
-        else if mode == "contains" { if contains(value, needle) { t.count = 1 } }
+        else if mode == "contains" { if contains(value, needle) { t = Total(1, 0) } }
         else { fail("unknown mode") }
         count = count + t.count
         sum = sum + t.sum
