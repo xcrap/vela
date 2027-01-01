@@ -170,7 +170,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 | --- | --- |
 | A plain build and a flagged build without an eligible loop contain no GPU code and link no GPU framework | Checked by [flag_test.py](../packages/vela/bootstrap/gpu/flag_test.py) |
 | The example in this guide gives the same result on the CPU and the device | Checked by [guide_test.py](../bench/gpu/guide_test.py) |
-| Vela on the device, Vela on the CPU, Rust, Blood and hand-written Metal agree | Checked for 20 workloads with 4 to 7 sizes each by `run.py --check`, with a completed dispatch over the whole size |
+| Vela on the device, Vela on the CPU, Rust, Blood and hand-written Metal agree | Checked for 21 workloads at 119 sizes by `run.py --plan`, with completed dispatches in every device run |
 | Random loops give the same result on the CPU and the device, with sizes around 32, 64, 256, 1024 and 4096, views and inputs that overlap | Checked by [differential_test.py](../packages/vela/bootstrap/gpu/differential_test.py) |
 | Rows that overlap and arrays that share memory with a written one fall back to the CPU | Checked by [plan_test.py](../packages/vela/bootstrap/gpu/plan_test.py) and [memory_test.py](../tools/darwin/gpu/memory_test.py) |
 | A failed bounds check, division or conversion stops the program like an ordinary build | Checked by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) at three sizes |
