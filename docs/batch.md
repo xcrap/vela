@@ -1,0 +1,71 @@
+# Parallel batches
+
+Use `import batch` to run one function over many items, usually file paths, in several worker processes. Results reach the caller one at a time and always in input order. The order of the output does not depend on the number of workers or on which one finishes first.
+
+Run the [search](../examples/batch/search.vel) and [checksum](../examples/batch/checksums.vel) examples.
+
+```sh
+./vela run examples/batch/search.vel -- "fn socketBegin" packages/vela/src
+./vela run examples/batch/checksums.vel -- docs
+```
+
+```vela
+import batch
+
+fn lines(path: string) -> Result {
+    data = readBlob(path)?
+    count = 0
+    for b in data { if b == 10 { count = count + 1 } }
+    return success(text(count) + " " + path)
+}
+
+fn main() {
+    paths = stringVector()
+    push(mut paths, "README.md")
+    push(mut paths, "missing.md")
+    push(mut paths, "docs/batch.md")
+    failed = batch.mapText(paths, 0, lines, fn[](i, reply) {
+        if reply.ok { print(reply.value) } else { print(reply.error) }
+    })?
+    print(text(failed) + " failed")
+}
+```
+
+## Choose a call
+
+All four calls take the items, a worker count and a `work` function that receives one item. They return the number of items that failed. Each item gets exactly one call to `deliver`, which runs in the caller.
+
+- `batch.map(items, workers, work, deliver)` is for `work` functions that return a `Result<Blob>`. `deliver(i: u64, reply: Result<Blob>)` may be a [scoped closure](callbacks.md#scoped-captures).
+- `batch.mapText(items, workers, work, deliver)` does the same for text results of type `Result`.
+- `batch.fold(items, workers, work, mut totals, deliver)` and `batch.foldText(...)` also pass a `u64[]` that `deliver(mut totals, i, reply)` can update, such as counters or a running checksum.
+- `batch.cores()` returns the number of performance cores on Apple Silicon and of online processors on Linux. It returns 4 if neither is known.
+
+## Workers
+
+Pass the number of worker processes, up to 16.
+
+- `0` starts up to one worker per core, but no more than there are items. A single item runs in the caller.
+- `1` runs everything in the caller without starting a process.
+- `2` to `16` always use separate processes. Choose this when `work` might crash on a bad input.
+
+Worker processes start one after another and stop being added once every item is taken. Each worker takes the next item when it is free, so a large file occupies one worker while the others continue with small ones.
+
+`work` runs in a copy of the program made when the worker started. It sees everything that existed then. Changes that it makes to memory are lost, and only its result returns. Changes to files and other external state persist. A `batch` call inside a worker runs its items in that worker, because workers cannot start processes. They share the limit of 16 live processes with [background jobs](jobs.md) and [task groups](taskgroup.md). If no process can be started, the caller runs the remaining items itself.
+
+## Failures
+
+A failed item does not affect the others.
+
+- A `failure(...)` from `work` arrives as that item's reply.
+- If a worker calls `fail`, hits a runtime check or is killed, the item it was running gets the error `worker ended without a reply`. Results that it finished earlier still arrive. A new worker takes its place and the lost item is not tried again.
+- With `1` worker, or for a single item with `0`, a crash in `work` ends the program.
+- A result over 1 GiB becomes an error. Invalid UTF-8 in a text result also does.
+
+The call ends its workers and waits for them before it returns, including after an error. If `deliver` fails or the program stops, its workers end too.
+
+## Memory
+
+Each worker holds at most 8 MiB of undelivered results, or one larger result, and then waits for the caller. A slow `deliver` therefore slows the workers down instead of filling memory. The results already delivered belong to the caller and are released like any other value.
+
+On Apple Silicon the results travel through memory shared by the caller and its workers. The caller copies each result out before using it. Other systems use one private socket per worker with a 1 MiB buffer. Both follow the same rules.
+
