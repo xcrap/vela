@@ -22,7 +22,9 @@ class Guide(unittest.TestCase):
         self.file = Path(folder.name) / "premultiply.vel"
         self.file.write_text(programs[0])
         # The first output after the program is its result, the next its trace.
-        self.result, self.trace = re.findall(r"```text\n(.*?)```", text, re.S)[:2]
+        outputs = re.findall(r"```text\n(.*?)```", text, re.S)
+        self.result, self.trace = outputs[:2]
+        self.decisions, = (o for o in outputs if "[accepted]" in o)
 
     def run_guide(self, *flags, **settings):
         env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
@@ -40,6 +42,13 @@ class Guide(unittest.TestCase):
         trace = self.run_guide("--with-gpu", VELA_GPU="require", VELA_GPU_TRACE="1")
         self.assertEqual(TRACE.findall(trace), TRACE.findall(self.trace))
         self.assertIn(" dispatches=2 fallbacks=0 ", trace)
+
+    @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "needs Apple Silicon")
+    def test_explained_loops(self):
+        done = subprocess.run([ROOT / "vela", "explain", self.file.name, "--with-gpu"], cwd=self.file.parent,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout[:len(self.decisions)], self.decisions)
 
 
 if __name__ == "__main__":

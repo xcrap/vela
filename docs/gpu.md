@@ -77,7 +77,23 @@ The planner looks at counted `for i in a..b` loops, alone or as two nested ones,
 - There is no `f64` arithmetic, which Apple GPUs do not have. Converting an integer with `f32(f64(i))` is allowed.
 - The loop calculates something. A loop that only moves values stays on the CPU, and so does one with a known count below 64.
 
-Staying on the CPU is never an error. If no loop fits, the build prints a warning and produces an ordinary program without Metal.
+Only loops in your own modules and in the packages of your project are offered. Loops of the standard modules and the bundled HTTP package always run on the CPU.
+
+Staying on the CPU is never an error. If no loop fits, the build prints a warning with up to three reasons and produces an ordinary program without Metal.
+
+This command lists the decision for every counted loop without building anything. Add `--json` for tools.
+
+```sh
+./vela explain premultiply.vel --with-gpu
+```
+
+```text
+premultiply.vel:7:5  [accepted] premultiply: vela_k0, one dimension
+premultiply.vel:19:5  [accepted] main: vela_k1, one dimension
+premultiply.vel:23:5  [refused] main: assigns sum, which is declared outside the loop, so an iteration can depend on the one before
+```
+
+An accepted loop can still run on the CPU, for example when it is too small. Only the trace of a run shows where it ran.
 
 ## Results stay exact
 
@@ -142,7 +158,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 
 - Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.
 - No sum or other reduction over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
-- Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork.
+- Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
 - The CPU waits for every dispatch. Nothing runs on both at once.
 - Packed arrays hold at most 16,777,215 elements, see [32-bit numbers](packed.md).
 
@@ -157,5 +173,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 | Rows that overlap and arrays that share memory with a written one fall back to the CPU | Checked by [plan_test.py](../packages/vela/bootstrap/gpu/plan_test.py) and [memory_test.py](../tools/darwin/gpu/memory_test.py) |
 | A failed bounds check, division or conversion stops the program like an ordinary build | Checked by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) at three sizes |
 | A failure of the device, shader, memory or command leaves the inputs intact and the CPU finishes the loop | Checked with injected failures by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) and [bridge_test.py](../tools/darwin/gpu/bridge_test.py) |
+| Loops of standard modules and the bundled HTTP package never become GPU code | Checked by [library_test.py](../packages/vela/bootstrap/gpu/library_test.py) |
+| Worker processes give the same result on the CPU while their parent uses the device | Checked by [worker_test.py](../packages/vela/bootstrap/gpu/worker_test.py) |
 | A real device loss or GPU timeout during a command | Open, only simulated |
 | Cold, warm and complete measurements on an idle Mac | Open |
