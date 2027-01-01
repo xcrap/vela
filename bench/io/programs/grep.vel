@@ -13,39 +13,18 @@ enum Show { Lines, Numbered, Count, Names }
 
 const flushAt = 65536
 
-// Write out as it is and clear it. Everything printed goes through here.
-fn flush(mut out: byteVector, fd: u64) -> Result {
-    block = heap(out.len)
-    for i in 0..out.len { block[i] = out[i] }
-    done = 0
-    while done < block.len {
-        n = linuxsys.osWrite(fd, block, done, block.len - done)
-        if n == 0 - 4 { continue }
-        if n == 0 || n > block.len { return failure("cannot write output") }
-        done = done + n
-    }
-    clear(mut out)
-    return success("")
-}
-
-fn append(mut out: byteVector, data: u8[]) { for c in data { push(mut out, c) } }
-
-fn breaks(data: u8[]) -> u64 {
-    count = 0
-    for c in data { if c == '\n' { count = count + 1 } }
-    return count
-}
-
-fn binary(data: u8[]) -> bool {
-    for c in data { if c == 0 { return true } }
-    return false
+// Errors go to standard error, so that the output holds only matches.
+fn complain(message: string) {
+    note = heap(message.len)
+    for i in 0..note.len { note[i] = message[i] }
+    linuxsys.osWrite(2, note, 0, note.len)
 }
 
 // Where the line around data[at] begins, no earlier than first.
 fn lineStart(data: u8[], first: u64, at: u64) -> u64 {
-    start = at
-    while start > first && data[start - 1] != '\n' { start = start - 1 }
-    return start
+    found = scan.findLast(data, at, '\n')
+    if found >= at || found < first { return first }
+    return found + 1
 }
 
 // Most files hold no match, so look for one before anything else. Returns
@@ -58,7 +37,7 @@ fn search(path: string, data: u8[], pattern: string, show: Show, mut out: byteVe
         push(mut out, '\n')
         return 1
     }
-    if show != Show.Count && binary(data) {
+    if show != Show.Count && scan.findByte(data, 0, 0) < data.len {
         push(mut out, "Binary file ")
         push(mut out, path)
         push(mut out, " matches\n")
@@ -69,18 +48,18 @@ fn search(path: string, data: u8[], pattern: string, show: Show, mut out: byteVe
     line = 1
     while at < data.len {
         found = found + 1
-        stop = scan.find(data, at + pattern.len, "\n")
+        stop = scan.findByte(data, at + pattern.len, '\n')
         if show != Show.Count {
             start = lineStart(data, next, at)
             push(mut out, path)
             push(mut out, ':')
             if show == Show.Numbered {
-                line = line + breaks(view(data, next, start - next))
+                line = line + scan.count(data, next, start, '\n')
                 builder.appendU64(mut out, line)
                 push(mut out, ':')
                 line = line + 1
             }
-            append(mut out, view(data, start, stop - start))
+            fs.put(mut out, view(data, start, stop - start))
             push(mut out, '\n')
         }
         next = stop + 1
@@ -125,16 +104,14 @@ fn main() {
     fs.contents(root, filter, mut totals, mut out, fn[pattern, show](entry, data, mut totals, mut out) {
         if entry.error.len != 0 {
             totals[1] = totals[1] + 1
-            note = byteVector()
-            push(mut note, "grep: " + entry.error + "\n")
-            flush(mut note, 2)?
+            complain("grep: " + entry.error + "\n")
             return success(true)
         }
         totals[0] = totals[0] + search(entry.path, data, pattern, show, mut out)
-        if out.len >= flushAt { flush(mut out, 1)? }
+        fs.drain(mut out, flushAt)?
         return success(true)
     })?
-    flush(mut out, 1)?
+    fs.drain(mut out, 0)?
     if totals[1] != 0 { linuxsys.osExit(2) }
     if totals[0] == 0 { linuxsys.osExit(1) }
 }
