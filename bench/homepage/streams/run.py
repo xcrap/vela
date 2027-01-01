@@ -211,7 +211,7 @@ def describe(out, drivers, rounds, rows):
     if APPLE:
         info["machine"] = machine()
         info["source_sha256"][vela_program()] = digest(HERE / vela_program())
-        info["inputs_sha256"].update({name: digest(out / name) for name in rows})
+    info["inputs_sha256"].update({name: digest(out / name) for name in rows})
     return info
 
 
@@ -271,7 +271,10 @@ def check(out, drivers, rounds=0, rows=None, hashing=True, save=None):
             samples = {lang: [] for lang in cmds}
             for order in info["order"]:
                 for lang in order:
-                    samples[lang].append(execute(cmds[lang], want, True))
+                    # A size refusal is already recorded as unsupported.
+                    # Retain the scheduled order of all other readers.
+                    if lang in cmds:
+                        samples[lang].append(execute(cmds[lang], want, True))
             medians = {k: statistics.median(v) for k, v in samples.items()}
             info["rows"][filename].update(ns=samples, median_ns=medians)
             print(filename, "median ms", {k: ns / 1e6 for k, ns in medians.items()}, flush=True)
@@ -284,7 +287,9 @@ if __name__ == "__main__":
     ap.add_argument("--wall", type=Path)
     ap.add_argument("--repeat", type=int, default=12)
     ap.add_argument("--compare", action="store_true", help="compare baseline and current Vela builds only")
-    ap.add_argument("--extended", action="store_true", help="use the additional documents and the large mixed stream")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--numbers", action="store_true", help="use the four generated number documents")
+    group.add_argument("--extended", action="store_true", help="use the additional documents and the large mixed stream")
     ap.add_argument("--fetch", action="store_true", help="download missing extended documents")
     args = ap.parse_args()
     if args.wall and (args.wall.exists() or args.repeat <= 0):
@@ -292,6 +297,8 @@ if __name__ == "__main__":
     commands = {"before": ["baseline"], "after": DRIVERS["vela"]} if args.compare else DRIVERS
     directory = args.out.resolve()
     files = {**corpora.extended(directory, args.fetch), **corpora.mixed(directory)} if args.extended else ROWS
+    if args.numbers:
+        files = corpora.numbers(directory)
     result = check(directory, commands, args.repeat if args.wall else 0, files, save=args.wall)
     if args.wall and not APPLE:
         with args.wall.open("x") as f:

@@ -42,6 +42,11 @@ byte of the output in it. These parts are in both processes and cancel out:
 
 Every round of `filter` and `minify` parses the document again.
 
+On Linux, use `--mib 128` to spread variation in startup and output over more work.
+The default target is 16 MiB. All workers on the same input get the same
+number of extra rounds, rounded down and limited to 4 through 400. Raw
+differences can be negative from process noise and remain in the report.
+
 ## Run it
 
 Build the [stream comparison](../streams/build.py) first. It downloads and

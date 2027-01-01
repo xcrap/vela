@@ -1,0 +1,204 @@
+// Public: index emit
+// Managed JSON writers. If validation or capacity checks fail, the
+// ordinary function still has its original arguments and destination.
+import x86
+import x86control
+import x86json
+
+const span = 153
+const batch = 154
+const scalar = 155
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") ||
+       !hasKey(symbols, "vc_push_byte") { return }
+    for kind in span..scalar+1 {
+        name = "portableAppendRange"
+        if kind == batch { name = "portableRepeats" }
+        if kind == scalar { name = "appendValue" }
+        address = symbols["user_9600_json_" + name]
+        if address >= 320 && (address & 3) == 0 && address / 4 < scans.len - 1 {
+            scans[address / 4] = kind
+        }
+    }
+}
+
+// Use overlapping first and last words for short spans. All loads and
+// stores fit in the requested range. Both buffers are exclusively owned
+// or immutable, so the destination cannot overlap the source.
+fn copy(mut out: u8[], at: u64) -> u64 {
+    long = x86.op(mut out, at, 0x4883f91077)
+    small = x86.op(mut out, long+1, 0x83f90872)
+    p = x86.op(mut out, small+1, 0x488b06488b540ef8)
+    word = x86.op(mut out, p, 0x4889074889540ff8)
+    done = x86.op(mut out, word, 0xeb)
+    out[small] = done-small
+    tiny = x86.op(mut out, done+1, 0x83f90472)
+    p = x86.op(mut out, tiny+1, 0x8b068b540efc)
+    other = x86.op(mut out, p, 0x890789540ffceb)
+    out[tiny] = other-tiny
+    out[long] = other-long
+    p = x86.op(mut out, other+1, 0xf3a4) // rep movsb
+    out[done] = p-done-1
+    out[other] = p-other-1
+    return p
+}
+
+// appendValue validates one token at a byte offset. Reuse the event
+// reader's decimal grammar and the repeated record scanner's strings.
+// Stack the vector and start while RBX holds the document. XMM2..4 are
+// unused argument registers here. Retry all other tokens in Vela.
+fn token(mut out: u8[], at: u64, mut retry: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4c8b5ef8)
+    p = x86json.fallback(mut out, p, 0x4c39df0f83, mut retry)
+    p = x86.op(mut out, p, 0x57534889f3)
+    p = x86.op(mut out, p, 0x0fb6043b)
+    quote = x86.op(mut out, p, 0x3c220f84)
+    misses = vector()
+    p = x86json.eventNumber(mut out, quote+4, mut misses)
+    stringEnd = x86.op(mut out, p, 0x4989faeb03) // r10 = number end
+    p = x86.op(mut out, stringEnd, 0x4989f2) // r10 = string end
+    success = x86.op(mut out, p, 0x4889de5b5fe9)
+    x86control.rel(mut out, quote, success+4)
+    p = x86.op(mut out, success+4, 0x4889fe) // rsi = opening quote
+    p = x86json.repeatByte(mut out, p, 2, 32)
+    p = x86json.repeatByte(mut out, p, 3, 2)
+    p = x86json.repeatByte(mut out, p, 4, 92)
+    p = x86json.fieldString(mut out, p, stringEnd, mut misses)
+    for miss in misses { x86control.rel(mut out, miss, p) }
+    p = x86json.fallback(mut out, p, 0x4889de5b5fe9, mut retry)
+    x86control.rel(mut out, success, p)
+    return p
+}
+
+// RBX = vector header, RSI = source, RDI = start, R10 = end. Commit only
+// after checking both spans. The Vela body handles growth and diagnostics.
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == batch { return repeated(mut out, at) }
+    retry = vector()
+    p = x86json.fallback(mut out, at, 0x4889d84809f00f88, mut retry) // tagged
+    if kind == scalar {
+        p = token(mut out, p, mut retry)
+    } else {
+        p = x86.load(mut out, p, 10, 3)
+        p = x86json.fallback(mut out, p, 0x4939fa0f86, mut retry) // end <= start
+        p = x86json.fallback(mut out, p, 0x4c3b56f80f87, mut retry) // end > length
+    }
+    p = x86.op(mut out, p, 0x4c89d14829f9) // count
+    p = x86.op(mut out, p, 0x488b03488b5308)
+    p = x86json.fallback(mut out, p, 0x4829c20f82, mut retry)
+    p = x86json.fallback(mut out, p, 0x4839ca0f82, mut retry) // capacity - length < count
+    p = x86.op(mut out, p, 0x56574801fe48010b) // source += start, length += count
+    p = x86.op(mut out, p, 0x488b7b104801c7)
+    p = copy(mut out, p)
+    p = x86.op(mut out, p, 0x5f5e4c89d3)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    for miss in retry { x86control.rel(mut out, miss, p) }
+    return p
+}
+
+// Validate a compact array of strings, including the empty array.
+// A cached prefix guarantees at least eight bytes at the opening bracket.
+// For other arrays the original parser checks every element and its depth.
+fn stringList(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
+    p = x86json.fallback(mut out, at, 0x4d39e80f82, mut misses) // required integer
+    p = x86.op(mut out, p, 0x4d3b42f87304)
+    p = x86.op(mut out, p, 0x4b8934c2) // row[column] = start
+    empty = x86.op(mut out, p, 0x48ffc6803c335d74)
+    item = empty+1
+    p = x86json.fallback(mut out, item, 0x803c33220f85, mut misses)
+    quoted = x86.op(mut out, p, 0xe9)
+    separator = quoted+4
+    p = x86json.fallback(mut out, separator, 0x4c39de0f83, mut misses)
+    close = x86.op(mut out, p, 0x803c335d74)
+    p = x86json.fallback(mut out, close+1, 0x803c332c0f85, mut misses)
+    p = x86json.fallback(mut out, p, 0x48ffc64c39de0f83, mut misses)
+    p = x86.op(mut out, p, 0xeb)
+    p = x86.put(mut out, p, 1, item-p-1)
+    out[empty] = p-empty-1
+    out[close] = p-close-1
+    p = x86.op(mut out, p, 0x48ffc6e9)
+    p = x86control.rel(mut out, p, loop)
+    x86control.rel(mut out, quoted, p)
+    return x86json.fieldString(mut out, p, separator, mut misses)
+}
+
+// Batch the same prefix and value checks as portableRepeat. Keep the
+// source position in RSI and the next output index in R9. Only a complete
+// record reaches out. Until the batch finishes, the saved start and
+// cursor[0] identify the *last* complete record. On fallback replay that
+// one row so portableRepeats can still return its end if the next one
+// differs. Each scratch write repeats a deterministic assignment, even
+// for direct callers whose plans do not cover every column.
+fn repeated(mut out: u8[], at: u64) -> u64 {
+    retry = vector()
+    p = x86json.fallback(mut out, at, 0x4839de0f85, mut retry) // doc and Blob identity
+    p = x86json.fallback(mut out, p, 0x483b7bf80f83, mut retry) // start < doc.len
+    p = x86.load(mut out, p, 10, 5) // row
+    p = x86.load(mut out, p, 11, 4) // plan
+    p = x86.load(mut out, p, 0, 3) // count
+    p = x86.load(mut out, p, 2, 7) // cursor
+    p = x86json.fallback(mut out, p, 0x48837af8000f84, mut retry)
+    p = x86json.fallback(mut out, p, 0x493b42f80f87, mut retry) // count > row.len
+    p = x86json.fallback(mut out, p, 0x49837af8000f84, mut retry)
+    p = x86json.fallback(mut out, p, 0x49833b000f84, mut retry) // empty plan
+    p = x86.op(mut out, p, 0x5657415041544155) // same stack as restoreRow
+    p = x86.op(mut out, p, 0x4889fe4989c5)
+    p = x86.op(mut out, p, 0x498b7b104d8b23)
+    for guest in 3..6 {
+        p = x86.load(mut out, p, 0, guest)
+        p = x86.op(mut out, p, 0x50)
+    }
+    p = x86.op(mut out, p, 0x41514c8b0a) // save r9, base = cursor[0]
+    p = x86json.repeatByte(mut out, p, 2, 32)
+    p = x86json.repeatByte(mut out, p, 3, 2)
+    p = x86json.repeatByte(mut out, p, 4, 92)
+    record = x86.op(mut out, p, 0x4e8d24e74c8b5bf8) // r12 = plan end, r11 = length
+    resume = vector()
+    p = x86.load(mut out, record, 0, 6) // out
+    p = x86.op(mut out, p, 0x488b48f8)
+    p = x86json.fallback(mut out, p, 0x4c29c90f82, mut resume) // base > out.len
+    p = x86json.fallback(mut out, p, 0x493b4af80f82, mut resume) // remaining < row.len
+    p = x86.op(mut out, p, 0x488b7c2410) // saved plan
+    loop = x86.op(mut out, p, 0x488b7f1056) // reset plan data, save row start
+    misses = vector()
+    end = x86.op(mut out, loop, 0x4c39e70f83)
+    p = x86json.fieldPrefix(mut out, end+4, mut misses)
+    list = x86.op(mut out, p, 0x803c335b0f84)
+    p = x86json.fieldValue(mut out, list+4, loop, mut misses)
+    x86control.rel(mut out, list, p)
+    p = stringList(mut out, p, loop, mut misses)
+    x86control.rel(mut out, end, p)
+    p = x86json.fallback(mut out, p, 0x4c39de0f83, mut misses)
+    p = x86json.fallback(mut out, p, 0x803c337d0f85, mut misses)
+    p = x86.op(mut out, p, 0x584889442438) // pop row start into saved rdi
+    p = x86.load(mut out, p, 2, 7)
+    p = x86.op(mut out, p, 0x4c890a) // cursor[0] = base
+    p = x86.load(mut out, p, 0, 6)
+    p = x86.op(mut out, p, 0x4a8d04c8498b4af8) // destination, row.len
+    word = x86.op(mut out, p, 0x4901c9) // next base
+    p = x86.op(mut out, word, 0x498b54caf8)
+    p = x86.op(mut out, p, 0x488954c8f8)
+    p = x86.op(mut out, p, 0x48ffc975)
+    p = x86.put(mut out, p, 1, word-p-1)
+    eof = x86.op(mut out, p, 0x48ffc64c39de73)
+    closed = x86.op(mut out, eof+1, 0x803c335d74)
+    p = x86json.fallback(mut out, closed+1, 0x803c332c0f85, mut resume)
+    p = x86json.fallback(mut out, p, 0x48ffc64c39de0f83, mut resume)
+    p = x86json.fallback(mut out, p, 0x803c337b0f85, mut resume)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, record)
+    out[eof] = p-eof-1
+    out[closed] = p-closed-1
+    p = x86.load(mut out, p, 2, 7)
+    p = x86.op(mut out, p, 0x4c890a4889f34159) // commit cursor, return end, restore r9
+    p = x86json.restoreRow(mut out, p)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    for miss in misses { x86control.rel(mut out, miss, p) }
+    p = x86.op(mut out, p, 0x58) // discard current start
+    for miss in resume { x86control.rel(mut out, miss, p) }
+    p = x86.op(mut out, p, 0x4159)
+    p = x86json.restoreRow(mut out, p)
+    for miss in retry { x86control.rel(mut out, miss, p) }
+    return p
+}

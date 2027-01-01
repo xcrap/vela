@@ -1,0 +1,247 @@
+// Public: index emit
+// Validate one container in a single frame. Each open array or object
+// contributes one expected closing byte. Return the exact prefix length
+// before any sibling or trailing whitespace. No output is written here.
+import x86
+import x86control
+import x86json
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
+    pos = symbols["user_9600_json_portableScan"]
+    if pos >= 320 && (pos & 3) == 0 && pos / 4 < scans.len - 1 {
+        scans[pos / 4] = 156
+    }
+}
+
+fn reject(mut misses: vector, mut out: u8[], at: u64, op: u64) -> u64 {
+    fix = x86.op(mut out, at, op)
+    push(mut misses, fix)
+    return fix + 4
+}
+
+// RBX = document, RSI = cursor, R10 = length. Check even the byte
+// after a number, since there must be a delimiter inside a container.
+fn readByte(mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    p = reject(mut misses, mut out, at, 0x4c39d60f83) // cmp rsi,r10 / jae
+    return x86.op(mut out, p, 0x0fb60433)
+}
+
+fn advance(mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x48ffc6)
+    return readByte(mut misses, mut out, p)
+}
+
+// RCX is a bit set for exactly the four JSON spaces. Test the unsigned
+// byte before BT, which would otherwise wrap its bit index modulo 64.
+fn token(mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    p = readByte(mut misses, mut out, at)
+    ready = x86.op(mut out, p, 0x3c2077)
+    p = reject(mut misses, mut out, ready + 1, 0x480fa3c10f83)
+    // A single space after a colon is common. On a line break,
+    // find the first non-space in the following 16 bytes with SSE2.
+    // Repeat for full blocks without reverting to a byte loop.
+    single = x86.op(mut out, p, 0x3c2074)
+    tail = x86.op(mut out, single + 1, 0x488d56114c39d277)
+    p = x86.op(mut out, tail + 1, 0xf30f6f443301) // [rbx+rsi+1]
+    p = x86.op(mut out, p, 0x660f74c2660fd7d0) // pcmpeqb / pmovmskb
+    partial = x86.op(mut out, p, 0x81f2ffff000075)
+    p = x86.op(mut out, partial + 1, 0x4883c610eb)
+    p = x86.put(mut out, p, 1, single - p)
+    out[partial] = p - partial - 1
+    p = x86.op(mut out, p, 0x0fbcd24801d6) // bsf edx,edx / add rsi,rdx
+    out[single] = p - single - 1
+    out[tail] = p - tail - 1
+    p = x86.op(mut out, p, 0x48ffc6eb)
+    out[ready] = p - ready
+    return x86.put(mut out, p, 1, at - p - 1)
+}
+
+// The first character must be a digit. Stop with the following byte
+// in EAX so the decimal point and exponent need no extra reads.
+fn digits(mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    loop = reject(mut misses, mut out, at, 0x2c303c090f87)
+    p = advance(mut misses, mut out, loop)
+    p = x86.op(mut out, p, 0x8d50d083fa0976) // lea edx,[rax-48] / cmp edx,9
+    return x86.put(mut out, p, 1, loop - p - 1)
+}
+
+fn number(mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    positive = x86.op(mut out, at, 0x3c2d75)
+    p = advance(mut misses, mut out, positive + 1)
+    out[positive] = p - positive - 1
+    // A leading zero takes just one byte. Reject a second digit when
+    // looking for the following comma or closing bracket.
+    nonzero = x86.op(mut out, p, 0x3c3075)
+    p = advance(mut misses, mut out, nonzero + 1)
+    zero = x86.op(mut out, p, 0xeb)
+    out[nonzero] = zero - nonzero
+    p = digits(mut misses, mut out, zero + 1)
+    out[zero] = p - zero - 1
+    whole = x86.op(mut out, p, 0x3c2e75)
+    p = advance(mut misses, mut out, whole + 1)
+    p = digits(mut misses, mut out, p)
+    out[whole] = p - whole - 1
+    plain = x86.op(mut out, p, 0x0c203c650f85)
+    p = advance(mut misses, mut out, plain + 4)
+    plus = x86.op(mut out, p, 0x3c2b74)
+    unsigned = x86.op(mut out, plus + 1, 0x3c2d75)
+    out[plus] = unsigned - plus
+    p = advance(mut misses, mut out, unsigned + 1)
+    out[unsigned] = p - unsigned - 1
+    p = digits(mut misses, mut out, p)
+    x86control.rel(mut out, plain, p)
+    return p
+}
+
+// Test 16 bytes only when all are inside the document. Ordinary bytes
+// and UTF-8 pass unchanged. Escapes restart at the next unescaped byte.
+// Let the portable scanner validate Unicode units and surrogate pairs.
+fn quoted(mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    wide = x86.op(mut out, at, 0x48ffc6)
+    tail = x86.op(mut out, wide, 0x488d46104c39d077)
+    p = x86json.blockMask(120, mut out, tail + 1)
+    stop = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, stop + 1, 0x4883c610eb)
+    p = x86.put(mut out, p, 1, wide - p - 1)
+    out[stop] = p - stop - 1
+    scalar = x86.op(mut out, p, 0x0fbcc04801c6) // bsf eax,eax / add rsi,rax
+    out[tail] = scalar - tail - 1
+    p = readByte(mut misses, mut out, scalar)
+    done = x86.op(mut out, p, 0x48ffc63c2274)
+    p = reject(mut misses, mut out, done + 1, 0x3c200f82)
+    p = x86.op(mut out, p, 0x3c5c75)
+    p = x86.put(mut out, p, 1, scalar - p - 1)
+    p = readByte(mut misses, mut out, p)
+    // Share the row reader's exact escape grammar. Preserve the
+    // whitespace mask in RCX while it checks the byte in EAX.
+    p = x86.op(mut out, p, 0x4989cb)
+    p = x86json.shortEscape(mut out, p, mut misses)
+    p = x86.op(mut out, p, 0x4c89d9)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, at)
+    out[done] = p - done - 1
+    return p
+}
+
+fn atom(mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    n = x86.op(mut out, at, 0x3c6e0f84)
+    t = x86.op(mut out, n + 4, 0x3c740f84)
+    f = x86.op(mut out, t + 4, 0x3c660f84)
+    p = number(mut misses, mut out, f + 4)
+    numeric = x86.op(mut out, p, 0xeb)
+    x86control.rel(mut out, n, numeric + 1)
+    nullEnd = x86.op(mut out, numeric + 1, 0xba6e756c6ceb)
+    x86control.rel(mut out, t, nullEnd + 1)
+    trueEnd = x86.op(mut out, nullEnd + 1, 0xba74727565eb)
+    x86control.rel(mut out, f, trueEnd + 1)
+    p = x86.op(mut out, trueEnd + 1, 0x48ffc6ba616c7365) // skip 'f', check "alse"
+    out[nullEnd] = p - nullEnd - 1
+    out[trueEnd] = p - trueEnd - 1
+    p = x86.op(mut out, p, 0x488d46044c39d0) // cursor + 4 < length
+    p = reject(mut misses, mut out, p, 0x0f83)
+    p = reject(mut misses, mut out, p, 0x3914330f85)
+    p = x86.op(mut out, p, 0x4889c6)
+    out[numeric] = p - numeric - 1
+    return p
+}
+
+fn restore(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4883ec80)
+    return x86.op(mut out, p, 0x415941585e)
+}
+
+fn emit(mut out: u8[], at: u64) -> u64 {
+    // Limit this path to a raw string with a container at the exact
+    // requested byte. Scalars, slices and depth limits keep the old path.
+    tagged = x86.op(mut out, at, 0x4885db0f88)
+    p = x86.op(mut out, tagged + 4, 0x4c8b53f8)
+    outside = x86.op(mut out, p, 0x4c39d60f83)
+    p = x86.op(mut out, outside + 4, 0x4881ff80000000)
+    deep = x86.op(mut out, p, 0x0f83)
+    p = x86.op(mut out, deep + 4, 0x0fb6043389c2)
+    scalar = x86.op(mut out, p, 0x80ca2080fa7b0f85) // '[' and '{' differ by bit 5
+    p = x86.op(mut out, scalar + 4, 0x5641504151)
+    p = x86.op(mut out, p, 0x4883c4804989f9) // reserve 128 bytes, r9 = depth
+    p = x86.op(mut out, p, 0x48b9)
+    p = x86.put(mut out, p, 8, 0x100002600)
+    p = x86json.repeatByte(mut out, p, 2, 32)
+    p = x86json.repeatByte(mut out, p, 3, 2)
+    p = x86json.repeatByte(mut out, p, 4, 92)
+    p = x86.op(mut out, p, 0x0fb60433)
+    misses = vector()
+    open = p
+    p = x86.op(mut out, p, 0x4181f980000000)
+    p = reject(mut misses, mut out, p, 0x0f83)
+    p = x86.op(mut out, p, 0x04024288040c) // push opener + 2
+    p = x86.op(mut out, p, 0x49ffc148ffc6)
+    p = token(mut misses, mut out, p)
+    empty = x86.op(mut out, p, 0x423a440cff0f84)
+    // Only the first item admits an empty container. After a comma,
+    // enter here and require another key or value.
+    item = empty + 4
+    arrayItem = x86.op(mut out, item, 0x42807c0cff7d75)
+    p = reject(mut misses, mut out, arrayItem + 1, 0x3c220f85)
+    key = x86.op(mut out, p, 0x41b801000000eb) // r8d = key flag
+    value = key + 1
+    out[arrayItem] = value - arrayItem - 1
+    other = x86.op(mut out, value, 0x3c220f85)
+    p = x86.op(mut out, other + 4, 0x4531c0)
+    out[key] = p - key - 1
+    p = quoted(mut misses, mut out, p)
+    textValue = x86.op(mut out, p, 0x4585c00f84)
+    // Most keys are followed directly by a colon and then either
+    // a token or a single space. Keep the complete whitespace scanner
+    // for other layouts. All three speculative reads are bounded.
+    spaced = x86.op(mut out, textValue + 4, 0x488d46034c39d077)
+    indirect = x86.op(mut out, spaced + 1, 0x803c333a75)
+    p = x86.op(mut out, indirect + 1, 0x0fb644330148ffc6)
+    p = x86.op(mut out, p, 0x3c200f87)
+    p = x86control.rel(mut out, p, value)
+    multiline = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, multiline + 1, 0x48ffc60fb60433)
+    p = x86.op(mut out, p, 0x3c200f87)
+    p = x86control.rel(mut out, p, value)
+    more = x86.op(mut out, p, 0xeb)
+    out[spaced] = more - spaced
+    out[indirect] = more - indirect
+    p = token(mut misses, mut out, more + 1)
+    p = reject(mut misses, mut out, p, 0x3c3a0f85)
+    p = x86.op(mut out, p, 0x48ffc6)
+    out[multiline] = p - multiline - 1
+    out[more] = p - more - 1
+    p = token(mut misses, mut out, p)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, value)
+    x86control.rel(mut out, other, p)
+    openers = "{["
+    for code in openers {
+        p = x86.op(mut out, p, 0x3c00 | code)
+        p = x86.op(mut out, p, 0x0f84)
+        p = x86control.rel(mut out, p, open)
+    }
+    after = atom(mut misses, mut out, p)
+    x86control.rel(mut out, textValue, after)
+    p = token(mut misses, mut out, after)
+    close = x86.op(mut out, p, 0x423a440cff74)
+    p = reject(mut misses, mut out, close + 1, 0x3c2c0f85)
+    p = x86.op(mut out, p, 0x48ffc6)
+    p = token(mut misses, mut out, p)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, item)
+    out[close] = p - close - 1
+    x86control.rel(mut out, empty, p)
+    p = x86.op(mut out, p, 0x48ffc649ffc9) // advance, pop closer
+    p = x86.op(mut out, p, 0x4939f90f85)
+    p = x86control.rel(mut out, p, after)
+    p = x86.op(mut out, p, 0x4889f3)
+    p = restore(mut out, p)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    for fix in misses { x86control.rel(mut out, fix, p) }
+    p = restore(mut out, p)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, outside, p)
+    x86control.rel(mut out, deep, p)
+    x86control.rel(mut out, scalar, p)
+    return p
+}

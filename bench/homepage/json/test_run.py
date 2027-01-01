@@ -19,6 +19,11 @@ class TransformClock(unittest.TestCase):
         private.start()
         self.addCleanup(private.stop)
 
+    def test_batch_size(self):
+        for size in (1, 2000000, 8000000, 100000000):
+            self.assertEqual(run.batch_size(size, 16), max(4, min(400, (16 << 20) // size)))
+        self.assertEqual(run.batch_size(3 << 20, 128), 42)
+
     def test_child_result(self):
         command = [sys.executable, "-c", "import sys; print('ok'); sys.exit(3)"]
         status, out, err, usage = run.child_cpu(command)

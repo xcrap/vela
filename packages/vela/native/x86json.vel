@@ -583,9 +583,23 @@ fn fieldValue(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
     return fieldString(mut out, quotedStart, loop, mut misses)
 }
 
+// EAX is the zero-extended byte after a backslash in a raw JSON value.
+// Besides quote and slash, the set is backslash and b, f, n, r, t.
+// Reject everything else, including Unicode escapes, for a portable retry.
+fn shortEscape(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    quote = x86.op(mut out, at, 0x3c2274)
+    slash = x86.op(mut out, quote+1, 0x3c2f74)
+    p = fallback(mut out, slash+1, 0x83e85c83f8180f87, mut misses)
+    p = x86.op(mut out, p, 0xb941044401) // bit set for each valid byte minus 92
+    p = fallback(mut out, p, 0x0fa3c10f83, mut misses)
+    out[quote] = p-quote-1
+    out[slash] = p-slash-1
+    return p
+}
+
 // RSI points at the opening quote. Each checked block marks quotes,
-// escapes and controls. Only a quote at the first mark ends a plain
-// string. Delegate escapes and errors to the portable row parser.
+// escapes and controls. Consume a complete short escape before scanning
+// the next block so an escaped quote cannot terminate the field.
 fn fieldString(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
     block = x86.op(mut out, at, 0x48ffc6)
     p = x86.op(mut out, block, 0x488d4610) // offset + 16
@@ -596,8 +610,8 @@ fn fieldString(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
     p = x86.put(mut out, p, 1, block-p-1)
     out[found] = p-found-1
     p = x86.op(mut out, p, 0x0fbcc04801c6) // offset += first special byte
-    p = fallback(mut out, p, 0x803c33220f85, mut misses) // escapes and controls
-    done = x86.op(mut out, p, 0x48ffc6e9)
+    special = x86.op(mut out, p, 0x803c332275)
+    done = x86.op(mut out, special+1, 0x48ffc6e9)
     p = x86control.rel(mut out, done, loop)
     // Keep a scalar tail for a final string beside the document boundary.
     next = p
@@ -605,12 +619,21 @@ fn fieldString(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
     out[tail] = p-tail-1
     p = fallback(mut out, p, 0x4c39de0f83, mut misses)
     p = x86.op(mut out, p, 0x8a0433)
-    p = fallback(mut out, p, 0x3c5c0f84, mut misses)
-    p = fallback(mut out, p, 0x3c200f82, mut misses)
+    escape = x86.op(mut out, p, 0x3c5c74)
+    p = fallback(mut out, escape+1, 0x3c200f82, mut misses)
     p = x86.op(mut out, p, 0x3c2275)
     p = x86.put(mut out, p, 1, next-p-1)
     p = x86.op(mut out, p, 0x48ffc6e9)
-    return x86control.rel(mut out, p, loop)
+    p = x86control.rel(mut out, p, loop)
+    out[special] = p-special-1
+    p = fallback(mut out, p, 0x803c335c0f85, mut misses)
+    out[escape] = p-escape-1
+    p = x86.op(mut out, p, 0x488d4602)
+    p = fallback(mut out, p, 0x4c39d80f83, mut misses) // need a byte after the escape
+    p = x86.op(mut out, p, 0x0fb6443301)
+    p = shortEscape(mut out, p, mut misses)
+    p = x86.op(mut out, p, 0x4883c602e9)
+    return x86control.rel(mut out, p, block)
 }
 
 // XMM2..4 held arguments before the string masks. Restore them on

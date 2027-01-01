@@ -6,6 +6,10 @@ import x86bytes
 import x86sort
 import x86hex
 import x86json
+import x86quote
+import x86compact
+import x86writer
+import x86validate
 import x86text
 
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
@@ -16,6 +20,10 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     x86sort.index(symbols, mut scans)
     x86hex.index(symbols, mut scans)
     x86json.index(symbols, mut scans)
+    x86quote.index(symbols, mut scans)
+    x86compact.index(symbols, mut scans)
+    x86writer.index(symbols, mut scans)
+    x86validate.index(symbols, mut scans)
     x86text.index(src, symbols, mut scans)
     // The pair-return runtime resolves raw and tagged buffers before .Vlead.
     lead = symbols[".Vlead"]
@@ -38,6 +46,10 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     }
     if kind >= 138 && kind <= 140 { return x86varint.emit(kind, mut out, at) }
     if kind == 144 || kind == 145 { return x86sort.emit(kind == 145, mut out, at) }
+    if kind == 147 || kind == 148 { return x86quote.emit(kind, mut out, at) }
+    if kind == 150 { return x86compact.emit(kind, mut out, at) }
+    if kind >= 153 && kind <= 155 { return x86writer.emit(kind, mut out, at) }
+    if kind == 156 { return x86validate.emit(mut out, at) }
     if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
     if kind == 2 { return asciiPrefix(mut out, at) }

@@ -149,7 +149,7 @@ class Refusal(unittest.TestCase):
 
 
 class Large(unittest.TestCase):
-    def check(self, *programs):
+    def check(self, *programs, apple=True, rounds=0):
         """Run the checks of one large file with stand-ins for all programs."""
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
@@ -164,13 +164,22 @@ class Large(unittest.TestCase):
             path.chmod(0o755)
             drivers = {name: [name] for name in ("vela", "blood", "rust", "simdjson")}
             with mock.patch.object(run, "dependencies"), mock.patch.object(run, "version", lambda *a: "1"), \
-                    mock.patch.object(run, "APPLE", True), contextlib.redirect_stdout(io.StringIO()):
-                return run.check(out, drivers, rows={"mixed.json": 2})
+                    mock.patch.object(run, "APPLE", apple), contextlib.redirect_stdout(io.StringIO()):
+                return run.check(out, drivers, rows={"mixed.json": 2}, rounds=rounds)
 
     def test_refusal_is_reported(self):
         row = self.check()["rows"]["mixed.json"]
         self.assertEqual(row["unsupported"], {"vela": "File too large"})
         self.assertNotIn("reading", row)
+
+    def test_linux_records_the_refusal_and_times_the_remaining_programs(self):
+        info = self.check(apple=False, rounds=4)
+        row = info["rows"]["mixed.json"]
+        self.assertIn("mixed.json", info["inputs_sha256"])
+        self.assertEqual(row["unsupported"], {"vela": "File too large"})
+        for key in ("median_ns", "ns"):
+            self.assertEqual(set(row[key]), {"blood", "rust", "simdjson"})
+        self.assertTrue(all(len(samples) == 4 for samples in row["ns"].values()))
 
     def test_windows_are_disclosed(self):
         info = self.check("vela-windows")

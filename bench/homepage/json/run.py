@@ -46,7 +46,12 @@ PARTIAL = {"simdjson on-demand", "simdjson minify"}
 CYCLES = 100_000_000
 HOLD = 8
 # Linux uses one count for all programs of a case, from the input size.
-BYTES = 16 << 20
+DEFAULT_MIB = 16
+
+
+def batch_size(size, mib):
+    """Use the same number of extra rounds for every worker on one input."""
+    return max(4, min(400, (mib << 20) // size))
 
 
 def commands(out, mode, path, extra=()):
@@ -166,17 +171,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=Path, help="a finished build.py directory")
     parser.add_argument("--turns", type=int, default=0, help="measured turns, at least 10 for a verdict")
+    parser.add_argument("--mib", type=int, default=DEFAULT_MIB, help="Linux target MiB per sample before rounding to 4..400 extra rounds")
     parser.add_argument("--case", action="append", help="only cases containing this text")
     parser.add_argument("--also", action="append", default=[], metavar="NAME=BINARY", help="another Vela build")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.mib <= 0:
+        parser.error("--mib must be positive")
     directory = args.out.resolve()
     extra = [(name, Path(binary).resolve()) for name, binary in (item.split("=", 1) for item in args.also)]
     result = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "flags": FLAGS, "load_1m": os.getloadavg()[0], "cases": {}}
     if not counters.available:
         result.update(clock="child user + system CPU ns", platform=sys.platform,
-                      partial=sorted(PARTIAL), turns=args.turns, binaries_sha256={})
+                      partial=sorted(PARTIAL), turns=args.turns, batch_mib=args.mib, binaries_sha256={})
     work, sizes = {}, {}
     for case, (mode, path, want) in corpora.write(directory, directory / "citm_catalog.json").items():
         if args.case and not any(text in case for text in args.case):
@@ -187,7 +195,7 @@ if __name__ == "__main__":
         print(f"{case}: {len(table)} programs match the oracle", flush=True)
         work[case] = table, want
         if args.turns and not counters.available:
-            size, count = sizes[case], max(4, min(400, BYTES // sizes[case]))
+            size, count = sizes[case], batch_size(sizes[case], args.mib)
             for name, (program, *_) in table.items():
                 result["binaries_sha256"][name] = streams.digest(Path(program))
             samples = measure(table, want, count, args.turns)

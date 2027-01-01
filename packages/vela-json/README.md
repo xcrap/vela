@@ -96,6 +96,10 @@ end = json.appendValue(mut out, doc, 0)
 if end == 0 || json.skip(doc, end) != doc.len { fail("invalid JSON") }
 ```
 
+On Linux x86-64, the self-hosted compiler checks containers with a [stack of at most 128 closing delimiters](../vela/native/x86validate.vel). It can skip 16 spaces at a time after a line break. Unicode escapes still go through the portable parser. The [writer](../vela/native/x86writer.vel) copies validated spans and batches records with a matching layout, including arrays of strings. A mismatched layout returns to the ordinary reader.
+
+The [string writer](../vela/native/x86quote.vel) and [whitespace remover](../vela/native/x86compact.vel) check CPU and operating system support before using AVX-512 VBMI2. The writer inserts backslashes before quotes and backslashes. The compactor tracks quoted regions across block boundaries, keeping spaces inside strings. Other processors use SSE2 for ordinary string runs and a byte loop for compaction. When the destination fills, Vela grows the vector and resumes at the next unconsumed byte without splitting an escape.
+
 On Apple Silicon the [output kernels](src/arm64/quote.s) encode and copy 16 to 64 bytes at a time. They check every store against the real end of the buffer and return to the Vela code when a vector has to grow. Run `python3 packages/vela-json/tests/quote_test.py` for their guard page tests and see the [transform comparison](../../bench/homepage/json/README.md) for measurements.
 
 ## Project rows in one pass

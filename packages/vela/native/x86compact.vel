@@ -1,0 +1,165 @@
+// Public: index emit
+// Only the managed pair ABI has the standard JSON helpers and byteVector
+// layout used here. appendValue validates the entire token before this call.
+import x86
+import x86control
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
+    pos = symbols["user_9600_json_portableAppendCompact"]
+    if pos >= 320 && (pos & 3) == 0 && pos / 4 < scans.len - 1 {
+        scans[pos / 4] = 150
+    }
+}
+
+// RDI < RCX is the next source offset in RSI. R8 is -1 inside a
+// string and 0 outside. R10..R11 is the remaining destination span.
+fn scalar(mut out: u8[], at: u64) -> u64 {
+    // Even a full buffer can consume whitespace before the next token.
+    p = x86.op(mut out, at, 0x0fb6043e)
+    space = x86.op(mut out, p, 0x3c2076)
+    keep = space+1
+    full = x86.op(mut out, keep, 0x4d39da73) // cmp r10,r11 / jae pause
+    quote = x86.op(mut out, full+1, 0x3c2274)
+    escape = x86.op(mut out, quote+1, 0x3c5c74)
+    write = escape+1
+    next = x86.op(mut out, write, 0x41880249ffc2) // *dst++ = al
+    p = x86.op(mut out, next, 0x48ffc74839cf72)
+    p = x86.put(mut out, p, 1, at-p-1)
+    done = x86.op(mut out, p, 0xeb)
+    out[space] = done-space
+    p = x86.op(mut out, done+1, 0x4585c074) // skip only outside strings
+    p = x86.put(mut out, p, 1, next-p-1)
+    p = x86.op(mut out, p, 0xeb)
+    p = x86.put(mut out, p, 1, keep-p-1)
+    out[quote] = p-quote-1
+    p = x86.op(mut out, p, 0x49f7d0eb) // not r8
+    p = x86.put(mut out, p, 1, write-p-1)
+    // Resume before the backslash if either span lacks the second
+    // byte. The caller grows the buffer with an ordinary append.
+    out[escape] = p-escape-1
+    outside = x86.op(mut out, p, 0x4d85c074)
+    last = x86.op(mut out, outside+1, 0x488d57014839ca73)
+    short = x86.op(mut out, last+1, 0x498d52014c39da73)
+    p = x86.op(mut out, short+1, 0x0fb6443e01)
+    p = x86.op(mut out, p, 0x41c6025c49ffc2)
+    p = x86.op(mut out, p, 0x48ffc7eb)
+    p = x86.put(mut out, p, 1, write-p-1)
+    out[full] = p-full-1
+    out[outside] = p-outside-1
+    out[last] = p-last-1
+    out[short] = p-short-1
+    p = x86.op(mut out, p, 0x49c1e03f4c09c7) // tag partial offsets
+    out[done] = p-done-1
+    return p
+}
+
+// Byte 538 in the zeroed register bank follows the varint probe. Cache
+// 1 for scalar or 2 for byte compression with quote-prefix parity.
+fn probe(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4180bf1a02000000)
+    cached = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, cached+4, 0x4153)
+    p = x86.scanWidth(mut out, p) // AVX-512F/BW/VL and OS state
+    p = x86.op(mut out, p, 0x415b)
+    p = x86.op(mut out, p, 0x41c6871a02000001)
+    narrow = x86.op(mut out, p, 0x83f80372)
+    p = x86.op(mut out, narrow+1, 0x5351b801000000) // preserve out and end
+    p = x86.op(mut out, p, 0x0fa2f7d1)
+    missing = x86.op(mut out, p, 0xf7c10200800075) // PCLMULQDQ + POPCNT
+    p = x86.op(mut out, missing+1, 0xb80700000031c9)
+    p = x86.op(mut out, p, 0x0fa2f7c140000000) // AVX-512VBMI2
+    unsupported = x86.op(mut out, p, 0x74)
+    p = x86.op(mut out, unsupported+1, 0x41fe871a020000)
+    out[unsupported] = p-unsupported-1
+    out[missing] = p-missing-1
+    p = x86.op(mut out, p, 0x595b)
+    out[narrow] = p-narrow-1
+    x86control.rel(mut out, cached, p)
+    return x86.op(mut out, p, 0x4180bf1a02000002)
+}
+
+// Process full blocks only. Keep at least one byte for scalar so both
+// paths commit the final end offset at the same place.
+fn packed(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488d4740)
+    small = x86.op(mut out, p, 0x4839c80f83)
+    p = probe(mut out, small+4)
+    narrow = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, narrow+4, 0xb820000000)
+    p = x86.op(mut out, p, 0x62f27d487ad8) // zmm3 = space
+    p = x86.op(mut out, p, 0xb02262f27d487ae0) // zmm4 = quote
+    p = x86.op(mut out, p, 0xb05c62f27d487ae8) // zmm5 = backslash
+    p = x86.op(mut out, p, 0xc5c976f6) // xmm6 = all ones
+    p = x86.op(mut out, p, 0x415149b9) // preserve x19
+    loop = x86.put(mut out, p, 8, 0xaaaaaaaaaaaaaaaa)
+    p = x86.op(mut out, loop, 0x498d4240)
+    full = x86.op(mut out, p, 0x4c39d80f87) // dst + 64 > limit
+    p = x86.op(mut out, full+4, 0x62f17f486f043e) // vmovdqu8 zmm0,[rsi+rdi]
+    p = x86.op(mut out, p, 0x62f17d4874cc) // k1 = quotes
+    p = x86.op(mut out, p, 0x62f17d4874d5) // k2 = backslashes
+    p = x86.op(mut out, p, 0x62f37d483edb06) // k3 = unsigned byte > space
+    p = x86.op(mut out, p, 0xc4e1fb93c1) // rax = k1
+    p = x86.op(mut out, p, 0xc4e1fb93d2) // rdx = k2
+    escaped = x86.op(mut out, p, 0x4885d20f85)
+    // Multiplication by all ones over GF(2) gives the inclusive XOR
+    // of quotes through each byte. Carry the last bit to the next block.
+    quotes = escaped+4
+    p = x86.op(mut out, quotes, 0xc4e1f96ec8)
+    p = x86.op(mut out, p, 0xc4e37144ce00) // vpclmulqdq xmm1,xmm1,xmm6,0
+    p = x86.op(mut out, p, 0xc4e1f97ec8)
+    p = x86.op(mut out, p, 0xc4e1fb93cb) // rcx = k3
+    p = x86.op(mut out, p, 0x4c31c04989c0)
+    p = x86.op(mut out, p, 0x49c1f83f4809c8) // keep = inside | k3
+    p = x86.op(mut out, p, 0xc4e1fb92c8)
+    p = x86.op(mut out, p, 0x4883c740) // i += 64
+    p = x86.op(mut out, p, 0xf3480fb8c8) // rcx = popcnt(keep)
+    // Compress into a register to avoid a slow masked store on Zen 4.
+    // The full store fits in capacity. Commit only the kept prefix.
+    p = x86.op(mut out, p, 0x62f27dc963c1) // vpcompressb zmm1{k1}{z},zmm0
+    p = x86.op(mut out, p, 0x62d17f487f0a) // vmovdqu8 [r10],zmm1
+    p = x86.op(mut out, p, 0x4901ca4901d2) // dst += rcx + rdx
+    p = x86.op(mut out, p, 0xc4e1f97ed1) // restore end
+    p = x86.op(mut out, p, 0x488d4740)
+    again = x86.op(mut out, p, 0x4839c80f82)
+    p = x86control.rel(mut out, again, loop)
+    x86control.rel(mut out, full, p)
+    tail = x86.op(mut out, p, 0x4159c5f877eb) // pop r9 / vzeroupper
+    // For each backslash run, alternating bits identify escaped lanes.
+    // If lane 63 begins an escape, replay that byte in the next block
+    // by subtracting one from both advances. Never split an escape.
+    x86control.rel(mut out, escaped, tail+1)
+    p = x86.op(mut out, tail+1, 0x488d0c124c09c9) // (slashes << 1) | odd
+    p = x86.op(mut out, p, 0x4829d14c31c9) // subtract slashes, XOR odd
+    p = x86.op(mut out, p, 0x4831d148f7d1) // XOR slashes, complement
+    p = x86.op(mut out, p, 0x4821c84821ca) // retain unescaped lanes
+    p = x86.op(mut out, p, 0x48c1fa3f4801d7e9) // i += -1 for replay
+    p = x86control.rel(mut out, p, quotes)
+    out[tail] = p-tail-1
+    x86control.rel(mut out, small, p)
+    x86control.rel(mut out, narrow, p)
+    return p
+}
+
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    // Preserve all arguments on a miss. The original body handles
+    // reversed ranges and applies its usual source bounds checks.
+    tagged = x86.op(mut out, at, 0x4889d84809f00f88)
+    p = x86.load(mut out, tagged+4, 1, 3) // rcx = end
+    beyond = x86.op(mut out, p, 0x483b4ef80f87)
+    p = x86.op(mut out, beyond+4, 0x4889f8480fbaf03f) // clear bit 63
+    empty = x86.op(mut out, p, 0x4839c80f83)
+    p = x86.op(mut out, empty+4, 0x4c8b53104d89d3)
+    p = x86.op(mut out, p, 0x4c03134c035b08)
+    p = x86.op(mut out, p, 0x4989f849c1f83f) // r8 = start >>s 63
+    p = x86.op(mut out, p, 0x4889c7)
+    p = packed(mut out, p)
+    p = scalar(mut out, p)
+    p = x86.op(mut out, p, 0x4c2b53104c8913) // commit vector length
+    p = x86.op(mut out, p, 0x4889fb)
+    p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, beyond, p)
+    x86control.rel(mut out, empty, p)
+    return p
+}

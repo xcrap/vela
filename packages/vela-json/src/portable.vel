@@ -103,7 +103,7 @@ fn portableAppendByte(mut out: byteVector, c: u64) {
 
 // Append the escaped bytes of s from start, without quotes. Return the
 // first offset left out. This body grows the vector and always finishes.
-// Apple Silicon stops when the spare capacity runs low.
+// Apple Silicon and Linux x86-64 kernels can stop before the next escape or byte would exceed capacity.
 fn portableAppendRun(mut out: byteVector, s: string, start: u64) -> u64 {
     for i in start..s.len { portableAppendByte(mut out, s[i]) }
     return s.len

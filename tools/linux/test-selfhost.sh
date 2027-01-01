@@ -23,6 +23,10 @@ if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
     python3 -B packages/vela/native/x86arena_test.py
     python3 -B packages/vela/native/x86vector_test.py
     python3 -B packages/vela/native/x86json_test.py
+    python3 -B packages/vela/native/x86quote_test.py
+    python3 -B packages/vela-json/tests/compact_test.py
+    python3 -B packages/vela/native/x86writer_test.py
+    python3 -B packages/vela/native/x86validate_test.py
     python3 -B packages/vela/native/x86sort_test.py
     python3 -B packages/vela/tests/scanning.py Scanning.test_integer_prefixes Scanning.test_scan_types_and_index Scanning.test_equal_borrows_and_compares_complete_buffers
     python3 -B packages/vela/tests/byte_ops.py ByteOps.test_search_candidates ByteOps.test_unsigned
