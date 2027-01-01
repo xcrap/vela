@@ -1,0 +1,109 @@
+"""Parallel work over many files: scheduling, ordered delivery and large results.
+
+Every implementation does the same work per file, so the differences come from
+file access, scheduling and moving results. Zero workers selects each one's
+default: performance cores in Vela, all cores in rayon and Blood."""
+import os
+from pathlib import Path
+import random
+import shutil
+
+from harness import Case
+
+HERE = Path(__file__).resolve().parents[1] / "programs"
+SIZES = (1, 4, 10)
+WRAP = (1 << 64) - 1
+
+
+def with_env(ctx, extra, *argv, **options):
+    saved, ctx.env = ctx.env, dict(ctx.env, **extra)
+    try:
+        ctx.run(*argv, **options)
+    finally:
+        ctx.env = saved
+
+
+def build(ctx):
+    ctx.vela(HERE / "batch.vel", "batch_vela")
+    if getattr(ctx, "only_vela", False):
+        return
+    target = ctx.work / "batch-cargo"
+    with_env(ctx, dict(CARGO_TARGET_DIR=str(target), RUSTFLAGS="-C target-cpu=native"),
+             "cargo", "build", "--release", "--offline", "--manifest-path", HERE / "batch-rust/Cargo.toml")
+    shutil.copy2(target / "release/batch-rust", ctx.bin / "batch_rust")
+    # Blood keeps its store outside the sources.
+    home = ctx.work / "blood-batch"
+    shutil.rmtree(home, ignore_errors=True)
+    shutil.copytree(HERE / "batch-blood", home / "src")
+    (home / "home").mkdir()
+    ctx.run("git", "-C", home / "src", "init", "--quiet")
+    with_env(ctx, dict(HOME=str(home / "home"), BLOOD_DB=str(home / "home/store"),
+                       XDG_CACHE_HOME=str(home / "home/cache"), BLOOD_CPU="native"),
+             "blood", "build", "batchio.main", "--release", "--opt", "3", "-o", ctx.bin / "batch_blood", cwd=home / "src")
+
+
+def fixtures(ctx):
+    rng = random.Random(9)
+    block = bytes(rng.randrange(32, 127) if rng.random() > .02 else 10 for _ in range(1 << 20))
+    full = ctx.scale == "full"
+    sizes = {"few": [rng.randrange(200, 4097) for _ in range(20)],
+             "tiny": [rng.randrange(200, 4097) for _ in range(10_000 if full else 300)],
+             "mixed": [rng.randrange(500, 16_000) for _ in range(3000 if full else 100)],
+             "large": [1 << 20] * (300 if full else 20)}
+    # Three big files next to each other and one in the middle.
+    for at in (5, 6, 7, len(sizes["mixed"]) // 2):
+        sizes["mixed"][at] = 15 << 20 if full else 2 << 20
+    lists = {}
+    for name, lengths in sizes.items():
+        paths = [ctx.data / "batch" / ctx.scale / name / f"{i % 64:02}" / f"{i}.txt" for i in range(len(lengths))]
+        for path, size in zip(paths, lengths):
+            if not path.exists() or path.stat().st_size != size:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((block * (size // len(block) + 1))[:size])
+        lists[name] = ctx.data / f"batch-{ctx.scale}-{name}.list"
+        lists[name].write_text("".join(f"{p}\n" for p in paths))
+    return lists
+
+
+def expected(ctx, mode, file):
+    """One worker of the Rust program checks the others. Its copy digest is also
+    computed here, so the reference itself does not go unchecked."""
+    if mode == "copy":
+        total = 0
+        for path in file.read_text().splitlines():
+            data = Path(path).read_bytes()
+            value = len(data) + data[0] + data[len(data) // 2] * 256 + data[-1] * 65536 if data else 0
+            total = (total * 31 + value) & WRAP
+        return f"{total} 0\n".encode()
+    total = 0
+    sizes = sum(os.path.getsize(p) for p in file.read_text().splitlines())
+    if sizes < 8 << 20:
+        for path in file.read_text().splitlines():
+            h = 14_695_981_039_346_656_037
+            for c in Path(path).read_bytes():
+                h = ((h ^ c) * 1_099_511_628_211) & WRAP
+            total = (total * 31 + h) & WRAP
+        return f"{total} 0\n".encode()
+    return ctx.run(ctx.bin / "batch_rust", "hash", file, "1")
+
+
+def cases(ctx):
+    vela, rust, blood = (ctx.bin / f"batch_{n}" for n in ("vela", "rust", "blood"))
+    native = ("vela", "vela one", "blood pool", "rust one")
+    found = []
+    lists = fixtures(ctx)
+    for mode, name in (("hash", "few"), ("hash", "tiny"), ("hash", "mixed"), ("copy", "tiny"), ("copy", "large")):
+        file = lists[name]
+        want = expected(ctx, mode, file)
+        size = sum(os.path.getsize(p) for p in file.read_text().splitlines())
+        found.append(Case(f"{mode} {name}", {
+            "vela": [vela, mode, file, "0"], "rust rayon": [rust, mode, file, "0"],
+            "blood pool": [blood, mode, file, "0"], "vela one": [vela, mode, file, "1"],
+            "rust one": [rust, mode, file, "1"]}, want, size, native))
+    for name in ("tiny", "mixed"):
+        file = lists[name]
+        want = expected(ctx, "hash", file)
+        for workers in SIZES:
+            found.append(Case(f"scale {name} {workers}", {
+                "vela": [vela, "hash", file, workers], "rust rayon": [rust, "hash", file, workers]}, want, 0, native))
+    return found

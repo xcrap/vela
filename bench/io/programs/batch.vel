@@ -1,0 +1,56 @@
+// The same per-file work as batch-rust and batch-blood. Each answer is
+// folded in input order, so a reply out of place changes the output.
+//   batch hash LIST WORKERS    FNV-1a of every file
+//   batch copy LIST WORKERS    return the contents of every file
+import batch
+import scan
+
+const prime = 1_099_511_628_211
+
+fn hash(path: string) -> Result {
+    data = readBlob(path)?
+    h = 14_695_981_039_346_656_037
+    for c in data { h = (h ^ c) * prime }
+    return success(text(h))
+}
+
+fn copy(path: string) -> Result<Blob> { return readBlob(path) }
+
+fn addHash(mut totals: u64[], i: u64, reply: Result) {
+    value = 1
+    if reply.ok {
+        digits = reply.value
+        parsed = 0
+        for c in digits { parsed = parsed * 10 + c - '0' }
+        value = parsed
+    }
+    totals[0] = totals[0] * 31 + value
+}
+
+fn addCopy(mut totals: u64[], i: u64, reply: Result<Blob>) {
+    value = 1
+    if reply.ok {
+        body = reply.value
+        value = body.len
+        if body.len != 0 { value = value + body[0] + body[body.len / 2] * 256 + body[body.len - 1] * 65536 }
+    }
+    totals[0] = totals[0] * 31 + value
+}
+
+fn main() {
+    list = readFile(arg(2))?
+    paths = stringVector()
+    start = 0
+    for i in 0..list.len {
+        if list[i] == 10 {
+            push(mut paths, slice(list, start, i)?)
+            start = i + 1
+        }
+    }
+    count = scan.integer(arg(3), 0)
+    totals = array(1)
+    failed = 0
+    if arg(1) == "hash" { failed = batch.foldText(paths, u64(count.value), hash, mut totals, addHash)? }
+    else { failed = batch.fold(paths, u64(count.value), copy, mut totals, addCopy)? }
+    print(text(totals[0]) + " " + text(failed))
+}
