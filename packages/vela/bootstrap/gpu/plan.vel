@@ -366,7 +366,8 @@ fn supplied(name: string) -> bool {
 // closure's parameters have no written types.
 fn find(
     h: indices.Helpers, mut words: stringVector, mut ids: dict, mut d: u64[], nodes: u64[], mut kinds: u64[],
-    links: u64[], b: u64[], mut plans: u64[], mut sites: u64[], data: u8[], tokens: u64[], mut lines: stringVector
+    links: u64[], b: u64[], mut plans: u64[], mut sites: u64[], data: u8[], tokens: u64[], limited: bool,
+    listed: dict, mut lines: stringVector
 ) {
     plans[1] = 8
     c = array(indices.contextWords())
@@ -374,7 +375,8 @@ fn find(
     r[1] = 1
     f = 128
     while f < d[0] {
-        if d[f+5] == 3 && !supplied(words[d[f+1]]) {
+        name = words[d[f+1]]
+        if d[f+5] == 3 && !supplied(name) && (!limited || hasKey(listed, "$" + name)) {
             r[2] = f
             r[4] = 0
             block(h, mut words, mut ids, mut d, nodes, mut kinds, links, b, mut c, mut plans, mut sites, data, tokens,

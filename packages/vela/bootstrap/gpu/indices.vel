@@ -164,7 +164,9 @@ fn nonzero(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], n: u64
 
 // Both expressions have one value in any iteration. Callers ask this only
 // about indices that depend on nothing but the loop variables and invariants.
-fn same(nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], first: u64, second: u64) -> bool {
+fn same(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], first: u64, second: u64
+) -> bool {
     if spent(mut c) { return false }
     x = resolved(nodes, links, b, c, first)
     y = resolved(nodes, links, b, c, second)
@@ -178,10 +180,14 @@ fn same(nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], first:
         // A variable that changes during the iteration has no single value.
         return g != 0 && g == links[y] && (!inside(b, c, g) || b[g+3] == typing.loopVariable())
     }
-    if kind == tree.kindUnary() { return same(nodes, kinds, links, b, mut c, nodes[x*5+3], nodes[y*5+3]) }
+    if kind == tree.kindUnary() { return same(words, nodes, kinds, links, b, mut c, nodes[x*5+3], nodes[y*5+3]) }
     if kind == tree.kindBinary() {
-        return same(nodes, kinds, links, b, mut c, nodes[x*5+2], nodes[y*5+2]) &&
-            same(nodes, kinds, links, b, mut c, nodes[x*5+3], nodes[y*5+3])
+        return same(words, nodes, kinds, links, b, mut c, nodes[x*5+2], nodes[y*5+2]) &&
+            same(words, nodes, kinds, links, b, mut c, nodes[x*5+3], nodes[y*5+3])
+    }
+    if kind == tree.kindCall() && nodes[x*5+2] == nodes[y*5+2] && plainCall(words, nodes, kinds, links, x) &&
+       plainCall(words, nodes, kinds, links, y) {
+        return same(words, nodes, kinds, links, b, mut c, nodes[x*5+3], nodes[y*5+3])
     }
     return false
 }
@@ -366,9 +372,16 @@ fn linear(
 // columns of one row differ by less than major, so an index never reaches
 // the next row. If also major * rows does not overflow then no difference is
 // a multiple of 2^64 other than zero.
+//
+// An iteration may also own a block of elements, its index plus constants
+// that are at most `spread` apart, such as out[3 * i] to out[3 * i + 2]. By
+// the above, two indices of different iterations differ by at least the
+// smaller coefficient, so blocks stay apart if the spread is below it. They
+// differ by at most 2^64 - 2 minus that coefficient, so wrapping around
+// cannot bring them together either.
 fn distinct(
     h: Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
-    index: u64, name: string, mut guards: stringVector
+    index: u64, spread: u64, name: string, mut guards: stringVector
 ) -> string {
     question(mut c)
     form = linear(h, words, nodes, kinds, links, b, mut c, index, "1")
@@ -378,11 +391,11 @@ fn distinct(
     }
     rows = endOf(words, nodes, kinds, links, b, mut c, c[3])
     if c[2] == 1 {
-        if form.outer == "1" { return "" }
+        if form.outer == "1" { return blocks("1", spread, name, mut guards) }
         if form.outer == "0" { return "several iterations store to the same element of " + name }
         if !digits(form.outer) { guard(mut guards, form.outer + " == 0") }
         guard(mut guards, product(h, rows, form.outer) + " == ~0")
-        return ""
+        return blocks(form.outer, spread, name, mut guards)
     }
     columns = endOf(words, nodes, kinds, links, b, mut c, c[4])
     major = form.outer
@@ -400,7 +413,20 @@ fn distinct(
         guard(mut guards, product(h, minor, columns) + " > " + major)
     }
     guard(mut guards, h.times + "(" + major + ", " + rows + ") == ~0")
+    return blocks(minor, spread, name, mut guards)
+}
+
+fn blocks(smaller: string, spread: u64, name: string, mut guards: stringVector) -> string {
+    if spread == 0 { return "" }
+    if !digits(smaller) { guard(mut guards, smaller + " <= " + text(spread))
+    } else if number(smaller) <= spread { return "uses elements of " + name + " that other iterations may store" }
     return ""
+}
+
+fn number(s: string) -> u64 {
+    n = 0
+    for x in s { n = n * 10 + x - '0' }
+    return n
 }
 
 // A literal short enough to read back without overflow.

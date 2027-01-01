@@ -21,6 +21,7 @@
 //   access list holds it as an access to data.
 //
 // There are no globals, and no operation resizes an array.
+import forms
 import indices
 import program
 import tree
@@ -196,7 +197,7 @@ fn called(
         if kinds[n] & 255 == 3 || key == "floatBits" {
             return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
         }
-        return "calls " + key
+        return "calls " + key + ", which has no device form"
     }
     if first == 0 || !typing.scalar(kinds[n] & 255) {
         return "calculates with f64, which Apple GPUs do not have. Use f32 if its precision is enough"
@@ -390,18 +391,29 @@ fn stores(
             if c[entry+2] == writeAccess() && index == 0 { index = c[entry+1] }
         }
         if g == owner { continue }
-        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, name, mut guards)
+        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, 0, name, mut guards)
         if problem != "" { return problem }
+        // Every access has to stay within a block that no other iteration
+        // touches. Measure it from the first store.
+        below = 0
+        above = 0
         for i in 0..c[8] {
             entry = indices.accessStart() + 3 * i
             if c[entry] != g { continue }
             if c[entry+1] == 0 { return "reads all of " + name + " while storing to it" }
-            indices.question(mut c)
-            if !indices.same(nodes, kinds, links, b, mut c, c[entry+1], index) {
-                if c[entry+2] == writeAccess() { return "stores to more than one element of " + name }
+            apart = forms.distance(words, nodes, kinds, links, b, mut c, index, c[entry+1])
+            far = 1 << 32
+            if !apart.ok || (apart.value > far && 0 - apart.value > far) {
+                if c[entry+2] == writeAccess() {
+                    return "cannot prove that each iteration stores to its own elements of " + name
+                }
                 return "reads elements of " + name + " that other iterations may store"
             }
+            if apart.value <= far && apart.value > above { above = apart.value }
+            if apart.value > far && 0 - apart.value > below { below = 0 - apart.value }
         }
+        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, below + above, name, mut guards)
+        if problem != "" { return problem }
     }
     if written == 0 { return "stores nothing outside the loop" }
     return ""

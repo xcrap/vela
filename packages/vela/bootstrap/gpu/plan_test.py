@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import platform
+import random
 import re
 import subprocess
 import sys
@@ -64,12 +65,12 @@ class Plan:
                 raise AssertionError(f"wrong kernel in {m[0]}")
 
 
-def run_planner(work, source):
+def run_planner(work, source, *names):
     """Plan a flattened program in bytes. Like the compiler, the tool never replaces a file."""
     work = Path(tempfile.mkdtemp(dir=work))
     (work / "program.vel").write_bytes(source)
     outputs = [work / name for name in ("out.vel", "out.s", "out.report")]
-    done = subprocess.run([TOOLS / "vela-gpu", work / "program.vel", *outputs], capture_output=True, text=True, timeout=120)
+    done = subprocess.run([TOOLS / "vela-gpu", work / "program.vel", *outputs, *names], capture_output=True, text=True, timeout=120)
     if done.returncode:
         raise AssertionError(f"planner failed: {done.stdout}{done.stderr}")
     return Plan(outputs[0], source, outputs[0].read_bytes(), outputs[1].read_bytes(), outputs[2].read_text())
@@ -263,6 +264,23 @@ for i in 0..a.len {
                       parameters="mut out: f32[]")
 
 
+    def test_interleaved_stores(self):
+        call, _ = self.accepted("for i in 0..n { at = k + i * 3\n out[at] = a[i] + u32(1)\n out[at + 1] = a[i]\n out[2 + at] = b[i] }")
+        self.assertRegex(call, r"n == 0 \|\| gpuTimes\d+\(n, 3\) == ~0 \|\| !vx_gpu_0")
+        call, _ = self.accepted("for i in 0..n { out[i * k + 2] = a[i] + u32(1)\n out[i * k] = a[i] }")
+        self.assertRegex(call, r"k == 0 \|\| gpuTimes\d+\(n, k\) == ~0 \|\| k <= 2 \|\| !vx_gpu_0")
+        call, _ = self.accepted("for y in 0..n { for x in 0..k { p = y * k + x\n out[p * 4] = a[p] + u32(1)\n out[(y * k + x) * 4 + 3] = a[p] } }",
+                                "two dimensions")
+        call, _ = self.accepted("for y in 0..n { for x in 0..9 { out[y * k + x * 2] = a[x] + u32(1)\n out[y * k + x * 2 + 1] = a[x] } }",
+                                "two dimensions")
+        self.assertIn("gpuTimes", call)
+        # Rows of 9 pairs start at any distance from 18 on, also an odd one.
+        self.assertNotIn("%", call)
+
+    def test_loads_within_the_block(self):
+        self.accepted("for i in 0..n { out[2 * i] = a[i] + u32(1)\n out[2 * i + 1] = out[2 * i] * out[1 + i + i - 0 * k] }")
+
+
 class Refused(Case):
     def refused(self, reason, loop, **options):
         plan = self.body(loop, **options)
@@ -272,9 +290,12 @@ class Refused(Case):
     def test_dependent_iterations(self):
         for reason, loop in {
             "assigns sum, which is declared outside": "sum = u32(0)\nfor i in 0..n { sum = sum + a[i] }",
-            "reads elements of out that other iterations": "for i in 0..n { out[i] = out[i + 1] * u32(2) }",
-            "reads elements of out": "for i in 1..n { out[i] = out[i - 1] * u32(2) }",
-            "stores to more than one element of out": "for i in 0..n { out[i] = a[i] + u32(1)\n out[i + 1] = a[i] }",
+            "uses elements of out that other": "for i in 0..n { out[i] = out[i + 1] * u32(2) }",
+            "uses elements of out that": "for i in 1..n { out[i] = out[i - 1] * u32(2) }",
+            "reads elements of out": "for i in 1..n { out[i] = out[i * 2] * u32(2) }",
+            "uses elements of out that other iterations may store": "for i in 0..n { out[i] = a[i] + u32(1)\n out[i + 1] = a[i] }",
+            "uses elements of out": "for i in 0..n { out[i * 3] = a[i] + u32(1)\n out[i * 3 + 3] = a[i] }",
+            "stores to its own elements of out": "for i in 0..n { out[i * 3] = a[i] + u32(1)\n out[i * 3 + k] = a[i] }",
             "cannot prove that each iteration stores to its own element of out": "for i in 0..n { out[i / 2] = a[i] + u32(1) }",
             "several iterations store to the same element of out": "for i in 0..n { out[k] = a[i] + u32(1) }",
             "updates sum from one step": "for y in 0..n {\n sum = u32(0)\n for x in 0..k { sum = sum + a[x]\n out[y * k + x] = sum }\n}",
@@ -376,6 +397,117 @@ fn main() {
         self.assertEqual(plan.loops, [("main", "refused", "is inside a closure")])
 
 
+class Word:
+    """A u64 with the operators of the conditions and indices below."""
+
+    def __init__(self, n):
+        self.n = n % 2**64
+
+    def __add__(self, other): return Word(self.n + other.n)
+    def __sub__(self, other): return Word(self.n - other.n)
+    def __mul__(self, other): return Word(self.n * other.n)
+    def __mod__(self, other): return Word(self.n % other.n)
+    def __lshift__(self, other): return Word(self.n << other.n % 64)
+    def __invert__(self): return Word(~self.n)
+    def __eq__(self, other): return self.n == other.n
+    def __ne__(self, other): return self.n != other.n
+    def __le__(self, other): return self.n <= other.n
+    def __gt__(self, other): return self.n > other.n
+
+
+def python(text):
+    """Compile an expression whose operands are all parenthesized."""
+    text = re.sub(r"(?<![\w])(\d+)", r"Word(\1)", text)
+    return compile(text.replace("||", "or"), "condition", "eval")
+
+
+class Proof(Case):
+    """Search for two iterations that touch the same element although the loop was accepted."""
+
+    def index(self, pick, two):
+        # Each pattern is often provable, sometimes wrong and sometimes
+        # right only for some values of p, q and w.
+        scale = pick.choice(["1", "2", "3", "4", "p", "(p * 2)", "(w * 3)"])
+        if two:
+            base = pick.choice([f"(((y * w) + x) * {scale})", f"((y * {scale}) + (x * {pick.choice(['1', '2', '3', 'p'])}))",
+                                f"(((y * {scale}) * w) + (x * {scale}))", f"((x * {scale}) + y)", f"((y * w) - x)",
+                                f"((y * {scale}) + (x * {scale}))", "(((q - y) * w) + (x << 1))"])
+        else:
+            base = pick.choice([f"(i * {scale})", f"(i * {scale})", "(q - i)", "(i << 1)", f"((q - i) * {scale})",
+                                f"((i * {scale}) * w)", f"((i * 2) + (i * {scale}))"])
+        if pick.random() < 0.5:
+            base = pick.choice([f"({base} + q)", f"(q + {base})", f"({base} - p)", f"({base} + (p * w))"])
+        return base
+
+    def shifted(self, pick, base):
+        other = f"{pick.choice('+-')} {pick.choice([0, 1, 1, 2, 2, 3, 4, 2**64 - 1])}"
+        if "i * 3" in base and pick.random() < 0.3:
+            return f"({base.replace('(i * 3)', '((i + i) + i)')} {other})"
+        return f"({base} {other})"
+
+    def test_random_indices(self):
+        pick = random.Random(5)
+        cases, source = [], ""
+        for number in range(700):
+            two = pick.random() < 0.5
+            base = self.index(pick, two)
+            stores = [base] + [self.shifted(pick, base) for _ in range(pick.choice([0, 1, 1, 2]))]
+            loads = [self.shifted(pick, base) for _ in range(pick.choice([0, 0, 0, 1]))]
+            ends = [pick.choice(["n", "m", "w", "70"]) for _ in range(2 if two else 1)]
+            pick.shuffle(stores)
+            body = "".join(f" v = v + out[{x}]\n" for x in loads) + "".join(f" out[{x}] = v\n v = v * u32(3)\n" for x in stores)
+            head = f"for y in 0..{ends[0]} {{ for x in 0..{ends[1]} {{" if two else f"for i in 0..{ends[0]} {{"
+            source += (f"fn work{number}(n: u64, m: u64, p: u64, q: u64, w: u64, mut out: u32[]) {{\n"
+                       f"{head} v = u32(7)\n{body} }}{' }' if two else ''}\n}}\n")
+            cases.append((two, stores, loads, ends))
+        plan = self.check((source + "fn main() { print(1) }\n").encode())
+        text = plan.rewritten.decode()
+        extreme = [0, 1, 2, 3, 4, 5, 6, 7, 9, 12, 2**32, 2**62, 2**63, 2**63 + 1, 2**64 - 1, 2**64 - 2, 2**64 // 3 + 1, 2**64 // 6 + 1]
+        accepted = open_cases = 0
+        for function, decision, shape in plan.loops:
+            if decision != "accepted":
+                continue
+            accepted += 1
+            two, stores, loads, ends = cases[int(function[4:])]
+            body = text[text.index(f"fn {function}("):]
+            header = body[:body.index("!vx_gpu_")]
+            guard = header[header.rindex("if ") + 3:].rstrip().removesuffix("||") or "1 == 0"
+            guard = python(re.sub(r"gpuTimes\d+", "times", guard))
+            outer_only = two and shape == "one dimension"
+            touched = [(python(x), True) for x in stores] + [(python(x), False) for x in loads]
+            for _ in range(160):
+                values = {name: Word(pick.choice(extreme)) for name in "npqwm"}
+                scope = {**values, "Word": Word, "times": lambda a, b: Word(min(a.n * b.n, 2**64 - 1))}
+                # An inner loop that was planned alone has one value of y.
+                if outer_only:
+                    scope["y"] = Word(pick.choice([0, 1, 2, 5]))
+                if eval(guard, scope):
+                    continue
+                open_cases += 1
+                spans = [70 if end == "70" else values[end].n for end in ends]
+                # A few iterations from both ends of a long range are enough
+                # to meet small differences and those near 2^64.
+                near = [sorted({t for t in [*range(7), *range(span - 7, span)] if 0 <= t < span}) for span in spans]
+                owner = {}
+                if two and not outer_only:
+                    threads = [{"y": Word(y), "x": Word(x)} for y in near[0] for x in near[1]]
+                elif two:
+                    threads = [{"x": Word(x)} for x in near[1]]
+                else:
+                    threads = [{"i": Word(i)} for i in near[0]]
+                for thread, step in enumerate(threads):
+                    for code, store in touched:
+                        element = eval(code, scope, step).n
+                        before = owner.setdefault(element, (thread, store))
+                        if before[0] != thread and (before[1] or store):
+                            self.fail(f"{function}: {cases[int(function[4:])]} {({k: v.n for k, v in values.items()})}")
+                        if store:
+                            owner[element] = (thread, True)
+        # The search means nothing if the conditions never let a case through.
+        self.assertGreater(accepted, 150)
+        self.assertGreater(open_cases, 3000)
+
+
 class Text(Case):
     def test_text_that_looks_like_loops(self):
         plan = self.plan("""
@@ -439,6 +571,24 @@ fn main() { print(gpuSpan(gpuTimes40(1))) }
                          shade="const gain = 3\nfn tone(x: u64) -> u32 { return u32(x * gain & 255) }\n"
                                "fn fill(mut a: u32[]) {\n    for i in 0..a.len { a[i] = tone(i) }\n}\n")
         self.assertEqual(plan.loops, [("shade_fill", "accepted", "one dimension")])
+
+    def test_only_listed_functions(self):
+        loop = "for i in 0..a.len { a[i] = half(a[i]) + u32(1) }"
+        flat = self.bundle(f"fn half(x: u32) -> u32 {{ return x / u32(2) }}\nfn key(mut a: u32[]) {{ {loop} }}\n"
+                           f"fn keys(mut a: u32[]) {{ {loop} }}\nfn main() {{ print(1) }}\n")
+        for text, expected in {"keys lib.keys\n": ["keys"], "main main\nkey key": ["key"], "main main\nkey": ["key"], "key\r\nkeys\r\n": ["key", "keys"], "": [],
+                               "\n\n": [], " key": [], "other key\n": [], "ke y\nkeysx keys\n": []}.items():
+            with self.subTest(text=text):
+                (self.work / "names").write_bytes(text.encode())
+                plan = run_planner(self.work, flat, self.work / "names")
+                self.assertEqual([loop[0] for loop in plan.loops], expected)
+                self.assertEqual(plan.kernels, len(expected))
+                if not expected:
+                    self.assertEqual((plan.rewritten, plan.assembly), (flat, b""))
+        with self.assertRaisesRegex(AssertionError, "planner failed"):
+            run_planner(self.work, flat, self.work / "missing")
+        with self.assertRaisesRegex(AssertionError, "planner failed"):
+            run_planner(self.work, flat, self.work)
 
     def test_no_loops(self):
         plan = self.plan("fn main() { print(1) }")

@@ -1,0 +1,152 @@
+// Compare two index expressions by multiplying them out. u64 arithmetic is a
+// ring modulo 2^64, so moving terms around is exact even where it wraps.
+//
+// The work array w holds
+//
+//   w[0]       number of terms at w[64..], a product and its coefficient
+//   w[1]       number of factors at w[8..], the nodes that stand for them
+//   w[2]       one if the expression became too large
+//   w[3]       number of pending factors at w[40..]
+//
+// A product is one word with up to eight factors, each one byte with its
+// number plus one, in ascending order. Zero is the constant term.
+import indices
+import tree
+import typing
+
+struct Distance {
+    ok: bool
+    value: u64
+}
+
+fn multiplied(product: u64, factor: u64) -> u64 {
+    result = 0
+    left = product
+    added = factor
+    shift = 0
+    while left != 0 {
+        next = left & 255
+        if added != 0 && added < next {
+            result = result | (added << shift)
+            shift = shift + 8
+            added = 0
+        }
+        result = result | (next << shift)
+        shift = shift + 8
+        left = left >> 8
+    }
+    return result | (added << shift)
+}
+
+fn add(mut w: u64[], product: u64, scale: u64) {
+    for i in 0..w[0] {
+        if w[64+2*i] == product {
+            w[65+2*i] = w[65+2*i] + scale
+            return
+        }
+    }
+    if w[0] >= 32 {
+        w[2] = 1
+        return
+    }
+    w[64+2*w[0]] = product
+    w[65+2*w[0]] = scale
+    w[0] = w[0] + 1
+}
+
+// Multiply the next pending factor, or finish the term.
+fn pending(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], mut w: u64[],
+    scale: u64, product: u64
+) {
+    if w[3] == 0 {
+        add(mut w, product, scale)
+        return
+    }
+    w[3] = w[3] - 1
+    factor = w[40+w[3]]
+    expand(words, nodes, kinds, links, b, mut c, mut w, factor, scale, product)
+    w[40+w[3]] = factor
+    w[3] = w[3] + 1
+}
+
+fn expand(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], mut w: u64[],
+    start: u64, scale: u64, product: u64
+) {
+    if indices.spent(mut c) { w[2] = 1 }
+    if w[2] != 0 { return }
+    n = indices.resolved(nodes, links, b, c, start)
+    kind = indices.kindAt(nodes, n)
+    left = nodes[n*5+2]
+    right = nodes[n*5+3]
+    if kinds[n] & 255 == 1 && kind == tree.kindNum() {
+        pending(words, nodes, kinds, links, b, mut c, mut w, scale * left, product)
+        return
+    }
+    if kinds[n] & 255 == 1 && kind == tree.kindBinary() {
+        op = indices.operatorAt(nodes, n)
+        if op == '+' || op == '-' {
+            other = scale
+            if op == '-' { other = 0 - scale }
+            expand(words, nodes, kinds, links, b, mut c, mut w, left, scale, product)
+            expand(words, nodes, kinds, links, b, mut c, mut w, right, other, product)
+            return
+        }
+        if op == '*' {
+            if w[3] >= 16 {
+                w[2] = 1
+                return
+            }
+            w[40+w[3]] = right
+            w[3] = w[3] + 1
+            expand(words, nodes, kinds, links, b, mut c, mut w, left, scale, product)
+            w[3] = w[3] - 1
+            return
+        }
+        if op == typing.shiftLeft() {
+            bits = indices.resolved(nodes, links, b, c, right)
+            if indices.kindAt(nodes, bits) == tree.kindNum() && nodes[bits*5+2] < 64 {
+                expand(words, nodes, kinds, links, b, mut c, mut w, left, scale << nodes[bits*5+2], product)
+                return
+            }
+        }
+    }
+    number = 0
+    for i in 0..w[1] {
+        if number == 0 && indices.same(words, nodes, kinds, links, b, mut c, w[8+i], n) { number = i + 1 }
+    }
+    if number == 0 {
+        if w[1] >= 32 {
+            w[2] = 1
+            return
+        }
+        w[8+w[1]] = n
+        w[1] = w[1] + 1
+        number = w[1]
+    }
+    if product >> 56 != 0 {
+        w[2] = 1
+        return
+    }
+    pending(words, nodes, kinds, links, b, mut c, mut w, scale, multiplied(product, number))
+}
+
+// second - first modulo 2^64, if that is the same literal in every
+// iteration. Callers pass a first index made of loop variables and
+// invariants only, so anything else in the second one has to cancel.
+fn distance(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], first: u64, second: u64
+) -> Distance {
+    indices.question(mut c)
+    w = array(128)
+    expand(words, nodes, kinds, links, b, mut c, mut w, second, 1, 0)
+    expand(words, nodes, kinds, links, b, mut c, mut w, first, ~0, 0)
+    if w[2] != 0 { return Distance(false, 0) }
+    value = 0
+    for i in 0..w[0] {
+        if w[64+2*i] == 0 { value = w[65+2*i]
+        } else if w[65+2*i] != 0 { return Distance(false, 0) }
+    }
+    return Distance(true, value)
+}
