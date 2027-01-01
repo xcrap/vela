@@ -1,0 +1,132 @@
+// The Vela worker for bench/gpu/run.py. SIZE is the width and the height of the
+// image. pixels.vel is a copy of the module in examples/gpu/image, because the
+// loader does not follow links. image_test.py checks that they are equal.
+import linuxsys
+import scan
+import pixels
+
+fn nanos() -> u64 {
+    clock = heap(16)
+    if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
+    seconds = 0
+    rest = 0
+    for i in 0..8 {
+        seconds = seconds | (u64(clock[i]) << (i * 8))
+        rest = rest | (u64(clock[i + 8]) << (i * 8))
+    }
+    return seconds * 1000000000 + rest
+}
+
+fn number(value: string) -> u64 {
+    n = scan.integer(value, 0)
+    if value == "" || n.end != value.len || n.value < 1 { fail("usage: WORKLOAD SIZE REPS") }
+    return u64(n.value)
+}
+
+fn sample(start: u64, stop: u64) {
+    print("sample " + text(stop - start))
+}
+
+fn main() {
+    name = arg(1)
+    side = number(arg(2))
+    reps = number(arg(3))
+    if side > 4095 { fail("SIZE is at most 4095") }
+    count = side * side
+
+    card = u32s(count)
+    pixels.testCard(mut card, side, side, u32(7))
+    top = u32s(count)
+    pixels.premultiply(card, mut top)
+    out = u32s(count)
+    known = false
+
+    if name == "premultiply" {
+        known = true
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.premultiply(card, mut out)
+            sample(t, nanos())
+        }
+    }
+    if name == "grayscale" {
+        known = true
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.grayscale(card, mut out)
+            sample(t, nanos())
+        }
+    }
+    if name == "adjust" {
+        known = true
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.adjust(card, mut out, i64(12), i64(320))
+            sample(t, nanos())
+        }
+    }
+    if name == "over" {
+        known = true
+        other = u32s(count)
+        pixels.testCard(mut other, side, side, u32(11))
+        bottom = u32s(count)
+        pixels.premultiply(other, mut bottom)
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.over(top, bottom, mut out)
+            sample(t, nanos())
+        }
+    }
+    if name == "blur" {
+        known = true
+        weights = pixels.gaussianWeights(4)
+        between = u32s(count)
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.blurRows(card, mut between, side, side, weights)
+            pixels.blurColumns(between, mut out, side, side, weights)
+            sample(t, nanos())
+        }
+    }
+    if name == "sobel" {
+        plane = heap(count)
+        pixels.lumaPlane(card, mut plane)
+        edges = heap(count)
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.sobel(plane, mut edges, side, side)
+            sample(t, nanos())
+        }
+        print("checksum " + text(pixels.planeChecksum(edges)))
+        return
+    }
+    if name == "convolve" {
+        known = true
+        weights = array(25)
+        for k in 0..25 { weights[k] = u64(i64(k * 7 % 11) - 4) }
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.convolve(card, mut out, side, side, weights, i64(25), i64(16))
+            sample(t, nanos())
+        }
+    }
+    if name == "mandelbrot" {
+        known = true
+        scale = f32(3.2 / f64(side))
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            pixels.mandelbrot(mut out, side, side, f32(0.0 - 0.6), f32(0.0), scale, 256)
+            sample(t, nanos())
+        }
+    }
+    if !known { fail("unknown workload " + name) }
+    print("checksum " + text(pixels.checksum(out)))
+}

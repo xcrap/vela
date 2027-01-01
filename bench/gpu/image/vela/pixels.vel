@@ -1,0 +1,337 @@
+// Image operations over packed pixels. Red is in the low byte of each u32, then
+// green, blue and alpha. Planes hold one byte per pixel. Images are stored row
+// by row without padding, and every operation writes a separate output.
+//
+// These are ordinary functions. A build with --with-gpu may run their loops on
+// the device, and the results are the same either way.
+
+const opaque = 4278190080  // Alpha 255 and no color.
+const unit = 65536         // The sum of a table of blur weights.
+
+// Stops unless the array holds exactly width times height elements. Dividing
+// first keeps a product that wraps from passing.
+fn checkSize(count: u64, width: u64, height: u64) {
+    if width != 0 && count / width != height { fail("image size mismatch") }
+    if width * height != count { fail("image size mismatch") }
+}
+
+// Place at - radius along a side of the given size. Places outside the image
+// repeat its edge.
+fn clamped(at: u64, radius: u64, size: u64) -> u64 {
+    if at < radius { return 0 }
+    if at - radius >= size { return size - 1 }
+    return at - radius
+}
+
+fn channel(x: u32, alpha: u32) -> u32 {
+    return ((x & u32(255)) * alpha + u32(127)) / u32(255)
+}
+
+// Scales the colors by alpha, rounding to nearest.
+fn premultiply(pixels: u32[], mut out: u32[]) {
+    if pixels.len != out.len { fail("pixel count mismatch") }
+    for i in 0..pixels.len {
+        p = pixels[i]
+        a = p >> 24
+        r = channel(p, a)
+        g = channel(p >> 8, a)
+        b = channel(p >> 16, a)
+        out[i] = r | (g << 8) | (b << 16) | (a << 24)
+    }
+}
+
+// Brightness from 0 to 255. The weights add up to 256.
+fn luma(p: u32) -> u32 {
+    r = p & u32(255)
+    g = (p >> 8) & u32(255)
+    b = (p >> 16) & u32(255)
+    return (r * u32(77) + g * u32(150) + b * u32(29) + u32(128)) >> 8
+}
+
+// Gray pixels with the original alpha.
+fn grayscale(pixels: u32[], mut out: u32[]) {
+    if pixels.len != out.len { fail("pixel count mismatch") }
+    for i in 0..pixels.len {
+        p = pixels[i]
+        y = luma(p)
+        out[i] = y | (y << 8) | (y << 16) | (p & u32(opaque))
+    }
+}
+
+// The brightness of each pixel as a plane of bytes.
+fn lumaPlane(pixels: u32[], mut plane: u8[]) {
+    if pixels.len != plane.len { fail("pixel count mismatch") }
+    for i in 0..pixels.len {
+        plane[i] = u64(luma(pixels[i]))
+    }
+}
+
+fn limited(level: i64) -> u32 {
+    if level < 0 { return u32(0) }
+    if level > 255 { return u32(255) }
+    return u32(u64(level))
+}
+
+fn adjusted(x: u32, brightness: i64, contrast: i64) -> u32 {
+    level = i64(u64(x & u32(255)))
+    return limited((level - 128) * contrast / 256 + 128 + brightness)
+}
+
+// Adds brightness to each color after scaling its distance from the middle by
+// contrast, in units of 1/256. Keeps alpha.
+fn adjust(pixels: u32[], mut out: u32[], brightness: i64, contrast: i64) {
+    if pixels.len != out.len { fail("pixel count mismatch") }
+    for i in 0..pixels.len {
+        p = pixels[i]
+        r = adjusted(p, brightness, contrast)
+        g = adjusted(p >> 8, brightness, contrast)
+        b = adjusted(p >> 16, brightness, contrast)
+        out[i] = r | (g << 8) | (b << 16) | (p & u32(opaque))
+    }
+}
+
+fn covered(top: u32, bottom: u32, rest: u32) -> u32 {
+    sum = (top & u32(255)) + channel(bottom, rest)
+    if sum > u32(255) { return u32(255) }
+    return sum
+}
+
+// Places one premultiplied image over another.
+fn over(top: u32[], bottom: u32[], mut out: u32[]) {
+    if top.len != out.len || bottom.len != out.len { fail("pixel count mismatch") }
+    for i in 0..out.len {
+        t = top[i]
+        u = bottom[i]
+        rest = u32(255) - (t >> 24)
+        r = covered(t, u, rest)
+        g = covered(t >> 8, u >> 8, rest)
+        b = covered(t >> 16, u >> 16, rest)
+        a = covered(t >> 24, u >> 24, rest)
+        out[i] = r | (g << 8) | (b << 16) | (a << 24)
+    }
+}
+
+// Equal weights for 2 * radius + 1 places. The center takes the remainder.
+fn boxWeights(radius: u64) -> u32[] {
+    if radius > 128 { fail("blur radius above 128") }
+    count = radius * 2 + 1
+    weights = u32s(count)
+    for k in 0..count { weights[k] = u32(unit / count) }
+    weights[radius] = u32(unit / count + unit % count)
+    return move weights
+}
+
+// Binomial weights, close to a Gaussian with variance radius / 2.
+fn gaussianWeights(radius: u64) -> u32[] {
+    if radius > 8 { fail("Gaussian radius above 8") }
+    count = radius * 2 + 1
+    weights = u32s(count)
+    value = 1
+    for k in 0..count {
+        weights[k] = u32(value * (unit >> (radius * 2)))
+        value = value * (count - 1 - k) / (k + 1)
+    }
+    return move weights
+}
+
+fn checkWeights(weights: u32[]) {
+    if weights.len % 2 == 0 { fail("blur needs an odd number of weights") }
+    sum = 0
+    for w in weights { sum = sum + u64(w) }
+    if sum != unit { fail("blur weights must add up to 65536") }
+}
+
+// One direction of a separable blur. Each output is the weighted sum of the
+// places around it in the same row.
+fn blurRows(pixels: u32[], mut out: u32[], width: u64, height: u64, weights: u32[]) {
+    if pixels.len != out.len { fail("pixel count mismatch") }
+    checkSize(pixels.len, width, height)
+    checkWeights(weights)
+    radius = weights.len / 2
+    for y in 0..height {
+        for x in 0..width {
+            r = u32(32768)
+            g = u32(32768)
+            b = u32(32768)
+            a = u32(32768)
+            for k in 0..weights.len {
+                p = pixels[y * width + clamped(x + k, radius, width)]
+                w = weights[k]
+                r = r + (p & u32(255)) * w
+                g = g + ((p >> 8) & u32(255)) * w
+                b = b + ((p >> 16) & u32(255)) * w
+                a = a + (p >> 24) * w
+            }
+            out[y * width + x] = (r >> 16) | ((g >> 16) << 8) | ((b >> 16) << 16) | ((a >> 16) << 24)
+        }
+    }
+}
+
+// The other direction, over the places in the same column.
+fn blurColumns(pixels: u32[], mut out: u32[], width: u64, height: u64, weights: u32[]) {
+    if pixels.len != out.len { fail("pixel count mismatch") }
+    checkSize(pixels.len, width, height)
+    checkWeights(weights)
+    radius = weights.len / 2
+    for y in 0..height {
+        for x in 0..width {
+            r = u32(32768)
+            g = u32(32768)
+            b = u32(32768)
+            a = u32(32768)
+            for k in 0..weights.len {
+                p = pixels[clamped(y + k, radius, height) * width + x]
+                w = weights[k]
+                r = r + (p & u32(255)) * w
+                g = g + ((p >> 8) & u32(255)) * w
+                b = b + ((p >> 16) & u32(255)) * w
+                a = a + (p >> 24) * w
+            }
+            out[y * width + x] = (r >> 16) | ((g >> 16) << 8) | ((b >> 16) << 16) | ((a >> 16) << 24)
+        }
+    }
+}
+
+fn size(n: i64) -> i64 {
+    if n < 0 { return i64(0) - n }
+    return n
+}
+
+// Edge strength of a plane, the sum of both Sobel gradients limited to 255.
+fn sobel(plane: u8[], mut out: u8[], width: u64, height: u64) {
+    if plane.len != out.len { fail("pixel count mismatch") }
+    checkSize(plane.len, width, height)
+    for y in 0..height {
+        above = clamped(y, 1, height) * width
+        here = y * width
+        below = clamped(y + 2, 1, height) * width
+        for x in 0..width {
+            left = clamped(x, 1, width)
+            right = clamped(x + 2, 1, width)
+            nw = i64(plane[above + left])
+            ne = i64(plane[above + right])
+            sw = i64(plane[below + left])
+            se = i64(plane[below + right])
+            across = ne - nw + (i64(plane[here + right]) - i64(plane[here + left])) * 2 + se - sw
+            down = sw - nw + (i64(plane[below + x]) - i64(plane[above + x])) * 2 + se - ne
+            edge = u64(size(across) + size(down))
+            if edge > 255 { edge = 255 }
+            out[here + x] = edge
+        }
+    }
+}
+
+// A 5 by 5 convolution of the colors. Row by row, weights holds 25 signed
+// numbers stored with u64(x). Each sum is divided, offset and limited to a
+// byte. Keeps the alpha of the center.
+fn convolve(pixels: u32[], mut out: u32[], width: u64, height: u64, weights: u64[], divisor: i64, offset: i64) {
+    if pixels.len != out.len { fail("pixel count mismatch") }
+    checkSize(pixels.len, width, height)
+    if weights.len != 25 { fail("convolution needs 25 weights") }
+    if divisor <= 0 { fail("convolution needs a positive divisor") }
+    for y in 0..height {
+        for x in 0..width {
+            r = i64(0)
+            g = i64(0)
+            b = i64(0)
+            for j in 0..5 {
+                row = clamped(y + j, 2, height) * width
+                for i in 0..5 {
+                    p = u64(pixels[row + clamped(x + i, 2, width)])
+                    w = i64(weights[j * 5 + i])
+                    r = r + i64(p & 255) * w
+                    g = g + i64((p >> 8) & 255) * w
+                    b = b + i64((p >> 16) & 255) * w
+                }
+            }
+            alpha = pixels[y * width + x] & u32(opaque)
+            red = limited(r / divisor + offset)
+            green = limited(g / divisor + offset)
+            blue = limited(b / divisor + offset)
+            out[y * width + x] = red | (green << 8) | (blue << 16) | alpha
+        }
+    }
+}
+
+// Opaque black for points that never left, otherwise a color for the step.
+fn shade(steps: u32, limit: u32) -> u32 {
+    if steps == limit { return u32(opaque) }
+    r = (steps * u32(9)) & u32(255)
+    g = (steps * u32(5) + u32(40)) & u32(255)
+    b = (steps * u32(3) + u32(90)) & u32(255)
+    return r | (g << 8) | (b << 16) | u32(opaque)
+}
+
+// The Mandelbrot set around a center, where scale is the distance between
+// neighboring pixels. Each operation rounds to binary32.
+fn mandelbrot(mut out: u32[], width: u64, height: u64, centerX: f32, centerY: f32, scale: f32, limit: u64) {
+    checkSize(out.len, width, height)
+    left = centerX - f32(f64(width) * 0.5) * scale
+    top = centerY - f32(f64(height) * 0.5) * scale
+    for y in 0..height {
+        for x in 0..width {
+            cx = left + f32(f64(x)) * scale
+            cy = top + f32(f64(y)) * scale
+            zx = f32(0.0)
+            zy = f32(0.0)
+            steps = limit
+            for n in 0..limit {
+                xx = zx * zx
+                yy = zy * zy
+                if xx + yy > f32(4.0) {
+                    steps = n
+                    break
+                }
+                zy = f32(2.0) * zx * zy + cy
+                zx = xx - yy + cx
+            }
+            out[y * width + x] = shade(u32(steps), u32(limit))
+        }
+    }
+}
+
+// Spreads the bits of a pixel position.
+fn mixed(x: u32, y: u32, seed: u32) -> u32 {
+    h = x * u32(73856093) ^ y * u32(19349663) ^ seed
+    h = (h ^ (h >> 15)) * u32(2246822519)
+    h = (h ^ (h >> 13)) * u32(3266489917)
+    return h ^ (h >> 16)
+}
+
+// A test card with gradients, discs, noise and partly transparent tiles.
+fn testCard(mut out: u32[], width: u64, height: u64, seed: u32) {
+    checkSize(out.len, width, height)
+    for y in 0..height {
+        for x in 0..width {
+            noise = mixed(u32(x), u32(y), seed)
+            r = u32(x * 240 / width)
+            g = u32(y * 240 / height)
+            b = u32((x + y) & 127) + u32(64)
+            dx = (x & 63) - 32
+            dy = (y & 63) - 32
+            if dx * dx + dy * dy < 500 {
+                r = u32(240) - r
+                b = u32(20)
+            }
+            a = u32(255)
+            if ((x >> 6) + (y >> 6)) % 3 == 0 { a = noise >> 24 }
+            r = r + (noise & u32(15))
+            g = g + ((noise >> 4) & u32(15))
+            b = b + ((noise >> 8) & u32(15))
+            out[y * width + x] = r | (g << 8) | (b << 16) | (a << 24)
+        }
+    }
+}
+
+// An order-dependent checksum of every element. This loop stays on the CPU.
+fn checksum(pixels: u32[]) -> u64 {
+    h = 14695981039346656037
+    for p in pixels { h = (h ^ u64(p)) * 1099511628211 }
+    return h
+}
+
+fn planeChecksum(plane: u8[]) -> u64 {
+    h = 14695981039346656037
+    for p in plane { h = (h ^ p) * 1099511628211 }
+    return h
+}

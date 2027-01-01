@@ -129,6 +129,10 @@ class ImageTest(unittest.TestCase):
     def test_example(self):
         self.pipeline(self.example)
 
+    def test_benchmark_runs_the_same_module(self):
+        copy = ROOT / "bench/gpu/image/vela/pixels.vel"
+        self.assertEqual(copy.read_bytes(), (HERE / "pixels.vel").read_bytes())
+
     def test_refused_sizes(self):
         self.refusals(self.probe)
 
