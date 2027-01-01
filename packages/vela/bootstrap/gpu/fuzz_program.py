@@ -263,6 +263,11 @@ class Generator:
 
     def stored(self, array, depth=3):
         value = self.value(ELEMENT[array["element"]], depth)
+        if array["element"] == "u8" and self.loops and self.chance(self.danger / 2):
+            # These reach 256, one more than a byte holds.
+            i = self.loops[-1]
+            bits = binary("|", binary("&", i, const("u64", 170)), binary("&", i, const("u64", 85)))
+            return self.random.choice((binary("%", i, const("u64", 257)), binary("+", bits, const("u64", 1))))
         if array["element"] == "u8" and not self.chance(self.danger):
             value = binary("&", value, const("u64", 255))
         return value
@@ -279,6 +284,10 @@ class Generator:
             body += self.inner_loop(depth)
         if writes and self.chance(0.25 if self.simple else 0.12):
             body += self.late_copy(r.choice(writes))
+        if writes and self.chance(0.15):
+            body += self.skipped_store(r.choice(writes))
+        if depth < 2 and self.chance(0.15):
+            body += self.counter_sum(r.choice(writes) if writes else None)
         own = [(name, t) for name, t, level in self.scope[mark:] if level == "local"]
         if own and self.chance(0.4):
             name, t = r.choice(own)
@@ -292,6 +301,13 @@ class Generator:
                 if self.chance(0.3):
                     body.append(self.local())
             store = ["store", array["name"], self.own(array, offsets[0]), self.stored(array)]
+            if array["element"] != "f32" and self.chance(0.25):
+                # If two iterations share an element, their order shows.
+                value = binary("+", binary("*", ["load", ELEMENT[array["element"]], array["name"], store[2]], const(store[3][1], 3)), store[3])
+                store[3] = binary("&", value, const("u64", 255)) if array["element"] == "u8" else value
+            if self.chance(self.conflict / 3):
+                body += self.moved_index(array, store)
+                continue
             pick = r.random()
             if pick < 0.2:
                 store = ["if", self.value("bool", 2), [store], []]
@@ -380,6 +396,78 @@ class Generator:
         made.append(["if", test, [store()], [store()] if self.chance(0.7) else []])
         self.scope.append((y, "f32", "local"))
         return made
+
+    def skipped_store(self, array):
+        """Something that may trap or become tiny, and then a store that often
+        does not happen. Whoever tests only there forgets the first part."""
+        r = self.random
+        name, t, pick = self.name("t"), r.choice(("u64", "f32")), r.random()
+        found = [a for a in self.arrays if ELEMENT[a["element"]] == t and not a["store"]]
+        some = var("u64", r.choice(("w", "m")))
+        if found and pick < 0.45:
+            a = r.choice(found)
+            value = ["load", t, a["name"], binary("+", self.index(a), some)]
+            if t == "f32":
+                value = binary("*", value, const(t, 0x3F000000))
+        elif t == "f32":
+            value = binary(r.choice("*/"), self.leaf(t), const(t, r.choice((0x3F000000, 0x3F400000))))
+        elif pick < 0.7:
+            value = binary(r.choice("/%"), self.leaf(t), some)
+        else:
+            value = ["cast", t, ["cast", "u32", binary("*", self.loops[0], var("u64", "p"))]]
+        made = [["let", name, value]]
+        if self.chance(0.5):
+            self.scope.append((name, t, "local"))
+        store = ["store", array["name"], self.own(array), self.stored(array, 1)]
+        if self.chance(0.6):
+            made.append(["for", self.name("j"), const("u64", r.choice((0, 0, 1, 3))), var("u64", r.choice(("w", "m"))), [store]])
+        else:
+            made.append(["if", ["cmp", "bool", "==", var("u64", r.choice(("w", "m"))), const("u64", r.choice((2, 3, 5)))], [store], []])
+        return made
+
+    def counter_sum(self, array):
+        """Add up a loop counter or what follows it. Metal's compiler knows
+        the closed form of some of these sums and has crashed on them."""
+        r = self.random
+        self.cost = max(self.cost, 8)
+        t = r.choice(("u64", "u64", "i64"))
+        total, j, op = self.name("s"), self.name("j"), r.choice("++-")
+        step = ["cast", t, var("u64", j)] if t == "i64" else var(t, j)
+        body, made = [], [["let", total, const(t, 0) if self.chance(0.6) else self.constant(t)]]
+        pick = r.random()
+        if pick < 0.3:
+            # A factor that stays the same in this loop.
+            step = binary("*", step, self.leaf(t))
+        elif pick < 0.5:
+            other = self.name("x")
+            body.append(["let", other, binary(r.choice("*+"), step, const(t, r.choice((2, 3, 7))))])
+            step = var(t, other)
+        elif pick < 0.7:
+            other = self.name("c")
+            made.append(["let", other, const(t, 0)])
+            body.append(["set", other, binary("+", var(t, other), const(t, r.choice((1, 1, 2))))])
+            step = var(t, other)
+        end = r.choice((var("u64", "w"), const("u64", 9), binary("+", var("u64", "m"), binary("&", self.loops[-1], const("u64", 7)))))
+        if array and array["element"] == "u64" and t == "u64" and self.chance(0.4):
+            own = self.own(array)
+            body.append(["store", array["name"], own, binary(op, ["load", t, array["name"], own], step)])
+        else:
+            body.append(["set", total, binary(op, var(t, total), step)])
+        self.scope.append((total, t, "local"))
+        return made + [["for", j, const("u64", r.choice((0, 0, 1))), end, body]]
+
+    def moved_index(self, array, store):
+        """Move the index of a store in some iterations, so that two of them
+        may meet. The planner has to notice."""
+        r = self.random
+        at = self.name("at")
+        move = binary("+", var("u64", at), const("u64", 1))
+        if self.chance(0.5):
+            made = [["let", at, store[2]], ["if", self.value("bool", 1), [["set", at, move]], []]]
+        else:
+            made = [["let", at, binary("+", store[2], binary("%", self.value("u64", 1), const("u64", r.choice((2, 7)))))]]
+        store = ["store", array["name"], var("u64", at), exchange(store[3], store[2], var("u64", at))]
+        return made + [["if", ["cmp", "bool", "<", var("u64", at), ["len", "u64", array["name"]]], [store], []]]
 
     def constant_for(self, array):
         t = ELEMENT[array["element"]]
