@@ -256,6 +256,23 @@ class Edges(Checks):
                  ("a.*b.*c.*d", b"abc" * 9000, [0])]
         self.compare(cases, "pathological")
 
+    def test_logs(self):
+        """Texts long enough for a sample, whose lines share most of their
+        words. Starts of matches also turn up in the middle of lines."""
+        r = random.Random(f"{SEED}-5")
+        words = ["mu", "nu", "msg=mu", "ms=8", "ms=81", "12:3", "12:31:", "12:4", "T12:31:", "2026-12-10T12:39:", "svc=svc-07"]
+        def log(lines, minutes):
+            return b"".join(b"2026-12-10T12:%02d:%02dZ level=%s svc=svc-%02d ms=%d msg=%s\n" % (
+                minutes(i), i % 60, r.choice((b"INFO", b"WARN", b"ERROR")), r.randint(0, 31), r.randint(1, 999),
+                " ".join(r.choices(words, k=r.choice((1, 1, 1, 3)))).encode()) for i in range(lines))
+        texts = [log(600, lambda i: i // 60 % 60), log(700, lambda i: 30 + i % 2), log(500, lambda i: r.randint(0, 59)),
+                 log(900, lambda i: 10 * (i // 150)) + b"2026-12-10T12:31:00Z msg=mu"]
+        cases = [(pattern, text, [0, len(text) // 2]) for text in texts for pattern in (
+            r"(?m)^2026-12-10T12:3[0-9]:.*msg=mu$", r"(?m)^2026-12-10T12:3.*ms=8[0-9]{2} ", r"12:3[0-9]:.*msg=mu",
+            r"(?m)^.*msg=mu$", r"(?m)msg=mu$", r"(?m)^(2026-12-10T12:3|msg).*(mu|nu)$", r"(?m)(^2026.*|svc-07 )ms=8",
+            r"svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}", r"(?m)^[0-9]+-12-10T12:4", r"^2026-12-10T12:0.*msg=mu", r"(?m)T12:3[01]:\B.*$")]
+        self.compare(cases, "logs")
+
     def test_reading_far_ahead(self):
         """Searches that read on past each match in vain. count remembers
         where earlier ones have been. find starts afresh each time."""

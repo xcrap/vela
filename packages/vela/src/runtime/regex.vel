@@ -55,6 +55,9 @@ struct Pattern {
     // Matches stay inside one line and ignore the end of the text.
     lined: bool
     anchored: bool
+    // No match can begin before the next LF once a search is back at
+    // start, as in (?m)^a.
+    still: bool
 }
 
 const none = 0xffffffffffffffff
@@ -1439,10 +1442,19 @@ fn tabled(code: u64[], back: u64[], sets: u64[], map: u32[], sample: u8[], filte
 fn pack(code: u64[], back: u64[], sets: u64[], map: u32[], sample: u8[], next: u32[], prev: u32[],
         starts: u64[], backStarts: u64[], filters: u8[], reaches: u64[], literal: string, shape: Shape,
         complete: bool, backComplete: bool) -> Pattern {
+    still = complete && waits(next, starts[0], shape.columns, u64(map[10]))
     return Pattern(code, back, shape.entry, shape.backEntry, sets, map, freeze(sample), shape.columns, next, prev,
         complete, backComplete, starts[0], starts[1], starts[2], starts[3],
         backStarts[0], backStarts[1], backStarts[2], backStarts[3], literal, freeze(filters), reaches,
-        shape.prefixes, shape.windows, shape.least, shape.most, shape.lined, shape.anchored)
+        shape.prefixes, shape.windows, shape.least, shape.most, shape.lined, shape.anchored, still)
+}
+
+// Whether every byte but LF leaves a row as it is and the end of the text
+// does not match there. Columns 0 and 1 are the ends of text and line.
+fn waits(table: u32[], row: u64, columns: u64, newline: u64) -> bool {
+    if row == isDead || (u64(table[row]) & isMatched) != 0 { return false }
+    for column in 2..columns { if column != newline && u64(table[row + column]) != row { return false } }
+    return true
 }
 
 // ---- Scanning ----
@@ -1893,7 +1905,7 @@ fn countTable(p: Pattern, data: u8[]) -> u64 {
     at = 0
     while at < data.len && byLines(p) {
         filter = bestFilter(p)
-        if data.len - at > 16384 { filter = sampleFilters(p, data, at) }
+        if data.len - at > 16384 { filter = sampleFilters(p, data, at, true) }
         if filter.shape == 0 { break }
         until = at + stretchBytes
         while at < until && at < data.len {
@@ -2031,17 +2043,19 @@ const goodFilter = 14
 
 fn tableEnd(p: Pattern, data: u8[], from: u64, early: bool) -> u64 {
     if !byLines(p) { return prefixEnd(p, data, from, early) }
-    // Try the filter that suits most text on a few lines before taking a
-    // sample.
+    // A sample costs as much as reading many lines. Begin with the filter
+    // that suits most text, then sample the windows and then the probes.
     filter = bestFilter(p)
     at = from
     tries = 24
+    size = stretchBytes / 8
     while filter.shape != 0 {
-        hit = filteredEnd(p, data, at, at + stretchBytes, tries, filter, early)
+        hit = filteredEnd(p, data, at, at + size, tries, filter, early)
         if hit.end != none || hit.at >= data.len { return hit.end }
         at = hit.at
+        if data.len - at > 16384 { filter = sampleFilters(p, data, at, tries == none) }
+        if tries == none { size = stretchBytes }
         tries = none
-        if data.len - at > 16384 { filter = sampleFilters(p, data, at) }
     }
     return prefixEnd(p, data, at, early)
 }
@@ -2069,7 +2083,6 @@ const lineReach = 1024
 // many had no match. Only for patterns whose matches stay inside one line.
 // For those the end of a line is as good as the end of the text.
 fn filteredEnd(p: Pattern, data: u8[], from: u64, until: u64, tries: u64, filter: Filter, early: bool) -> Hit {
-    other = otherWindow(p, filter.slot)
     at = from
     left = tries
     while at < until && at < data.len && left != 0 {
@@ -2077,10 +2090,10 @@ fn filteredEnd(p: Pattern, data: u8[], from: u64, until: u64, tries: u64, filter
         hit = candidate(data, at, data.len, p.filters, filter.slot, filter.shape)
         if hit == data.len { return Hit(none, data.len) }
         begin = lineStart(data, hit, at)
-        if other != 0 {
+        if filter.other != 0 {
             // Go to the line of the next other window, if that is a later
             // one. The rarer window then sets the pace.
-            next = candidate(data, begin, data.len, p.filters, other, wordAt(p.reaches, other))
+            next = candidate(data, begin, data.len, p.filters, filter.other, filter.otherShape)
             if next == data.len { return Hit(none, data.len) }
             if next > hit {
                 end = newline(data, hit, next)
@@ -2103,7 +2116,9 @@ fn filteredEnd(p: Pattern, data: u8[], from: u64, until: u64, tries: u64, filter
         if first == none { continue }
         row = firstRow(p, contextBefore(data, first))
         if row == isDead { continue }
-        w = walk(view(data, 0, stop), first, p.map, p.next, row, none, early)
+        home = none
+        if p.still { home = p.start }
+        w = walk(view(data, 0, stop), first, p.map, p.next, row, home, early)
         if w.last != none { return Hit(w.last, w.last) }
     }
     return Hit(none, at)
@@ -2188,7 +2203,7 @@ fn visit(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut spans: 
             if stop < data.len { stop = stop + 1 }
         }
         at = stop
-        if filter.shape != 0 && matchStart(p, data, begin, stop, filter.slot, begin) == none { continue }
+        if filter.shape != 0 && matchStart(p, data, begin, stop, filter, begin) == none { continue }
         hit = lazyLine(p, data, begin, stop, mut table, mut memo)
         if hit != none {
             end = newline(data, hit, data.len)
@@ -2204,9 +2219,12 @@ fn visit(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut spans: 
 }
 
 // A window to look for and how. Without a shape every line must be read.
+// other is a second window that is worth a check, or 0.
 struct Filter {
     slot: u64
     shape: u64
+    other: u64
+    otherShape: u64
 }
 
 // The window with the rarest bytes.
@@ -2220,25 +2238,24 @@ fn bestFilter(p: Pattern) -> Filter {
             best = i
         }
     }
-    if score < goodFilter { return Filter(0, 0) }
-    return Filter(best, wordAt(p.reaches, best))
+    if score < goodFilter { return Filter(0, 0, 0, 0) }
+    other = otherWindow(p, best)
+    return Filter(best, wordAt(p.reaches, best), other, wordAt(p.reaches, other))
 }
 
 // Where a match in a line can begin, given the window already found in it,
 // or none if the line lacks another window. This costs far less than
 // walking the line through the table.
-fn matchStart(p: Pattern, data: u8[], begin: u64, stop: u64, slot: u64, hit: u64) -> u64 {
+fn matchStart(p: Pattern, data: u8[], begin: u64, stop: u64, filter: Filter, hit: u64) -> u64 {
     start = begin
     if p.prefixes != 0 {
         start = hit
-        if slot != 0 {
+        if filter.slot != 0 {
             start = candidate(data, begin, stop, p.filters, 0, wordAt(p.reaches, 0))
             if start == stop { return none }
         }
     }
-    other = wordAt(p.reaches, 8)
-    if other == slot { other = wordAt(p.reaches, 9) }
-    if other != 0 && candidate(data, begin, stop, p.filters, other, wordAt(p.reaches, other)) == stop { return none }
+    if filter.other != 0 && candidate(data, begin, stop, p.filters, filter.other, filter.otherShape) == stop { return none }
     return start
 }
 
@@ -2257,56 +2274,88 @@ fn otherWindow(p: Pattern, slot: u64) -> u64 {
     return other
 }
 
-// How often the bytes of one column of a pattern occur in a sample.
-fn tally(data: u8[], from: u64, stop: u64, map: u32[], mut counts: u64[]) {
-    i = from
-    while i < stop {
-        column = u64(map[data[i]])
-        counts[column] = counts[column] + 1
-        i = i + 13
-    }
-}
+// How many places of a text to look at before choosing probes.
+const probed = 1024
 
-// The shape of a window with the bytes that are rarest in a sample.
-fn tuned(filters: u8[], slot: u64, shape: u64, sample: u8[], counts: u64[]) -> u64 {
+// The shape of a window with the three probes that fit at the fewest places
+// of a sample. Bytes come in words, so how rare each one is does not tell
+// how rare they are together. In a log "msg=" is on every line. A search
+// looks at the low half of each byte first, and so does this count.
+fn tuned(data: u8[], from: u64, filters: u8[], slot: u64, shape: u64) -> u64 {
     size = shape >> 24
-    weights = array(size)
-    for i in 0..size {
-        base = slot * filterBytes + i * 32
-        weights[i] = 0
-        for column in 2..counts.len {
-            c = sample[column]
-            if (filters[base + (c & 15)] & filters[base + 16 + (c >> 4)]) != 0 { weights[i] = weights[i] + counts[column] }
+    if size < 4 || data.len - from < probed + windowBytes { return shape }
+    halves = array(16)
+    for p in 0..size {
+        for c in 0..16 { if filters[slot * filterBytes + p * 32 + c] != 0 { halves[c] = halves[c] | (1 << p) } }
+    }
+    // Each byte of near tells which positions one of the last eight bytes
+    // fits. Bit p of the set is where the window would have position p.
+    seen = array(256)
+    near = 0
+    for i in from..from + windowBytes { near = (near >> 8) | (halves[data[i] & 15] << 56) }
+    for i in from + windowBytes..from + windowBytes + probed {
+        set = ((near & 0x8040201008040201) * 0x0101010101010101) >> 56
+        seen[set] = seen[set] + 1
+        near = (near >> 8) | (halves[data[i] & 15] << 56)
+    }
+    // Let each set count the places that fit more than it asks for.
+    for p in 0..size {
+        for set in 0..1 << size { if ((set >> p) & 1) == 0 { seen[set] = seen[set] + seen[set | (1 << p)] } }
+    }
+    best = shape
+    fewest = none
+    for a in 2..size {
+        for b in 1..a {
+            for c in 0..b {
+                // Of equal choices take the one with the rarest bytes.
+                places = seen[(1 << a) | (1 << b) | (1 << c)] * 65536 + seen[1 << a] + seen[1 << b] + seen[1 << c]
+                if places < fewest {
+                    fewest = places
+                    best = (size << 24) | (a << 16) | (b << 8) | c
+                }
+            }
         }
     }
-    return probes(weights, size)
+    return best
 }
 
-// Count the lines that each filter would stop at in a sample. Checking a
-// line costs about as much as reading 500 bytes through the table.
-fn sampleFilters(p: Pattern, data: u8[], from: u64) -> Filter {
+// Count the lines that each filter would stop at in a sample and take the
+// two that stop least. Checking a line costs about as much as reading 500
+// bytes through the table.
+fn sampleFilters(p: Pattern, data: u8[], from: u64, tune: bool) -> Filter {
     stop = from + 8192
-    counts = array(p.columns)
-    tally(data, from, stop, p.map, mut counts)
     best = 0
-    chosen = 0
+    other = 0
     fewest = 30
+    fewer = 30
     for i in 1 - p.prefixes..p.windows + 1 {
         if wordAt(p.reaches, 4 + i) == 0 { continue }
-        shape = tuned(p.filters, i, wordAt(p.reaches, i), p.sample, counts)
         hits = 0
         at = from
-        while at < stop && hits < fewest {
-            at = newline(data, candidate(data, at, stop, p.filters, i, shape), stop) + 1
+        while at < stop && hits < fewer {
+            at = newline(data, candidate(data, at, stop, p.filters, i, wordAt(p.reaches, i)), stop) + 1
             if at <= stop { hits = hits + 1 }
         }
         if hits < fewest {
-            fewest = hits
+            other = best
+            fewer = fewest
             best = i
-            chosen = shape
+            fewest = hits
+        } else if hits < fewer {
+            other = i
+            fewer = hits
         }
     }
-    return Filter(best, chosen)
+    if fewest == 30 { return Filter(0, 0, 0, 0) }
+    // The start of a match has a check of its own.
+    if fewer == 30 { other = 0 }
+    shape = wordAt(p.reaches, best)
+    otherShape = wordAt(p.reaches, other)
+    if tune {
+        shape = tuned(data, from, p.filters, best, shape)
+        if other != 0 { otherShape = tuned(data, from, p.filters, other, otherShape) }
+    }
+    return Filter(best, shape, other, otherShape)
 }
 
 const stretchBytes = 1048576
@@ -2335,7 +2384,7 @@ fn visitTable(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut sp
         stretch = data.len
         if stretch - at > stretchBytes { stretch = at + stretchBytes }
         filter = bestFilter(p)
-        if stretch - at > 16384 && at - start >= blockBytes - block { filter = sampleFilters(p, data, at) }
+        if stretch - at > 16384 && at - start >= blockBytes - block { filter = sampleFilters(p, data, at, true) }
         while at < stretch && total < limit {
             stop = data.len
             if filter.shape != 0 {
@@ -2345,7 +2394,7 @@ fn visitTable(p: Pattern, data: u8[], start: u64, limit: u64, keep: bool, mut sp
                 stop = newline(data, hit, data.len)
                 if stop < data.len { stop = stop + 1 }
                 at = stop
-                first = matchStart(p, data, begin, stop, filter.slot, hit)
+                first = matchStart(p, data, begin, stop, filter, hit)
                 if first == none || !walkFrom(p, data, begin, first, stop) { continue }
                 total = total + 1
                 if keep { addLine(data, begin, stop, mut spans) }
@@ -2380,6 +2429,12 @@ fn walkFrom(p: Pattern, data: u8[], begin: u64, start: u64, stop: u64) -> bool {
     row = 0
     if start != begin { row = firstRow(p, contextBefore(data, start)) }
     if row == isDead { return false }
+    if p.still {
+        end = stop
+        if data[stop - 1] == 10 { end = stop - 1 }
+        w = walk(view(data, 0, end), start, p.map, p.next, row, p.start, true)
+        return w.last != none
+    }
     w = walkLines(data, start, stop, p.map, p.next, row)
     return w.last != none
 }
