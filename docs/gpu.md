@@ -132,7 +132,13 @@ These variables have an effect only in programs built with the flag.
 vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 ```
 
-The device gives each iteration of a loop its own thread, and a single thread is slower than the CPU. So a loop with fewer than about 20 iterations stays on the CPU, whatever its inner loops do. The same holds for a loop in which one iteration alone would need more than a tenth of a second. Long loops are sent in pieces to keep the screen responsive, but an iteration cannot be split. The trace shows `reason=cost` with `detail=few_iterations` or `detail=long_iterations`. With `force` and `require` such a loop still runs on the device. The screen can freeze until it ends, and macOS may stop it. The estimate does not know the length of every inner loop, for example of a `while`, or of a `for` with a division in its range. If such an inner loop is very long, the loop around it can do the same without these settings.
+The device gives each iteration of a loop its own thread, and a single thread is slower than the CPU. So a loop with fewer than about 20 iterations stays on the CPU, whatever its inner loops do. Long loops are sent in pieces to keep the screen responsive, but an iteration cannot be split, and the screen can stand still while it runs. So the estimated time of one iteration on the device decides as well:
+
+- Up to a tenth of a second, the loop may use the device.
+- Up to half a second, it may do so only if the estimate promises at least ten times the speed of the CPU. That takes at least 200 iterations. Such a loop can cause a short hitch on the screen. With more than 4,096 iterations it runs in several pieces and can cause several hitches in a row.
+- Above half a second, it stays on the CPU.
+
+For a loop that stays on the CPU, the trace shows `reason=cost` with `detail=few_iterations` or `detail=long_iterations`. With `force` and `require` such a loop still runs on the device. The screen can freeze until it ends, and macOS may stop it. The estimate does not know the length of every inner loop, for example of a `while`, or of a `for` with a division in its range. If such an inner loop is very long, the loop around it can do the same without these settings.
 
 A group of steps prints one `batch` line with the number of steps and dispatches instead of a line for each loop. `steps` is the number of steps that were offered. If the step loop ends early with `break`, only `dispatches` shows how much ran. Both kinds of lines are printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
 
@@ -184,7 +190,8 @@ A size is rejected if any program returns a different checksum or if a device ru
 - Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.
 - No sum or other reduction over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
 - Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
-- A loop with fewer than about 20 iterations, or with iterations that would each need more than a tenth of a second on the device, stays on the CPU by default. `VELA_GPU=force` and `VELA_GPU=require` run it on the device anyway, where it can [freeze the screen](#controls-and-evidence) until it ends.
+- A loop with fewer than about 20 iterations, or with iterations that would each need more than half a second on the device, stays on the CPU by default. `VELA_GPU=force` and `VELA_GPU=require` run it on the device anyway, where it can [freeze the screen](#controls-and-evidence) until it ends.
+- A loop with at least 200 iterations of a tenth to half a second each can run on the device by default and make the screen [stand still for a moment](#controls-and-evidence), several times in a row if it is long.
 - The first run of a long loop starts in small pieces if the planner cannot bound its length, to keep the device free for the screen. It can take noticeably longer than in one piece. If some iterations run far longer than the ones before them, a single piece can still hold the device for longer than intended. A loop with a known bound starts whole, unless it is very long.
 - If the planner fails, the build prints one warning and produces the ordinary program. Like any program without an eligible loop, it then contains no GPU code, so even `VELA_GPU=require` has no effect on it.
 - The CPU waits for the device after each loop or [group of steps](#loops-over-time-steps). Nothing runs on both at once.
