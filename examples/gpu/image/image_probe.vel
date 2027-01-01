@@ -1,0 +1,202 @@
+// Runs single operations for image_test.py and stores every input and output
+// element as a 32-bit little-endian word.
+//
+//   image_probe OUTPUT BYTES CASE...
+//
+// A case is nine numbers separated by commas: operation, width, height, start,
+// seed and four parameters. Inputs begin at element `start` of a larger array,
+// so a nonzero start passes a view.
+import scan
+import pixels
+
+const cells = 9
+
+struct Cursor { at: u64 }
+
+fn put(mut file: u8[], c: Cursor, word: u64) -> Cursor {
+    file[c.at] = word & 255
+    file[c.at + 1] = (word >> 8) & 255
+    file[c.at + 2] = (word >> 16) & 255
+    file[c.at + 3] = (word >> 24) & 255
+    return Cursor(c.at + 4)
+}
+
+fn putPixels(mut file: u8[], start: Cursor, pixels: u32[]) -> Cursor {
+    c = start
+    for p in pixels { c = put(mut file, c, u64(p)) }
+    return c
+}
+
+fn putPlane(mut file: u8[], start: Cursor, plane: u8[]) -> Cursor {
+    c = start
+    for p in plane { c = put(mut file, c, p) }
+    return c
+}
+
+// Seed 0 pairs every channel value with every alpha. Other seeds are random,
+// with many pixels fully opaque or transparent.
+fn fill(mut pixels: u32[], start: u64, seed: u64) {
+    state = seed * 2654435761 + 12345
+    for i in 0..pixels.len {
+        state = state * 6364136223846793005 + 1442695040888963407
+        word = (state >> 29) & 4294967295
+        pick = (state >> 61)
+        if pick == 0 { word = word & 16777215 }
+        if pick == 1 { word = word | 4278190080 }
+        if seed == 0 {
+            n = i - start
+            value = n & 255
+            word = value | ((255 - value) << 8) | (((value * 7 + 3) & 255) << 16) | (((n >> 8) & 255) << 24)
+        }
+        pixels[i] = u32(word)
+    }
+}
+
+fn fillPlane(mut plane: u8[], seed: u64) {
+    state = seed * 2654435761 + 54321
+    for i in 0..plane.len {
+        state = state * 6364136223846793005 + 1442695040888963407
+        plane[i] = state >> 56
+    }
+}
+
+// Signed convolution weights between -16 and 15.
+fn fillWeights(mut weights: u64[], seed: u64) {
+    state = seed + 99
+    for i in 0..weights.len {
+        state = state * 6364136223846793005 + 1442695040888963407
+        weights[i] = u64(i64(state >> 59) - 16)
+    }
+}
+
+fn numbers(spec: string, mut out: vector) {
+    at = 0
+    while at < spec.len {
+        n = scan.integer(spec, at)
+        if n.end == at { fail("bad case " + spec) }
+        push(mut out, u64(n.value))
+        at = n.end + 1
+    }
+    if out.len != cells { fail("bad case " + spec) }
+}
+
+fn blurWeights(kind: u64, radius: u64) -> u32[] {
+    if kind == 0 { return pixels.boxWeights(radius) }
+    return pixels.gaussianWeights(radius)
+}
+
+fn run(spec: string, mut file: u8[], begin: Cursor) -> Cursor {
+    c = begin
+    v = vector()
+    numbers(spec, mut v)
+    op = v[0]
+    width = v[1]
+    height = v[2]
+    start = v[3]
+    seed = v[4]
+    count = width * height
+    whole = start == 0
+    spare = 0
+    if start != 0 { spare = start + 3 }
+    input = u32s(count + spare)
+    fill(mut input, start, seed)
+    out = u32s(count)
+
+    if op == 7 {
+        plane = heap(count + spare)
+        edges = heap(count)
+        fillPlane(mut plane, seed)
+        if whole { pixels.sobel(plane, mut edges, width, height) } else { pixels.sobel(view(plane, start, count), mut edges, width, height) }
+        c = putPlane(mut file, c, view(plane, start, count))
+        return putPlane(mut file, c, edges)
+    }
+    if op == 9 {
+        pixels.mandelbrot(mut out, width, height, f32(0.0 - 0.6), f32(0.1), f32(3.0 / f64(width + 1)), v[5])
+        return putPixels(mut file, c, out)
+    }
+    if op == 10 {
+        pixels.testCard(mut out, width, height, u32(seed))
+        return putPixels(mut file, c, out)
+    }
+
+    c = putPixels(mut file, c, view(input, start, count))
+    if op == 0 {
+        if whole { pixels.premultiply(input, mut out) } else { pixels.premultiply(view(input, start, count), mut out) }
+    }
+    if op == 1 {
+        if whole { pixels.grayscale(input, mut out) } else { pixels.grayscale(view(input, start, count), mut out) }
+    }
+    if op == 2 {
+        plane = heap(count)
+        if whole { pixels.lumaPlane(input, mut plane) } else { pixels.lumaPlane(view(input, start, count), mut plane) }
+        return putPlane(mut file, c, plane)
+    }
+    if op == 3 {
+        if whole {
+            pixels.adjust(input, mut out, i64(v[5]), i64(v[6]))
+        } else {
+            pixels.adjust(view(input, start, count), mut out, i64(v[5]), i64(v[6]))
+        }
+    }
+    if op == 4 {
+        bottom = u32s(count + spare)
+        fill(mut bottom, start, seed + 1)
+        c = putPixels(mut file, c, view(bottom, start, count))
+        if whole {
+            pixels.over(input, bottom, mut out)
+        } else {
+            pixels.over(view(input, start, count), view(bottom, start, count), mut out)
+        }
+    }
+    if op == 5 || op == 6 {
+        weights = blurWeights(v[5], v[6])
+        if op == 5 {
+            if whole {
+                pixels.blurRows(input, mut out, width, height, weights)
+            } else {
+                pixels.blurRows(view(input, start, count), mut out, width, height, weights)
+            }
+        } else {
+            if whole {
+                pixels.blurColumns(input, mut out, width, height, weights)
+            } else {
+                pixels.blurColumns(view(input, start, count), mut out, width, height, weights)
+            }
+        }
+    }
+    if op == 8 {
+        weights = array(25)
+        fillWeights(mut weights, seed)
+        for w in weights { c = put(mut file, c, w & 4294967295) }
+        if whole {
+            pixels.convolve(input, mut out, width, height, weights, i64(v[7]), i64(v[8]))
+        } else {
+            pixels.convolve(view(input, start, count), mut out, width, height, weights, i64(v[7]), i64(v[8]))
+        }
+    }
+    return putPixels(mut file, c, out)
+}
+
+fn main() {
+    if arg(1) == "mismatch" {
+        input = u32s(4)
+        out = u32s(3)
+        pixels.premultiply(input, mut out)
+    }
+    if arg(1) == "shape" {
+        input = u32s(4)
+        out = u32s(4)
+        even = pixels.boxWeights(1)
+        pixels.blurRows(input, mut out, 4294967296, 4294967296, even)
+    }
+    size = scan.integer(arg(2), 0)
+    file = heap(u64(size.value))
+    c = Cursor(0)
+    n = 3
+    while arg(n) != "" {
+        c = run(arg(n), mut file, c)
+        n = n + 1
+    }
+    if c.at != file.len { fail("wrong output size") }
+    writeBlob(arg(1), freeze(file))?
+}
