@@ -1,8 +1,8 @@
 # Comparing Vela on the Blood homepage workloads
 
-The [interactive results](https://xcrap.github.io/vela/benchmarks/) cover all 21 rows on [Blood’s benchmark page](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159). We run Vela, Blood, Rust and the specialist tools on the same host. Tool versions, search inputs and measurement boundaries can differ from Blood’s published numbers. Use the results within each row. The [nine native suites](../results/v0.9-linux-churn/speed/README.md) include a separate strict CPU comparison.
+The [interactive results](https://xcrap.github.io/vela/benchmarks/) cover all 21 rows on [Blood’s benchmark page](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159). We run Vela, Blood, Rust and the specialist tools on the same host. Tool versions, search inputs and measurement boundaries can differ from Blood’s published numbers. Use the results within each row. The [nine native suites](../results/v0.9-linux-churn/arrays/README.md) include a separate strict CPU comparison.
 
-The [latest public samples](../results/v0.9-linux-churn/speed/public/README.md) use `da2a67f`. See [Latest](https://xcrap.github.io/vela/benchmarks/#speed) for the 12-pair tests against `cede0ae`. The other build tabs preserve the earlier comparisons.
+The [latest public samples](../results/v0.9-linux-churn/arrays/public/README.md) use `8d93a88`. See [Latest](https://xcrap.github.io/vela/benchmarks/#speed) for the 12-pair tests against `da2a67f`. The other build tabs preserve the earlier comparisons.
 
 ## Scope
 

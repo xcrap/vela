@@ -47,49 +47,49 @@
   <div>
    <div class="label">Matched runs &nbsp; / &nbsp; Linux x86-64</div>
    <h2 id="builds-title">Before &amp; after.</h2>
-   <p>Latest compares <a href="https://github.com/xcrap/vela/commit/cede0ae1947480bd999550895cbf195c067ce91c">cede0ae</a> with <a href="https://github.com/xcrap/vela/commit/da2a67fde261fc32cf46f2562a6448787a24db4f">da2a67f</a>. Negative values mean less time. The last column counts pairs in which the new build ran faster. The other tabs show <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/README.md#matched-vela-builds">earlier experiments</a>.</p>
+   <p>Latest compares <a href="https://github.com/xcrap/vela/commit/da2a67fde261fc32cf46f2562a6448787a24db4f">da2a67f</a> with <a href="https://github.com/xcrap/vela/commit/8d93a889eb40185ae48b6c4acc7e2d472a7f9dfa">8d93a88</a>. Negative values mean less time. The last column counts pairs in which the new build ran faster. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md">previous run</a> or use the other tabs for <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/README.md#matched-vela-builds">earlier experiments</a>.</p>
   </div>
   <div id="pair-picker" role="group" aria-label="Compare Vela builds"></div>
  </div>
  <!-- measured builds -->
 <section class="pair-set" id="speed"><h3>Latest</h3>
-<p>Twelve pairs per workload on one CPU. We alternated <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md#two-vela-builds">the two builds</a> and checked the answers on every run. Compare all three languages below or see <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md#whole-process-cpu-time">whole-process CPU time</a>.</p>
+<p>Twelve pairs per workload on one CPU. We alternated <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/README.md#two-vela-builds">the two builds</a> and checked the answers on every run. Compare all three languages below or see <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/README.md#whole-process-cpu-time">whole-process CPU time</a>.</p>
 <div class="build-row label" aria-hidden="true"><span>Workload ↗</span><span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/paired.json">Heapsort ↗</a><span><b>Before </b>643.369 ms</span><span><b>After </b>327.201 ms</span><span class="change less"><i aria-hidden="true" style="--span:49.143%"></i><b>Time change </b>−49.1%</span><span><b>Quicker pairs </b>12 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/paired.json">N-body ↗</a><span><b>Before </b>175.599 ms</span><span><b>After </b>160.624 ms</span><span class="change less"><i aria-hidden="true" style="--span:8.528%"></i><b>Time change </b>−8.5%</span><span><b>Quicker pairs </b>8 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/paired.json">Mixed allocations ↗</a><span><b>Before </b>60.631 ms</span><span><b>After </b>54.631 ms</span><span class="change less"><i aria-hidden="true" style="--span:9.896%"></i><b>Time change </b>−9.9%</span><span><b>Quicker pairs </b>8 / 12</span></div>
-<details class="rivals" id="nbody"><summary>Heapsort, N-body and allocation on two schedules</summary>
-<p>In an <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/README.md#n-body">earlier comparison</a> on one CPU, Vela took 231.36 ms before the changes, 178.81 ms with counted loops and 175.56 ms with load folding. The third build beat the first in 17 of 18 rounds.</p><p>The table compares the latest build with Blood and Rust. N-body uses five bodies, two million steps and ten pair interactions per step. Each worker reports its median elapsed time in milliseconds across five passes. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/full.json">full run</a> rotated all six worker orders once. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/repeat.json">one-CPU run</a> rotated them twice. A separate <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#n-body-state-check">state check</a> matched all 252 words before and after optimization. Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/paired.json">Mixed allocations ↗</a><span><b>Before </b>52.797 ms</span><span><b>After </b>52.246 ms</span><span class="change less"><i aria-hidden="true" style="--span:1.042%"></i><b>Time change </b>−1.0%</span><span><b>Quicker pairs </b>7 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/paired.json">N-body ↗</a><span><b>Before </b>144.945 ms</span><span><b>After </b>132.786 ms</span><span class="change less"><i aria-hidden="true" style="--span:8.389%"></i><b>Time change </b>−8.4%</span><span><b>Quicker pairs </b>10 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/paired.json">JSON events ↗</a><span><b>Before </b>9.679 ms</span><span><b>After </b>8.926 ms</span><span class="change less"><i aria-hidden="true" style="--span:7.780%"></i><b>Time change </b>−7.8%</span><span><b>Quicker pairs </b>9 / 12</span></div>
+<details class="rivals" id="nbody"><summary>Allocation, N-body and JSON on two schedules</summary>
+<p>In an <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/README.md#n-body">earlier comparison</a> on one CPU, Vela took 231.36 ms before the changes, 178.81 ms with counted loops and 175.56 ms with load folding. The third build beat the first in 17 of 18 rounds.</p><p>The table compares the latest build with Blood and Rust. N-body uses five bodies, two million steps and ten pair interactions per step. Each worker reports its median elapsed time in milliseconds across five passes. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/full.json">full run</a> rotated all six worker orders once. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/repeat.json">one-CPU run</a> rotated them twice. A separate <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#n-body-state-check">state check</a> matched all 252 words before and after optimization. Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="Rival timings"><table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th></tr></thead><tbody>
-<tr><th scope="row">Heapsort · full</th>
-<td><span style="--extent:60.95%">353.600</span></td>
-<td><strong style="--extent:46.95%">272.375</strong></td>
-<td><span style="--extent:100.00%">580.175</span></td>
-</tr>
-<tr><th scope="row">Heapsort · pinned</th>
-<td><span style="--extent:76.10%">306.547</span></td>
-<td><strong style="--extent:65.56%">264.075</strong></td>
-<td><span style="--extent:100.00%">402.801</span></td>
-</tr>
-<tr><th scope="row">N-body · full</th>
-<td><span style="--extent:99.54%">152.120</span></td>
-<td><strong style="--extent:72.30%">110.485</strong></td>
-<td><span style="--extent:100.00%">152.823</span></td>
-</tr>
-<tr><th scope="row">N-body · pinned</th>
-<td><span style="--extent:100.00%">168.967</span></td>
-<td><strong style="--extent:70.46%">119.052</strong></td>
-<td><span style="--extent:97.33%">164.451</span></td>
-</tr>
 <tr><th scope="row">Mixed allocations · full</th>
-<td><span style="--extent:100.00%">57.824</span></td>
-<td><span style="--extent:63.37%">36.645</span></td>
-<td><strong style="--extent:60.37%">34.907</strong></td>
+<td><span style="--extent:100.00%">54.230</span></td>
+<td><span style="--extent:80.77%">43.803</span></td>
+<td><strong style="--extent:76.28%">41.365</strong></td>
 </tr>
 <tr><th scope="row">Mixed allocations · pinned</th>
-<td><span style="--extent:100.00%">62.159</span></td>
-<td><span style="--extent:68.82%">42.778</span></td>
-<td><strong style="--extent:58.29%">36.235</strong></td>
+<td><span style="--extent:100.00%">57.927</span></td>
+<td><span style="--extent:69.27%">40.127</span></td>
+<td><strong style="--extent:59.12%">34.244</strong></td>
+</tr>
+<tr><th scope="row">N-body · full</th>
+<td><span style="--extent:92.48%">143.973</span></td>
+<td><strong style="--extent:74.24%">115.570</strong></td>
+<td><span style="--extent:100.00%">155.674</span></td>
+</tr>
+<tr><th scope="row">N-body · pinned</th>
+<td><span style="--extent:90.46%">137.652</span></td>
+<td><strong style="--extent:77.98%">118.662</strong></td>
+<td><span style="--extent:100.00%">152.174</span></td>
+</tr>
+<tr><th scope="row">JSON events · full</th>
+<td><span style="--extent:21.61%">8.716</span></td>
+<td><strong style="--extent:15.24%">6.149</strong></td>
+<td><span style="--extent:100.00%">40.339</span></td>
+</tr>
+<tr><th scope="row">JSON events · pinned</th>
+<td><span style="--extent:24.38%">8.127</span></td>
+<td><strong style="--extent:18.00%">6.000</strong></td>
+<td><span style="--extent:100.00%">33.341</span></td>
 </tr>
 </tbody></table></div></details>
 </section>
@@ -535,11 +535,11 @@
  <p>We ran optimized Vela 0.9.0-dev, Blood 0.0.24 and Rust 1.101.0 programs one at a time on a shared AMD EPYC 9V74 running Linux. We used the tasks on <a href="https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159">Blood’s benchmark page</a> and reran the programs here. Hardware, tool versions and measurement boundaries affect the results.</p>
  <h3>02 &nbsp; Reading the bars</h3>
  <p>In the comparison charts, each row starts at zero and ends at its largest value. Times are medians, including process startup and input handling. The samples view shows the spread. Expand a comparison to see how much more (+) or less (−) time or space the Vela build used relative to each other program. Small gaps can reverse on another run. The two CLI tasks each have two specialist comparisons. We show them separately and use the same underlying samples.</p>
- <p>Expand the change in Vela’s time in the seven charts above to compare 2459f8c with da2a67f. The bars show each build’s median. In the before-and-after chart, the center line marks zero change. Yellow extends left when a task took less time. Black extends right when it took more. We alternate which version runs first for decimals, streaming JSON and the JSON filter. Those trials use separate samples from the main charts. Source and folder search include both versions in the same run. The fifteen runtime workloads alternate both versions over twelve pairs and measure the median of five passes inside each process. See <a href="../docs/measurements.html#bitset">bitset and allocation times</a> for the comparison with Rust and Blood.</p>
+ <p>Expand the change in Vela’s time in the seven charts above to compare da2a67f with 8d93a88. The bars show each build’s median. In the before-and-after chart, the center line marks zero change. Yellow extends left when a task took less time. Black extends right when it took more. We alternate which version runs first for decimals, streaming JSON and the JSON filter. Those trials use separate samples from the main charts. Source and folder search include both versions in the same run. The fifteen runtime workloads alternate both versions over twelve pairs and measure the median of five passes inside each process. See <a href="../docs/measurements.html#bitset">bitset and allocation times</a> for the comparison with Rust and Blood.</p>
  <p>In the earlier experiments, open “Check the repeat” to compare the first run with a second run on one logical CPU. Each run has eight pairs per decimal input and for the JSON filter, and twelve pairs per JSON stream and runtime workload. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/streams/README.md#follow-up-on-the-json-streams">JSON follow-up</a> also reports CPU time.</p>
  <h3>03 &nbsp; What the results cover</h3>
  <p>Some programs call external libraries. Their labels identify the adapter. The size comparison counts the entire compressed module. These observations are separate from our <a href="../docs/measurements.html#linux-09">strict CPU tests</a>, which require a repeatable advantage of at least 3% against each rival.</p>
- <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-churn/speed">Raw data ↗</a></div>
+ <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-churn/arrays">Raw data ↗</a></div>
  </div>
 </section>
 </main>

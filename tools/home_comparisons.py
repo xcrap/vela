@@ -396,19 +396,19 @@ def process_table(*, cpu):
     return "\n".join(out)
 
 
-LATEST = {"heapsort": "Heapsort", "nbody": "N-body", "alloc_churn_mixed": "Mixed allocations"}
+LATEST = {"alloc_churn_mixed": "Mixed allocations", "nbody": "N-body", "json_parse": "JSON events"}
 
 
 def latest_changes():
-    return native_changes("speed/paired.json", LATEST, REPORTS / "fold", REPORTS / "speed")
+    return native_changes("arrays/paired.json", LATEST, REPORTS / "speed", REPORTS / "arrays")
 
 
 def nbody_table(base):
-    full = read("speed/full.json")
-    repeat = read("speed/repeat.json")
-    require(repeat["full_sha256"] == sha256((REPORTS / "speed/full.json").read_bytes()).hexdigest(),
+    full = read("arrays/full.json")
+    repeat = read("arrays/repeat.json")
+    require(repeat["full_sha256"] == sha256((REPORTS / "arrays/full.json").read_bytes()).hexdigest(),
             "repeat source")
-    require(full["samples_per_process"] == 5 and read("speed/paired.json")["cpus"] == [repeat["cpu"]],
+    require(full["samples_per_process"] == 5 and read("arrays/paired.json")["cpus"] == [repeat["cpu"]],
             "same CPU for both repeats")
     rows = []
     for key, title in LATEST.items():
@@ -432,11 +432,11 @@ def nbody_table(base):
             f'with load folding. The third build beat the first in {lower} of 18 rounds.</p>'
             "<p>The table compares the latest build with Blood and Rust. N-body uses five bodies, two million steps and ten pair interactions per step. "
             "Each worker reports its median elapsed time in milliseconds across five passes. "
-            f'The <a href="{base}speed/full.json">full run</a> rotated all six worker orders once. '
-            f'The <a href="{base}speed/repeat.json">one-CPU run</a> rotated them twice. '
+            f'The <a href="{base}arrays/full.json">full run</a> rotated all six worker orders once. '
+            f'The <a href="{base}arrays/repeat.json">one-CPU run</a> rotated them twice. '
             f'A separate <a href="{base}runtime/README.md#n-body-state-check">state check</a> '
             'matched all 252 words before and after optimization. ')
-    return rival_table(rows, title="Heapsort, N-body and allocation on two schedules", note=note, anchor=' id="nbody"')
+    return rival_table(rows, title="Allocation, N-body and JSON on two schedules", note=note, anchor=' id="nbody"')
 
 
 def rival_table(rows, *, title="Compare with Blood and Rust", anchor="",
@@ -559,9 +559,9 @@ def build_table(groups):
     base = f"https://github.com/xcrap/vela/blob/main/bench/results/{REPORTS.name}/"
     sections = [
         ("speed", "Latest", latest_changes(),
-         f'Twelve pairs per workload on one CPU. We alternated <a href="{base}speed/README.md#two-vela-builds">'
+         f'Twelve pairs per workload on one CPU. We alternated <a href="{base}arrays/README.md#two-vela-builds">'
          'the two builds</a> and checked the answers on every run. Compare all three languages below or '
-         f'see <a href="{base}speed/README.md#whole-process-cpu-time">whole-process CPU time</a>.'),
+         f'see <a href="{base}arrays/README.md#whole-process-cpu-time">whole-process CPU time</a>.'),
         ("parsing", "Parsing", pairs("floats") + [("JSON filter", filters[0][1])] + pairs("json"),
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
@@ -607,7 +607,7 @@ def with_builds(html, groups):
     return html[:html.index(start)+len(start)] + "\n" + build_table(groups) + "\n" + html[html.index(end):]
 
 
-def render(current=REPORTS / "speed/public", previous=REPORTS):
+def render(current=REPORTS / "arrays/public", previous=REPORTS / "speed/public"):
     def sample(path):
         return json.loads((current / path).read_bytes())
 

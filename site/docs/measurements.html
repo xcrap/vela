@@ -115,21 +115,45 @@
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Benchmark data</h1>
 <h2 id="linux-09"><a href="#linux-09">Linux x86-64 · 0.9 development</a></h2>
-<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/da2a67fde261fc32cf46f2562a6448787a24db4f">self-hosted Vela <code>da2a67f</code></a>, Rust 1.101.0 and Blood 0.0.24. Vela beat both rivals on <strong>9 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>8 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md">full report</a> includes every sample and the replay commands.</p>
+<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/8d93a889eb40185ae48b6c4acc7e2d472a7f9dfa">self-hosted Vela <code>8d93a88</code></a>, Rust 1.101.0 and Blood 0.0.24. Vela beat both rivals on <strong>13 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>10 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/README.md">full report</a> includes every sample and the replay commands.</p>
 <p>The strict gate failed. Each CPU comparison requires a repeatable reduction of at least 3% in median CPU time. The 41 elapsed medians describe one run and have no pass threshold.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Native suite</th><th>Ahead of both</th><th>vs Rust</th><th>vs Blood</th></tr></thead><tbody>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/kernels.json">Kernels</a></td><td>7/13</td><td>8 / 5 / 0</td><td>7 / 6 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 2 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/apps.json">Applications</a></td><td>0/6</td><td>1 / 5 / 0</td><td>0 / 6 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/http.json">HTTP GET</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/full.json">Upstream elapsed</a></td><td>8/41</td><td>16 / 0 / 25</td><td>10 / 0 / 31</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/kernels.json">Kernels</a></td><td>9/13</td><td>9 / 3 / 1</td><td>9 / 4 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 2 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/apps.json">Applications</a></td><td>2/6</td><td>2 / 2 / 2</td><td>2 / 3 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/http.json">HTTP GET</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/full.json">Upstream elapsed</a></td><td>10/41</td><td>18 / 0 / 23</td><td>12 / 0 / 29</td></tr>
 </tbody></table></div>
+<h3 id="array-init"><a href="#array-init">Mixed allocation, N-body and JSON</a></h3>
+<p>We alternated <code>da2a67f</code> and <code>8d93a88</code> on one logical CPU. Each process reported the median time of five passes. The final column counts how often the new build ran faster. See the <a href="../benchmarks/#speed">paired charts</a> and <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/README.md#two-vela-builds">optimizer changes</a>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Before (ms)</th><th>After (ms)</th><th>Change</th><th>Quicker pairs</th></tr></thead><tbody>
+<tr><td>Mixed allocations</td><td>52.797</td><td>52.246</td><td>-1.0%</td><td>7/12</td></tr>
+<tr><td>N-body</td><td>144.945</td><td>132.786</td><td>-8.4%</td><td>10/12</td></tr>
+<tr><td>JSON events</td><td>9.679</td><td>8.926</td><td>-7.8%</td><td>9/12</td></tr>
+</tbody></table></div>
+<p>The new build was quicker on N-body in 10 of 12 pairs and on JSON events in 9. Mixed allocation improved by 1.0% and was quicker in 7 pairs, a small and inconsistent change. On both three-language schedules, Vela finished ahead of Rust and behind Blood for N-body and JSON events. Mixed allocation trailed both. All times are elapsed medians in milliseconds. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/public/README.md">21 public comparisons</a> include search, JSON, compression, decimals, images and WebAssembly size.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Vela</th><th>Rust</th><th>Blood</th><th>Vela pinned</th><th>Rust pinned</th><th>Blood pinned</th></tr></thead><tbody>
+<tr><td>Mixed allocations</td><td>54.230</td><td>41.365</td><td>43.803</td><td>57.927</td><td>34.244</td><td>40.127</td></tr>
+<tr><td>N-body</td><td>143.973</td><td>155.674</td><td>115.570</td><td>137.652</td><td>152.174</td><td>118.662</td></tr>
+<tr><td>JSON events</td><td>8.716</td><td>40.339</td><td>6.149</td><td>8.127</td><td>33.341</td><td>6.000</td></tr>
+</tbody></table></div>
+
+<h3 id="decimal-inputs"><a href="#decimal-inputs">Decimal and JSON inputs</a></h3>
+<p>The same two Vela builds took turns reading three complete JSON documents and two files of decimal numbers. Each row shows median milliseconds per pass. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/arrays/public/README.md#decimal-and-json-changes">paired samples</a> are separate from the three-language comparison.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Input</th><th>Before (ms)</th><th>After (ms)</th><th>Change</th><th>Quicker pairs</th></tr></thead><tbody>
+<tr><td>GSoC 2018</td><td>6.9217</td><td>7.5882</td><td>+9.6%</td><td>6/12</td></tr>
+<tr><td>Canada</td><td>12.2860</td><td>12.4711</td><td>+1.5%</td><td>5/12</td></tr>
+<tr><td>CITM catalog</td><td>3.6178</td><td>3.3629</td><td>-7.0%</td><td>8/12</td></tr>
+<tr><td>Map coordinates</td><td>23.3653</td><td>19.9983</td><td>-14.4%</td><td>4/8</td></tr>
+<tr><td>Long decimals</td><td>134.8844</td><td>142.3590</td><td>+5.5%</td><td>3/8</td></tr>
+</tbody></table></div>
+<p>CITM took less time in 8 of 12 pairs. Long decimals took more time in 5 of 8. The GSoC and map coordinate medians moved in opposite directions, but each split its pairs evenly. GSoC contains no numbers, so it only tests the structural and string paths of the reader.</p>
 <h3 id="tree-walks"><a href="#tree-walks">Tree walks, registers and allocation</a></h3>
-<p>We alternated <code>cede0ae</code> and <code>da2a67f</code> on one logical CPU. Each process reported the median time of five passes. The final column counts how often the new build ran faster. See the <a href="../benchmarks/#speed">paired charts</a> and <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md#two-vela-builds">optimizer changes</a>.</p>
+<p>We alternated <code>cede0ae</code> and <code>da2a67f</code> on one logical CPU. Each process reported the median time of five passes. The final column counts how often the new build ran faster. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md#two-vela-builds">earlier measurements</a> and <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/speed/README.md#two-vela-builds">optimizer changes</a>.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Before (ms)</th><th>After (ms)</th><th>Change</th><th>Quicker pairs</th></tr></thead><tbody>
 <tr><td>Heapsort</td><td>643.369</td><td>327.201</td><td>-49.1%</td><td>12/12</td></tr>
 <tr><td>N-body</td><td>175.599</td><td>160.624</td><td>-8.5%</td><td>8/12</td></tr>

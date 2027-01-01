@@ -98,17 +98,17 @@ class Dashboard(unittest.TestCase):
 
     def test_latest_pairs(self):
         rows = charts.latest_changes()
-        self.assertEqual([name for name, _ in rows], ["Heapsort", "N-body", "Mixed allocations"])
-        path = "speed/paired.json"
+        self.assertEqual([name for name, _ in rows], ["Mixed allocations", "N-body", "JSON events"])
+        path = "arrays/paired.json"
         report = charts.read(path)
         original = charts.read
         with patch.object(charts, "read", lambda key: report if key == path else original(key)):
-            report["cases"]["heapsort"]["samples"][0]["after"] = False
+            report["cases"]["json_parse"]["samples"][0]["after"] = False
             with self.assertRaises(ValueError):
                 charts.latest_changes()
 
     def test_nbody_repeat(self):
-        path = "speed/repeat.json"
+        path = "arrays/repeat.json"
         report = charts.read(path)
         case = report["cases"]["nbody"]
         html = charts.nbody_table("/")

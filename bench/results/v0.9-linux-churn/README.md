@@ -33,6 +33,8 @@ The [load folding follow-up](fold/README.md) reruns all nine native suites and c
 
 The [tree walk and register update](speed/README.md) compares the next two Vela builds and reruns the native and public benchmarks.
 
+The [allocation and arithmetic report](arrays/README.md) compares mixed allocation, N-body and JSON events on two schedules. It also covers the latest decimal and streaming JSON results.
+
 ## What changed
 
 - [Arena tracing and sweeping](https://github.com/xcrap/vela/commit/b5f2f67f46164363ff1a87cb59af3df1f5a8ff59) check pointer bounds and process adjacent marked blocks on x86-64. The normal collector still handles gaps, mappings and unmatched code.
