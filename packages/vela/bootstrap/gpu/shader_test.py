@@ -355,5 +355,471 @@ class Scalars(unittest.TestCase):
                 self.assertEqual([f != 0 for f in faults], [odd(x) or odd(y) for x, y in zip(a, b)])
 
 
+CONTROL = """
+const limit = 7
+const half = 0.5
+
+fn gcd(a: u64, b: u64) -> u64 {
+    x = a
+    y = b
+    while y != 0 {
+        t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+
+// Endless for zero, so a made-up zero must not get this far.
+fn collatz(n: u64) -> u64 {
+    x = n
+    steps = 0
+    while x != 1 {
+        if x % 2 == 0 { x = x / 2 } else { x = 3 * x + 1 }
+        steps = steps + 1
+    }
+    return steps
+}
+
+fn pick(a: f32, b: f32, first: bool) -> f32 {
+    if first { return a }
+    return b
+}
+
+fn raise(x: f32, by: f32) -> f32 {
+    y = x + by
+    if y > f32(1.0) { return f32(1.0) }
+    return y
+}
+
+fn twice(x: f32) -> f32 { return raise(raise(x, f32(half)), f32(0.1)) }
+
+fn c_gather(a: u32[], at: u64[], mut out: u32[]) {
+    for i in 0..at.len { out[i] = a[at[i]] }
+}
+
+fn c_scatter(a: u32[], at: u64[], mut out: u32[]) {
+    for i in 0..a.len { out[at[i]] = a[i] }
+}
+
+fn c_guarded(a: u32[], at: u64[], mut out: u32[]) {
+    for i in 0..at.len {
+        j = at[i]
+        if j < a.len && a[j] > u32(100) { out[i] = u32(1) }
+        if j >= a.len || a[j] == u32(5) { out[i] = out[i] | u32(2) }
+    }
+}
+
+fn c_collatz(a: u32[], at: u64[], mut out: u32[]) {
+    for i in 0..at.len { out[i] = u32(collatz(u64(a[at[i]]))) }
+}
+
+fn c_counted(a: u32[], at: u64[], mut out: u32[]) {
+    for i in 0..at.len {
+        n = u32(0)
+        // A failed load yields zero, which makes this range enormous.
+        for j in 0..u64(a[at[i]]) - 1 { n = n + u32(j & 3) }
+        out[i] = n
+    }
+}
+
+fn k_nested(a: u64[], k: u64, d: i64, mut out: u64[]) {
+    for i in 0..a.len {
+        sum = i64(0)
+        for j in i..i + a[i] % 40 {
+            if j % 3 == 0 { continue }
+            sum = sum + i64(j) * d - 5
+            n = j
+            while true {
+                if n == 0 || n % limit == k { break }
+                n = n - 1
+            }
+            sum = sum ^ i64(n)
+            if u64(sum) % 11 == 3 { break }
+        }
+        out[i] = u64(sum)
+    }
+}
+
+fn k_skip(a: u64[], k: u64, mut out: u64[]) {
+    for i in 0..a.len {
+        if a[i] % 3 == 0 { continue }
+        out[i] = gcd(a[i], k)
+        if a[i] % 5 == 0 { out[i] = 1 } else if a[i] % 7 == 0 {
+            t = out[i] << 1
+            out[i] = t
+        } else { t = false
+            if !t { out[i] = out[i] + 1 }
+        }
+    }
+}
+
+fn k_scalars(a: u64, b: i64, c: u32, d: f32, e: bool, mut out: u64[]) {
+    for i in 0..out.len {
+        r = a + i
+        if b < 0 && e { r = r ^ u64(b) }
+        out[i] = r + u64(c) + u64(f32Bits(d))
+    }
+}
+
+fn k_pick(a: f32[], b: f32[], mut out: f32[]) {
+    for i in 0..a.len {
+        last = a[i]
+        if i % 2 == 0 { last = -pick(b[i], last, i % 4 == 0) }
+        out[i] = last
+    }
+}
+
+fn k_twice(a: f32[], mut out: f32[]) {
+    for i in 0..a.len { out[i] = twice(a[i]) }
+}
+
+fn k_literals(a: f32[], mut out: f32[]) {
+    for i in 0..a.len {
+        x = (a[i] + f32(0.1)) * f32(-2.5) - f32(1e10) / f32(3.0) + f32(16777215.0) * f32(0.0009765625)
+        out[i] = x - f32(-0.0) + f32(0.30000001) * f32(1e-30)
+    }
+}
+
+fn k_escape(a: f32[], b: f32[], mut out: u32[]) {
+    for i in 0..a.len {
+        x = f32(0.0)
+        y = f32(0.0)
+        n = u32(0)
+        while n < u32(200) && x * x + y * y <= f32(4.0) {
+            t = x * x - y * y + a[i]
+            y = f32(2.0) * x * y + b[i]
+            x = t
+            n = n + u32(1)
+        }
+        out[i] = n
+    }
+}
+
+fn k_product(a: f32[], b: f32[], n: u64, mut out: f32[]) {
+    for y in 0..n {
+        row = y * n
+        for x in 0..n {
+            sum = f32(0.0)
+            for k in 0..n { sum = sum + a[row + k] * b[k * n + x] }
+            out[row + x] = sum
+        }
+    }
+}
+
+fn k_window(a: u32[], wide: u64, y0: u64, y1: u64, x0: u64, x1: u64, mut out: u32[]) {
+    for y in y0..y1 {
+        row = y * wide
+        for x in x0..x1 { out[row + x] = a[row + x] * u32(3) + u32(y) }
+    }
+}
+
+fn c_marked(a: u64[], mut out: u32[]) {
+    for v in a { out[v] = u32(1) }
+}
+
+fn k_scale(mut a: f32[], s: f32) {
+    for mut v in a { v = v * s }
+}
+
+fn k_turn(mut a: f32[]) {
+    for mut v in a { v = -v }
+}
+
+fn k_bytes(mut a: u8[]) {
+    for mut v in a {
+        v = v + 1
+        if v < 10 { v = v * 2 }
+    }
+}
+
+fn k_words(mut a: u64[]) {
+    for mut v in a { v = v * v + 1 }
+}
+
+fn k_inner(a: f32[], b: u32[], mut out: f32[]) {
+    for i in 0..out.len {
+        sum = f32(0.0)
+        for v in a { sum = sum + v }
+        most = u32(0)
+        for w in b {
+            if w > most { most = w }
+        }
+        out[i] = sum + f32(f64(u64(most) + i))
+    }
+}
+"""
+
+
+class Control(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.program = Program(CONTROL)
+
+    def same(self, name, values, threads, **ranges):
+        faults, got = self.program.on_device(name, values, threads, **ranges)
+        self.assertEqual(set(faults), {0}, name)
+        self.assertEqual(got, self.program.on_cpu(name, values), name)
+        return got[0]
+
+    def test_indices(self):
+        a = [rng.choice((5, 100, 101, 7, 2**32 - 1)) for _ in range(300)]
+        good = [rng.randrange(300) for _ in range(1000)]
+        bad = [rng.choice((rng.randrange(300), 300, 301, 2**32, 2**32 + 5, TOP)) for _ in range(1000)]
+        zeros = [0] * 1000
+        self.same("c_gather", [a, good, zeros], 1000)
+        faults, (got,) = self.program.on_device("c_gather", [a, bad, zeros], 1000)
+        self.assertEqual(faults, [BOUNDS if j >= 300 else 0 for j in bad])
+        self.assertEqual(got, [a[j] if j < 300 else 0 for j in bad])
+        self.program.on_cpu("c_gather", [a, [300], [0]], status=70)
+        places = list(range(300))
+        rng.shuffle(places)
+        self.same("c_scatter", [a, places, [0] * 300], 300)
+        faults, (got,) = self.program.on_device("c_scatter", [a, [j * 2 for j in places], [0] * 300], 300)
+        self.assertEqual(faults, [BOUNDS if j >= 150 else 0 for j in places])
+        for i, j in enumerate(places):
+            if j < 150:
+                self.assertEqual(got[2 * j:2 * j + 2], [a[i], 0])
+        # The left side of && and || keeps the right one from running.
+        self.assertIn(3, self.same("c_guarded", [a[:1] + [5] * 299, bad, [1] * 1000], 1000))
+
+    def test_traps_end_loops(self):
+        a = [rng.randrange(1, 5000) for _ in range(300)]
+        good = [rng.randrange(300) for _ in range(500)]
+        bad = [j if i % 9 else 300 + i for i, j in enumerate(good)]
+        for name in ("c_collatz", "c_counted"):
+            with self.subTest(name):
+                self.same(name, [a, good, [0] * 500], 500)
+                faults, _ = self.program.on_device(name, [a, bad, [0] * 500], 500)
+                self.assertEqual(faults, [BOUNDS if j >= 300 else 0 for j in bad])
+
+    def test_loops_and_branches(self):
+        a = [word() for _ in range(3000)]
+        for k in (0, 3, 6):
+            self.same("k_nested", [a, k, TOP - 6 * k, [0] * 3000], 3000)
+        self.same("k_skip", [a, 360360, [9] * 3000], 3000)
+
+    def test_scalar_arguments(self):
+        for values in ((5, TOP - 2, 2**32 - 1, 1, 1), (TOP, 7, 0, 0x7f800001, 0), (0, 2**63, 9, 0x80000000, 1)):
+            self.same("k_scalars", [*values, [0] * 64], 64)
+
+    def test_floats_through_functions_and_branches(self):
+        a = FLOATS + [rng.getrandbits(32) for _ in range(4000)]
+        b = a[::-1]
+        self.same("k_pick", [a, b, [0] * len(a)], len(a))
+        plain = [x for x in (real() for _ in range(6000)) if 0x35000000 < x & 0x7fffffff < 0x4b000000]
+        self.same("k_twice", [plain, [0] * len(plain)], len(plain))
+        self.same("k_literals", [plain, [0] * len(plain)], len(plain))
+        faults, _ = self.program.on_device("k_twice", [[1, 0x7fc00000, 0x3f000000], [0] * 3], 3)
+        self.assertEqual(faults, [FLOAT, FLOAT, 0])
+
+    def test_escape_counts(self):
+        def near():
+            return struct.unpack("<I", struct.pack("<f", rng.uniform(-2, 1)))[0]
+        a, b = [near() for _ in range(20000)], [near() for _ in range(20000)]
+        counts = self.same("k_escape", [a, b, [0] * 20000], 20000)
+        self.assertIn(200, counts)
+
+    def test_two_dimensions(self):
+        n = 23
+        a = [struct.unpack("<I", struct.pack("<f", rng.uniform(-9, 9)))[0] for _ in range(n * n)]
+        self.same("k_product", [a, a[::-1], n, [0] * (n * n)], n, inner=(0, n))
+        a = [half() for _ in range(40 * 30)]
+        # A window that starts away from zero in both directions.
+        self.same("k_window", [a, 40, 3, 29, 7, 38, [0] * 1200], 26, first=3, inner=(7, 31))
+
+    def test_loops_over_arrays(self):
+        self.same("c_marked", [[rng.randrange(500) for _ in range(300)], [0] * 500], 300)
+        faults, _ = self.program.on_device("c_marked", [[1, 500, 2], [0] * 500], 3)
+        self.assertEqual(faults, [0, BOUNDS, 0])
+        plain = [x for x in (real() for _ in range(3000)) if 0x35000000 < x & 0x7fffffff < 0x4b000000]
+        self.same("k_scale", [plain, 0x40490fdb], len(plain))
+        faults, (got,) = self.program.on_device("k_scale", [[1, 0x3f800000], 0x40000000], 2)
+        self.assertEqual((faults, got), ([FLOAT, 0], [1, 0x40000000]))
+        self.same("k_turn", [FLOATS], len(FLOATS))
+        self.same("k_bytes", [list(range(255))], 255)
+        faults, (got,) = self.program.on_device("k_bytes", [[254, 255]], 2)
+        self.assertEqual((faults, got), ([0, RANGE], [255, 255]))
+        self.program.on_cpu("k_bytes", [[255]], status=70)
+        self.same("k_words", [WORDS], len(WORDS))
+        self.same("k_inner", [plain[:200], [half() >> 9 for _ in range(50)], [0] * 100], 100)
+
+    def test_offline_compiler_accepts_the_source(self):
+        # The device runner has already compiled it at run time.
+        if subprocess.run(["xcrun", "--find", "metal"], capture_output=True).returncode:
+            self.skipTest("the Metal toolchain is not installed")
+        run(["xcrun", "-sdk", "macosx", "metal", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-unused-variable",
+             "-c", self.program.metal, "-o", self.program.root / "program.air"])
+
+    def test_flags_and_source(self):
+        text = self.program.metal.read_text()
+        self.assertIn("#pragma METAL fp contract(off)", text)
+        self.assertIn("// gcd\n", text)
+        # Helpers and functions appear once, however many kernels use them.
+        self.assertEqual(text.count("static ulong f_gcd("), 1)
+        self.assertEqual(text.count("vela_take(uint bits"), 1)
+        # Kernels that cannot trap do not touch the fault word, and only they
+        # lack the flag that makes the bridge prepare for a fault.
+        free = {"k_scalars", "k_pick", "k_turn", "k_words", "k_nested"}
+        table = (self.program.root / "table.s").read_text()
+        records = re.findall(r"^    \.quad (\d+), (\d+), (\d+)$", table, re.M)
+        self.assertEqual(len(records), len(self.program.order))
+        for name, (count, dims, flags) in zip(self.program.order, records):
+            plane = name in ("k_product", "k_window")
+            self.assertEqual(int(dims), 1 + plane)
+            self.assertEqual(int(count), 1 + 2 * int(dims) + len(self.program.kernels[name]))
+            self.assertEqual(int(flags), name not in free, name)
+        for name in free:
+            kernel = text.split(f"// {name}\n")[1].split("\n}\n")[0]
+            self.assertNotIn("trap", kernel)
+            self.assertNotIn("len_", kernel)
+
+
+class Written:
+    """A random function body. Every expression stays clear of CPU traps."""
+    def __init__(self, number):
+        self.r = random.Random(number)
+        self.names = 0
+        self.scope = [{"u64": ["a[i]", "i", "s"], "i64": ["t"], "u32": ["b[i]"], "f32": ["x[i]", "f"], "bool": []}]
+
+    def known(self, kind):
+        return [name for level in self.scope for name in level.get(kind, [])]
+
+    def literal(self, kind):
+        r = self.r
+        if kind == "u64": return str(r.choice((0, 1, 2, 7, 63, 255, 4096, 2**32, 2**63, TOP, r.getrandbits(20))))
+        if kind == "i64": return f"i64({r.choice((0, 1, 5, 2**31, 2**62, r.getrandbits(40)))})"
+        if kind == "u32": return f"u32({r.choice((0, 1, 31, 255, 65535, 2**32 - 1, r.getrandbits(16)))})"
+        if kind == "f32": return f"f32({r.choice(('0.5', '-1.25', '3.0', '0.1', '100.0', '-7.75'))})"
+        return r.choice(("true", "false"))
+
+    def value(self, kind, depth):
+        r = self.r
+        if depth == 0 or r.random() < 0.15:
+            return r.choice(self.known(kind) + [self.literal(kind)])
+        def sub(k): return self.value(k, depth - 1)
+        if kind == "bool":
+            pick = r.randrange(5)
+            if pick == 0: return f"!({sub('bool')})"
+            if pick == 1: return f"({sub('bool')}) {r.choice(('&&', '||', '==', '!='))} ({sub('bool')})"
+            k = r.choice(("u64", "i64", "u32", "f32"))
+            return f"({sub(k)}) {r.choice(('<', '>', '<=', '>=', '==', '!='))} ({sub(k)})"
+        if kind == "f32":
+            pick = r.randrange(7)
+            if pick == 0: return f"f32(f64({sub(r.choice(('u64', 'i64')))}))"
+            if pick == 1: return f"-({sub('f32')})"
+            if pick == 2: return f"({sub('f32')}) / {self.literal('f32')}"
+            if pick == 3: return f"mixf({sub('f32')}, {sub('f32')}, {sub('bool')})"
+            return f"({sub('f32')}) {r.choice('+-*')} ({sub('f32')})"
+        pick = r.randrange(12)
+        if pick == 0: return f"~({sub(kind)})"
+        if pick == 1 and kind != "u32": return f"{kind}({sub('i64' if kind == 'u64' else 'u64')})"
+        if pick == 2: return {"u64": f"u64({sub('u32')})", "u32": f"u32(({sub('u64')}) & 0xffffffff)", "i64": f"-({sub('i64')})"}[kind]
+        if pick == 3: return f"({sub(kind)}) {r.choice('/%')} (({sub(kind)}) | {kind}(1))"
+        if pick == 4: return f"({sub(kind)}) {r.choice(('<<', '>>'))} ({sub('u64')})"
+        if pick == 5 and kind != "u32": return f"{kind}(f64({sub('f32')}))"
+        if pick == 6: return f"mix_{kind}({sub(kind)}, {sub(kind)})"
+        if pick == 7 and kind == "u64": return f"popcount({sub('u64')})"
+        # Without parentheses the operators keep their Vela precedence.
+        if pick == 8: return f"{self.value(kind, 0)} {r.choice('+-*&|^')} {self.value(kind, 0)} {r.choice('+-*&|^')} {sub(kind)}"
+        return f"({sub(kind)}) {r.choice('+-*&|^')} ({sub(kind)})"
+
+    def block(self, depth, inside):
+        pad = "    " * (len(self.scope) + 1)
+        self.scope.append({})
+        lines = []
+        for _ in range(self.r.randrange(1, 5)):
+            pick = self.r.randrange(8)
+            kind = self.r.choice(("u64", "i64", "u32", "f32", "bool"))
+            changeable = [n for n in self.known(kind) if n.startswith("v")]
+            if pick == 0 and depth:
+                lines.append(f"{pad}if {self.value('bool', 2)} {{")
+                lines += self.block(depth - 1, inside)
+                if self.r.random() < 0.6:
+                    lines.append(f"{pad}}} else {{")
+                    lines += self.block(depth - 1, inside)
+                lines.append(f"{pad}}}")
+            elif pick == 1 and depth:
+                self.names += 1
+                name = f"j{self.names}"
+                lines.append(f"{pad}for {name} in {self.r.randrange(3)}..({self.value('u64', 1)}) % 6 {{")
+                self.scope.append({"u64": [name]})
+                lines += [line[4:] for line in self.block(depth - 1, True)]
+                self.scope.pop()
+                lines.append(f"{pad}}}")
+            elif pick == 2 and inside:
+                lines.append(f"{pad}if {self.value('bool', 1)} {{ {self.r.choice(('break', 'continue'))} }}")
+            elif pick < 5 and changeable:
+                lines.append(f"{pad}{self.r.choice(changeable)} = {self.value(kind, 3)}")
+            else:
+                self.names += 1
+                value = self.value(kind, 3)
+                lines.append(f"{pad}v{self.names} = {value}")
+                # A bare literal keeps its own type.
+                actual = "u64" if value.isdigit() else kind
+                self.scope[-1].setdefault(actual, []).append(f"v{self.names}")
+        self.scope.pop()
+        return lines
+
+    def function(self, name):
+        kinds = ("u64", "i64", "u32", "f32")
+        start = [f"        r_{k} = {self.literal(k) if k != 'u64' else 0}" for k in kinds]
+        for k in kinds:
+            self.scope[0][k].append(f"r_{k}")
+        body = []
+        for _ in range(3):
+            body += self.block(2, False)
+            body = body[:-1] + [body[-1]]
+            k = self.r.choice(kinds)
+            body.append(f"        r_{k} = {self.value(k, 3)}")
+        return (f"fn {name}(a: u64[], b: u32[], x: f32[], s: u64, t: i64, f: f32, mut out: u64[], mut g: f32[]) {{\n    for i in 0..a.len {{\n" +
+                "\n".join(start + body) + "\n        out[i] = r_u64 ^ u64(r_i64) ^ (u64(r_u32) << 7)\n        g[i] = r_f32\n    }\n}\n")
+
+
+MIXERS = """
+fn mix_u64(a: u64, b: u64) -> u64 {
+    if a > b { return a - b }
+    return a ^ (b >> 3)
+}
+fn mix_i64(a: i64, b: i64) -> i64 {
+    c = a * 31
+    if c < b { c = c + b }
+    return c
+}
+fn mix_u32(a: u32, b: u32) -> u32 {
+    sum = a
+    for k in 0..3 { sum = sum * u32(5) + b }
+    return sum
+}
+fn mixf(a: f32, b: f32, first: bool) -> f32 {
+    if first { return a }
+    return b
+}
+"""
+
+
+class RandomPrograms(unittest.TestCase):
+    def test_random_functions(self):
+        count = 40
+        source = MIXERS + "\n".join(Written(seed).function(f"k_{seed}") for seed in range(count))
+        program = Program(source)
+        n = 400
+        finished = 0
+        for seed in range(count):
+            with self.subTest(seed):
+                x = [struct.unpack("<I", struct.pack("<f", rng.choice((rng.uniform(-9, 9), rng.uniform(-1e6, 1e6), float(rng.randrange(-3, 4))))))[0] for _ in range(n)]
+                values = [[word() for _ in range(n)], [half() for _ in range(n)], x, word(), word(), x[0], [0] * n, [0] * n]
+                name = f"k_{seed}"
+                faults, (out, g) = program.on_device(name, values, n)
+                want, real_want = program.on_cpu(name, values)
+                # Only the range of f32 may get in the way, never an index or a divisor.
+                self.assertLessEqual(set(faults), {0, FLOAT})
+                for i in range(n):
+                    if faults[i] == 0:
+                        self.assertEqual((out[i], g[i]), (want[i], real_want[i]), f"thread {i} of {name} in {program.root}")
+                        finished += 1
+        self.assertGreater(finished, count * n // 2)
+
+
 if __name__ == "__main__":
     unittest.main()

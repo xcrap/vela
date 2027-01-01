@@ -26,11 +26,13 @@
 // p[5]  one inside a kernel, where return reports the trap word first
 // p[6]  depth of loops inside the kernel or function
 // p[7]  helpers used, one bit each, see prelude.vel
-// p[8]  form of the function's result, 1 checked and 2 raw
+// p[8]  one if the function returns a checked float
+// p[9]  one if the text so far mentions the trap word
 // The slot of every name follows at p[4096], then a word per name that is
 // one if the name is an f32 operand in the current kernel or function. A slot
 // holds the type in its low byte, bit 8 for a checked float, bit 9 for the
 // element of a mutable loop, its index in bits 16..31 and its array above.
+// Bit 10 says that the text uses the length of an array.
 import prelude
 import tree
 
@@ -53,6 +55,7 @@ fn helper(mut p: u64[], id: u64) { p[7] = p[7] | (1 << id) }
 
 fn checks(mut p: u64[]) {
     p[2] = 1
+    p[9] = 1
     p[3] = p[3] + 1
 }
 
@@ -85,6 +88,11 @@ fn functionName(words: stringVector, d: u64[], mut out: byteVector, f: u64) {
 }
 
 fn slotOf(p: u64[], name: u64) -> u64 { return p[4096+name] }
+
+fn lengthOf(words: stringVector, mut p: u64[], mut out: byteVector, name: u64) {
+    p[4096+name] = p[4096+name] | 1024
+    add(mut out, "len_" + words[name])
+}
 
 fn bind(mut p: u64[], name: u64, slot: u64) {
     if p[0] == 4000 { unsupported("more than 4000 names in scope") }
@@ -163,9 +171,9 @@ fn survey(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u
         if (op == '/' || op == '%') && !nonzero(words, nodes, kinds, n) { traps = true }
     }
     if kind == tree.kindIndex() && kinds[n] >> 32 & 1 == 0 { traps = true }
-    if kind == tree.kindSetIndex() && kinds[n] >> 32 & 1 == 0 { traps = true }
-    // The array's type is unknown here. Assume a byte store that needs a check.
-    if kind == tree.kindSetIndex() && kinds[n] >> 34 & 1 == 0 && kinds[n] & 255 == 1 { traps = true }
+    if kind == tree.kindSetIndex() {
+        if kinds[n] >> 32 & 1 == 0 || !fitsByte(words, nodes, kinds, p, n, nodes[5*n+2], nodes[5*child+4]) { traps = true }
+    }
     if kind == tree.kindCall() {
         f = kinds[n] >> 40
         argument = child
@@ -182,7 +190,7 @@ fn survey(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u
         } else if key == "sqrt" {
             claim(words, nodes, mut p, child)
             traps = true
-        } else if key == "u32" && kinds[n] >> 34 & 1 == 0 { traps = true }
+        } else if key == "u32" && !narrows(words, nodes, kinds, p, n) { traps = true }
     }
     while child != 0 {
         if survey(words, d, nodes, mut kinds, info, mut p, child) { traps = true }
@@ -283,6 +291,17 @@ fn limit(words: stringVector, nodes: u64[], kinds: u64[], p: u64[], n: u64) -> u
     if op == '+' && left <= top - right { return left + right }
     if op == '*' && (right == 0 || left <= top / right) { return left * right }
     return top
+}
+
+// Whether u32(x) keeps its value.
+fn narrows(words: stringVector, nodes: u64[], kinds: u64[], p: u64[], n: u64) -> bool {
+    b = nodes[5*n+3]
+    return kinds[n] >> 34 & 1 == 1 || kinds[b] & 255 == 24 || limit(words, nodes, kinds, p, b) <= 0xffffffff
+}
+
+// Whether node n can store item into the target array without a range check.
+fn fitsByte(words: stringVector, nodes: u64[], kinds: u64[], p: u64[], n: u64, target: u64, item: u64) -> bool {
+    return slotOf(p, target) & 255 != 9 || kinds[n] >> 34 & 1 == 1 || limit(words, nodes, kinds, p, item) <= 255
 }
 
 // Whether an f32 expression yields a checked float without further work.
@@ -619,7 +638,7 @@ fn convert(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[
     if key == "u32" {
         if t == 24 { value(words, d, nodes, kinds, info, mut p, mut out, b, tight) }
         else if isNumber(nodes, b) { add(mut out, text(nodes[5*b+2]) + "u") }
-        else if kinds[n] >> 34 & 1 == 1 || limit(words, nodes, kinds, p, b) <= 0xffffffff {
+        else if narrows(words, nodes, kinds, p, n) {
             add(mut out, "uint(")
             value(words, d, nodes, kinds, info, mut p, mut out, b, false)
             add(mut out, ")")
@@ -665,6 +684,7 @@ fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
         if info[f] & 2 != 0 {
             if d[f+6] > 0 { add(mut out, ", ") }
             add(mut out, "trap")
+            p[9] = 1
         }
         if info[f] & 4 != 0 { checks(mut p) }
         add(mut out, ")")
@@ -713,7 +733,7 @@ fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[],
         if slotOf(p, a) == 0 { unsupported("the name " + words[a]) }
         variable(words, mut out, a)
     } else if kind == tree.kindLen() {
-        add(mut out, "len_" + words[a])
+        lengthOf(words, mut p, mut out, a)
     } else if kind == tree.kindIndex() {
         widens = slotOf(p, a) & 255 == 9
         if widens { add(mut out, "ulong(") }
@@ -729,7 +749,9 @@ fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[],
             variable(words, mut out, a)
             add(mut out, ", ")
             value(words, d, nodes, kinds, info, mut p, mut out, b, false)
-            add(mut out, ", len_" + words[a] + ", trap)")
+            add(mut out, ", ")
+            lengthOf(words, mut p, mut out, a)
+            add(mut out, ", trap)")
         }
         if widens { add(mut out, ")") }
     } else if kind == tree.kindCall() {
@@ -805,7 +827,7 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     item = nodes[5*index+4]
     bytes = slotOf(p, target) & 255 == 9
     proven = kinds[n] >> 32 & 1 == 1
-    fits = !bytes || kinds[n] >> 34 & 1 == 1 || limit(words, nodes, kinds, p, item) <= 255
+    fits = fitsByte(words, nodes, kinds, p, n, target, item)
     place = byteVector()
     value(words, d, nodes, kinds, info, mut p, mut place, index, false)
     content = byteVector()
@@ -835,7 +857,9 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     if !proven {
         checks(mut p)
         line(mut out, p)
-        add(mut out, "if (" + at + " >= len_" + words[target] + ") trap |= 1u;")
+        add(mut out, "if (" + at + " >= ")
+        lengthOf(words, mut p, mut out, target)
+        add(mut out, ") trap |= 1u;")
     }
     if !fits { byteCheck(mut p, mut out, held) }
     testTrap(mut p, mut out)
@@ -870,7 +894,7 @@ fn assign(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
     target = slot >> 32
     held = "v_" + words[name]
     bytes = slotOf(p, target) & 255 == 9
-    if bytes && kinds[n] >> 34 & 1 == 0 && limit(words, nodes, kinds, p, item) > 255 { byteCheck(mut p, mut out, held) }
+    if !fitsByte(words, nodes, kinds, p, n, target, item) { byteCheck(mut p, mut out, held) }
     testTrap(mut p, mut out)
     if bytes { held = "uchar(" + held + ")" }
     if slot >> 8 & 1 == 1 { held = "as_type<uint>(" + held + ")" }
@@ -908,6 +932,13 @@ fn element(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector,
     bind(mut p, name, slot)
 }
 
+// Start the condition of a loop that a trap has to end.
+fn guard(mut p: u64[], mut out: byteVector, guarded: bool) {
+    if !guarded { return }
+    p[9] = 1
+    add(mut out, "trap == 0 && ")
+}
+
 fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
     kind = nodes[5*n] & 255
     first = nodes[5*n+3]
@@ -919,7 +950,7 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     if kind == tree.kindWhile() {
         guarded = p[2] != 0 || surveyed(kinds, n)
         add(mut out, "while (")
-        if guarded { add(mut out, "trap == 0 && ") }
+        guard(mut p, mut out, guarded)
         p[2] = 0
         value(words, d, nodes, kinds, info, mut p, mut out, first, guarded)
         add(mut out, ") {")
@@ -935,7 +966,7 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
         value(words, d, nodes, kinds, info, mut p, mut out, body, false)
         add(mut out, "; ")
         guarded = p[2] != 0 || surveyed(kinds, n)
-        if guarded { add(mut out, "trap == 0 && ") }
+        guard(mut p, mut out, guarded)
         p[2] = 0
         variable(words, mut out, name)
         add(mut out, " < " + end + "; ")
@@ -950,9 +981,11 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
         body = first
         guarded = p[2] != 0 || surveyed(kinds, n) || operand(words, p, nodes[5*n+2])
         add(mut out, "for (ulong i" + text(each) + " = 0; ")
-        if guarded { add(mut out, "trap == 0 && ") }
+        guard(mut p, mut out, guarded)
         p[2] = 0
-        add(mut out, "i" + text(each) + " < len_" + words[target] + "; i" + text(each) + "++) {")
+        add(mut out, "i" + text(each) + " < ")
+        lengthOf(words, mut p, mut out, target)
+        add(mut out, "; i" + text(each) + "++) {")
     }
     p[4] = p[4]+1
     p[6] = p[6]+1
@@ -1032,7 +1065,7 @@ fn statements(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u
 
 fn reset(words: stringVector, mut p: u64[]) {
     release(mut p, 0)
-    for i in 1..9 {
+    for i in 1..10 {
         if i != 7 { p[i] = 0 }
     }
     for i in 0..words.len { p[4096+words.len+i] = 0 }
@@ -1100,6 +1133,8 @@ fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut i
     if p[3] != 0 { info[f] = info[f] | 4 }
 }
 
+fn isArray(t: u64) -> bool { return t == 8 || t == 9 || t == 26 || t == 27 }
+
 fn scalarArgument(words: stringVector, mut p: u64[], mut out: byteVector, name: u64, t: u64, word: string) {
     checked = t == 25 && operand(words, p, name)
     slot = t
@@ -1151,61 +1186,58 @@ fn kernel(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u
     inner = plans[r+3]
     free = plans[r+7]
     leading = 1 + 2*plans[r+4]
-    traps = survey(words, d, nodes, mut kinds, info, mut p, bodyOf(nodes, outer))
-    for i in 0..free {
-        name = plans[r+9+3*i]
-        if plans[r+10+3*i] == 25 && operand(words, p, name) { traps = true }
-    }
-    // The element of a loop over an array is a load, which may need a check.
-    if nodes[5*outer] & 255 == tree.kindEach() { traps = true }
-    start = "\nkernel void vela_k" + text(plans[r+1]) + "("
-    add(mut out, "\n// " + words[plans[r+5]] + start)
+    add(mut out, "\n// " + words[plans[r+5]] + "\nkernel void vela_k" + text(plans[r+1]) + "(")
     margin = ",\n    "
     add(mut out, "\n    constant ulong *args [[buffer(0)]]" + margin + "device atomic_uint *fault [[buffer(1)]]")
     buffer = 2
     for i in 0..free {
+        name = plans[r+9+3*i]
         t = plans[r+10+3*i]
-        if t != 9 && t != 8 && t != 26 && t != 27 { continue }
+        if !isArray(t) { continue }
         add(mut out, margin)
         if plans[r+11+3*i] & 3 == 1 { add(mut out, "const ") }
         add(mut out, "device " + elementType(t) + " *")
-        variable(words, mut out, plans[r+9+3*i])
+        variable(words, mut out, name)
         add(mut out, " [[buffer(" + text(buffer) + ")]]")
         buffer = buffer+1
+        bind(mut p, name, t)
     }
     if plans[r+4] == 2 { add(mut out, margin + "uint2 at [[thread_position_in_grid]])\n{") }
     else { add(mut out, margin + "uint at [[thread_position_in_grid]])\n{") }
-    if traps {
+    survey(words, d, nodes, mut kinds, info, mut p, bodyOf(nodes, outer))
+    // Write the body aside, then declare only what it uses.
+    body = byteVector()
+    for i in 0..free {
+        t = plans[r+10+3*i]
+        if !isArray(t) { scalarArgument(words, mut p, mut body, plans[r+9+3*i], t, "args[" + text(leading+i) + "]") }
+    }
+    if inner == 0 {
+        iteration(words, nodes, mut p, mut body, outer, "args[1] + at")
+        statements(words, d, nodes, kinds, info, mut p, mut body, nodes[5*bodyOf(nodes, outer)+3], 0)
+    } else {
+        // Neighbors in x share a SIMD group, so x counts the inner range.
+        iteration(words, nodes, mut p, mut body, outer, "args[1] + at.y")
+        statements(words, d, nodes, kinds, info, mut p, mut body, nodes[5*bodyOf(nodes, outer)+3], inner)
+        iteration(words, nodes, mut p, mut body, inner, "args[3] + at.x")
+        statements(words, d, nodes, kinds, info, mut p, mut body, nodes[5*bodyOf(nodes, inner)+3], 0)
+    }
+    if p[2] != 0 {
+        helper(mut p, prelude.report())
+        line(mut body, p)
+        add(mut body, "vela_report(fault, trap);")
+    }
+    if p[9] != 0 {
         line(mut out, p)
         add(mut out, "uint trap = 0;")
     }
     for i in 0..free {
         name = plans[r+9+3*i]
-        t = plans[r+10+3*i]
-        word = "args[" + text(leading+i) + "]"
-        if t != 9 && t != 8 && t != 26 && t != 27 {
-            scalarArgument(words, mut p, mut out, name, t, word)
-            continue
+        if isArray(plans[r+10+3*i]) && slotOf(p, name) >> 10 & 1 == 1 {
+            line(mut out, p)
+            add(mut out, "const ulong len_" + words[name] + " = args[" + text(leading+i) + "];")
         }
-        line(mut out, p)
-        add(mut out, "const ulong len_" + words[name] + " = " + word + ";")
-        bind(mut p, name, t)
     }
-    if inner == 0 {
-        iteration(words, nodes, mut p, mut out, outer, "args[1] + at")
-        statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*bodyOf(nodes, outer)+3], 0)
-    } else {
-        // Neighbors in x share a SIMD group, so x counts the inner range.
-        iteration(words, nodes, mut p, mut out, outer, "args[1] + at.y")
-        statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*bodyOf(nodes, outer)+3], inner)
-        iteration(words, nodes, mut p, mut out, inner, "args[3] + at.x")
-        statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*bodyOf(nodes, inner)+3], 0)
-    }
-    if p[2] != 0 {
-        helper(mut p, prelude.report())
-        line(mut out, p)
-        add(mut out, "vela_report(fault, trap);")
-    }
+    append(mut out, body)
     add(mut out, "\n}\n")
     plans[r+6] = 0
     if p[3] != 0 { plans[r+6] = 1 }
