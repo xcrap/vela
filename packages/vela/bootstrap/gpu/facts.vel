@@ -110,12 +110,16 @@ fn mentions(nodes: u64[], links: u64[], counting: u64[], n: u64, besides: u64) -
     return false
 }
 
-// Whether what a kernel finds in its arrays can decide how long it runs. start
-// is the position of the planned loop, and names from before it are arguments.
+// Whether what a kernel with a loop finds in its arrays can decide how long it
+// runs. start is the position of the planned loop, and names from before it are
+// arguments. Besides a limit this can be a break, which may be all that ends a
+// loop with a high limit in time, a continue, which may skip a loop after it,
+// or a branch around a loop. A function that returns early is in repeats.
 fn steered(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
     kind = nodes[5*n] & 255
     child = nodes[5*n+3]
-    if kind == tree.kindWhile() { return true }
+    if kind == tree.kindWhile() || kind == tree.kindBreak() || kind == tree.kindContinue() { return true }
+    if kind == tree.kindIf() && !steady(nodes, links, b, child, start) && loops(nodes, n) { return true }
     if kind == tree.kindRange() {
         if !steady(nodes, links, b, child, start) || !steady(nodes, links, b, nodes[5*child+4], start) { return true }
     }
