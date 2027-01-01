@@ -1,0 +1,118 @@
+import builder
+import fs
+import scan
+
+fn number(line: u8[], start: u64, stop: u64) -> u64 {
+    n = scan.unsigned(line, start, stop)
+    if !n.ok { fail("bad number") }
+    return n.value
+}
+
+fn column(line: u8[], start: u64) -> u64 {
+    a = scan.find(line, start, "\t") + 1
+    b = scan.find(line, a, "\t") + 1
+    return number(line, b, scan.find(line, b, "\t"))
+}
+
+// Plain versions use one call per line.
+fn nothing(line: u8[], mut state: u64[]) -> Result<bool> { return success(true) }
+
+fn add(line: u8[], mut state: u64[]) -> Result<bool> {
+    state[0] = state[0] + column(line, 0)
+    return success(true)
+}
+
+// Block versions see many lines at a time.
+fn countBlock(data: u8[], mut state: u64[]) -> Result<bool> {
+    n = 0
+    for b in data { if b == '\n' { n = n + 1 } }
+    state[0] = state[0] + n
+    if data[data.len - 1] != '\n' { state[0] = state[0] + 1 }
+    return success(true)
+}
+
+fn addBlock(data: u8[], mut state: u64[]) -> Result<bool> {
+    sum = state[0]
+    at = 0
+    while at < data.len {
+        sum = sum + column(data, at)
+        at = scan.find(data, at, "\n") + 1
+    }
+    state[0] = sum
+    return success(true)
+}
+
+fn filter(from: string, needle: string, to: string) -> Result<u64> {
+    kept = array(1)
+    fs.editLines(from, to, mut kept, fn[needle](line, mut kept, mut out) {
+        if scan.find(line, 0, needle) < line.len {
+            kept[0] = kept[0] + 1
+            fs.put(mut out, line)
+            push(mut out, '\n')
+        }
+        return success(true)
+    })?
+    return success(kept[0])
+}
+
+fn keep(data: u8[], needle: string, mut kept: u64[], mut out: byteVector) {
+    at = scan.find(data, 0, needle)
+    from = 0
+    while at < data.len {
+        start = at
+        while start > from && data[start - 1] != '\n' { start = start - 1 }
+        from = scan.find(data, at, "\n")
+        fs.put(mut out, view(data, start, from - start))
+        push(mut out, '\n')
+        kept[0] = kept[0] + 1
+        if from == data.len { break }
+        from = from + 1
+        at = scan.find(data, from, needle)
+    }
+}
+
+fn filterBlocks(from: string, needle: string, to: string) -> Result<u64> {
+    kept = array(1)
+    fs.editBlocks(from, to, 131072, mut kept, fn[needle](data, mut kept, mut out) {
+        keep(data, needle, mut kept, mut out)
+        return success(true)
+    })?
+    return success(kept[0])
+}
+
+fn emit(count: u64) -> Result<u64> {
+    out = byteVector()
+    for i in 0..count {
+        builder.appendU64(mut out, i)
+        push(mut out, '\n')
+        fs.drain(mut out, 65536)?
+    }
+    return fs.drain(mut out, 0)
+}
+
+fn whole(s: string) -> u64 {
+    n = scan.integer(s, 0)
+    return u64(n.value)
+}
+
+fn main() {
+    mode = arg(1)
+    state = array(1)
+    if mode == "count" { print(fs.lines(arg(2), mut state, nothing)?) }
+    else if mode == "countBlocks" {
+        fs.blocks(arg(2), 131072, mut state, countBlock)?
+        print(state[0])
+    } else if mode == "sum" {
+        fs.lines(arg(2), mut state, add)?
+        print(state[0])
+    } else if mode == "sumBlocks" {
+        fs.blocks(arg(2), 131072, mut state, addBlock)?
+        print(state[0])
+    } else if mode == "filter" { print(filter(arg(2), arg(3), arg(4))?) }
+    else if mode == "filterBlocks" { print(filterBlocks(arg(2), arg(3), arg(4))?) }
+    else if mode == "copy" { print(fs.copy(arg(2), arg(3))?) }
+    else if mode == "emit" { emit(whole(arg(2)))? }
+    else if mode == "print" {
+        for i in 0..whole(arg(2)) { print(i) }
+    } else { fail("unknown mode") }
+}

@@ -1,1 +1,460 @@
-// Buffered streams.
+import linuxsys
+
+// Streams in constant space. Each call opens its own files, reuses one
+// buffer and closes every descriptor before it returns, including when a
+// handler fails or stops early. "/dev/stdin" and "/dev/stdout" name the
+// process streams, which stay open.
+//
+// Public: lines, blocks, chunks, editLines, editBlocks, copy, put, drain, append
+
+// The best of 16 KiB to 4 MiB on Apple silicon. See docs/streams.md.
+const streamWindow = 131_072
+const streamLargest = 67_108_864
+
+fn streamReason(code: u64) -> string {
+    n = 0 - code
+    if n == 2 { return "No such file or directory" }
+    if n == 13 || n == 1 { return "Permission denied" }
+    if n == 20 { return "Not a directory" }
+    if n == 21 { return "Is a directory" }
+    if n == 22 { return "Invalid argument" }
+    if n == 24 { return "Too many open files" }
+    if n == 27 { return "File too large" }
+    if n == 28 { return "No space left on device" }
+    if n == 30 { return "Read-only file system" }
+    if n == 32 { return "Broken pipe" }
+    if n == 36 { return "File name too long" }
+    if n == 40 { return "Too many levels of symbolic links" }
+    return "Input/output error"
+}
+
+fn streamError(path: string, code: u64) -> string { return path + ": " + streamReason(code) }
+
+// Wait on a nonblocking stream inherited from another program.
+fn streamWait(fd: u64, event: u64) {
+    watched = bytes(8)
+    for i in 0..4 { watched[i] = (fd >> (i * 8)) & 255 }
+    watched[4] = event
+    limit = bytes(16)
+    limit[0] = 60
+    linuxsys.osPoll(mut watched, mut limit)
+}
+
+// Mode 4 follows links and accepts pipes and devices, like readFile.
+fn streamOpen(path: string) -> u64 {
+    if path == "/dev/stdin" { return 0 }
+    return linuxsys.osOpen(path, 4)
+}
+
+fn streamCreate(path: string, mode: u64) -> u64 {
+    if path == "/dev/stdout" { return 1 }
+    return linuxsys.osOpen(path, mode)
+}
+
+fn streamClose(path: string, fd: u64) {
+    if path != "/dev/stdin" && path != "/dev/stdout" { linuxsys.osClose(fd) }
+}
+
+// One successful read of 1 byte or more, zero at the end, or an error
+// larger than the buffer.
+fn streamRead(fd: u64, mut buffer: u8[], start: u64) -> u64 {
+    while true {
+        got = linuxsys.osRead(fd, mut buffer, start, buffer.len - start)
+        if got == 0 - 11 { streamWait(fd, 1) }
+        else if got != 0 - 4 { return got }
+    }
+    return 0
+}
+
+// Fill the buffer. A short result means the end of the stream, so the
+// cuts never depend on how a pipe delivers its bytes.
+fn streamFill(fd: u64, mut buffer: u8[], start: u64) -> u64 {
+    used = start
+    while used < buffer.len {
+        got = streamRead(fd, mut buffer, used)
+        if got > buffer.len { return got }
+        if got == 0 { return used }
+        used = used + got
+    }
+    return used
+}
+
+// Hand over each line that ends in data[from..stop]. The first one starts
+// at offset zero. cursor[0] receives the start of the unfinished line and
+// cursor[1] counts the calls.
+fn streamSplit(data: u8[], from: u64, stop: u64, mut cursor: u64[], mut state: u64[],
+               each: scoped fn(u8[], mut u64[]) -> Result<bool>) -> Result<bool> {
+    start = 0
+    for i in from..stop {
+        if data[i] == 10 {
+            cursor[1] = cursor[1] + 1
+            more = each(view(data, start, i - start), mut state)?
+            start = i + 1
+            cursor[0] = start
+            if !more { return success(false) }
+        }
+    }
+    return success(true)
+}
+
+fn streamLines(path: string, fd: u64, mut buffer: u8[], held: u64, mut cursor: u64[], mut state: u64[],
+               each: scoped fn(u8[], mut u64[]) -> Result<bool>) -> Result<u64> {
+    used = held
+    while true {
+        if used == buffer.len {
+            if used >= streamLargest { return failure(path + ": line exceeds 64 MiB") }
+            larger = heap(used * 2)
+            copyBytes(mut larger, 0, buffer, 0, used)
+            return streamLines(path, fd, mut larger, used, mut cursor, mut state, each)
+        }
+        got = streamRead(fd, mut buffer, used)
+        if got > buffer.len { return failure(streamError(path, got)) }
+        if got == 0 { break }
+        cursor[0] = 0
+        more = streamSplit(buffer, used, used + got, mut cursor, mut state, each)?
+        if !more { return success(cursor[1]) }
+        used = used + got - cursor[0]
+        // The unfinished line is never longer than this read.
+        if cursor[0] != 0 { linuxsys.moveWithin(mut buffer, 0, cursor[0], used) }
+    }
+    if used != 0 {
+        cursor[1] = cursor[1] + 1
+        each(view(buffer, 0, used), mut state)?
+    }
+    return success(cursor[1])
+}
+
+// Call each(line, mut state) for every line, without its LF. The loan ends
+// with the call. Return success(false) to stop early. The result counts
+// the lines delivered.
+fn lines(path: string, mut state: u64[], each: scoped fn(u8[], mut u64[]) -> Result<bool>) -> Result<u64> {
+    fd = streamOpen(path)
+    if fd > 0x7fffffff { return failure(streamError(path, fd)) }
+    buffer = heap(streamWindow)
+    cursor = array(2)
+    done = streamLines(path, fd, mut buffer, 0, mut cursor, mut state, each)
+    streamClose(path, fd)
+    return done
+}
+
+fn streamChunks(path: string, fd: u64, mut buffer: u8[], mut state: u64[],
+                each: scoped fn(u8[], mut u64[]) -> Result<bool>) -> Result<u64> {
+    total = 0
+    used = buffer.len
+    while used == buffer.len {
+        used = streamFill(fd, mut buffer, 0)
+        if used > buffer.len { return failure(streamError(path, used)) }
+        if used == 0 { break }
+        total = total + used
+        more = each(view(buffer, 0, used), mut state)?
+        if !more { break }
+    }
+    return success(total)
+}
+
+// Call each(chunk, mut state) for every size bytes. Only the last chunk can
+// be shorter. The result counts the bytes delivered.
+fn chunks(path: string, size: u64, mut state: u64[],
+          each: scoped fn(u8[], mut u64[]) -> Result<bool>) -> Result<u64> {
+    if size == 0 || size > streamLargest { return failure("chunk size must be 1 byte to 64 MiB") }
+    fd = streamOpen(path)
+    if fd > 0x7fffffff { return failure(streamError(path, fd)) }
+    buffer = heap(size)
+    done = streamChunks(path, fd, mut buffer, mut state, each)
+    streamClose(path, fd)
+    return done
+}
+
+// The end of the last whole line in data[0..stop], or zero without one.
+// Nothing before from holds an LF.
+fn streamCut(data: u8[], from: u64, stop: u64) -> u64 {
+    cut = stop
+    while cut > from {
+        if data[cut - 1] == 10 { return cut }
+        cut = cut - 1
+    }
+    return 0
+}
+
+fn streamBlocks(path: string, fd: u64, mut buffer: u8[], held: u64, before: u64, mut state: u64[],
+                each: scoped fn(u8[], mut u64[]) -> Result<bool>) -> Result<u64> {
+    total = before
+    used = held
+    while true {
+        fresh = used
+        used = streamFill(fd, mut buffer, fresh)
+        if used > buffer.len { return failure(streamError(path, used)) }
+        if used < buffer.len { break }
+        cut = streamCut(buffer, fresh, used)
+        if cut == 0 {
+            if used >= streamLargest { return failure(path + ": line exceeds 64 MiB") }
+            larger = heap(used * 2)
+            copyBytes(mut larger, 0, buffer, 0, used)
+            return streamBlocks(path, fd, mut larger, used, total, mut state, each)
+        }
+        total = total + cut
+        more = each(view(buffer, 0, cut), mut state)?
+        if !more { return success(total) }
+        used = used - cut
+        linuxsys.moveWithin(mut buffer, 0, cut, used)
+    }
+    if used != 0 {
+        total = total + used
+        each(view(buffer, 0, used), mut state)?
+    }
+    return success(total)
+}
+
+// Like chunks, but every block ends with an LF, except for an unterminated
+// last line. Use it to scan many lines in one call.
+fn blocks(path: string, size: u64, mut state: u64[],
+          each: scoped fn(u8[], mut u64[]) -> Result<bool>) -> Result<u64> {
+    if size == 0 || size > streamLargest { return failure("block size must be 1 byte to 64 MiB") }
+    fd = streamOpen(path)
+    if fd > 0x7fffffff { return failure(streamError(path, fd)) }
+    buffer = heap(size)
+    done = streamBlocks(path, fd, mut buffer, 0, 0, mut state, each)
+    streamClose(path, fd)
+    return done
+}
+
+// Append bytes to an output buffer. push accepts text and single bytes.
+fn put(mut out: byteVector, data: u8[]) {
+    for b in data { push(mut out, b) }
+}
+
+// Write data[0..count]. Returns how many bytes went out. A smaller result
+// than count leaves the error in status[0].
+fn streamWrite(fd: u64, data: u8[], count: u64, mut status: u64[]) -> u64 {
+    sent = 0
+    while sent < count {
+        n = linuxsys.osFileWrite(fd, data, sent, count - sent)
+        if n == 0 - 11 { streamWait(fd, 4) }
+        else if n == 0 || n > count - sent {
+            if n != 0 - 4 {
+                status[0] = n
+                if n == 0 { status[0] = 0 - 5 }
+                return sent
+            }
+        } else { sent = sent + n }
+    }
+    return sent
+}
+
+// Write the whole vector and clear it, keeping its storage. After an error
+// it holds exactly the bytes that were not written. Returns zero or the error.
+fn streamEmit(fd: u64, mut out: byteVector) -> u64 {
+    status = array(1)
+    size = out.len
+    if size > streamWindow { size = streamWindow }
+    block = heap(size)
+    done = 0
+    while done < out.len {
+        count = out.len - done
+        if count > block.len { count = block.len }
+        for i in 0..count { block[i] = out[done + i] }
+        done = done + streamWrite(fd, block, count, mut status)
+        if status[0] != 0 {
+            for i in done..out.len { out[i - done] = out[i] }
+            for i in 0..done { pop(mut out) }
+            return status[0]
+        }
+    }
+    clear(mut out)
+    return 0
+}
+
+// Write to standard output once at least least bytes wait in out. End with
+// fs.drain(mut out, 0)? to write the rest. Returns the bytes written.
+fn drain(mut out: byteVector, least: u64) -> Result<u64> {
+    count = out.len
+    if count == 0 || count < least { return success(0) }
+    code = streamEmit(1, mut out)
+    if code != 0 { return failure(streamError("/dev/stdout", code)) }
+    return success(count)
+}
+
+// The same for a file, which is opened in append mode for each batch and
+// created if missing.
+fn append(path: string, mut out: byteVector, least: u64) -> Result<u64> {
+    count = out.len
+    if count < least { return success(0) }
+    fd = streamCreate(path, 2)
+    if fd > 0x7fffffff { return failure(streamError(path, fd)) }
+    code = streamEmit(fd, mut out)
+    streamClose(path, fd)
+    if code != 0 { return failure(streamError(path, code)) }
+    return success(count)
+}
+
+// Opening the output truncates it. Refuse to destroy the open input.
+fn streamTarget(input: u64, path: string) -> u64 {
+    if path == "/dev/stdout" { return 1 }
+    fd = linuxsys.osOpen(path, 0)
+    if fd <= 0x7fffffff {
+        a = bytes(64)
+        b = bytes(64)
+        status = linuxsys.osFileInfo(input, mut a) | linuxsys.osFileInfo(fd, mut b)
+        linuxsys.osClose(fd)
+        if status != 0 { return 0 - 5 }
+        same = true
+        for i in 24..40 { if a[i] != b[i] { same = false } }
+        if same { return 0 - 22 }
+    }
+    return linuxsys.osOpen(path, 1)
+}
+
+// streamSplit with an output that is written in batches. cursor[2] receives
+// a write error.
+fn streamEdit(data: u8[], from: u64, stop: u64, mut cursor: u64[], sink: u64, mut state: u64[], mut out: byteVector,
+              each: scoped fn(u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<bool> {
+    start = 0
+    for i in from..stop {
+        if data[i] == 10 {
+            cursor[1] = cursor[1] + 1
+            more = each(view(data, start, i - start), mut state, mut out)?
+            start = i + 1
+            cursor[0] = start
+            if out.len >= streamWindow {
+                cursor[2] = streamEmit(sink, mut out)
+                if cursor[2] != 0 { return success(false) }
+            }
+            if !more { return success(false) }
+        }
+    }
+    return success(true)
+}
+
+fn streamEditLines(path: string, fd: u64, sink: u64, mut buffer: u8[], held: u64, mut cursor: u64[], mut state: u64[],
+                   mut out: byteVector, each: scoped fn(u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    used = held
+    while true {
+        if used == buffer.len {
+            if used >= streamLargest { return failure(path + ": line exceeds 64 MiB") }
+            larger = heap(used * 2)
+            copyBytes(mut larger, 0, buffer, 0, used)
+            return streamEditLines(path, fd, sink, mut larger, used, mut cursor, mut state, mut out, each)
+        }
+        got = streamRead(fd, mut buffer, used)
+        if got > buffer.len { return failure(streamError(path, got)) }
+        if got == 0 { break }
+        cursor[0] = 0
+        more = streamEdit(buffer, used, used + got, mut cursor, sink, mut state, mut out, each)?
+        if !more { return success(cursor[1]) }
+        used = used + got - cursor[0]
+        if cursor[0] != 0 { linuxsys.moveWithin(mut buffer, 0, cursor[0], used) }
+    }
+    if used != 0 {
+        cursor[1] = cursor[1] + 1
+        each(view(buffer, 0, used), mut state, mut out)?
+    }
+    return success(cursor[1])
+}
+
+fn streamEditBlocks(path: string, fd: u64, sink: u64, mut buffer: u8[], held: u64, mut cursor: u64[], mut state: u64[],
+                    mut out: byteVector, each: scoped fn(u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    used = held
+    while true {
+        fresh = used
+        used = streamFill(fd, mut buffer, fresh)
+        if used > buffer.len { return failure(streamError(path, used)) }
+        if used < buffer.len { break }
+        cut = streamCut(buffer, fresh, used)
+        if cut == 0 {
+            if used >= streamLargest { return failure(path + ": line exceeds 64 MiB") }
+            larger = heap(used * 2)
+            copyBytes(mut larger, 0, buffer, 0, used)
+            return streamEditBlocks(path, fd, sink, mut larger, used, mut cursor, mut state, mut out, each)
+        }
+        cursor[1] = cursor[1] + cut
+        more = each(view(buffer, 0, cut), mut state, mut out)?
+        if out.len >= streamWindow { cursor[2] = streamEmit(sink, mut out) }
+        if !more || cursor[2] != 0 { return success(cursor[1]) }
+        used = used - cut
+        linuxsys.moveWithin(mut buffer, 0, cut, used)
+    }
+    if used != 0 {
+        cursor[1] = cursor[1] + used
+        each(view(buffer, 0, used), mut state, mut out)?
+    }
+    return success(cursor[1])
+}
+
+// Open both files, run one of the two loops, write what is left and close.
+fn streamTransform(from: string, to: string, size: u64, byLine: bool, mut state: u64[],
+                   each: scoped fn(u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    fd = streamOpen(from)
+    if fd > 0x7fffffff { return failure(streamError(from, fd)) }
+    sink = streamTarget(fd, to)
+    if sink > 0x7fffffff {
+        streamClose(from, fd)
+        return failure(streamError(to, sink))
+    }
+    buffer = heap(size)
+    cursor = array(3)
+    out = byteVector(streamWindow + 4096)
+    done = success(0)
+    if byLine { done = streamEditLines(from, fd, sink, mut buffer, 0, mut cursor, mut state, mut out, each) }
+    else { done = streamEditBlocks(from, fd, sink, mut buffer, 0, mut cursor, mut state, mut out, each) }
+    if cursor[2] == 0 && out.len != 0 { cursor[2] = streamEmit(sink, mut out) }
+    streamClose(from, fd)
+    streamClose(to, sink)
+    if done.ok && cursor[2] != 0 { return failure(streamError(to, cursor[2])) }
+    return done
+}
+
+// Stream the lines of one file into another. Whatever each(line, mut state,
+// mut out) adds to out is written in batches, before this call returns. After
+// a handler error the output holds everything added before it.
+fn editLines(from: string, to: string, mut state: u64[],
+             each: scoped fn(u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    return streamTransform(from, to, streamWindow, true, mut state, each)
+}
+
+// The same with blocks of whole lines.
+fn editBlocks(from: string, to: string, size: u64, mut state: u64[],
+              each: scoped fn(u8[], mut u64[], mut byteVector) -> Result<bool>) -> Result<u64> {
+    if size == 0 || size > streamLargest { return failure("block size must be 1 byte to 64 MiB") }
+    return streamTransform(from, to, size, false, mut state, each)
+}
+
+// Share storage instead of copying if the file system can. Nonzero means
+// that nothing was created.
+fn streamClone(input: u64, to: string) -> u64 { return 1 }
+
+// Copy the contents and return their length. A new file is private to the
+// user, like one from writeFile.
+fn copy(from: string, to: string) -> Result<u64> {
+    fd = streamOpen(from)
+    if fd > 0x7fffffff { return failure(streamError(from, fd)) }
+    if from != "/dev/stdin" && streamClone(fd, to) == 0 {
+        info = bytes(64)
+        linuxsys.osFileInfo(fd, mut info)
+        streamClose(from, fd)
+        size = 0
+        for i in 0..8 { size = size | (info[i] << (i * 8)) }
+        return success(size)
+    }
+    sink = streamTarget(fd, to)
+    if sink > 0x7fffffff {
+        streamClose(from, fd)
+        return failure(streamError(to, sink))
+    }
+    buffer = heap(1_048_576)
+    status = array(1)
+    total = 0
+    failed = ""
+    while failed == "" {
+        got = streamRead(fd, mut buffer, 0)
+        if got == 0 { break }
+        if got > buffer.len { failed = streamError(from, got) }
+        else {
+            total = total + streamWrite(sink, buffer, got, mut status)
+            if status[0] != 0 { failed = streamError(to, status[0]) }
+        }
+    }
+    streamClose(from, fd)
+    streamClose(to, sink)
+    if failed != "" { return failure(failed) }
+    return success(total)
+}
