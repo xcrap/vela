@@ -1,7 +1,6 @@
 // The runtime controls of a flagged build and everything it prints. This file
 // also runs in forked workers, where Objective-C may not be used.
 #import "bridge.h"
-#import "memory.h"
 #include <ctype.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -31,6 +30,7 @@ static const char *const names[] = {
     [VELA_GPU_COMMAND] = "command",
     [VELA_GPU_FAULTED] = "fault",
     [VELA_GPU_BACKOFF] = "backoff",
+    [VELA_GPU_ABANDONED] = "abandoned",
 };
 
 uint64_t vela_gpu_clock(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
@@ -97,6 +97,16 @@ void vela_gpu_dispatched(uint64_t index, uint64_t n, struct vela_gpu_times times
         use->zero_copy, use->copied_bytes);
 }
 
+void vela_gpu_batched(uint64_t index, uint64_t steps, uint64_t count,
+                      struct vela_gpu_times times, const struct vela_gpu_use *use) {
+    dispatches += count;
+    if (!tracing) return;
+    say("vela-gpu: batch place=%s steps=%llu dispatches=%llu gpu_ns=%llu wall_ns=%llu "
+        "zero_copy=%u copied_bytes=%llu",
+        vela_gpu_kernels[index].place, steps, count, times.gpu_ns, times.wall_ns,
+        use->zero_copy, use->copied_bytes);
+}
+
 // A loop can be refused a million times for the same lasting reason. Print
 // that once per kernel. Each fault is a separate event, and so is the start of
 // each pause after one, which has a code.
@@ -113,16 +123,17 @@ static bool repeats(uint64_t index, struct vela_gpu_refusal refusal) {
 static void explain(uint64_t index, struct vela_gpu_refusal refusal) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
     const char *reason = names[refusal.reason];
+    bool batch = kernel->flags & VELA_GPU_BEGIN;
     if (tracing && !repeats(index, refusal)) {
         // The values of a trace line contain no spaces.
         char detail[300] = "";
         if (refusal.detail) strlcpy(detail, refusal.detail, sizeof detail);
         for (char *c = detail; *c; c++) if (isspace((unsigned char)*c)) *c = '_';
         say("vela-gpu: fallback kernel=%s place=%s reason=%s code=%llu%s%s",
-            kernel->name, kernel->place, reason, refusal.code,
+            batch ? "batch" : kernel->name, kernel->place, reason, refusal.code,
             *detail ? " detail=" : "", detail);
     }
-    if (vela_gpu_mode != VELA_GPU_REQUIRE) return;
+    if (vela_gpu_mode != VELA_GPU_REQUIRE || batch) return;
     char message[700];
     snprintf(message, sizeof message,
              "VELA_GPU=require, but the loop in %s (%s) did not complete on the device: %s %llu%s%.400s",

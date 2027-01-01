@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "memory.m", "buffers.m")
-LINE = re.compile(r"vela-gpu: (dispatch|fallback|summary)((?: [a-z_]+=\S+)+)")
+SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "batch.m", "memory.m", "buffers.m")
+LINE = re.compile(r"vela-gpu: (dispatch|batch|fallback|summary)((?: [a-z_]+=\S+)+)")
 
 
 @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "Apple Silicon")
@@ -97,6 +97,36 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.of("summary")[0]["fallbacks"], "62")
         self.run_case("subnormal", mode="force")
         self.assertEqual([f["reason"] for f in self.of("fallback")], ["fault"] * 40)
+
+    def test_batches_match_the_cpu(self):
+        self.run_case("batches", mode="require")
+        batches = self.of("batch")
+        self.assertEqual(len(batches), 38)
+        self.assertEqual(self.of("fallback"), [])
+        for fields in batches:
+            self.assertEqual(list(fields), ["place", "steps", "dispatches", "gpu_ns", "wall_ns", "zero_copy", "copied_bytes"])
+            self.assertEqual(int(fields["dispatches"]), 3 * int(fields["steps"]))
+            self.assertGreater(int(fields["gpu_ns"]), 0)
+        self.assertEqual(int(self.of("summary")[0]["dispatches"]), sum(int(f["dispatches"]) for f in batches))
+
+    def test_a_broken_batch_restores_every_array(self):
+        self.run_case("broken", mode="force")
+        self.assertEqual([(f["kernel"], f["reason"], f["code"]) for f in self.of("fallback")[:8]], [("batch", "fault", "4")] * 8)
+        self.assertEqual([f["reason"] for f in self.of("fallback")[8:]], ["abandoned"])
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "16")
+        self.assertEqual(len(self.of("batch")), 1)
+
+    def test_leaving_in_the_middle_of_a_batch(self):
+        for _ in range(5):
+            self.run_case("leave", mode="force")
+            self.assertEqual(self.of("summary")[0]["dispatches"], "0")
+
+    def test_failures_inside_a_batch(self):
+        for point, reason in (("buffer", "memory"), ("encoder", "command"), ("command", "command"),
+                              ("command:5", "command"), ("fault", "fault"), ("pipeline:2", "pipeline")):
+            with self.subTest(point=point):
+                self.run_case("batch", mode="force", program="failing", VELA_GPU_FAIL=point)
+                self.assertEqual([f["reason"] for f in self.of("fallback")], [reason])
 
     def test_ranges_that_no_grid_can_number(self):
         self.run_case("ranges", mode="force")

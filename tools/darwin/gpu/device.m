@@ -1,7 +1,6 @@
 // The Metal device, queue, library and one pipeline per kernel. They are
 // created once, on other threads, and then kept for the process.
 #import "bridge.h"
-#import "memory.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,11 +97,16 @@ static void prepare(void) {
     id<MTLLibrary> library = nil;
     struct vela_gpu_refusal broken = open_library(&library);
     dispatch_apply(vela_gpu_kernel_count, DISPATCH_APPLY_AUTO, ^(size_t index) {
+        // A batch may use any kernel, so its own records wait for all.
+        if (vela_gpu_kernels[index].flags & (VELA_GPU_BEGIN | VELA_GPU_END)) return;
         @autoreleasepool {
             settle(index, broken.reason ? (struct entry){ .settled = true, .refusal = broken }
                                         : compile(library, index));
         }
     });
+    for (uint64_t index = 0; index < vela_gpu_kernel_count; index++)
+        if (vela_gpu_kernels[index].flags & (VELA_GPU_BEGIN | VELA_GPU_END))
+            settle(index, (struct entry){ .settled = true, .refusal = broken });
     pthread_mutex_lock(&lock);
     setup_ns = vela_gpu_clock() - began;
     pthread_mutex_unlock(&lock);
@@ -140,7 +144,7 @@ id<MTLComputePipelineState> vela_gpu_pipeline(uint64_t index, uint64_t patience_
         pthread_cond_timedwait_relative_np(&changed, &lock, &limit);
     }
     struct entry *known = &entries[index];
-    if (known->settled && !known->asked) {
+    if (known->pipeline && !known->asked) {
         // Count kernels in the order of their use. They compile in any order.
         known->asked = true;
         if (vela_gpu_fails("pipeline")) {

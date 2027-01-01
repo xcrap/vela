@@ -53,15 +53,20 @@ static const uint8_t scale_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_READ, U32 | VE
 static const uint8_t fuse_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ, U32 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };
 static const uint8_t trap_roles[] = { 0, 0, 0, 0, 0, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, ABSENT };
+// work, first step, last step, a, b, c and then 0, 0, verdict
+static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
+static const uint8_t end_roles[] = { 0, 0, 0 };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, ABSENT };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
     { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT },
     { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0 },
+    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN },
+    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END },
     { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
 };
-const uint64_t vela_gpu_kernel_count = 5;
+const uint64_t vela_gpu_kernel_count = 7;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -158,6 +163,37 @@ static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
     release(in, 1); release(out, 4); release(want, 4);
 }
 
+// A step loop. Each step reads what the previous one wrote, through both
+// arrays. In the bad step the device faults or the program gives up.
+enum { FINE, FAULT, GIVE_UP };
+static void step_on_the_cpu(uint64_t n, uint64_t step, uint32_t *a, uint32_t *b, uint64_t *c) {
+    for (uint64_t i = 0; i < n; i++) b[i] = a[i] * (uint32_t)(step + 3) + (uint32_t)i;
+    for (uint64_t i = n / 3; i < n; i++) a[i] = b[i] * (uint32_t)step + (uint32_t)i;
+    for (uint64_t i = 0; i < n; i++) c[i]++;
+}
+static void run_batch(uint64_t n, uint64_t steps, uint64_t bad, int how) {
+    uint32_t *a = array(n, 4), *b = array(n, 4), *a2 = array(n, 4), *b2 = array(n, 4);
+    uint64_t *c = array(n, 8), *c2 = array(n, 8);
+    for (uint64_t i = 0; i < n; i++) { a[i] = a2[i] = noise(); b[i] = b2[i] = 9; c[i] = c2[i] = i; }
+    uint64_t ok = OFFER(BEGIN, HUGE_WORK, 0, steps, ADDRESS(a), ADDRESS(b), ADDRESS(c));
+    if (ok) {
+        for (uint64_t s = 0; ok && s < steps; s++) {
+            uint64_t at = how == FAULT && s == bad ? n - 1 : UINT64_MAX;
+            ok = !(how == GIVE_UP && s == bad) && OFFER(SCALE, n * 3, 0, n, s + 3, ADDRESS(a), ADDRESS(b)) &&
+                OFFER(SCALE, n * 3, 5, 5, 1, ADDRESS(a), ADDRESS(b)) && // empty
+                OFFER(SCALE, n * 2, n / 3, n, s, ADDRESS(b), ADDRESS(a)) &&
+                OFFER(TRAP, n * 2, 0, n, at, 4, ADDRESS(c));
+        }
+        ok = OFFER(END, 0, 0, ok);
+        if (ok && how != FINE && bad < steps) { puts("a failed batch was published"); exit(1); }
+    }
+    for (uint64_t s = 0; ok && s < steps; s++) step_on_the_cpu(n, s, a2, b2, c2);
+    check("batch a", n, a, a2, n * 4);
+    check("batch b", n, b, b2, n * 4);
+    check("batch c", n, c, c2, n * 8);
+    release(a, 4); release(b, 4); release(a2, 4); release(b2, 4); release(c, 8); release(c2, 8);
+}
+
 static uint64_t footprint(void) {
     task_vm_info_data_t info;
     mach_msg_type_number_t size = TASK_VM_INFO_COUNT;
@@ -215,6 +251,29 @@ int main(int argc, char **argv) {
         for (uint64_t code = 1; code <= 4; code++) run_trap(40000, 39999, code);
         run_trap(3, 0, 1);
         run_trap(40000, UINT64_MAX, 1);
+    } else if (!strcmp(what, "batches")) {
+        uint64_t steps[] = { 1, 2, 3, 100, 700 };
+        for (int i = 1; i < 9; i++)
+            for (int k = 0; k < 5 - 2 * (i == 8); k++) run_batch(sizes[i], steps[k], 0, FINE);
+        run_batch(100, 0, 0, FINE);
+    } else if (!strcmp(what, "broken")) {
+        uint64_t bad[] = { 0, 1, 50, 99 };
+        for (int how = FAULT; how <= GIVE_UP; how++)
+            for (int k = 0; k < 4; k++) { run_batch(1000, 100, bad[k], how); run_batch(300000, 100, bad[k], how); }
+        run_batch(1000, 100, 0, FINE);
+    } else if (!strcmp(what, "batch")) { run_batch(5000, 300, 0, FINE); run_batch(5000, 300, 0, FINE);
+    } else if (!strcmp(what, "leave")) {
+        // Unmap a stranger and then one of the arrays, and exit without END.
+        uint64_t n = 300000;
+        uint32_t *a = array(n, 4), *b = array(n, 4), *other = array(n, 4);
+        uint64_t *c = array(n, 8);
+        if (!OFFER(BEGIN, HUGE_WORK, 0, 9, ADDRESS(a), ADDRESS(b), ADDRESS(c))) return 1;
+        for (int i = 0; i < 200; i++) {
+            if (!OFFER(SCALE, n, 0, n, 3, ADDRESS(a), ADDRESS(b))) return 1;
+            if (i == 20) release(other, 4);
+            if (i == 190) release(a, 4);
+            if (i == 190) break;
+        }
     } else if (!strcmp(what, "ranges")) {
         uint32_t one[4] = { 4, 0, 9, 9 };
         uint64_t *slot = (uint64_t *)one;

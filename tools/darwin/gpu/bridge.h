@@ -1,8 +1,9 @@
-// Shared by bridge.m, device.m and trace.m. The program sees only vela_gpu.h.
+// Shared by bridge.m, batch.m, encode.m, device.m and trace.m. The program sees only vela_gpu.h.
 #ifndef VELA_GPU_BRIDGE_H
 #define VELA_GPU_BRIDGE_H
 #import <Metal/Metal.h>
 #include <stdbool.h>
+#import "memory.h"
 #include "vela_gpu.h"
 
 // VELA_GPU. The value is read once, before main.
@@ -24,6 +25,7 @@ enum vela_gpu_reason {
     VELA_GPU_COMMAND,      // the command buffer failed
     VELA_GPU_FAULTED,      // the shader met a case only the CPU may decide
     VELA_GPU_BACKOFF,      // it did so before, code says how many loops to skip
+    VELA_GPU_ABANDONED,    // the program gave up a batch, as after a failed check
 };
 
 struct vela_gpu_refusal {
@@ -40,12 +42,14 @@ struct vela_gpu_times {
 // trace.m
 extern enum vela_gpu_mode vela_gpu_mode;
 extern bool vela_gpu_forked;
-struct vela_gpu_use;
 uint64_t vela_gpu_clock(void);
 void vela_gpu_dispatched(uint64_t index, uint64_t n, struct vela_gpu_times times,
                          const struct vela_gpu_use *use);
+void vela_gpu_batched(uint64_t index, uint64_t steps, uint64_t dispatches,
+                      struct vela_gpu_times times, const struct vela_gpu_use *use);
 // Count and trace a loop that stays on the CPU. Does not return when
-// VELA_GPU=require forbids that.
+// VELA_GPU=require forbids that. After a batch the original loops are offered
+// one by one, and each of them decides for itself.
 void vela_gpu_refuse(uint64_t index, struct vela_gpu_refusal refusal);
 _Noreturn void vela_gpu_stop(const char *message);
 
@@ -72,4 +76,35 @@ void vela_gpu_retire(uint64_t index, struct vela_gpu_refusal refusal);
 id<MTLCommandQueue> vela_gpu_queue(void);
 // The device name without spaces, or "none", and how long setup took.
 uint64_t vela_gpu_setup(char *name, size_t size);
+
+// encode.m
+enum { VELA_GPU_WORDS = 512 }; // Metal takes at most 4 KiB of inline constants
+struct vela_gpu_call {
+    uint64_t words[VELA_GPU_WORDS];
+    struct vela_gpu_array arrays[VELA_GPU_ARRAYS];
+    struct vela_gpu_slot slots[VELA_GPU_ARRAYS];
+    size_t count; // of arrays
+};
+// Read the arguments of a call, with views resolved to their elements. words
+// may be NULL. Returns the number of arrays and stores at most limit of them.
+size_t vela_gpu_gather(uint64_t index, const uint64_t *args, uint64_t *words,
+                       struct vela_gpu_array *arrays, size_t limit);
+// The same for one kernel, without its slots. False if Metal cannot bind them.
+bool vela_gpu_prepare_call(uint64_t index, const uint64_t *args, struct vela_gpu_call *call);
+// A command buffer that first saves what has to be saved, and its encoder.
+id<MTLCommandBuffer> vela_gpu_open_commands(id<MTLComputeCommandEncoder> __strong *encoder);
+void vela_gpu_encode(id<MTLComputeCommandEncoder> encoder, uint64_t index, MTLSize grid,
+                     id<MTLComputePipelineState> pipeline, const struct vela_gpu_call *call);
+// A shader sets this word when it must not decide the result. NULL without memory.
+volatile uint32_t *vela_gpu_fault_word(void);
+uint64_t vela_gpu_device_ns(id<MTLCommandBuffer> commands);
+struct vela_gpu_refusal vela_gpu_command_failure(id<MTLCommandBuffer> commands);
+
+// batch.m
+bool vela_gpu_batch_open(void);
+struct vela_gpu_refusal vela_gpu_batch_begin(uint64_t index, const uint64_t *args, uint64_t steps);
+// Returns 1 if the loop is recorded or empty, 0 once the batch is broken.
+uint64_t vela_gpu_batch_record(uint64_t index, const uint64_t *args, MTLSize grid);
+// Publish or undo the batch. index receives its BEGIN record.
+struct vela_gpu_refusal vela_gpu_batch_end(bool verdict, uint64_t *index);
 #endif

@@ -534,7 +534,7 @@ fn main() {
 
 def complete():
     parts = [ROOT / "packages/vela/bootstrap/gpu/main.vel"]
-    parts += [ROOT / f"tools/darwin/gpu/{name}.m" for name in ("bridge", "device", "trace", "memory", "buffers")]
+    parts += [ROOT / f"tools/darwin/gpu/{name}.m" for name in ("bridge", "batch", "encode", "device", "trace", "memory", "buffers")]
     return all(path.is_file() for path in parts)
 
 
