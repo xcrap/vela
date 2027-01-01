@@ -120,14 +120,10 @@ class Failures(unittest.TestCase):
         self.assertEqual(self.dispatched("stir"), 4)
         self.assertNotRegex(self.trace, r"zero_copy=[1-9]")
 
-    def test_lost_snapshot_stops_the_program(self):
-        # Nothing can restore the array, so no result may be printed. Only
+    def test_lost_snapshot_is_taken_again(self):
+        # The CPU saves the arrays itself before the kernel may start. Only
         # one point can fail at a time, so the fault is a real one.
-        done = self.start(self.gpu, "subnormal", LARGE, VELA_GPU="force", VELA_GPU_FAIL="save:0")
-        self.assertEqual(done.returncode, 70, done.stdout + done.stderr)
-        self.assertEqual(done.stdout, "subnormal\n")
-        self.assertIn("could not be restored", done.stderr)
-        # Without a fault the snapshot is not needed.
+        self.same("subnormal", LARGE, VELA_GPU_FAIL="save:0")
         self.same("rounds", LARGE, VELA_GPU_FAIL="save:0")
 
     def test_require_refuses_to_replay(self):

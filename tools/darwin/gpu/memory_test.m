@@ -76,7 +76,7 @@ static void sizes(void) {
             // Binding is enough here, a dispatch would make 2 GiB resident.
             struct vela_gpu_slot slots[2];
             CHECK(vela_gpu_memory_bind(both, 2, slots, &use));
-            CHECK(vela_gpu_memory_rollback(nil));
+            vela_gpu_memory_rollback();
         }
         CHECK(use.zero_copy == (n > 65536 ? 2 : 0));
         unmap(a, n, true);
@@ -219,15 +219,15 @@ static void replay(void) {
     CHECK(!wrong(a, 2, n, 4, false));
     size_t sizes[] = { COPIED, WRAPPED, 5 << 20 };
     for (size_t k = 0; k < 3; k++)
-        for (int committed = 0; committed < 2; committed++) @autoreleasepool {
+        for (int encoded = 0; encoded < 2; encoded++) @autoreleasepool {
             uint32_t *c = mapped(sizes[k], 2);
             fill(c, 2, sizes[k], 8);
             struct vela_gpu_array one = array(c, sizes[k], ROLE(READ_WRITE, 2));
             struct vela_gpu_slot slot;
             CHECK(vela_gpu_memory_bind(&one, 1, &slot, &use));
             id<MTLCommandBuffer> commands = [queue commandBuffer];
-            if (committed) vela_gpu_memory_encode(commands);
-            CHECK(vela_gpu_memory_rollback(committed ? commands : nil));
+            if (encoded) vela_gpu_memory_encode(commands);
+            vela_gpu_memory_rollback();
             CHECK(!wrong(c, 2, sizes[k], 8, false));
             unmap(c, 4 * sizes[k], true);
         }
@@ -253,10 +253,15 @@ static void failures(void) {
     point("snapshot")->fail = 1;
     CHECK(run("update", 2, n, NEVER, &one, 1) == REFUSED);
     CHECK(!wrong(a, 2, n, 1, false) && !wrong(b, 2, n, 2, false));
-    // A fault after a lost snapshot is the one case without a way back.
-    point("save")->fail = 1;
-    CHECK(run("update", 2, n, 0, &one, 1) == LOST);
-    fill(a, 2, n, 1);
+    // If the device cannot save an array, the CPU does it before the kernel
+    // starts. Make sure that the buffer holds something else until then.
+    for (int fault = 0; fault < 2; fault++) {
+        memset(vela_gpu_side(4 * n).contents, 0x55, 4 * n);
+        point("save")->fail = 1;
+        CHECK(run("update", 2, n, fault ? (int64_t)n - 1 : NEVER, &one, 1) == (fault ? FAULTED : DONE));
+        CHECK(!point("save")->fail && !wrong(a, 2, n, 1, !fault));
+        fill(a, 2, n, 1);
+    }
     CHECK(run("update", 2, n, NEVER, &one, 1) == DONE);
     CHECK(!wrong(a, 2, n, 1, true));
     struct vela_gpu_array many[VELA_GPU_ARRAYS + 1] = { both[0] };
@@ -273,6 +278,29 @@ static void literals(void) {
                                      array(b, WRAPPED, ROLE(WRITE, 2)) };
     for (int round = 0; round < 3; round++) CHECK(run("map", 2, WRAPPED, NEVER, both, 2) == DONE);
     CHECK(use.zero_copy == 1 && b[0] == 22 && b[2] == 28 && b[3] == 1);
+}
+
+// An idle side buffer belongs to the system. Losing its pages between two
+// calls changes nothing, and a small one is simply kept.
+static void pressure(void) {
+    size_t n = 5 << 20;
+    uint32_t *a = mapped(n, 2);
+    struct vela_gpu_array one = array(a, n, ROLE(READ_WRITE, 2));
+    for (int round = 0; round < 6; round++) {
+        fill(a, 2, n, 1);
+        CHECK(run("update", 2, n, (int64_t)n - 1, &one, 1) == FAULTED);
+        CHECK(!wrong(a, 2, n, 1, false));
+        id<MTLBuffer> side = vela_gpu_side(1);
+        CHECK(side.length >= 4 * n);
+        vela_gpu_buffers_end();
+        CHECK([side setPurgeableState:MTLPurgeableStateEmpty] == MTLPurgeableStateVolatile);
+        if (round == 2) usleep(2500000); // by now the device has let go of the pages
+    }
+    vela_gpu_memory_unmap(0, UINT64_MAX);
+    one.count = COPIED;
+    fill(a, 2, n, 1);
+    CHECK(run("update", 2, COPIED, NEVER, &one, 1) == DONE);
+    CHECK(!wrong(a, 2, COPIED, 1, true));
 }
 
 static size_t resident(void) {
@@ -333,7 +361,7 @@ static void sliding(void) {
         struct vela_gpu_array one = array(a + i * step, n, ROLE(READ, 0));
         struct vela_gpu_slot slot;
         CHECK(vela_gpu_memory_bind(&one, 1, &slot, &use) && use.zero_copy == 1);
-        CHECK(vela_gpu_memory_rollback(nil));
+        vela_gpu_memory_rollback();
         CHECK(device.currentAllocatedSize <= device.recommendedMaxWorkingSetSize);
     }
 }
@@ -374,7 +402,7 @@ int main(int argc, char **argv) {
         { "unaligned", unaligned }, { "partial", partial }, { "sizes", sizes }, { "overlapping", overlapping },
         { "reuse", reuse }, { "eviction", eviction }, { "announced", announced }, { "unannounced", unannounced },
         { "rollback", rollback }, { "replay", replay }, { "failures", failures },
-        { "literals", literals }, { "footprint", footprint }, { "leaks", leaks },
+        { "literals", literals }, { "pressure", pressure }, { "footprint", footprint }, { "leaks", leaks },
         { "sliding", sliding }, { "forked", forked },
     };
     for (size_t i = 0; argc == 2 && i < sizeof cases / sizeof *cases; i++)

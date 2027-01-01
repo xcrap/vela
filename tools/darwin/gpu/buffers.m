@@ -17,6 +17,7 @@ enum {
     WRAPPERS = 64,            // more than one call can have arguments
     SIDE_STEP = 1 << 20,      // granularity of the private buffer
     SIDE_KEPT = 256 << 20,    // largest private buffer kept between calls
+    SIDE_FIRM = 8 << 20,      // larger ones are the system's to reclaim
 };
 
 struct wrapper {
@@ -27,6 +28,7 @@ struct wrapper {
 
 static __strong id<MTLDevice> device;
 static __strong id<MTLBuffer> side;
+static bool side_used; // by this call
 static struct wrapper wrappers[WRAPPERS];
 static uint64_t serial, call; // entries used after "call" belong to this call
 static uint64_t page;
@@ -38,8 +40,13 @@ void vela_gpu_buffers_open(id<MTLDevice> opened) {
 
 void vela_gpu_buffers_begin(void) { call = serial; }
 
+// A program may never dispatch again, so an idle buffer must not hold on to
+// its memory. The system takes the pages of a volatile buffer when it needs
+// them. That costs 12 microseconds per call and no thread or timer.
 void vela_gpu_buffers_end(void) {
     if (side.length > SIDE_KEPT) side = nil;
+    else if (side_used && side.length > SIDE_FIRM) [side setPurgeableState:MTLPurgeableStateVolatile];
+    side_used = false;
 }
 
 // A command buffer whose buffers exceed this limit can fail on the device.
@@ -109,7 +116,12 @@ void vela_gpu_unwrap(uint64_t address, uint64_t size) {
 }
 
 id<MTLBuffer> vela_gpu_side(size_t bytes) {
-    if (side.length >= bytes && side) return side;
+    side_used = true;
+    if (side.length >= bytes && side) {
+        // The old contents may be gone. Nobody needs them.
+        if (side.length > SIDE_FIRM) [side setPurgeableState:MTLPurgeableStateNonVolatile];
+        return side;
+    }
     side = nil; // release the smaller one first
     uint64_t length = ((uint64_t)bytes + SIDE_STEP - 1) / SIDE_STEP * SIDE_STEP;
     if (length < SIDE_STEP) length = SIDE_STEP;

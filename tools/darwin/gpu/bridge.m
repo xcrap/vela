@@ -133,8 +133,7 @@ static struct vela_gpu_refusal execute(uint64_t index, const uint64_t *args, MTL
         vela_gpu_dispatched(index, grid.width * grid.height, times, &use);
         return (struct vela_gpu_refusal){ .reason = VELA_GPU_ACCEPTED };
     }
-    if (!vela_gpu_memory_rollback(commands))
-        vela_gpu_stop("the device failed and the arrays could not be restored");
+    vela_gpu_memory_rollback();
     if (completed)
         return (struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = *fault };
     // A command that failed once may have hung the device for seconds.

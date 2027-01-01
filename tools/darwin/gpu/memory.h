@@ -4,9 +4,8 @@
 //     if (!vela_gpu_memory_bind(...)) return 0;      // nothing has changed
 //     vela_gpu_memory_encode(commands);              // before the kernel
 //     ... encode the kernel with the slots, commit, wait ...
-//     done = completed && !fault;
-//     if (done) vela_gpu_memory_commit();
-//     else if (!vela_gpu_memory_rollback(commands)) stop the process
+//     if (completed && !fault) vela_gpu_memory_commit();
+//     else vela_gpu_memory_rollback();
 #ifndef VELA_GPU_MEMORY_H
 #define VELA_GPU_MEMORY_H
 #import <Metal/Metal.h>
@@ -47,17 +46,18 @@ bool vela_gpu_memory_bind(const struct vela_gpu_array *arrays, size_t count,
                           struct vela_gpu_slot *slots, struct vela_gpu_use *use);
 
 // Save the arrays that the kernel both reads and writes. Call before the
-// kernel's own encoder. Large ones are saved by another command buffer on the
-// same queue, so every call must end with commit or rollback.
+// kernel's own encoder. For large ones this starts another command buffer on
+// the same queue and makes this one wait until the result is proven, so every
+// call must end with commit or rollback.
 void vela_gpu_memory_encode(id<MTLCommandBuffer> commands);
 
 // The kernel completed without a fault. Publish its results.
 void vela_gpu_memory_commit(void);
 
-// The kernel faulted, failed or was never committed (pass nil). Put back
-// what the original loop must see. False means the device failed in a way
-// that leaves the contents unknown, so the process must not continue.
-bool vela_gpu_memory_rollback(id<MTLCommandBuffer> commands);
+// The kernel faulted, failed or was never committed. Put back what the
+// original loop must see. This always succeeds. The command buffer, if it was
+// committed, must have ended.
+void vela_gpu_memory_rollback(void);
 
 // Forget every buffer that touches this range. Call before munmap.
 void vela_gpu_memory_unmap(uint64_t address, uint64_t size);

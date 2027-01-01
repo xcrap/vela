@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "bridge.h"
+#include "buffers.h"
 #include "memory.h"
 
 #define CHECK(condition) do { if (!(condition)) { \
@@ -113,7 +114,7 @@ static id<MTLComputePipelineState> pipeline(const char *name, unsigned shift) {
     return ready[key];
 }
 
-enum result { REFUSED, FAULTED, DONE, LOST };
+enum result { REFUSED, FAULTED, DONE };
 enum { NEVER = -1 };
 
 // The same steps as bridge.m.
@@ -141,7 +142,8 @@ static enum result run(const char *name, unsigned shift, size_t n, int64_t fault
             vela_gpu_memory_commit();
             return DONE;
         }
-        return vela_gpu_memory_rollback(commands) ? FAULTED : LOST;
+        vela_gpu_memory_rollback();
+        return FAULTED;
     }
 }
 

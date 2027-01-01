@@ -8,7 +8,7 @@
 // A cached wrapper costs nothing. Making one costs about 8 microseconds, and
 // copying 64 KiB there and back about 3, so short arrays are copied.
 enum { COPY_LIMIT = 64 << 10 };
-// The CPU copies this much before a second command buffer pays for itself.
+// The CPU saves this much before a second command buffer pays for itself.
 enum { DEVICE_SNAPSHOT = 8 << 20 };
 enum { ALIGNMENT = 16 }; // enough for every element and for a blit
 
@@ -26,9 +26,18 @@ struct argument {
 static struct argument arguments[VELA_GPU_ARRAYS];
 static size_t argument_count, snapshot_bytes;
 static __strong id<MTLBuffer> side;
-static __strong id<MTLCommandBuffer> saving; // a snapshot made by the device
+// A kernel that stores in place waits until this event reaches its number.
+static __strong id<MTLSharedEvent> event;
+static uint64_t event_number;
+static dispatch_semaphore_t released; // signalled once per device snapshot
+static bool saving;  // a device snapshot was started in this call
+static bool saved;   // the side buffer has, or will have, every snapshot
 
-void vela_gpu_memory_open(id<MTLDevice> device) { vela_gpu_buffers_open(device); }
+void vela_gpu_memory_open(id<MTLDevice> device) {
+    vela_gpu_buffers_open(device);
+    event = [device newSharedEvent];
+    released = dispatch_semaphore_create(0);
+}
 
 void vela_gpu_memory_unmap(uint64_t address, uint64_t size) { vela_gpu_unwrap(address, size); }
 
@@ -72,9 +81,17 @@ static size_t place(void) {
     return total;
 }
 
+// Wait for the completion handler of a device snapshot. It reads the
+// arguments and may write the side buffer.
+static void settle(void) {
+    if (saving) dispatch_semaphore_wait(released, DISPATCH_TIME_FOREVER);
+    saving = false;
+}
+
 static void finish(void) {
+    settle();
+    saved = false;
     argument_count = snapshot_bytes = 0;
-    saving = nil;
     side = nil;
     vela_gpu_buffers_end();
 }
@@ -120,15 +137,31 @@ bool vela_gpu_memory_bind(const struct vela_gpu_array *arrays, size_t count,
     return true;
 }
 
-// Let the device save large arrays. It copies about four times as fast as
-// one CPU core. A command buffer of its own shows later that the snapshot
-// was complete even if the kernel failed. Metal runs the kernel after it,
-// because both use the same buffer.
-static bool device_snapshot(id<MTLCommandQueue> queue) {
-    id<MTLCommandBuffer> commands = [queue commandBuffer];
-    id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-    if (!encoder) return false;
+static void cpu_snapshot(void) {
     for (size_t i = 0; i < argument_count; i++) {
+        const struct argument *a = &arguments[i];
+        if (a->snapshot) memcpy(contents(a), (const void *)a->address, a->bytes);
+    }
+}
+
+// Let the device save large arrays. It copies about four times as fast as
+// one CPU core.
+//
+// If both command buffers were simply queued, a device that is reset between
+// them could leave a changed array and a snapshot of unknown quality. So the
+// kernel waits for an event, and only the CPU raises it, after Metal has
+// reported the snapshot as completed. If it failed, no kernel has touched
+// the arrays yet and the CPU still can save them. The event costs about
+// 0.1 to 0.2 ms. Waiting here before the kernel is encoded costs more.
+static bool device_snapshot(id<MTLCommandBuffer> kernel) {
+    id<MTLCommandBuffer> commands = [kernel.commandQueue commandBuffer];
+    id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
+    if (!encoder || !event) {
+        [encoder endEncoding];
+        return false;
+    }
+    bool lost = vela_gpu_fails("save"); // a test can ask for an empty one
+    for (size_t i = 0; !lost && i < argument_count; i++) {
         const struct argument *a = &arguments[i];
         if (!a->snapshot) continue;
         size_t before = a->offset % ALIGNMENT;
@@ -140,29 +173,25 @@ static bool device_snapshot(id<MTLCommandQueue> queue) {
                            size:(before + a->bytes + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT];
     }
     [encoder endEncoding];
+    uint64_t number = ++event_number;
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+        if (lost || done.status != MTLCommandBufferStatusCompleted) cpu_snapshot();
+        event.signaledValue = number;
+        dispatch_semaphore_signal(released);
+    }];
     [commands commit];
-    saving = commands;
+    [kernel encodeWaitForEvent:event value:number];
     return true;
 }
 
 void vela_gpu_memory_encode(id<MTLCommandBuffer> commands) {
     if (!snapshot_bytes) return;
-    if (snapshot_bytes > DEVICE_SNAPSHOT && device_snapshot(commands.commandQueue)) return;
-    for (size_t i = 0; i < argument_count; i++) {
-        const struct argument *a = &arguments[i];
-        if (a->snapshot) memcpy(contents(a), (const void *)a->address, a->bytes);
-    }
-}
-
-// The side buffer and the arrays are free only after the last command.
-static bool saved(void) {
-    if (!saving) return true;
-    [saving waitUntilCompleted];
-    return saving.status == MTLCommandBufferStatusCompleted && !vela_gpu_fails("save");
+    saving = snapshot_bytes > DEVICE_SNAPSHOT && device_snapshot(commands);
+    if (!saving) cpu_snapshot();
+    saved = true;
 }
 
 void vela_gpu_memory_commit(void) {
-    saved();
     for (size_t i = 0; i < argument_count; i++) {
         const struct argument *a = &arguments[i];
         if (a->copied && a->access & VELA_GPU_WRITE)
@@ -179,13 +208,11 @@ void vela_gpu_memory_commit(void) {
 // loop traps halfway, it has not overwritten all of them, and that is
 // harmless too: a trap ends the process, and no other process sees this
 // memory. Only an array that is both read and written needs its snapshot.
-bool vela_gpu_memory_rollback(id<MTLCommandBuffer> commands) {
-    bool valid = saved();
-    bool ran = commands && commands.status >= MTLCommandBufferStatusCommitted;
-    for (size_t i = 0; ran && valid && i < argument_count; i++) {
+void vela_gpu_memory_rollback(void) {
+    settle(); // the kernel may never have been committed
+    for (size_t i = 0; saved && i < argument_count; i++) {
         const struct argument *a = &arguments[i];
         if (a->snapshot) memcpy((void *)a->address, contents(a), a->bytes);
     }
     finish();
-    return valid || !ran;
 }
