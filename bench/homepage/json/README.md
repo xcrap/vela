@@ -8,7 +8,7 @@ after three, before anything is measured.
 |---|---|---|
 | `quote` | lines of text, read and split beforehand | one JSON array of strings |
 | `filter` | compact records, 5 MB | `id`, `name` and `score` of every row with `age` of 60 or more |
-| `minify` | records with two-space indentation, `citm_catalog.json` | the same document without whitespace |
+| `minify` | records and irregular values with two-space indentation, `citm_catalog.json` | the same document without whitespace |
 
 `quote` runs on plain ASCII, text in which one byte in four needs an escape,
 multi-byte text, strings of 0 to 16 bytes, a mixture, and one string of 4 MB.
@@ -31,7 +31,8 @@ multi-byte text, strings of 0 to 16 bytes, a mixture, and one string of 4 MB.
 The [runner](run.py) takes the counters of whole processes. The clock of a
 process starts at its launch and stops at its exit. Each sample subtracts a
 process with one round from a process with many and divides by the extra
-rounds. On macOS, each program runs enough rounds to spend about 100 million cycles. That leaves only complete rounds, from clearing the buffer to the last
+rounds. On macOS, each program runs enough rounds to spend about 100 million
+cycles. That leaves only complete rounds, from clearing the buffer to the last
 byte of the output in it. These parts are in both processes and cancel out:
 
 - starting the program and reading the file
@@ -60,7 +61,8 @@ python3 bench/homepage/json/run.py .build/transform --turns 20 --json .build/tra
 
 The second command only checks the outputs. On macOS the third command reads
 cycles from the process counters. A verdict uses the sign test and the 3%
-margin of [the native suite](../../run.py).
+margin of [the native suite](../../run.py). A published macOS run has 20 turns.
+We fixed that number on 1 January 2027, before the first run that counts.
 
 On Linux the same command reports median CPU nanoseconds per input byte.
 The runner waits for each child and takes the difference in user and system

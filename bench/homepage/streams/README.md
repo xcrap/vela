@@ -37,7 +37,7 @@ A win follows the rule of the [strict suite](../../run.py): at least 3% lower me
 
 Use `run.py DIR --numbers` for the four generated files of doubles, exponents, scientific records and integers. Each reader makes ten passes per trial and must agree on every counter. On Linux, add `--wall FILE` for elapsed samples. The report retains each input hash and records size refusals alongside the times of the other readers.
 
-The generator shuffles the raw records of fifteen documents into one array, in a fixed order with a pinned hash. `mixed.json` holds 119 MB. Vela's `readFile` stops at 16 MiB, so Vela cannot read it and the row counts as a loss. A later `windows.vel` that reads the file in bounded windows would run on that row only, and the report and table would say that the rivals read the whole file. `mixed-16m.json` is a separate row with the longest run of the same records that Vela can load.
+The generator shuffles the raw records of fifteen documents into one array, in a fixed order with a pinned hash. `mixed.json` holds 119 MB. Vela's `readFile` accepts files of up to 1 GiB on the Mac and up to 16 MiB on Linux. Where Vela cannot read the file, the row counts as a loss. A later `windows.vel` that reads the file in bounded windows would run on that row only, and the report and table would say that the rivals read the whole file. `mixed-16m.json` is a separate row with the longest run of the same records that Vela can load on both.
 
 ## Controls
 
