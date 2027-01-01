@@ -4,6 +4,7 @@
     python3 differential_test.py --seeds 100-400   more programs
     python3 differential_test.py --seeds 17 --show print one program
     python3 differential_test.py --default         large programs in default mode
+    python3 differential_test.py --pieces          large programs in many command buffers
     python3 differential_test.py --cpu             check the CPU compiler against C
 
 Each program runs about ten cases with different sizes, scalars and contents.
@@ -42,7 +43,11 @@ def build(source, path, gpu=False):
     file = path / "fuzz.vel"
     file.write_text(source)
     command = [ROOT / "vela", "build", file, *(["--with-gpu"] if gpu else []), "-o", path / "fuzz"]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180)
+    # A build for tests knows VELA_GPU_PIECE_NS and the failure points.
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+    if gpu == "pieces":
+        environment["VELA_GPU_TEST"] = "1"
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180, env=environment)
     if result.returncode:
         raise BuildError(f"{'GPU' if gpu else 'CPU'} build: {result.stdout}{result.stderr}")
     return path / "fuzz", result.stderr
@@ -62,8 +67,10 @@ def run(program, cases, gpu=None):
     environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
     if gpu:
         environment["VELA_GPU_TRACE"] = "1"
-    if gpu == "force":
-        environment["VELA_GPU"] = gpu
+    if gpu in ("force", "pieces"):
+        environment["VELA_GPU"] = "force"
+    if gpu == "pieces":
+        environment["VELA_GPU_PIECE_NS"] = "1000"
     while first < cases:
         try:
             done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=environment)
@@ -123,13 +130,13 @@ class Check:
                 runs.append(run(build_c(fuzz_program.c(program), directory / "c"), count)[0])
             if "gpu" in self.modes:
                 try:
-                    executable, _ = build(source, directory / "gpu", gpu=True)
+                    executable, _ = build(source, directory / "gpu", gpu="pieces" if "pieces" in self.modes else True)
                 except BuildError as error:
                     return str(error), None, stats
                 trace = []
                 # The first run in default mode may end before its kernels
                 # are compiled. The second one finds them in Metal's cache.
-                for mode in ("default", "default again") if "default" in self.modes else ("force",):
+                for mode in ("default", "default again") if "default" in self.modes else ("pieces",) if "pieces" in self.modes else ("force",):
                     results, lines = run(executable, count, mode)
                     names.append(f"gpu ({mode})")
                     runs.append(results)
@@ -262,7 +269,7 @@ def shrink(check, program, message, case, limit=250):
 
 def examine(seed, modes, reduce=True):
     check = Check(modes)
-    program = fuzz_program.generate(seed, "default" in modes)
+    program = fuzz_program.generate(seed, "default" in modes or "pieces" in modes)
     message, case, stats = check(program)
     if message:
         if reduce:
@@ -378,6 +385,7 @@ def main():
     parser.add_argument("--cpu", action="store_true", help="compare only the CPU build with C")
     parser.add_argument("--all", action="store_true", help="compare the CPU, the GPU and C")
     parser.add_argument("--default", action="store_true", help="large programs without VELA_GPU=force")
+    parser.add_argument("--pieces", action="store_true", help="large programs, each loop cut into many pieces")
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--no-shrink", action="store_true")
     parser.add_argument("--show", action="store_true", help="print the programs and stop")
@@ -386,11 +394,13 @@ def main():
     seeds = range(int(first), int(last or first) + 1)
     if options.show:
         for seed in seeds:
-            print(fuzz_program.vela(fuzz_program.generate(seed, options.default)))
+            print(fuzz_program.vela(fuzz_program.generate(seed, options.default or options.pieces)))
         return 0
     modes = ("c",) if options.cpu else ("c", "gpu") if options.all else ("gpu",)
     if options.default:
         modes += ("default",)
+    if options.pieces:
+        modes += ("pieces",)
     if "gpu" in modes:
         reason = missing_device()
         if reason:
