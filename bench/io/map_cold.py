@@ -4,11 +4,12 @@ Each sample reads a new APFS clone. A clone shares the blocks of its
 original on disk but has a page cache of its own, so the first read goes to
 the SSD and nothing else on the machine loses its cache. The SSD can still
 have a cache. Programs and answers come from cases/map.py. The benchmark
-lock is held for one round, a few seconds, at a time."""
+lock is held for --per-hold rounds at a time."""
 import argparse
 import fcntl
 import json
 import os
+import itertools
 from pathlib import Path
 import statistics
 import subprocess
@@ -20,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import harness  # noqa: E402
 
 MIB = 1 << 20
-SIZES = [("1 MiB", MIB), ("16 MiB", 16 * MIB + 777), ("256 MiB", 256 * MIB + 5), ("1 GiB", 1024 * MIB)]
+SIZES = [("4 KiB", 4096), ("64 KiB", 65536), ("256 KiB", 262144), ("1 MiB", MIB), ("16 MiB", 16 * MIB + 777), ("256 MiB", 256 * MIB + 5), ("1 GiB", 1024 * MIB)]
 
 
 def sample(argv, env, out):
@@ -45,6 +46,7 @@ def main():
     parser.add_argument("--work", default=harness.ROOT / ".build/io-bench")
     parser.add_argument("--kind", choices=("line", "page", "one"), default="line")
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--per-hold", type=int, default=1, help="rounds per hold of the lock. Stay under 8 seconds")
     parser.add_argument("--only", help="run sizes whose name contains this text")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
@@ -61,10 +63,12 @@ def main():
         rows.append({"case": f"cold {args.kind} {name}", "bytes": size, "native": list(area.NATIVE), "path": path,
                      "want": f"{area.answer(args.kind, size, block)}\n".encode(), "commands": commands,
                      "samples": {n: [] for n in commands}})
-    for turn in range(args.rounds):
+    for first in range(0, args.rounds, args.per_hold):
         with open(harness.LOCK, "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            for row in rows:
+            start = time.time()
+            turns = range(first, min(first + args.per_hold, args.rounds))
+            for turn, row in itertools.product(turns, rows):
                 names = list(row["commands"])
                 names = names[turn % len(names):] + names[:turn % len(names)]
                 for method in names:
@@ -74,6 +78,7 @@ def main():
                     if status or out.read_bytes() != row["want"]:
                         raise ValueError(f"{row['case']} {method} is wrong")
                     row["samples"][method].append(taken)
+            print(time.strftime("%H:%M:%S", time.localtime(start)), f"held {time.time() - start:.1f} s", flush=True)
         clone.unlink(missing_ok=True)
     for row in rows:
         for key in ("path", "want", "commands"):

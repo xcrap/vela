@@ -47,3 +47,39 @@ A page can also fail to load because of a disk error, an ejected volume or a sho
 
 Passing such a page to a system call, as `writeBlob` does, returns an error instead. Vela handles only `SIGBUS` inside a mapped file. Any other fault or signal goes to the previous handler or ends the program as usual.
 
+## Speed
+
+Mapping avoids a copy, so it pays off for large files. Within Vela it starts to win at 1 MiB, where `fs.map` needs 74 µs of CPU and `readBlob` 116 µs. At 512 KiB a mapping and the copy that `fs.map` makes are equal, and below that the copy is cheaper. This is why `fs.map` copies files below 1 MiB.
+
+The table gives the median CPU time to open a cached file and look at one byte in every 64.
+
+| Size | `fs.map` | `fs.mapSparse` | Rust `fs::read` | Rust 1 MiB stream | Blood `mmap_ro` | memmap2 with `WillNeed` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 KiB | 20 µs | 20 µs | 18 µs | 20 µs | 23 µs | 23 µs |
+| 64 KiB | 27 µs | 25 µs | 24 µs | 23 µs | 26 µs | 26 µs |
+| 256 KiB | 49 µs | 53 µs | 38 µs | 36 µs | 39 µs | 42 µs |
+| 1 MiB | 108 µs | 112 µs | 85 µs | 84 µs | 86 µs | 73 µs |
+| 16 MiB | 1.1 ms | 1.6 ms | 1.7 ms | 1.2 ms | 1.3 ms | 0.8 ms |
+| 256 MiB | 18 ms | 25 ms | 64 ms | 21 ms | 22 ms | 15 ms |
+| 1 GiB | 69 ms | 91 ms | 267 ms | 76 ms | 82 ms | 52 ms |
+
+These are medians of 8 rounds on an M4 Pro with a load average near 100. That is enough to choose a method, but not to call a winner when two numbers are close.
+
+- **One byte of a large file:** use `fs.mapSparse`. At 1 GiB it needs 8 ms, `fs.map` 42 ms and Rust `fs::read` 132 ms. Plain memmap2 needs 2 ms. Its shared mapping follows later writes to the file. Vela's private mapping costs about 4 ms per GiB of cached pages.
+- **A file that is not cached:** `fs.map` starts reading the whole file at once. At 256 MiB it took 62 ms, as long as a Rust stream or `fs::read`. `fs.mapSparse` took 536 ms, because it loads pages only as the program reaches them.
+- **A 1 GiB file that is not cached:** reading through a small buffer is better. In 18 paired runs `fs.map` took 562 ms and a Rust stream 215 ms, for the same CPU time.
+- **Memory:** dead mappings stay until a collection. A loop over 1 MiB files peaked at 108 MB, against 3 to 5 MB in Rust and Blood. These are clean pages that macOS can drop.
+
+For the cold runs each sample read a new APFS clone. It has no cached pages of its own, although the SSD may have cached the blocks.
+
+To repeat the tests and measurements:
+
+```sh
+python3.12 -B packages/vela/tests/io_map.py
+python3.12 -B bench/io/harness.py map
+python3.12 -B bench/io/map_cold.py --rounds 8
+```
+
+## Linux
+
+On Linux both calls check that the path is a regular file and then copy it with `readBlob`, so its size limit applies and the result never changes. A symbolic link to a pipe is not recognized there, and opening one can wait.
