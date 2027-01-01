@@ -129,6 +129,18 @@ A short warm-up does not help, because it does not raise the clock. Equal progra
 
 The readings come from IOReport, which needs no special rights but is not a documented interface. If it is missing, [clock.py](clock.py) looks for two separate groups of device times instead, and two programs get a verdict only if both were in the slow group equally often.
 
+## First runs in pieces
+
+The first run of a loop in a process starts in small pieces if the planner could not bound its length. [first_run.py](first_run.py) measures what that costs and belongs to the full comparison.
+
+```sh
+python3 -B bench/gpu/first_run.py --json .build/first.json
+```
+
+It builds one Vela program with an uneven `while` loop and makes a copy in which only the flag `VELA_GPU_BOUNDED` of that loop is set, so that the copy sends it whole. Both alternate in fresh processes that start after half a second of rest. Two shapes of the loop each take about 20, 80, 150 and 300 ms. A case is refused if the trace does not show pieces on one side and a single piece on the other.
+
+The output gives elapsed time, device time, the mean clock and device time times clock. Elapsed time is what a user pays, including a clock that differs because of the pieces. It comes from the trace line and leaves out opening the device. Device time times clock shows the part that is more work. The cost depends on the shape of the loop, so name the shape with every figure. Loops with many more elements are not covered, because their estimated work is above the limit at which even a bounded loop is cut.
+
 ## Compare two revisions
 
 [compare.py](compare.py) shows whether a change made the generated kernels faster. It builds the same Vela worker with two revisions of the compiler, planner and bridge and alternates them. `.` is the current checkout with its local changes.

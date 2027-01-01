@@ -93,9 +93,13 @@ def parse(output, reps, evidence):
             place = f"{values.get('place', '?')} {size}={values.get(size, '?')}"
             current["places"][place] = current["places"].get(place, 0) + 1
             current["gpu_ns"] += gpu
+            # The time of the loops without opening the device, and into how
+            # many pieces the bridge cut them.
+            current["loop_ns"] += whole(values, "wall_ns", line)
+            current["pieces"] += whole({"pieces": "1", **values}, "pieces", line)
             current["copied_bytes"] += whole(values, "copied_bytes", line)
         elif line == "begin" and current is None:
-            current = {"wall_ns": 0, "gpu_ns": 0, "dispatches": 0, "copied_bytes": 0,
+            current = {"wall_ns": 0, "gpu_ns": 0, "loop_ns": 0, "dispatches": 0, "pieces": 0, "copied_bytes": 0,
                        "places": {}, "fallbacks": []}
         elif word == "sample" and current is not None and NUMBER.fullmatch(rest) and int(rest) > 0:
             current["wall_ns"] = int(rest)

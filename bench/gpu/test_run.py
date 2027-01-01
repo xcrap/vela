@@ -19,6 +19,7 @@ from unittest import mock
 import build
 import clock
 import compare
+import first_run
 import measure
 import protocol
 from protocol import Program, Rejected, parse
@@ -84,6 +85,22 @@ int main(int argc, char **argv) {
     fflush(stdout);
     fprintf(stderr, "metal: summary device=%s\\n", name);
     puts("checksum 11");
+    return 0;
+}
+'''
+
+KERNELS = '''
+#include <stdint.h>
+#include <stdio.h>
+struct kernel { const char *name, *place; const uint8_t *roles; uint64_t count, dims, flags; };
+extern const struct kernel vela_gpu_kernels[];
+extern const uint64_t vela_gpu_kernel_count;
+const uint8_t roles[] = { 6 };
+const struct kernel vela_gpu_kernels[COUNT] = { { "vela_k0", "fractal", roles, 1, 2, FLAGS } };
+const uint64_t vela_gpu_kernel_count = COUNT;
+int main(int argc, char **argv) {
+    const struct kernel *k = &vela_gpu_kernels[argc - 1];
+    printf("%s %s %llu %llu %llu\\n", k->name, k->place, k->count, k->dims, k->flags);
     return 0;
 }
 '''
@@ -156,6 +173,12 @@ class Protocol(unittest.TestCase):
         self.assertEqual([s["places"] for s in got["samples"]], [{"fill n=8": 2}, {"fill n=8": 1}])
         self.assertEqual(got["checksum"], 11)
         self.assertEqual(got["trace_summary"], "device=M dispatches=6")
+
+    def test_the_pieces_of_a_loop(self):
+        found = parse(text("begin", DISPATCH + " pieces=7", "sample 100", "begin", DISPATCH, "sample 100", "checksum 5"),
+                      2, "vela-gpu")
+        self.assertEqual([(s["pieces"], s["loop_ns"]) for s in found["samples"]], [(7, 90), (1, 90)])
+        self.reject("without a whole pieces", ["begin", DISPATCH + " pieces=many", "sample 100", "checksum 5"])
 
     def test_a_batch_counts_all_its_dispatches(self):
         batch = "vela-gpu: batch place=scene steps=50 dispatches=100 gpu_ns=70 wall_ns=90 zero_copy=2 copied_bytes=8"
@@ -526,6 +549,49 @@ class Revisions(Workers):
         (self.tmp / "own").mkdir()
         with mock.patch.object(measure, "rounds", replaced), self.assertRaisesRegex(Rejected, "changed while"):
             self.compared("100", "200", self.tmp / "own")
+
+
+class FirstRuns(Workers):
+    def compiled(self, name, count=1, flags=1):
+        (self.tmp / "kernels.c").write_text(KERNELS)
+        subprocess.run(["clang", "-O1", f"-DCOUNT={count}", f"-DFLAGS={flags}", self.tmp / "kernels.c", "-o",
+                        self.tmp / name], check=True, capture_output=True)
+        return self.tmp / name
+
+    def test_only_the_flag_differs(self):
+        source = self.compiled("source")
+        before = source.read_bytes()
+        first_run.whole(source, self.tmp / "copy")
+        says = lambda name: subprocess.run([self.tmp / name], capture_output=True, text=True).stdout
+        self.assertEqual((says("source"), says("copy")), ("vela_k0 fractal 1 2 1\n", "vela_k0 fractal 1 2 17\n"))
+        self.assertEqual(source.read_bytes(), before)
+
+    def test_an_unexpected_program(self):
+        for name, facts in (("two", {"count": 2}), ("bounded", {"flags": 16}), ("unknown", {"flags": 64})):
+            with self.subTest(name=name), self.assertRaisesRegex(Rejected, "expected one unbounded loop"):
+                first_run.whole(self.compiled(name, **facts), self.tmp / "copy")
+
+    def test_both_programs_have_to_run_as_their_name_says(self):
+        # The workers report one piece. That is right for one side only.
+        for name in ("pieces", "whole"):
+            agreement = mock.patch.object(measure.Agreement, "run", lambda *_: {
+                "samples": [{"pieces": 1 if name == "pieces" else 4}]})
+            turn = self.turn()
+            with agreement, self.assertRaisesRegex(Rejected, f"{name} ran in"):
+                first_run.measured([self.fake(name, "device", 800, "vela-gpu")], "fill", 8, 6, turn)
+            turn.close()
+
+    def test_summary(self):
+        sample = lambda ms, mhz, pieces: [{"loop_ns": ms * 1000000, "gpu_ns": ms * 900000, "mhz": mhz, "pieces": pieces}]
+        found = [{"program": name, "round": n, "load": 2.0, "samples": sample(*facts)} for n in range(8)
+                 for name, facts in (("pieces", (30, 400, 5)), ("whole", (20, 500, 1)))]
+        lines = first_run.summary("deep 2000", found)
+        self.assertEqual(lines[0], "deep 2000 turns, 8 rounds, load average 2.0 to 2.0, 5 to 5 pieces")
+        self.assertIn("elapsed: whole 20 ms, in pieces 30 ms, ratio 1.500, higher in 8 of 8 rounds, p = 0.0078", lines[1])
+        self.assertIn("device time x clock: whole 9 Mcycles, in pieces 10.8 Mcycles, ratio 1.200", lines[4])
+        for run_ in found[:1]:
+            del run_["samples"][0]["mhz"]
+        self.assertEqual(len(first_run.summary("deep 2000", found)), 4)
 
 
 class Runs(Workers):
