@@ -36,8 +36,11 @@ net.workerId() -> u64
 net.write(mut s: Socket, data: u8[], start: u64, count: u64) -> Result<u64>  // Can write less than count.
 scan.asBytes(value: string) -> Result<Blob>
 scan.asText(data: u8[]) -> Result
+scan.count(data: u8[], start: u64, stop: u64, byte: u64) -> u64  // Zero for an invalid range.
 scan.equal(a: u8[], b: u8[]) -> bool
 scan.find(data: u8[], start: u64, needle: string) -> u64  // The length of data when missing.
+scan.findByte(data: u8[], start: u64, byte: u64) -> u64  // Also finds 0 and bytes above 127.
+scan.findLast(data: u8[], stop: u64, byte: u64) -> u64  // Last match before stop, or the length of data.
 scan.integer(text: string, start: u64) -> scan.Integer
 scan.lineLengths(data: u8[]) -> u64[]
 scan.little64(data: u8[], at: u64) -> u64
