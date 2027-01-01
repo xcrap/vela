@@ -12,7 +12,7 @@ vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report
 if !vx_gpu_0(work, start, end, k, a, mut out) { for i in start..end { ... } }
 ```
 
-A matching declaration `extern fn vx_gpu_0(...) -> bool` is appended. `OUT.s` holds the Metal source and the kernel table declared in `vela_gpu.h`. `OUT.report` has one line per counted loop with the function, the decision and the reason.
+A matching declaration `extern fn vx_gpu_0(...) -> bool` is appended. `OUT.s` holds the Metal source and the kernel table declared in `vela_gpu.h`. `OUT.report` has one line per counted loop in the form `BYTE DECISION KERNEL FUNCTION:LINE TEXT`. `BYTE` is the offset of the loop in the flattened source, which the launcher translates back to the original file.
 
 ## Files
 
