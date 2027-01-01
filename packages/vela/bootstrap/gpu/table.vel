@@ -1,0 +1,80 @@
+// The assembly half of vela_gpu.h: the Metal source as bytes, one record per
+// kernel and the two counts. Apple's assembler reads the result directly.
+fn add(mut out: byteVector, s: string) {
+    for c in s { push(mut out, c) }
+}
+
+// Three octal digits end an escape even if a digit follows it.
+fn escaped(mut out: byteVector, c: u64) {
+    if c == '"' || c == '\\' {
+        push(mut out, '\\')
+        push(mut out, c)
+    } else if c >= 32 && c < 127 { push(mut out, c) }
+    else {
+        push(mut out, '\\')
+        push(mut out, '0' + (c >> 6))
+        push(mut out, '0' + ((c >> 3) & 7))
+        push(mut out, '0' + (c & 7))
+    }
+}
+
+fn label(mut out: byteVector, name: string, r: u64) {
+    add(mut out, "Lvela_gpu_" + name + text(r) + ":\n")
+}
+
+fn symbol(mut out: byteVector, name: string) {
+    add(mut out, ".globl _vela_gpu_" + name + "\n_vela_gpu_" + name + ":\n")
+}
+
+fn string0(mut out: byteVector, s: string) {
+    add(mut out, "    .asciz \"")
+    for c in s { escaped(mut out, c) }
+    add(mut out, "\"\n")
+}
+
+// source is the output of shader.vel, which has also set the flags in plans.
+fn assembly(words: stringVector, plans: u64[], source: byteVector, mut out: byteVector) {
+    add(mut out, ".section __TEXT,__const\n")
+    symbol(mut out, "source")
+    i = 0
+    while i < source.len {
+        add(mut out, "    .ascii \"")
+        open = true
+        while open && i < source.len {
+            escaped(mut out, source[i])
+            open = source[i] != '\n'
+            i = i+1
+        }
+        add(mut out, "\"\n")
+    }
+    add(mut out, "    .byte 0\n")
+    r = 8
+    for k in 0..plans[0] {
+        label(mut out, "name", k)
+        string0(mut out, "vela_k" + text(plans[r+1]))
+        label(mut out, "place", k)
+        string0(mut out, words[plans[r+5]])
+        label(mut out, "roles", k)
+        // The work estimate and the bounds of each range are scalars.
+        add(mut out, "    .byte 0, 0, 0")
+        if plans[r+4] == 2 { add(mut out, ", 0, 0") }
+        for j in 0..plans[r+7] { add(mut out, ", " + text(plans[r+11+3*j])) }
+        add(mut out, "\n")
+        r = plans[r]
+    }
+    add(mut out, ".p2align 3\n")
+    symbol(mut out, "source_size")
+    add(mut out, "    .quad " + text(source.len) + "\n")
+    symbol(mut out, "kernel_count")
+    add(mut out, "    .quad " + text(plans[0]) + "\n")
+    add(mut out, ".section __DATA,__const\n.p2align 3\n")
+    symbol(mut out, "kernels")
+    r = 8
+    for k in 0..plans[0] {
+        id = text(k)
+        add(mut out, "    .quad Lvela_gpu_name" + id + ", Lvela_gpu_place" + id + ", Lvela_gpu_roles" + id + "\n")
+        arguments = 1 + 2*plans[r+4] + plans[r+7]
+        add(mut out, "    .quad " + text(arguments) + ", " + text(plans[r+4]) + ", " + text(plans[r+6]) + "\n")
+        r = plans[r]
+    }
+}

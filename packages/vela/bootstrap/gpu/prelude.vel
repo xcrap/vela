@@ -1,0 +1,122 @@
+// Metal helpers for the operations whose Vela meaning differs from the
+// device's. shader.vel writes only the ones a program uses, in this order.
+// Bits of the trap word are 1 for a bad index, 2 for a zero divisor, 4 for a
+// value out of range and 8 for an f32 that the device would change.
+fn report() -> u64 { return 0 }
+fn take() -> u64 { return 1 }
+fn plus() -> u64 { return 2 }
+fn minus() -> u64 { return 3 }
+fn times() -> u64 { return 4 }
+fn over() -> u64 { return 5 }
+fn root() -> u64 { return 6 }
+fn load() -> u64 { return 7 }
+fn divide() -> u64 { return 8 }
+fn remainder() -> u64 { return 9 }
+fn narrow() -> u64 { return 10 }
+fn fromWord() -> u64 { return 11 }
+fn fromSigned() -> u64 { return 12 }
+fn toWord() -> u64 { return 13 }
+fn toSigned() -> u64 { return 14 }
+fn quiet() -> u64 { return 15 }
+fn count() -> u64 { return 16 }
+
+// Metal fuses a product and a sum even in its safe mode unless contraction
+// is off. Vela rounds each operation.
+fn header() -> string {
+    return "#include <metal_stdlib>\nusing namespace metal;\n" +
+        "#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(off)\n"
+}
+
+fn called(id: u64) -> string {
+    if id == plus() { return "vela_add" }
+    if id == minus() { return "vela_sub" }
+    if id == times() { return "vela_mul" }
+    if id == over() { return "vela_div" }
+    if id == divide() { return "vela_divide" }
+    return "vela_remainder"
+}
+
+// The device rounds to nearest like the CPU but turns a subnormal result into
+// zero, and Metal's compiler may fold constants without doing so. A tiny
+// result that is not an exact zero is therefore a fault.
+fn operation(name: string, symbol: string, lost: string) -> string {
+    return "\nstatic float " + name + "(float x, float y, thread uint &trap) {\n" +
+        "    const float r = x " + symbol + " y;\n" +
+        "    if (r != r || (abs(r) < 0x1p-126f && " + lost + ")) trap |= 8u;\n    return r;\n}\n"
+}
+
+fn integers(name: string, symbol: string, negative: string) -> string {
+    return "\ntemplate <typename T> static T " + name + "(T a, T b) { return a " + symbol + " b; }\n" +
+        "static long " + name + "(long a, long b) { return b == -1 ? " + negative + " : a " + symbol + " b; }\n" +
+        "template <typename T> static T " + name + "(T a, T b, thread uint &trap) {\n" +
+        "    if (b == 0) { trap |= 2u; return 0; }\n    return " + name + "(a, b);\n}\n"
+}
+
+fn code(id: u64) -> string {
+    if id == report() {
+        return "\nstatic void vela_report(device atomic_uint *fault, uint trap) {\n" +
+            "    if (trap != 0) atomic_store_explicit(fault, ctz(trap) + 1, memory_order_relaxed);\n}\n"
+    }
+    if id == take() {
+        // Compare the bits, because the device reads a subnormal as zero.
+        return "\nstatic float vela_take(uint bits, thread uint &trap) {\n" +
+            "    const uint size = bits & 0x7fffffffu;\n" +
+            "    if (size - 1u < 0x007fffffu || size > 0x7f800000u) trap |= 8u;\n" +
+            "    return as_type<float>(bits);\n}\n"
+    }
+    if id == plus() { return operation("vela_add", "+", "x != -y") }
+    if id == minus() { return operation("vela_sub", "-", "x != y") }
+    if id == times() { return operation("vela_mul", "*", "x != 0.0f && y != 0.0f") }
+    if id == over() {
+        // A subnormal divisor also compares equal to zero on the device.
+        return "\nstatic float vela_div(float x, float y, thread uint &trap) {\n" +
+            "    if (as_type<uint>(y) << 1 == 0) { trap |= 2u; return 0.0f; }\n    const float r = x / y;\n" +
+            "    if (r != r || (abs(r) < 0x1p-126f && x != 0.0f && abs(y) != INFINITY)) trap |= 8u;\n    return r;\n}\n"
+    }
+    if id == root() {
+        return "\nstatic float vela_sqrt(float x, thread uint &trap) {\n" +
+            "    if (x < 0.0f) trap |= 8u;\n    return precise::sqrt(x);\n}\n"
+    }
+    if id == load() {
+        return "\ntemplate <typename T> static T vela_load(const device T *data, ulong i, ulong size, thread uint &trap) {\n" +
+            "    if (i >= size) { trap |= 1u; return 0; }\n    return data[i];\n}\n"
+    }
+    if id == divide() { return integers("vela_divide", "/", "long(0ul - ulong(a))") }
+    if id == remainder() { return integers("vela_remainder", "%", "0l") }
+    if id == narrow() {
+        return "\nstatic uint vela_narrow(ulong n, thread uint &trap) {\n" +
+            "    if (n >> 32 != 0) trap |= 4u;\n    return uint(n);\n}\n"
+    }
+    if id == fromWord() {
+        // The CPU rounds to f64 and then to f32. Above 2^53 the first step
+        // already rounds, so repeat it with integers, ties to even.
+        return "\nstatic float vela_float(ulong n) {\n    if (n >> 53 == 0) return float(n);\n" +
+            "    const uint drop = 11u - uint(clz(n));\n    const ulong half_ = 1ul << (drop - 1u);\n" +
+            "    const ulong rest = n & ((1ul << drop) - 1ul);\n    ulong kept = n >> drop;\n" +
+            "    if (rest > half_ || (rest == half_ && (kept & 1ul) != 0)) kept++;\n" +
+            "    return float(kept) * float(1ul << drop);\n}\n"
+    }
+    if id == fromSigned() {
+        return "\nstatic float vela_float(long n) {\n" +
+            "    return n < 0 ? -vela_float(0ul - ulong(n)) : vela_float(ulong(n));\n}\n"
+    }
+    // Truncate the digits with integers. Conversions saturate on the CPU, and
+    // NaN becomes zero.
+    if id == toWord() {
+        return "\nstatic ulong vela_ulong(uint bits) {\n    const uint power = bits >> 23;\n" +
+            "    if (power < 127u || bits > 0x7f800000u) return 0;\n    if (power > 190u) return ~0ul;\n" +
+            "    const ulong digits = (bits & 0x007fffffu) | 0x00800000u;\n" +
+            "    return power > 150u ? digits << (power - 150u) : digits >> (150u - power);\n}\n"
+    }
+    if id == toSigned() {
+        return "\nstatic long vela_long(uint bits) {\n    const uint size = bits & 0x7fffffffu;\n" +
+            "    const uint power = size >> 23;\n    const bool negative = bits >> 31 != 0;\n" +
+            "    if (power < 127u || size > 0x7f800000u) return 0;\n" +
+            "    if (power > 189u) return long(negative ? 0x8000000000000000ul : 0x7ffffffffffffffful);\n" +
+            "    const ulong digits = (size & 0x007fffffu) | 0x00800000u;\n" +
+            "    const ulong whole = power > 150u ? digits << (power - 150u) : digits >> (150u - power);\n" +
+            "    return long(negative ? 0ul - whole : whole);\n}\n"
+    }
+    return "\nstatic uint vela_quiet(uint bits) {\n" +
+        "    return (bits & 0x7fffffffu) > 0x7f800000u ? bits | 0x00400000u : bits;\n}\n"
+}

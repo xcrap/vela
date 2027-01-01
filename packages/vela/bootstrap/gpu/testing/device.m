@@ -1,0 +1,88 @@
+// Run the kernels of one generated table on the real device. shader_test.py
+// links this file with the assembly from table.vel. It reads requests from
+// stdin and answers on stdout, both in little endian words.
+//
+//   request  kernel, first, threads, inner first, inner threads, then per free
+//            argument a word for a scalar or an element count and the bytes
+//   answer   one fault word per thread, then the bytes of every writable array
+//
+// The fault buffer normally holds a single word. Here every thread of a one
+// dimensional kernel gets its own, so that one bad element hides no other.
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "vela_gpu.h"
+
+static void need(int ok, const char *what) {
+    if (!ok) { fprintf(stderr, "device: %s\n", what); exit(1); }
+}
+
+static uint64_t word(void) {
+    uint64_t w;
+    need(fread(&w, 8, 1, stdin) == 1, "short request");
+    return w;
+}
+
+int main(void) { @autoreleasepool {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    need(device != nil, "no Metal device");
+    NSString *source = [NSString stringWithUTF8String:vela_gpu_source];
+    need(source.length == vela_gpu_source_size, "source size differs");
+    source = [source stringByReplacingOccurrencesOfString:@"vela_report(fault, " withString:@"vela_report(fault + vela_at(at), "];
+    source = [@"#include <metal_stdlib>\nstatic uint vela_at(uint at) { return at; }\n"
+        "static uint vela_at(metal::uint2 at) { return 0 * at.x; }\n" stringByAppendingString:source];
+    NSError *error = nil;
+    MTLCompileOptions *options = [MTLCompileOptions new];
+    options.mathMode = MTLMathModeSafe;
+    id<MTLLibrary> library = [device newLibraryWithSource:source options:options error:&error];
+    if (library == nil) { fprintf(stderr, "%s\n", error.localizedDescription.UTF8String); return 1; }
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    for (int c = getchar(); c != EOF; c = getchar()) {
+        ungetc(c, stdin);
+        @autoreleasepool {
+            uint64_t k = word();
+            need(k < vela_gpu_kernel_count, "no such kernel");
+            const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[k];
+            uint64_t args[512] = {0}, head[4];
+            for (int i = 0; i < 4; i++) head[i] = word();
+            args[1] = head[0]; args[2] = head[0] + head[1];
+            if (kernel->dims == 2) { args[3] = head[2]; args[4] = head[2] + head[3]; }
+            uint64_t threads = head[1] * (kernel->dims == 2 ? head[3] : 1);
+            id<MTLFunction> function = [library newFunctionWithName:@(kernel->name)];
+            need(function != nil, "the table names an unknown function");
+            id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function error:&error];
+            need(state != nil, "no pipeline");
+            id<MTLCommandBuffer> command = [queue commandBuffer];
+            id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+            [encoder setComputePipelineState:state];
+            id<MTLBuffer> fault = [device newBufferWithLength:4 * threads + 4 options:0];
+            [encoder setBuffer:fault offset:0 atIndex:1];
+            NSMutableArray<id<MTLBuffer>> *written = [NSMutableArray array];
+            NSUInteger at = 2;
+            for (uint64_t i = 1 + 2 * kernel->dims; i < kernel->count; i++) {
+                args[i] = word();
+                int role = kernel->roles[i];
+                if ((role & VELA_GPU_ACCESS) == 0) continue;
+                size_t size = args[i] << (role >> VELA_GPU_SIZE_SHIFT);
+                id<MTLBuffer> buffer = [device newBufferWithLength:size + 16 options:0];
+                need(fread(buffer.contents, 1, size, stdin) == size, "short array");
+                [encoder setBuffer:buffer offset:0 atIndex:at++];
+                if (role & VELA_GPU_WRITE) [written addObject:buffer];
+            }
+            [encoder setBytes:args length:8 * kernel->count atIndex:0];
+            MTLSize grid = kernel->dims == 2 ? MTLSizeMake(head[3], head[1], 1) : MTLSizeMake(head[1], 1, 1);
+            NSUInteger width = MIN(state.maxTotalThreadsPerThreadgroup, grid.width);
+            [encoder dispatchThreads:grid threadsPerThreadgroup:MTLSizeMake(MAX(width, 1), 1, 1)];
+            [encoder endEncoding];
+            [command commit];
+            [command waitUntilCompleted];
+            need(command.status == MTLCommandBufferStatusCompleted && command.GPUEndTime > command.GPUStartTime,
+                 "the command buffer did not complete on the device");
+            fwrite(fault.contents, 4, threads, stdout);
+            for (id<MTLBuffer> buffer in written) fwrite(buffer.contents, 1, buffer.length - 16, stdout);
+            fflush(stdout);
+        }
+    }
+    return 0;
+} }

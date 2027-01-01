@@ -1,0 +1,141 @@
+// Plan every function whose name starts with k_ or c_ without judging it.
+// The body must end in the loop to offload, and all parameters become
+// arguments. In k_ functions an index that is just a loop variable counts as
+// proven, so the caller has to supply ranges that fit. c_ functions keep every
+// check. Used by shader_test.py only.
+//
+// fixture PROGRAM.vel OUT.metal OUT.s
+import program
+import shader
+import table
+import tree
+import typing
+
+fn calls(d: u64[], nodes: u64[], links: u64[], mut seen: u64[], mut found: vector, n: u64, mut kinds: u64[], proven: bool) {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindBinary() { calls(d, nodes, links, mut seen, mut found, nodes[5*n+2], mut kinds, proven) }
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { child = 0 }
+    if kind == tree.kindCall() && links[n] != 0 && d[links[n]+5] == 3 {
+        f = links[n]
+        kinds[n] = kinds[n] | (f << 40)
+        if seen[f] == 0 {
+            seen[f] = 1
+            calls(d, nodes, links, mut seen, mut found, d[f+4], mut kinds, false)
+            push(mut found, f)
+        }
+    }
+    if proven && (kind == tree.kindIndex() || kind == tree.kindSetIndex()) && nodes[5*child] & 255 == tree.kindVar() {
+        if links[child] != 0 && kinds[child] >> 39 & 1 == 1 { kinds[n] = kinds[n] | (1 << 32) }
+    }
+    while child != 0 {
+        calls(d, nodes, links, mut seen, mut found, child, mut kinds, proven)
+        child = nodes[5*child+4]
+    }
+}
+
+// Mark reads of planned loop variables in bit 39, which nothing else uses.
+fn marks(nodes: u64[], mut kinds: u64[], name: u64, n: u64) {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindVar() && nodes[5*n+2] == name { kinds[n] = kinds[n] | (1 << 39) }
+    if kind == tree.kindBinary() { marks(nodes, mut kinds, name, nodes[5*n+2]) }
+    child = nodes[5*n+3]
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { child = 0 }
+    while child != 0 {
+        marks(nodes, mut kinds, name, child)
+        child = nodes[5*child+4]
+    }
+}
+
+fn sizeShift(t: u64) -> u64 {
+    if t == 8 { return 3 }
+    if t == 9 { return 0 }
+    return 2
+}
+
+fn save(path: string, text: byteVector) {
+    data = heap(text.len)
+    for i in 0..text.len { data[i] = text[i] }
+    done = writeBlob(path, freeze(data))
+    if !done.ok { fail(done.error) }
+}
+
+fn main() {
+    s = readFile(arg(1))?
+    data = program.bytesOf(s)
+    tokens = program.tokensOf(data)
+    words = stringVector()
+    d = array(program.tableRoom(tokens))
+    ids = dict()
+    nodes = array(5 * program.nodeRoom(tokens))
+    program.load(s, data, tokens, mut words, mut d, mut ids, mut nodes)
+    kinds = array(program.nodeRoom(tokens))
+    links = array(program.nodeRoom(tokens))
+    b = array(typing.bindingRoom(tokens))
+    b[0] = typing.bindingStart()
+    f = 128
+    while f < d[0] {
+        if d[f+5] == 3 { typing.function(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, f) }
+        f = d[f]
+    }
+    plans = array(65536)
+    r = 8
+    f = 128
+    while f < d[0] {
+        name = words[d[f+1]]
+        if d[f+5] == 3 && name.len > 2 && name[1] == '_' && (name[0] == 'k' || name[0] == 'c') {
+            n = nodes[5*d[f+4]+3]
+            while nodes[5*n+4] != 0 { n = nodes[5*n+4] }
+            inner = 0
+            // Two headers in a row, or statements that end in a loop named x.
+            if nodes[5*n] & 255 == tree.kindRange() {
+                last = nodes[5*shader.bodyOf(nodes, n)+3]
+                while nodes[5*last+4] != 0 { last = nodes[5*last+4] }
+                if nodes[5*last] & 255 == tree.kindRange() && words[nodes[5*last+2]] == "x" { inner = last }
+                marks(nodes, mut kinds, nodes[5*n+2], shader.bodyOf(nodes, n))
+                if inner != 0 { marks(nodes, mut kinds, nodes[5*inner+2], shader.bodyOf(nodes, inner)) }
+            }
+            seen = array(d[0])
+            found = vector()
+            calls(d, nodes, links, mut seen, mut found, shader.bodyOf(nodes, n), mut kinds, name[0] == 'k')
+            plans[r+1] = plans[0]
+            plans[r+2] = n
+            plans[r+3] = inner
+            plans[r+4] = 1
+            if inner != 0 { plans[r+4] = 2 }
+            plans[r+5] = d[f+1]
+            plans[r+7] = d[f+6]
+            plans[r+8] = found.len
+            at = r + 9
+            for j in 0..d[f+6] {
+                t = d[f+11+2*j]
+                kind = t & 255
+                role = 0
+                if typing.isArray(kind) {
+                    role = 1
+                    if t & program.mutable() != 0 { role = 3 }
+                    role = role | (sizeShift(kind) << 2)
+                }
+                plans[at] = d[f+10+2*j]
+                plans[at+1] = kind
+                plans[at+2] = role
+                at = at + 3
+            }
+            for g in found {
+                plans[at] = g
+                at = at + 1
+            }
+            plans[r] = at
+            plans[0] = plans[0] + 1
+            plans[1] = at
+            r = at
+        }
+        f = d[f]
+    }
+    text = byteVector()
+    shader.source(words, d, nodes, mut kinds, mut plans, mut text)
+    save(arg(2), text)
+    out = byteVector()
+    table.assembly(words, plans, text, mut out)
+    save(arg(3), out)
+}

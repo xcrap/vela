@@ -1,0 +1,1235 @@
+// Turn planned loops into Metal source. plan.vel documents the trees, types
+// and plan records that arrive here. prelude.vel holds the Metal helpers.
+//
+// A possible trap never runs on the device. Each check adds a bit to the
+// thread's trap word and yields a harmless value instead. The word is tested
+// before every store and in every loop condition that could depend on it, so a
+// thread never stores an element that the CPU loop leaves alone and never
+// loops on a made-up value. The first bit set decides the reported code.
+//
+// An f32 is either a checked float or raw bits. Apple GPUs flush subnormal
+// numbers and replace NaN payloads, so a value that is only copied stays in a
+// uint. A variable that is an operand anywhere in its function is checked
+// once, when it is assigned.
+//
+// kinds belongs to the planner except for bit 36, set here on a node whose
+// subtree contains a check. info runs parallel to the declarations d. At a
+// function it has bit 0 after emission, bit 1 if it takes the trap word, bit
+// 2 if it can set it and bit 3 if it returns a checked float. At each of its
+// parameters it has bit 0 for a checked float.
+//
+// p[0]  names in scope, listed from p[64]
+// p[1]  temporaries so far
+// p[2]  one while the trap word may be set and untested
+// p[3]  checks emitted for this kernel or function
+// p[4]  indentation
+// p[5]  one inside a kernel, where return reports the trap word first
+// p[6]  depth of loops inside the kernel or function
+// p[7]  helpers used, one bit each, see prelude.vel
+// p[8]  form of the function's result, 1 checked and 2 raw
+// The slot of every name follows at p[4096], then a word per name that is
+// one if the name is an f32 operand in the current kernel or function. A slot
+// holds the type in its low byte, bit 8 for a checked float, bit 9 for the
+// element of a mutable loop, its index in bits 16..31 and its array above.
+import prelude
+import tree
+
+fn unsupported(why: string) { fail("vela-gpu: cannot express " + why + " in Metal") }
+
+fn add(mut out: byteVector, s: string) {
+    for c in s { push(mut out, c) }
+}
+
+fn append(mut out: byteVector, more: byteVector) {
+    for c in more { push(mut out, c) }
+}
+
+fn line(mut out: byteVector, p: u64[]) {
+    push(mut out, '\n')
+    for i in 0..p[4] { add(mut out, "    ") }
+}
+
+fn helper(mut p: u64[], id: u64) { p[7] = p[7] | (1 << id) }
+
+fn checks(mut p: u64[]) {
+    p[2] = 1
+    p[3] = p[3] + 1
+}
+
+fn least(a: u64, b: u64) -> u64 {
+    if a < b { return a }
+    return b
+}
+
+// Names
+
+// A prefix keeps user names away from Metal's keywords, types and functions.
+fn variable(words: stringVector, mut out: byteVector, name: u64) {
+    add(mut out, "v_")
+    add(mut out, words[name])
+}
+
+// A module function is called module.name. Its offset keeps a.b_c and a_b.c
+// apart after the dot has gone.
+fn functionName(words: stringVector, d: u64[], mut out: byteVector, f: u64) {
+    add(mut out, "f_")
+    dotted = false
+    spelling = words[d[f+1]]
+    for c in spelling {
+        if c == '.' {
+            dotted = true
+            push(mut out, '_')
+        } else { push(mut out, c) }
+    }
+    if dotted { add(mut out, "_" + text(f)) }
+}
+
+fn slotOf(p: u64[], name: u64) -> u64 { return p[4096+name] }
+
+fn bind(mut p: u64[], name: u64, slot: u64) {
+    if p[0] == 4000 { unsupported("more than 4000 names in scope") }
+    p[64+p[0]] = name
+    p[0] = p[0]+1
+    p[4096+name] = slot
+}
+
+fn release(mut p: u64[], count: u64) {
+    while p[0] > count {
+        p[0] = p[0]-1
+        name = p[64+p[0]]
+        p[4096+name] = 0
+    }
+}
+
+fn operand(words: stringVector, p: u64[], name: u64) -> bool { return p[4096+words.len+name] != 0 }
+
+fn metalType(t: u64, checked: bool) -> string {
+    if t == 1 { return "ulong" }
+    if t == 2 { return "long" }
+    if t == 4 { return "bool" }
+    if t == 24 { return "uint" }
+    if t == 25 {
+        if checked { return "float" }
+        return "uint"
+    }
+    unsupported("a value of type " + text(t))
+    return ""
+}
+
+fn elementType(t: u64) -> string {
+    if t == 9 { return "uchar" }
+    if t == 8 { return "ulong" }
+    return "uint"
+}
+
+// Survey a function or loop body before writing it
+
+// The operand of an f32 operation must be a checked float.
+fn claim(words: stringVector, nodes: u64[], mut p: u64[], n: u64) {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindVar() { p[4096+words.len+nodes[5*n+2]] = 1 }
+    if kind == tree.kindUnary() { claim(words, nodes, mut p, nodes[5*n+3]) }
+    if kind == tree.kindCall() && words[nodes[5*n+2]] == "f32" {
+        claim(words, nodes, mut p, origin(words, nodes, nodes[5*n+3]))
+    }
+}
+
+// f64 exists only between two conversions. Look through it.
+fn origin(words: stringVector, nodes: u64[], n: u64) -> u64 {
+    source = n
+    while nodes[5*source] & 255 == tree.kindCall() && words[nodes[5*source+2]] == "f64" { source = nodes[5*source+3] }
+    return source
+}
+
+fn isComparison(op: u64) -> bool {
+    return op == '<' || op == '>' || op == 0x3d3c || op == 0x3d3e || op == 0x3d3d || op == 0x3d21
+}
+
+fn survey(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64[], mut p: u64[], n: u64) -> bool {
+    tag = nodes[5*n]
+    kind = tag & 255
+    op = (tag >> 8) & 65535
+    traps = false
+    child = nodes[5*n+3]
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { child = 0 }
+    if kind == tree.kindBinary() {
+        left = nodes[5*n+2]
+        if survey(words, d, nodes, mut kinds, info, mut p, left) { traps = true }
+        if kinds[left] & 255 == 25 {
+            claim(words, nodes, mut p, left)
+            claim(words, nodes, mut p, child)
+            traps = true
+        }
+        if (op == '/' || op == '%') && !nonzero(words, nodes, kinds, n) { traps = true }
+    }
+    if kind == tree.kindIndex() && kinds[n] >> 32 & 1 == 0 { traps = true }
+    if kind == tree.kindSetIndex() && kinds[n] >> 32 & 1 == 0 { traps = true }
+    // The array's type is unknown here. Assume a byte store that needs a check.
+    if kind == tree.kindSetIndex() && kinds[n] >> 34 & 1 == 0 && kinds[n] & 255 == 1 { traps = true }
+    if kind == tree.kindCall() {
+        f = kinds[n] >> 40
+        argument = child
+        key = words[nodes[5*n+2]]
+        if f != 0 {
+            if info[f] & 2 != 0 { traps = true }
+            for j in 0..d[f+6] {
+                if info[f+10+2*j] != 0 {
+                    claim(words, nodes, mut p, argument)
+                    traps = true
+                }
+                argument = nodes[5*argument+4]
+            }
+        } else if key == "sqrt" {
+            claim(words, nodes, mut p, child)
+            traps = true
+        } else if key == "u32" && kinds[n] >> 34 & 1 == 0 { traps = true }
+    }
+    while child != 0 {
+        if survey(words, d, nodes, mut kinds, info, mut p, child) { traps = true }
+        child = nodes[5*child+4]
+    }
+    if traps { kinds[n] = kinds[n] | (1 << 36) }
+    return traps
+}
+
+fn loops(nodes: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindWhile() || kind == tree.kindRange() || kind == tree.kindEach() { return true }
+    if kind != tree.kindBlock() && kind != tree.kindIf() { return false }
+    child = nodes[5*n+3]
+    while child != 0 {
+        if loops(nodes, child) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
+}
+
+fn surveyed(kinds: u64[], n: u64) -> bool { return kinds[n] >> 36 & 1 == 1 }
+
+// Facts about single expressions
+
+fn isNumber(nodes: u64[], n: u64) -> bool { return nodes[5*n] & 255 == tree.kindNum() }
+
+// The literal inside u32(255) or i64(3), or the node itself.
+fn literal(words: stringVector, nodes: u64[], n: u64) -> u64 {
+    if nodes[5*n] & 255 != tree.kindCall() { return n }
+    key = words[nodes[5*n+2]]
+    child = nodes[5*n+3]
+    if (key == "u32" || key == "u64" || key == "i64") && isNumber(nodes, child) { return child }
+    return n
+}
+
+fn nonzero(words: stringVector, nodes: u64[], kinds: u64[], n: u64) -> bool {
+    right = literal(words, nodes, nodes[5*n+3])
+    return kinds[n] >> 33 & 1 == 1 || (isNumber(nodes, right) && nodes[5*right+2] != 0)
+}
+
+// The largest word with as many bits as n.
+fn filled(n: u64) -> u64 {
+    bits = n
+    for i in 0..6 { bits = bits | (bits >> (1 << i)) }
+    return bits
+}
+
+// An upper limit for an unsigned expression. It only removes checks, so the
+// limit of the type is always a correct answer.
+fn limit(words: stringVector, nodes: u64[], kinds: u64[], p: u64[], n: u64) -> u64 {
+    kind = nodes[5*n] & 255
+    t = kinds[n] & 255
+    top = ~0
+    if t == 24 { top = 0xffffffff }
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    if kind == tree.kindNum() { return a }
+    if t != 1 && t != 24 { return ~0 }
+    if kind == tree.kindIndex() {
+        if slotOf(p, a) & 255 == 9 { return 255 }
+        return top
+    }
+    if kind == tree.kindCall() {
+        key = words[a]
+        if kinds[n] >> 40 != 0 { return top }
+        if key == "popcount" { return 64 }
+        if (key == "u64" || key == "u32") && (kinds[b] & 255 == 1 || kinds[b] & 255 == 24) {
+            return least(top, limit(words, nodes, kinds, p, b))
+        }
+        return top
+    }
+    if kind != tree.kindBinary() { return top }
+    op = (nodes[5*n] >> 8) & 65535
+    left = limit(words, nodes, kinds, p, a)
+    right = limit(words, nodes, kinds, p, b)
+    b = literal(words, nodes, b)
+    fixed = isNumber(nodes, b)
+    amount = 0
+    if fixed { amount = nodes[5*b+2] }
+    if op == '&' { return least(left, right) }
+    if op == '|' || op == '^' { return filled(left | right) }
+    if op == '/' {
+        if amount != 0 { return left / amount }
+        return left
+    }
+    if op == '%' {
+        if amount != 0 { return least(left, amount - 1) }
+        return left
+    }
+    width = 63
+    if t == 24 { width = 31 }
+    if op == 0x3e3e {
+        if fixed { return left >> (amount & width) }
+        return left
+    }
+    if op == 0x3c3c && fixed && left <= top >> (amount & width) { return left << (amount & width) }
+    if op == '+' && left <= top - right { return left + right }
+    if op == '*' && (right == 0 || left <= top / right) { return left * right }
+    return top
+}
+
+// Whether an f32 expression yields a checked float without further work.
+fn checkedForm(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    b = nodes[5*n+3]
+    if kind == tree.kindBinary() { return true }
+    if kind == tree.kindVar() { return slotOf(p, nodes[5*n+2]) >> 8 & 1 == 1 }
+    if kind == tree.kindUnary() { return checkedForm(words, nodes, kinds, info, p, b) }
+    if kind != tree.kindCall() { return false }
+    f = kinds[n] >> 40
+    if f != 0 { return info[f] & 8 != 0 }
+    key = words[nodes[5*n+2]]
+    if key == "sqrt" { return true }
+    if key != "f32" { return false }
+    source = origin(words, nodes, b)
+    from = kinds[source] & 255
+    if from == 25 { return checkedForm(words, nodes, kinds, info, p, source) }
+    if from != 3 { return true }
+    size = decimalBits(nodes, source) & 0x7fffffff
+    return size == 0 || size >= 0x00800000
+}
+
+// The f32 bits of a decimal literal with any number of signs. The ordinary
+// compiler rounds the same f64 bits with the same instruction.
+fn decimalBits(nodes: u64[], n: u64) -> u64 {
+    kind = nodes[5*n] & 255
+    b = nodes[5*n+3]
+    if kind == tree.kindFloat() { return u64(f32Bits(f32(fromBits(nodes[5*n+2])))) }
+    if kind != tree.kindUnary() { unsupported("f64 arithmetic") }
+    return decimalBits(nodes, b) ^ 0x80000000
+}
+
+// Expressions. tight asks for parentheses around an operator.
+
+fn openIf(mut out: byteVector, tight: bool) {
+    if tight { push(mut out, '(') }
+}
+
+fn closeIf(mut out: byteVector, tight: bool) {
+    if tight { push(mut out, ')') }
+}
+
+fn isLeaf(nodes: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    return kind != tree.kindBinary() && kind != tree.kindUnary()
+}
+
+fn hexadecimal(mut out: byteVector, n: u64) {
+    digits = "0123456789abcdef"
+    add(mut out, "0x")
+    for i in 0..8 { push(mut out, digits[(n >> (28 - 4*i)) & 15]) }
+    push(mut out, 'u')
+}
+
+// A float in the plainest spelling that Metal reads back exactly. Fractions
+// of 1024 have at most ten decimals.
+fn floatLiteral(mut out: byteVector, word: u64, tight: bool) {
+    size = word & 0x7fffffff
+    power = size >> 23
+    digits = (size & 0x7fffff) | 0x800000
+    scaled = 0
+    exact = size == 0
+    if power >= 117 && power <= 150 {
+        // size is digits * 2^(power - 150), so scaled is size * 1024.
+        drop = 0
+        if power < 140 { drop = 140 - power }
+        scaled = digits >> drop
+        exact = scaled << drop == digits
+        if power >= 140 { scaled = digits << (power - 140) }
+    }
+    if !exact {
+        add(mut out, "as_type<float>(")
+        hexadecimal(mut out, word)
+        add(mut out, ")")
+        return
+    }
+    negative = word >> 31 != 0
+    openIf(mut out, tight && negative)
+    if negative { push(mut out, '-') }
+    add(mut out, text(scaled >> 10) + ".")
+    rest = scaled & 1023
+    push(mut out, '0' + (rest * 10 >> 10))
+    rest = rest * 10 & 1023
+    while rest != 0 {
+        push(mut out, '0' + (rest * 10 >> 10))
+        rest = rest * 10 & 1023
+    }
+    push(mut out, 'f')
+    closeIf(mut out, tight && negative)
+}
+
+fn signedLiteral(mut out: byteVector, bits: u64, tight: bool) {
+    if bits >> 63 == 0 { add(mut out, text(bits) + "l") }
+    else if bits == 1 << 63 { add(mut out, "long(0x8000000000000000ul)") }
+    else {
+        openIf(mut out, tight)
+        add(mut out, "-" + text(0 - bits) + "l")
+        closeIf(mut out, tight)
+    }
+}
+
+// Signed arithmetic wraps in Vela and is undefined in Metal when it
+// overflows. Compute the same bits with unsigned operands.
+fn bits(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    t = kinds[n] & 255
+    if t != 2 {
+        value(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    kind = nodes[5*n] & 255
+    op = (nodes[5*n] >> 8) & 65535
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    if kind == tree.kindNum() {
+        add(mut out, text(a) + "ul")
+        return
+    }
+    if kind == tree.kindUnary() {
+        openIf(mut out, tight)
+        if op == '-' { add(mut out, "0ul - ") }
+        else { push(mut out, '~') }
+        bits(words, d, nodes, kinds, info, mut p, mut out, b, true)
+        closeIf(mut out, tight)
+        return
+    }
+    wraps = op == '+' || op == '-' || op == '*' || op == '&' || op == '|' || op == '^'
+    if kind == tree.kindBinary() && wraps {
+        openIf(mut out, tight)
+        bits(words, d, nodes, kinds, info, mut p, mut out, a, true)
+        add(mut out, " ")
+        push(mut out, op)
+        add(mut out, " ")
+        bits(words, d, nodes, kinds, info, mut p, mut out, b, true)
+        closeIf(mut out, tight)
+        return
+    }
+    if kind == tree.kindBinary() && op == 0x3c3c {
+        openIf(mut out, tight)
+        bits(words, d, nodes, kinds, info, mut p, mut out, a, true)
+        add(mut out, " << ")
+        amount(words, d, nodes, kinds, info, mut p, mut out, b, 63)
+        closeIf(mut out, tight)
+        return
+    }
+    if kind == tree.kindCall() && words[a] == "i64" && kinds[b] & 255 != 3 && kinds[n] >> 40 == 0 {
+        bits(words, d, nodes, kinds, info, mut p, mut out, b, tight)
+        return
+    }
+    add(mut out, "ulong(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, false)
+    add(mut out, ")")
+}
+
+// Shift counts use their low bits. Metal leaves larger ones undefined.
+fn amount(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, mask: u64) {
+    if isNumber(nodes, n) {
+        add(mut out, text(nodes[5*n+2] & mask))
+        return
+    }
+    add(mut out, "(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, true)
+    add(mut out, " & " + text(mask) + "ul)")
+}
+
+fn checkedFloat(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    if checkedForm(words, nodes, kinds, info, p, n) {
+        value(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    helper(mut p, prelude.take())
+    checks(mut p)
+    add(mut out, "vela_take(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, false)
+    add(mut out, ", trap)")
+}
+
+fn rawFloat(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    if !checkedForm(words, nodes, kinds, info, p, n) {
+        value(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    add(mut out, "as_type<uint>(")
+    value(words, d, nodes, kinds, info, mut p, mut out, n, false)
+    add(mut out, ")")
+}
+
+// A value in the form that its destination has chosen.
+fn formed(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, checked: bool) {
+    if kinds[n] & 255 != 25 { value(words, d, nodes, kinds, info, mut p, mut out, n, false) }
+    else if checked { checkedFloat(words, d, nodes, kinds, info, mut p, mut out, n, false) }
+    else { rawFloat(words, d, nodes, kinds, info, mut p, mut out, n, false) }
+}
+
+fn floatOperation(op: u64) -> u64 {
+    if op == '+' { return prelude.plus() }
+    if op == '-' { return prelude.minus() }
+    if op == '*' { return prelude.times() }
+    if op == '/' { return prelude.over() }
+    unsupported("this f32 operator")
+    return 0
+}
+
+fn symbol(mut out: byteVector, op: u64) {
+    add(mut out, " ")
+    push(mut out, op & 255)
+    if op > 255 { push(mut out, op >> 8) }
+    add(mut out, " ")
+}
+
+fn binary(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    op = (nodes[5*n] >> 8) & 65535
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    t = kinds[a] & 255
+    if t == 25 && !isComparison(op) {
+        id = floatOperation(op)
+        helper(mut p, id)
+        checks(mut p)
+        add(mut out, prelude.called(id) + "(")
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, a, false)
+        add(mut out, ", ")
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, b, false)
+        add(mut out, ", trap)")
+        return
+    }
+    if t == 25 {
+        openIf(mut out, tight)
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, a, true)
+        symbol(mut out, op)
+        checkedFloat(words, d, nodes, kinds, info, mut p, mut out, b, true)
+        closeIf(mut out, tight)
+        return
+    }
+    if op == '/' || op == '%' {
+        known = nonzero(words, nodes, kinds, n)
+        // Only a divisor of -1 needs care once zero is excluded.
+        divisor = literal(words, nodes, b)
+        direct = known && (t != 2 || (isNumber(nodes, divisor) && nodes[5*divisor+2] >> 63 == 0))
+        if direct {
+            openIf(mut out, tight)
+            value(words, d, nodes, kinds, info, mut p, mut out, a, true)
+            symbol(mut out, op)
+            value(words, d, nodes, kinds, info, mut p, mut out, b, true)
+            closeIf(mut out, tight)
+            return
+        }
+        id = prelude.divide()
+        if op == '%' { id = prelude.remainder() }
+        helper(mut p, id)
+        add(mut out, prelude.called(id) + "(")
+        value(words, d, nodes, kinds, info, mut p, mut out, a, false)
+        add(mut out, ", ")
+        value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+        if !known {
+            checks(mut p)
+            add(mut out, ", trap")
+        }
+        add(mut out, ")")
+        return
+    }
+    shift = op == 0x3c3c || op == 0x3e3e
+    if t == 2 && !isComparison(op) && op != 0x3e3e {
+        add(mut out, "long(")
+        bits(words, d, nodes, kinds, info, mut p, mut out, n, false)
+        add(mut out, ")")
+        return
+    }
+    openIf(mut out, tight)
+    value(words, d, nodes, kinds, info, mut p, mut out, a, true)
+    symbol(mut out, op)
+    mask = 63
+    if t == 24 { mask = 31 }
+    if shift { amount(words, d, nodes, kinds, info, mut p, mut out, b, mask) }
+    else { value(words, d, nodes, kinds, info, mut p, mut out, b, true) }
+    closeIf(mut out, tight)
+}
+
+fn convert(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    key = words[nodes[5*n+2]]
+    b = nodes[5*n+3]
+    t = kinds[b] & 255
+    source = origin(words, nodes, b)
+    from = kinds[source] & 255
+    if key == "f32" {
+        if t == 25 {
+            value(words, d, nodes, kinds, info, mut p, mut out, b, tight)
+            return
+        }
+        if from == 3 {
+            word = decimalBits(nodes, source)
+            size = word & 0x7fffffff
+            subnormal = size != 0 && size < 0x00800000
+            if subnormal { hexadecimal(mut out, word) }
+            else { floatLiteral(mut out, word, tight) }
+            return
+        }
+        if from == 25 {
+            // Widening and rounding back only makes a NaN quiet.
+            if checkedForm(words, nodes, kinds, info, p, source) {
+                value(words, d, nodes, kinds, info, mut p, mut out, source, tight)
+                return
+            }
+            helper(mut p, prelude.quiet())
+            add(mut out, "vela_quiet(")
+        } else if from == 2 {
+            helper(mut p, prelude.fromWord())
+            helper(mut p, prelude.fromSigned())
+            add(mut out, "vela_float(")
+        } else if limit(words, nodes, kinds, p, source) >> 53 == 0 {
+            // Both roundings agree while the integer fits an f64 exactly.
+            add(mut out, "float(")
+        } else {
+            helper(mut p, prelude.fromWord())
+            add(mut out, "vela_float(")
+        }
+        value(words, d, nodes, kinds, info, mut p, mut out, source, false)
+        add(mut out, ")")
+        return
+    }
+    if t == 3 {
+        if from != 25 { unsupported("f64 arithmetic") }
+        if key == "u64" {
+            helper(mut p, prelude.toWord())
+            add(mut out, "vela_ulong(")
+        } else {
+            helper(mut p, prelude.toSigned())
+            add(mut out, "vela_long(")
+        }
+        rawFloat(words, d, nodes, kinds, info, mut p, mut out, source, false)
+        add(mut out, ")")
+        return
+    }
+    if key == "u32" {
+        if t == 24 { value(words, d, nodes, kinds, info, mut p, mut out, b, tight) }
+        else if isNumber(nodes, b) { add(mut out, text(nodes[5*b+2]) + "u") }
+        else if kinds[n] >> 34 & 1 == 1 || limit(words, nodes, kinds, p, b) <= 0xffffffff {
+            add(mut out, "uint(")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            add(mut out, ")")
+        } else {
+            helper(mut p, prelude.narrow())
+            checks(mut p)
+            add(mut out, "vela_narrow(")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            add(mut out, ", trap)")
+        }
+        return
+    }
+    if key == "i64" {
+        if t == 2 { value(words, d, nodes, kinds, info, mut p, mut out, b, tight) }
+        else if isNumber(nodes, b) { signedLiteral(mut out, nodes[5*b+2], tight) }
+        else {
+            add(mut out, "long(")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            add(mut out, ")")
+        }
+        return
+    }
+    if t == 2 || t == 1 { bits(words, d, nodes, kinds, info, mut p, mut out, b, tight) }
+    else {
+        add(mut out, "ulong(")
+        value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+        add(mut out, ")")
+    }
+}
+
+fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    f = kinds[n] >> 40
+    key = words[nodes[5*n+2]]
+    argument = nodes[5*n+3]
+    if f != 0 {
+        functionName(words, d, mut out, f)
+        add(mut out, "(")
+        for j in 0..d[f+6] {
+            if j > 0 { add(mut out, ", ") }
+            formed(words, d, nodes, kinds, info, mut p, mut out, argument, info[f+10+2*j] != 0)
+            argument = nodes[5*argument+4]
+        }
+        if info[f] & 2 != 0 {
+            if d[f+6] > 0 { add(mut out, ", ") }
+            add(mut out, "trap")
+        }
+        if info[f] & 4 != 0 { checks(mut p) }
+        add(mut out, ")")
+        return
+    }
+    if key == "u64" || key == "i64" || key == "u32" || key == "f32" {
+        convert(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    if key == "f32Bits" {
+        rawFloat(words, d, nodes, kinds, info, mut p, mut out, argument, tight)
+        return
+    }
+    if key == "f32FromBits" {
+        value(words, d, nodes, kinds, info, mut p, mut out, argument, tight)
+        return
+    }
+    if key == "popcount" {
+        add(mut out, "popcount(")
+        value(words, d, nodes, kinds, info, mut p, mut out, argument, false)
+        add(mut out, ")")
+        return
+    }
+    if key != "sqrt" || kinds[argument] & 255 != 25 { unsupported("a call of " + key) }
+    helper(mut p, prelude.root())
+    checks(mut p)
+    add(mut out, "vela_sqrt(")
+    checkedFloat(words, d, nodes, kinds, info, mut p, mut out, argument, false)
+    add(mut out, ", trap)")
+}
+
+fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
+    kind = nodes[5*n] & 255
+    op = (nodes[5*n] >> 8) & 65535
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    t = kinds[n] & 255
+    if kind == tree.kindNum() {
+        if t == 2 { signedLiteral(mut out, a, tight) }
+        else if t == 24 { add(mut out, text(a) + "u") }
+        else { add(mut out, text(a) + "ul") }
+    } else if kind == tree.kindBool() {
+        if a == 0 { add(mut out, "false") }
+        else { add(mut out, "true") }
+    } else if kind == tree.kindVar() {
+        if slotOf(p, a) == 0 { unsupported("the name " + words[a]) }
+        variable(words, mut out, a)
+    } else if kind == tree.kindLen() {
+        add(mut out, "len_" + words[a])
+    } else if kind == tree.kindIndex() {
+        widens = slotOf(p, a) & 255 == 9
+        if widens { add(mut out, "ulong(") }
+        if kinds[n] >> 32 & 1 == 1 {
+            variable(words, mut out, a)
+            add(mut out, "[")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            add(mut out, "]")
+        } else {
+            helper(mut p, prelude.load())
+            checks(mut p)
+            add(mut out, "vela_load(")
+            variable(words, mut out, a)
+            add(mut out, ", ")
+            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            add(mut out, ", len_" + words[a] + ", trap)")
+        }
+        if widens { add(mut out, ")") }
+    } else if kind == tree.kindCall() {
+        call(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+    } else if kind == tree.kindBinary() {
+        binary(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+    } else if kind == tree.kindUnary() {
+        if op == '-' && isNumber(nodes, b) {
+            word = 0 - nodes[5*b+2]
+            signedLiteral(mut out, word, tight)
+        } else if t == 2 {
+            add(mut out, "long(")
+            bits(words, d, nodes, kinds, info, mut p, mut out, n, false)
+            add(mut out, ")")
+        } else if t == 25 && !checkedForm(words, nodes, kinds, info, p, b) {
+            openIf(mut out, tight)
+            value(words, d, nodes, kinds, info, mut p, mut out, b, true)
+            add(mut out, " ^ 0x80000000u")
+            closeIf(mut out, tight)
+        } else if t == 3 || (op != '-' && op != '~' && op != '!') || (op == '-' && t != 25) {
+            unsupported("this unary operator")
+        } else {
+            openIf(mut out, tight)
+            push(mut out, op)
+            value(words, d, nodes, kinds, info, mut p, mut out, b, true)
+            closeIf(mut out, tight)
+        }
+    } else { unsupported("expression " + text(kind)) }
+}
+
+// Statements
+
+// Leave a thread. Inside a function the caller still has to see the trap.
+fn leave(mut p: u64[], mut out: byteVector) {
+    line(mut out, p)
+    if p[2] != 0 {
+        helper(mut p, prelude.report())
+        add(mut out, "vela_report(fault, trap);")
+        line(mut out, p)
+    }
+    add(mut out, "return;")
+}
+
+fn testTrap(mut p: u64[], mut out: byteVector) {
+    if p[2] == 0 { return }
+    if p[5] == 0 { unsupported("a store in a function") }
+    line(mut out, p)
+    add(mut out, "if (trap != 0) {")
+    p[4] = p[4]+1
+    leave(mut p, mut out)
+    p[4] = p[4]-1
+    line(mut out, p)
+    add(mut out, "}")
+    p[2] = 0
+}
+
+fn store(words: stringVector, p: u64[], mut out: byteVector, target: u64, index: string, item: string) {
+    line(mut out, p)
+    variable(words, mut out, target)
+    add(mut out, "[" + index + "] = " + item + ";")
+}
+
+fn byteCheck(mut p: u64[], mut out: byteVector, item: string) {
+    checks(mut p)
+    line(mut out, p)
+    add(mut out, "if (" + item + " > 255) trap |= 4u;")
+}
+
+// Write both operands aside. Without a check they fit into one statement.
+fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    target = nodes[5*n+2]
+    index = nodes[5*n+3]
+    item = nodes[5*index+4]
+    bytes = slotOf(p, target) & 255 == 9
+    proven = kinds[n] >> 32 & 1 == 1
+    fits = !bytes || kinds[n] >> 34 & 1 == 1 || limit(words, nodes, kinds, p, item) <= 255
+    place = byteVector()
+    value(words, d, nodes, kinds, info, mut p, mut place, index, false)
+    content = byteVector()
+    formed(words, d, nodes, kinds, info, mut p, mut content, item, false)
+    line(mut out, p)
+    if proven && fits && p[2] == 0 {
+        variable(words, mut out, target)
+        add(mut out, "[")
+        append(mut out, place)
+        add(mut out, "] = ")
+        if bytes { add(mut out, "uchar(") }
+        append(mut out, content)
+        if bytes { add(mut out, ")") }
+        add(mut out, ";")
+        return
+    }
+    p[1] = p[1]+1
+    at = "at" + text(p[1])
+    held = "value" + text(p[1])
+    add(mut out, "const ulong " + at + " = ")
+    append(mut out, place)
+    add(mut out, ";")
+    line(mut out, p)
+    add(mut out, "const " + metalType(kinds[item] & 255, false) + " " + held + " = ")
+    append(mut out, content)
+    add(mut out, ";")
+    if !proven {
+        checks(mut p)
+        line(mut out, p)
+        add(mut out, "if (" + at + " >= len_" + words[target] + ") trap |= 1u;")
+    }
+    if !fits { byteCheck(mut p, mut out, held) }
+    testTrap(mut p, mut out)
+    if bytes { held = "uchar(" + held + ")" }
+    store(words, p, mut out, target, at, held)
+}
+
+fn assign(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    name = nodes[5*n+2]
+    item = nodes[5*n+3]
+    t = kinds[item] & 255
+    slot = slotOf(p, name)
+    line(mut out, p)
+    if slot == 0 {
+        checked = t == 25 && operand(words, p, name)
+        slot = t
+        if checked { slot = slot | 256 }
+        add(mut out, metalType(t, checked) + " ")
+        variable(words, mut out, name)
+        add(mut out, " = ")
+        formed(words, d, nodes, kinds, info, mut p, mut out, item, checked)
+        add(mut out, ";")
+        bind(mut p, name, slot)
+        return
+    }
+    variable(words, mut out, name)
+    add(mut out, " = ")
+    formed(words, d, nodes, kinds, info, mut p, mut out, item, slot >> 8 & 1 == 1)
+    add(mut out, ";")
+    if slot >> 9 & 1 == 0 { return }
+    // An assignment to the element of a mutable loop reaches the array at once.
+    target = slot >> 32
+    held = "v_" + words[name]
+    bytes = slotOf(p, target) & 255 == 9
+    if bytes && kinds[n] >> 34 & 1 == 0 && limit(words, nodes, kinds, p, item) > 255 { byteCheck(mut p, mut out, held) }
+    testTrap(mut p, mut out)
+    if bytes { held = "uchar(" + held + ")" }
+    if slot >> 8 & 1 == 1 { held = "as_type<uint>(" + held + ")" }
+    store(words, p, mut out, target, "i" + text(slot >> 16 & 65535), held)
+}
+
+// Declare the element variable of a loop over an array. The index is in range.
+fn element(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector, n: u64, index: u64) {
+    name = nodes[5*n+2]
+    target = nodes[5*nodes[5*nodes[5*n+3]+4]+2]
+    a = slotOf(p, target) & 255
+    t = 1
+    if a == 26 { t = 24 }
+    if a == 27 { t = 25 }
+    checked = t == 25 && operand(words, p, name)
+    slot = t
+    if checked { slot = slot | 256 }
+    line(mut out, p)
+    if nodes[5*n] & tree.mutMarker() != 0 {
+        if p[1] > 65535 { unsupported("this many temporaries") }
+        slot = slot | 512 | (index << 16) | (target << 32)
+    } else { add(mut out, "const ") }
+    add(mut out, metalType(t, checked) + " ")
+    variable(words, mut out, name)
+    add(mut out, " = ")
+    if checked {
+        helper(mut p, prelude.take())
+        checks(mut p)
+        add(mut out, "vela_take(")
+    }
+    variable(words, mut out, target)
+    add(mut out, "[i" + text(index) + "]")
+    if checked { add(mut out, ", trap)") }
+    add(mut out, ";")
+    bind(mut p, name, slot)
+}
+
+fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    kind = nodes[5*n] & 255
+    first = nodes[5*n+3]
+    body = nodes[5*first+4]
+    names = p[0]
+    each = 0
+    guarded = false
+    line(mut out, p)
+    if kind == tree.kindWhile() {
+        guarded = p[2] != 0 || surveyed(kinds, n)
+        add(mut out, "while (")
+        if guarded { add(mut out, "trap == 0 && ") }
+        p[2] = 0
+        value(words, d, nodes, kinds, info, mut p, mut out, first, guarded)
+        add(mut out, ") {")
+    } else if kind == tree.kindRange() {
+        name = nodes[5*n+2]
+        p[1] = p[1]+1
+        end = "end" + text(p[1])
+        add(mut out, "for (ulong ")
+        variable(words, mut out, name)
+        add(mut out, " = ")
+        value(words, d, nodes, kinds, info, mut p, mut out, first, false)
+        add(mut out, ", " + end + " = ")
+        value(words, d, nodes, kinds, info, mut p, mut out, body, false)
+        add(mut out, "; ")
+        guarded = p[2] != 0 || surveyed(kinds, n)
+        if guarded { add(mut out, "trap == 0 && ") }
+        p[2] = 0
+        variable(words, mut out, name)
+        add(mut out, " < " + end + "; ")
+        variable(words, mut out, name)
+        add(mut out, "++) {")
+        bind(mut p, name, 1)
+        body = nodes[5*body+4]
+    } else {
+        p[1] = p[1]+1
+        each = p[1]
+        target = nodes[5*body+2]
+        body = first
+        guarded = p[2] != 0 || surveyed(kinds, n) || operand(words, p, nodes[5*n+2])
+        add(mut out, "for (ulong i" + text(each) + " = 0; ")
+        if guarded { add(mut out, "trap == 0 && ") }
+        p[2] = 0
+        add(mut out, "i" + text(each) + " < len_" + words[target] + "; i" + text(each) + "++) {")
+    }
+    p[4] = p[4]+1
+    p[6] = p[6]+1
+    if each != 0 { element(words, nodes, mut p, mut out, n, each) }
+    statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*body+3], 0)
+    p[6] = p[6]-1
+    p[4] = p[4]-1
+    line(mut out, p)
+    add(mut out, "}")
+    release(mut p, names)
+    // A trap may be what ended the loop. Without the test there is none.
+    if guarded { p[2] = 1 }
+}
+
+fn block(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    names = p[0]
+    add(mut out, "{")
+    p[4] = p[4]+1
+    statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*n+3], 0)
+    p[4] = p[4]-1
+    line(mut out, p)
+    add(mut out, "}")
+    release(mut p, names)
+}
+
+fn branch(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    test = nodes[5*n+3]
+    yes = nodes[5*test+4]
+    no = nodes[5*yes+4]
+    add(mut out, "if (")
+    value(words, d, nodes, kinds, info, mut p, mut out, test, false)
+    add(mut out, ") ")
+    before = p[2]
+    block(words, d, nodes, kinds, info, mut p, mut out, yes)
+    after = p[2]
+    p[2] = before
+    if no != 0 {
+        add(mut out, " else ")
+        only = nodes[5*no+3]
+        if only != 0 && nodes[5*only] & 255 == tree.kindIf() && nodes[5*only+4] == 0 {
+            branch(words, d, nodes, kinds, info, mut p, mut out, only)
+        } else { block(words, d, nodes, kinds, info, mut p, mut out, no) }
+    }
+    p[2] = p[2] | after
+}
+
+// Write a chain of statements up to but excluding stop.
+fn statements(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, start: u64, stop: u64) {
+    n = start
+    while n != stop {
+        kind = nodes[5*n] & 255
+        if kind == tree.kindAssign() { assign(words, d, nodes, kinds, info, mut p, mut out, n) }
+        else if kind == tree.kindSetIndex() { setIndex(words, d, nodes, kinds, info, mut p, mut out, n) }
+        else if kind == tree.kindIf() {
+            line(mut out, p)
+            branch(words, d, nodes, kinds, info, mut p, mut out, n)
+        } else if kind == tree.kindWhile() || kind == tree.kindRange() || kind == tree.kindEach() {
+            loop(words, d, nodes, kinds, info, mut p, mut out, n)
+        } else if kind == tree.kindContinue() && p[6] == 0 && p[5] != 0 {
+            // The next iteration of a planned loop belongs to another thread.
+            leave(mut p, mut out)
+        } else if (kind == tree.kindBreak() || kind == tree.kindContinue()) && p[6] != 0 {
+            line(mut out, p)
+            if kind == tree.kindBreak() { add(mut out, "break;") }
+            else { add(mut out, "continue;") }
+        } else if kind == tree.kindReturn() && p[5] == 0 {
+            line(mut out, p)
+            add(mut out, "return ")
+            formed(words, d, nodes, kinds, info, mut p, mut out, nodes[5*n+3], p[8] == 1)
+            add(mut out, ";")
+        } else { unsupported("statement " + text(kind)) }
+        n = nodes[5*n+4]
+    }
+}
+
+// Functions and kernels
+
+fn reset(words: stringVector, mut p: u64[]) {
+    release(mut p, 0)
+    for i in 1..9 {
+        if i != 7 { p[i] = 0 }
+    }
+    for i in 0..words.len { p[4096+words.len+i] = 0 }
+}
+
+// A function returns raw bits if any of its results is a mere copy. Names in
+// scope at a return are not known yet, so judge a variable by its use.
+fn returnsRaw(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindReturn() { return !finished(words, nodes, kinds, info, mut p, child) }
+    if kind != tree.kindBlock() && kind != tree.kindIf() && kind != tree.kindWhile() && kind != tree.kindRange() { return false }
+    while child != 0 {
+        if returnsRaw(words, nodes, kinds, info, mut p, child) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
+}
+
+fn finished(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindVar() { return operand(words, p, nodes[5*n+2]) }
+    if kind == tree.kindUnary() { return finished(words, nodes, kinds, info, mut p, nodes[5*n+3]) }
+    return checkedForm(words, nodes, kinds, info, p, n)
+}
+
+fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut info: u64[], mut p: u64[], mut out: byteVector, f: u64) {
+    reset(words, mut p)
+    root = d[f+4]
+    traps = survey(words, d, nodes, mut kinds, info, mut p, root)
+    info[f] = 1
+    if traps || loops(nodes, root) { info[f] = 3 }
+    result = d[f+7]
+    if result == 25 && !returnsRaw(words, nodes, kinds, info, mut p, root) {
+        info[f] = info[f] | 8
+        p[8] = 1
+    }
+    add(mut out, "\n// " + words[d[f+1]] + "\nstatic " + metalType(result, p[8] == 1) + " ")
+    functionName(words, d, mut out, f)
+    add(mut out, "(")
+    for j in 0..d[f+6] {
+        name = d[f+10+2*j]
+        t = d[f+11+2*j]
+        checked = t == 25 && operand(words, p, name)
+        slot = t
+        if checked {
+            slot = slot | 256
+            info[f+10+2*j] = 1
+        }
+        if j > 0 { add(mut out, ", ") }
+        add(mut out, metalType(t, checked) + " ")
+        variable(words, mut out, name)
+        bind(mut p, name, slot)
+    }
+    if info[f] & 2 != 0 {
+        if d[f+6] > 0 { add(mut out, ", ") }
+        add(mut out, "thread uint &trap")
+        // An argument may already have set the word.
+        p[2] = 1
+    }
+    add(mut out, ")\n{")
+    p[4] = 1
+    statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*root+3], 0)
+    add(mut out, "\n}\n")
+    if p[3] != 0 { info[f] = info[f] | 4 }
+}
+
+fn scalarArgument(words: stringVector, mut p: u64[], mut out: byteVector, name: u64, t: u64, word: string) {
+    checked = t == 25 && operand(words, p, name)
+    slot = t
+    if checked { slot = slot | 256 }
+    line(mut out, p)
+    add(mut out, "const " + metalType(t, checked) + " ")
+    variable(words, mut out, name)
+    if checked {
+        helper(mut p, prelude.take())
+        checks(mut p)
+        add(mut out, " = vela_take(uint(" + word + "), trap);")
+    } else if t == 1 { add(mut out, " = " + word + ";") }
+    else if t == 4 { add(mut out, " = " + word + " != 0;") }
+    else { add(mut out, " = " + metalType(t, false) + "(" + word + ");") }
+    bind(mut p, name, slot)
+}
+
+// Bind the variable of a planned loop to this thread's iteration.
+fn iteration(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector, n: u64, index: string) {
+    if nodes[5*n] & 255 == tree.kindRange() {
+        line(mut out, p)
+        add(mut out, "const ulong ")
+        variable(words, mut out, nodes[5*n+2])
+        add(mut out, " = " + index + ";")
+        bind(mut p, nodes[5*n+2], 1)
+        return
+    }
+    p[1] = p[1]+1
+    at = p[1]
+    line(mut out, p)
+    add(mut out, "const ulong i" + text(at) + " = " + index + ";")
+    element(words, nodes, mut p, mut out, n, at)
+}
+
+fn bodyOf(nodes: u64[], n: u64) -> u64 {
+    first = nodes[5*n+3]
+    if nodes[5*n] & 255 == tree.kindRange() {
+        end = nodes[5*first+4]
+        return nodes[5*end+4]
+    }
+    return first
+}
+
+fn kernel(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64[], mut plans: u64[], mut p: u64[], mut out: byteVector, r: u64) {
+    reset(words, mut p)
+    p[5] = 1
+    p[4] = 1
+    outer = plans[r+2]
+    inner = plans[r+3]
+    free = plans[r+7]
+    leading = 1 + 2*plans[r+4]
+    traps = survey(words, d, nodes, mut kinds, info, mut p, bodyOf(nodes, outer))
+    for i in 0..free {
+        name = plans[r+9+3*i]
+        if plans[r+10+3*i] == 25 && operand(words, p, name) { traps = true }
+    }
+    // The element of a loop over an array is a load, which may need a check.
+    if nodes[5*outer] & 255 == tree.kindEach() { traps = true }
+    start = "\nkernel void vela_k" + text(plans[r+1]) + "("
+    add(mut out, "\n// " + words[plans[r+5]] + start)
+    margin = ",\n    "
+    add(mut out, "\n    constant ulong *args [[buffer(0)]]" + margin + "device atomic_uint *fault [[buffer(1)]]")
+    buffer = 2
+    for i in 0..free {
+        t = plans[r+10+3*i]
+        if t != 9 && t != 8 && t != 26 && t != 27 { continue }
+        add(mut out, margin)
+        if plans[r+11+3*i] & 3 == 1 { add(mut out, "const ") }
+        add(mut out, "device " + elementType(t) + " *")
+        variable(words, mut out, plans[r+9+3*i])
+        add(mut out, " [[buffer(" + text(buffer) + ")]]")
+        buffer = buffer+1
+    }
+    if plans[r+4] == 2 { add(mut out, margin + "uint2 at [[thread_position_in_grid]])\n{") }
+    else { add(mut out, margin + "uint at [[thread_position_in_grid]])\n{") }
+    if traps {
+        line(mut out, p)
+        add(mut out, "uint trap = 0;")
+    }
+    for i in 0..free {
+        name = plans[r+9+3*i]
+        t = plans[r+10+3*i]
+        word = "args[" + text(leading+i) + "]"
+        if t != 9 && t != 8 && t != 26 && t != 27 {
+            scalarArgument(words, mut p, mut out, name, t, word)
+            continue
+        }
+        line(mut out, p)
+        add(mut out, "const ulong len_" + words[name] + " = " + word + ";")
+        bind(mut p, name, t)
+    }
+    if inner == 0 {
+        iteration(words, nodes, mut p, mut out, outer, "args[1] + at")
+        statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*bodyOf(nodes, outer)+3], 0)
+    } else {
+        // Neighbors in x share a SIMD group, so x counts the inner range.
+        iteration(words, nodes, mut p, mut out, outer, "args[1] + at.y")
+        statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*bodyOf(nodes, outer)+3], inner)
+        iteration(words, nodes, mut p, mut out, inner, "args[3] + at.x")
+        statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*bodyOf(nodes, inner)+3], 0)
+    }
+    if p[2] != 0 {
+        helper(mut p, prelude.report())
+        line(mut out, p)
+        add(mut out, "vela_report(fault, trap);")
+    }
+    add(mut out, "\n}\n")
+    plans[r+6] = 0
+    if p[3] != 0 { plans[r+6] = 1 }
+}
+
+// Write one Metal source for every plan. Each helper and function appears
+// once, before its first use.
+fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut plans: u64[], mut out: byteVector) {
+    info = array(d.len)
+    p = array(4096 + 2*words.len)
+    body = byteVector()
+    r = 8
+    for i in 0..plans[0] {
+        free = plans[r+7]
+        for j in 0..plans[r+8] {
+            f = plans[r+9+3*free+j]
+            if info[f] & 1 == 0 { function(words, d, nodes, mut kinds, mut info, mut p, mut body, f) }
+        }
+        kernel(words, d, nodes, mut kinds, info, mut plans, mut p, mut body, r)
+        r = plans[r]
+    }
+    add(mut out, prelude.header())
+    for id in 0..prelude.count() {
+        if p[7] >> id & 1 == 1 { add(mut out, prelude.code(id)) }
+    }
+    append(mut out, body)
+}
