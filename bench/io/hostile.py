@@ -1,0 +1,336 @@
+"""Call every function served by a native kernel with arguments no careful caller
+would pass, and compare the result with the same program built without kernels.
+
+A user program can call any function of an imported module, so a kernel must
+check its arguments and leave bad ones to the Vela body. The oracle is that
+body. Output, trap message, exit status and the final contents of every buffer
+must match. hooks() reads the `// hook` lines and plan() writes one Vela program
+per function from its signature. Functions it cannot call are reported."""
+import random
+import re
+import subprocess
+from pathlib import Path
+
+WORD = 1 << 64
+# Managed functions reached through a builtin instead of a module member.
+BUILTINS = {"thawBlob": "thaw({0})", "sortWords": "sort({0})", "sortBytes": "sort({0})"}
+SLOTS = 5  # Program arguments per parameter: size, mode, seed, view start, view length.
+
+
+class Uncovered(Exception):
+    pass
+
+
+def hooks(root):
+    """(file, symbol) for each hook line in a checkout."""
+    found = []
+    for path in sorted(Path(root, "tools/darwin/native").glob("*.s")):
+        found += [(path.name, m) for m in re.findall(r"^// hook (\S+) \S+$", path.read_text(), re.M)]
+    return found
+
+
+def strip(text):
+    return re.sub(r"//[^\n]*", "", text)
+
+
+class Library:
+    """Signatures and records of the bundled runtime modules."""
+    def __init__(self, root):
+        runtime = Path(root, "packages/vela/src/runtime")
+        loader = Path(root, "packages/vela/bootstrap/core/bundle.vel").read_text()
+        groups = {m: f.split() for m, f in re.findall(
+            r'module == "(\w+)" \{\s*filenames\(runtime, "([^"]+)"', loader)}
+        alias = dict(re.findall(r'if key == "(\w+)" \{ return "((?:scan|hex)\.\w+)" \}', loader))
+        for name in ("scan", "regex", "batch", "net", "fs", "flate"):
+            groups.setdefault(name, [name])
+        self.functions, self.records = {}, {}
+        for module, files in groups.items():
+            for file in files:
+                self.read(module, runtime / (file + ".vel"), lambda name: (f"user_9600_{module}_{name}", f"{module}.{name}"))
+
+        def managed(name):
+            if name in alias:
+                return "user_9600_" + alias[name].replace(".", "_"), alias[name]
+            prefix = "" if name in ("sortWords", "sortBytes") else "private_"
+            return f"user_9600_scan_{prefix}{name}", BUILTINS.get(name)
+        self.read("scan", runtime / "managed.vel", managed)
+
+    def read(self, module, path, naming):
+        if not path.exists():
+            return
+        text = strip(path.read_text())
+        for name, body in re.findall(r"^struct (\w+)\s*\{(.*?)\}", text, re.M | re.S):
+            self.records[module, name] = re.findall(r"(\w+)\s*:\s*([\w.]+(?:<[\w.\[\]]+>)?(?:\[\])?)", body)
+        for name, params, kind in re.findall(r"^fn (\w+)\((.*?)\)\s*(?:->\s*([^\n{]+?))?\s*\{", text, re.M | re.S):
+            symbol, call = naming(name)
+            self.functions[symbol] = (module, name, call, " ".join(params.split()), kind.strip())
+
+    def record(self, module, kind):
+        if "." in kind:
+            module, kind = kind.split(".")
+        return (module, kind) if (module, kind) in self.records else None
+
+
+HELPERS = """
+// Each line of the job file holds the decimal arguments of one call.
+fn hostileLine(s: string, start: u64, mut w: u64[]) -> u64 {
+    at = start
+    k = 1
+    w[1] = 0
+    while at < s.len && s[at] != 10 {
+        if s[at] == ' ' {
+            k = k + 1
+            w[k] = 0
+        } else { w[k] = w[k] * 10 + (s[at] - '0') }
+        at = at + 1
+    }
+    return at + 1
+}
+// Modes: 0 zeros, 1 random, 2 all ones, 3 short lines, 4 small values, 5 ascending.
+fn hostileValue(mode: u64, x: u64, i: u64, top: u64) -> u64 {
+    if mode == 1 { return (x >> 7) & top }
+    if mode == 2 { return top }
+    if mode == 3 {
+        if (x >> 40) % 13 == 0 { return 10 }
+        return 97 + (x >> 33) % 4
+    }
+    if mode == 4 { return (x >> 30) % 20 }
+    if mode == 5 { return i & top }
+    return 0
+}
+fn hostileNext(x: u64) -> u64 { return x * 6364136223846793005 + 1442695040888963407 }
+fn hostileBytes(w: u64[], k: u64) -> u8[] {
+    data = heap(w[k])
+    x = hostileNext(w[k + 2])
+    mode = w[k + 1]
+    for i in 0..data.len {
+        data[i] = hostileValue(mode, x, i, 255)
+        x = hostileNext(x)
+    }
+    return move data
+}
+fn hostileWords(w: u64[], k: u64) -> u64[] {
+    data = array(w[k])
+    x = hostileNext(w[k + 2])
+    mode = w[k + 1]
+    for i in 0..data.len {
+        data[i] = hostileValue(mode, x, i, 0xffffffffffffffff)
+        x = hostileNext(x)
+    }
+    return move data
+}
+fn hostileHalves(w: u64[], k: u64) -> u32[] {
+    data = u32s(w[k])
+    x = hostileNext(w[k + 2])
+    mode = w[k + 1]
+    for i in 0..data.len {
+        data[i] = u32(hostileValue(mode, x, i, 0xffffffff))
+        x = hostileNext(x)
+    }
+    return move data
+}
+fn hostileText(w: u64[], k: u64) -> string {
+    out = ""
+    x = hostileNext(w[k + 2])
+    // Mode 3 keeps to the letters of the short lines. Others add pattern syntax.
+    letters = "abcdefgh.[]*()|+?^$-"
+    range = letters.len
+    if w[k + 1] == 3 { range = 4 }
+    for i in 0..w[k] {
+        at = (x >> 33) % range
+        letter = slice(letters, at, at + 1)
+        out = out + letter.value
+        x = hostileNext(x)
+    }
+    return out
+}
+fn hostileSum(data: u8[]) -> u64 {
+    h = 14695981039346656037 + data.len
+    for c in data { h = (h ^ c) * 1099511628211 }
+    return h
+}
+fn hostileSumWords(data: u64[]) -> u64 {
+    h = 14695981039346656037 + data.len
+    for c in data { h = (h ^ c) * 1099511628211 }
+    return h
+}
+fn hostileSumHalves(data: u32[]) -> u64 {
+    h = 14695981039346656037 + data.len
+    for c in data { h = (h ^ u64(c)) * 1099511628211 }
+    return h
+}
+"""
+MAKERS = {"u8[]": "hostileBytes", "u64[]": "hostileWords", "u32[]": "hostileHalves"}
+SUMS = {"u8[]": "hostileSum", "u64[]": "hostileSumWords", "u32[]": "hostileSumHalves", "Blob": "hostileSum"}
+
+
+class Plan:
+    """One generated program. kinds lists the type behind each group of arguments."""
+    def __init__(self, library, symbol):
+        if symbol not in library.functions:
+            raise Uncovered("no such function in the runtime modules")
+        self.symbol, self.library = symbol, library
+        self.module, self.name, self.call, text, self.result = library.functions[symbol]
+        if not self.call:
+            raise Uncovered("no user call reaches it by name")
+        self.kinds, self.setup, self.marks = [], [], []
+        self.params = []
+        for item in (p.strip() for p in text.split(",") if p.strip()):
+            name, kind = (x.strip() for x in item.split(":", 1))
+            changed = name.startswith("mut ")
+            self.params.append((self.make(kind), kind, changed))
+        self.shared = [n for n, k, m in self.params if k == "u8[]" and not m]
+        self.forms = ["owned"] + (["view", "blob"] if self.shared else []) + (["alias"] if len(self.shared) > 1 else [])
+
+    def make(self, kind):
+        """Add the statements that build one value and return its name."""
+        name = f"p{len(self.setup)}x"
+        slot = 2 + SLOTS * len(self.kinds)
+        if kind in MAKERS:
+            value = f"{MAKERS[kind]}(w, {slot})"
+            self.marks.append((name, kind))
+        elif kind == "u64":
+            value = f"w[{slot}]"
+        elif kind == "i64":
+            value = f"i64(w[{slot}])"
+        elif kind == "u32":
+            value = f"u32(w[{slot}] & 0xffffffff)"
+        elif kind == "bool":
+            value = f"w[{slot}] % 2 == 1"
+        elif kind == "string":
+            value = f"hostileText(w, {slot})"
+        elif kind == "Blob":
+            self.kinds.append("u8[]")
+            self.setup.append(f"{name}b = hostileBytes(w, {slot})")
+            self.setup.append(f"{name} = freeze({name}b)")
+            self.marks.append((name, kind))
+            return name
+        else:
+            found = self.library.record(self.module, kind)
+            if not found:
+                raise Uncovered(f"cannot build a {kind}")
+            fields = [self.make(k) for _, k in self.library.records[found]]
+            name = f"p{len(self.setup)}x"
+            self.setup.append(f"{name} = {found[0]}.{found[1]}({', '.join(fields)})")
+            return name
+        self.kinds.append(kind)
+        self.setup.append(f"{name} = {value}")
+        return name
+
+    def show(self, name, kind, depth=0):
+        """Statements that print one value of a known type."""
+        if kind in ("u64", "i64", "bool", "string", "f64"):
+            return [f"print({name})"]
+        if kind == "u32":
+            return [f"print(u64({name}))"]
+        if kind in SUMS:
+            return [f"print({SUMS[kind]}({name}))"]
+        if kind == "Result" or kind.startswith("Result<"):
+            inner = kind[7:-1] if kind != "Result" else "string"
+            return [f"print({name}.ok)", f"if {name}.ok {{", f"v{depth}x = {name}.value",
+                    *self.show(f"v{depth}x", inner, depth + 1), "} else { " + f"print({name}.error)" + " }"]
+        found = self.library.record(self.module, kind)
+        if not found:
+            raise Uncovered(f"cannot print a {kind}")
+        lines = []
+        for field, k in self.library.records[found]:
+            local = f"f{depth}{field}"
+            lines += [f"{local} = {name}.{field}", *self.show(local, k, depth + 1)]
+        return lines
+
+    def invoke(self, form):
+        given = []
+        for name, kind, changed in self.params:
+            value = ("mut " if changed else "") + name
+            if name in self.shared:
+                slot = 2 + SLOTS * self.slots[name]
+                value = {"owned": name, "blob": name + "z", "alias": self.shared[0],
+                         "view": f"view({name}, w[{slot + 3}], w[{slot + 4}])"}[form]
+            given.append(value)
+        call = self.call.format(*given) if "{" in self.call else f"{self.call}({', '.join(given)})"
+        if not self.result:
+            return [call]
+        return [f"r = {call}", *self.show("r", self.result)]
+
+    def source(self):
+        self.slots = {}
+        for line in self.setup:
+            m = re.match(r"(\w+) = \w+\(w, (\d+)\)$", line)
+            if m:
+                self.slots[m[1]] = (int(m[2]) - 2) // SLOTS
+        modules = {self.module} if "{" not in self.call else set()
+        if "." in self.call:
+            modules = {self.module, self.call.split(".")[0]}
+        lines = [f"import {m}" for m in sorted(modules - {""})] + [HELPERS, "fn hostileCall(w: u64[]) {", "form = w[1]",
+                 "before = heap(64)", *self.setup, "after = heap(64)"]
+        for i, form in enumerate(self.forms):
+            lines.append(f"if form == {i} {{")
+            if form == "blob":
+                lines += [f"{n}z = freeze({n})" for n in self.shared]
+            lines += [*self.invoke(form), "}"]
+        # A stray write shows up in another buffer, now or after more allocation.
+        lines += ["for i in 0..4 {", "churn = heap(70000 + i)", "churn[i] = 1", "}"]
+        lines += [f"print({SUMS[k]}({n}))" for n, k in [("before", "u8[]"), ("after", "u8[]"), *self.marks]]
+        lines += ["}", "fn main() {", "jobs = readFile(arg(1))?", "at = 0", "done = 0", "while at < jobs.len {",
+                  f"w = array({2 + SLOTS * len(self.kinds)})", "at = hostileLine(jobs, at, mut w)",
+                  'print("call " + text(done))', "hostileCall(w)", "done = done + 1", "}"]
+        return "\n".join(lines + ["}"]) + "\n"
+
+    def arguments(self, rng):
+        """Sizes and offsets around the real lengths, plus values that wrap."""
+        sizes = [rng.choice((0, 1, 2, 7, 8, 15, 16, 17, 31, 64, 65, 127, 256, 257, 300, 1024, 4096, 5000, 40000))
+                 if rng.random() < .6 else rng.randrange(200) for _ in self.kinds]
+        longest = [s for s, k in zip(sizes, self.kinds) if k.endswith("]")] or [64]
+        values = [str(rng.randrange(len(self.forms)))]
+        for size, kind in zip(sizes, self.kinds):
+            near = rng.choice(longest)
+            if kind.endswith("]") or kind == "string":
+                if kind == "string":
+                    size = rng.choice((0, 1, 1, 2, 3, 5, 8, 17, 33, 70))
+                start = rng.choice((0, 1, rng.randrange(size + 1), size))
+                count = size - min(start, size)
+                if rng.random() < .1:
+                    count = rng.choice((count + 1, WORD - 1, WORD - start, 1 << 63))
+                elif rng.random() < .5:
+                    count = rng.randrange(count + 1)
+                mode = rng.choice((0, 1, 1, 2, 3, 3, 3, 4, 5))
+                values += [size, mode, rng.randrange(1 << 32), start, count]
+            else:
+                pick = rng.random()
+                if pick < .5:
+                    value = rng.randrange(near + 1)
+                elif pick < .75:
+                    value = rng.choice((0, 1, 2, 3, 6, 8, 9, 16, 32, 255, 256, max(near, 1) - 1, near, near + 1, near + 16))
+                else:
+                    value = rng.choice((WORD - 1, WORD - 8, WORD - 16, WORD - 64, WORD - max(near, 1), 1 << 63,
+                                        (1 << 63) - 1, (1 << 63) + near, 1 << 61, 1 << 60, 1 << 32, (1 << 32) - 1, 1 << 31,
+                                        rng.randrange(WORD)))
+                values += [value, 0, 0, 0, 0]
+        return [str(v) for v in values]
+
+
+# Arguments the checker must refuse, because a kernel has no way to detect them.
+REFUSED = {
+    "a writable view": "fn put(mut d: u8[]) { d[0] = 1 }\nfn main() { a = heap(4)\n put(mut view(a, 0, 2)) }\n",
+    "a writable Blob": "fn put(mut d: u8[]) { d[0] = 1 }\nfn main() { a = heap(4)\n b = freeze(a)\n put(mut b) }\n",
+    "one buffer read and written": "fn put(mut d: u8[], s: u8[]) { d[0] = s[1] }\nfn main() { a = heap(4)\n put(mut a, a) }\n",
+    "a view of the buffer being written":
+        "fn put(mut d: u8[], s: u8[]) { d[0] = s[1] }\nfn main() { a = heap(4)\n put(mut a, view(a, 0, 2)) }\n",
+    "one buffer written twice":
+        "fn put(mut d: u8[], mut s: u8[]) { d[0] = s[1] }\nfn main() { a = heap(4)\n put(mut a, mut a) }\n",
+}
+
+
+def copy(root, folder, kernels):
+    """A private copy of a checkout and its built compiler, so that testing a
+    teammate's work never writes to it. Without kernels every hook is gone."""
+    root, folder = Path(root), Path(folder)
+    for name in ("vela", "tools", "packages/vela", "packages/vela-json", ".build/darwin-arm64"):
+        if (root / name).exists():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["/bin/cp", "-cR", root / name, folder / name], check=True)
+    if not kernels:
+        for path in (folder / "tools/darwin/native").glob("*.s"):
+            path.unlink()
+    return folder
+
