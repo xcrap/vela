@@ -14,7 +14,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
-from metal import environment, mac  # noqa: E402
+from metal import environment, mac, uses_device  # noqa: E402
 
 NAMES = ["premultiply", "grayscale", "lumaPlane", "adjust", "over", "blurRows",
          "blurColumns", "sobel", "convolve", "mandelbrot", "testCard"]
@@ -151,6 +151,7 @@ class ImageTest(unittest.TestCase):
                                    capture_output=True, text=True).stdout
         self.assertNotIn("Metal", libraries)
 
+    @uses_device
     def test_device(self):
         probe = self.build("image_probe.vel", "gpu-probe", "--with-gpu")
         example = self.build("main.vel", "gpu-example", "--with-gpu")

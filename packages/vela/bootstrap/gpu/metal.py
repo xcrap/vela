@@ -6,6 +6,9 @@ tests that should notice it. There are three cases:
     a  Metal lists no device. Only a virtual Mac may have none.
     b  A device meets the requirements of docs/gpu.md. Every test must use it.
     c  Metal lists only devices that do not meet them.
+
+A virtual Mac has a device without Apple7. suite.py --trial uses it
+nevertheless, in test builds that accept any device, to learn what it gets right.
 """
 import functools
 import os
@@ -25,6 +28,11 @@ class Mac(NamedTuple):
     reason: str  # why no test can use a device, empty in case b
 
 
+def trial():
+    """Whether suite.py --trial started this process."""
+    return os.environ.get("GPU_TRIAL") == "1"
+
+
 @functools.lru_cache(None)
 def mac():
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
@@ -40,11 +48,18 @@ def mac():
             return Mac("b", name, "")
     if devices:
         name, lacking = devices[0]
+        if trial() and lacking == "Apple7":
+            return Mac("c", name, "")
         return Mac("c", name, f"Metal lists {name}, which lacks {lacking}")
     virtual = subprocess.run(["sysctl", "-n", "kern.hv_vmm_present"], capture_output=True, text=True).stdout.strip()
     if virtual != "1":
         raise AssertionError("Metal lists no device on this physical Mac. A sandbox may hide it.")
     return Mac("a", "none", "Metal lists no device on this virtual Mac")
+
+
+def settings():
+    """What makes a build and the program accept the device of a trial."""
+    return {"VELA_GPU_TEST": "1", "VELA_GPU_ANY_DEVICE": "1"} if trial() else {}
 
 
 def environment(**variables):
@@ -56,12 +71,22 @@ def environment(**variables):
     # compiler than a shell does.
     kept = {k: v for k, v in os.environ.items()
             if k not in ("SDKROOT", "CPATH", "LIBRARY_PATH") and not k.startswith("VELA_GPU")}
-    return {**kept, "VELA_GPU_PLANNER": "require", **variables}
+    return {**kept, "VELA_GPU_PLANNER": "require", **settings(), **variables}
+
+
+def uses_device(test):
+    """Mark a test or a class for suite.py --trial. Alone, this is for a test that
+    passes without a device but compares less."""
+    test.uses_device = True
+    return test
 
 
 def needs_device(but=()):
     """Skip a test, or each test of a class except those named, without a usable device."""
     def mark(test):
+        uses_device(test)
+        for name in but:
+            getattr(test, name).uses_device = False
         if but and not set(but) <= set(unittest.defaultTestLoader.getTestCaseNames(test)):
             raise ValueError(f"{test.__name__} has no test of that name: {but}")
         if not mac().reason:

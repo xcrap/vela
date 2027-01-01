@@ -38,11 +38,14 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `semantics.md` | CPU behavior at each edge that a shader must copy or report |
 | `testing/` | A fixture planner and a device runner for the shader tests |
 | `suite.py` | Runs the GPU test files and those of `examples/gpu` side by side and sums up what was tested |
+| `device_report.m` | Describes a Metal device and checks what the kernels rely on |
 | `metal.py` | Asks Metal, not the bridge, whether this Mac has a device that the tests must use |
 
 If the planner ends with an error or a signal, writes an invalid program or needs more than 20 seconds of CPU time, `vela build` and `vela run` print one warning with the cause and produce the ordinary program. `vela explain --with-gpu` fails. With `VELA_GPU_PLANNER=require`, the build fails too. A test must set it, or it would compare two CPU programs and pass. `environment()` in `metal.py` does that, so use it for every build and run.
 
 A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure. `fallback_test.py` checks the programs of `examples/gpu` without a device on every Mac.
+
+GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries it anyway. It describes the first device, checks what the kernels rely on with `device_report.m` and runs only the tests that use a device. For that it makes test builds, in which `VELA_GPU_ANY_DEVICE` accepts a device of any family. Ordinary builds do not contain this switch. Mark a test that also passes without a device, but then compares less, with `uses_device`, or the trial leaves it out. A test that fails only there is a reason to keep refusing such devices, not to relax the test.
 
 ## Shader calling convention
 

@@ -15,7 +15,7 @@ import sys
 import tempfile
 import unittest
 
-from metal import environment, mac
+from metal import environment, mac, uses_device
 
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
@@ -1165,6 +1165,7 @@ class Lengths(Case):
         plan = self.lengths("size = u32(name.len)\n for step in 0..9 { for i in 0..n { out[i] = out[i] * u32(3) + size } }")
         self.assertEqual(plan.loops[0][2], "waits for the device once, after the last step")
 
+    @uses_device
     def test_same_result_as_the_cpu(self):
         source = self.work / "lengths.vel"
         loops = "\n".join(self.SHARED)
@@ -1321,6 +1322,7 @@ class Corpus(Case):
 
 
 class Run(Case):
+    @uses_device
     def test_cpu_path_and_device_agree(self):
         source = self.work / "shapes.vel"
         source.write_text("""

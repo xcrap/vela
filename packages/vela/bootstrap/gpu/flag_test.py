@@ -21,7 +21,7 @@ import sys
 import tempfile
 import unittest
 
-from metal import mac
+from metal import mac, settings, uses_device
 
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
@@ -79,7 +79,7 @@ class Case(unittest.TestCase):
         # stamp. Without this each run would rebuild the tools twice.
         base = {k: v for k, v in os.environ.items()
                 if not k.startswith("VELA_") and k not in ("SDKROOT", "CPATH", "LIBRARY_PATH")}
-        base["VELA_GPU_PLANNER"] = "require"
+        base.update(settings(), VELA_GPU_PLANNER="require")
         done = subprocess.run([root / "vela", *map(str, args)], cwd=self.work, env={**base, **env},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
         done.stderr = clean(done.stderr)
@@ -474,11 +474,12 @@ class Flagged(Case):
         if mac().reason:
             self.skipTest(mac().reason)
 
+    @uses_device
     def test_dispatch(self):
         out = self.built("--with-gpu", "-o", "out")
         self.assertIn("Metal.framework", self.libraries(out))
         self.require_device()
-        run = lambda **env: subprocess.run([out], env={"HOME": os.environ["HOME"], **env}, capture_output=True,
+        run = lambda **env: subprocess.run([out], env={"HOME": os.environ["HOME"], **settings(), **env}, capture_output=True,
                                            text=True, timeout=120)
         done = run(VELA_GPU="require", VELA_GPU_TRACE="1")
         self.assertEqual((done.returncode, done.stdout), (0, triple_sum()), done.stderr)
@@ -490,6 +491,13 @@ class Flagged(Case):
         self.assertEqual((done.returncode, done.stdout), (0, triple_sum()), done.stderr)
         self.assertNotIn("vela-gpu: dispatch", done.stderr)
 
+    def test_only_test_builds_accept_any_device(self):
+        # Exact results were established for Apple7 and later. What a build
+        # does not contain, no variable can switch on.
+        for test, switches in (("", 0), ("1", 1)):
+            out = self.built("--with-gpu", "-o", "out", VELA_GPU_TEST=test)
+            self.assertEqual(out.read_bytes().count(b"VELA_GPU_ANY_DEVICE\0"), switches)
+
     def test_any_machine(self):
         # Correct with or without a device, and quiet unless asked.
         out = self.built("--with-gpu", "-o", "out")
@@ -498,6 +506,7 @@ class Flagged(Case):
                                   timeout=300)
             self.assertEqual((done.returncode, done.stdout, done.stderr), (0, triple_sum(), ""), mode)
 
+    @uses_device
     def test_exits(self):
         # The summary comes from the hook before _exit, whatever ends the
         # program. Status, messages and output match the ordinary executable.
@@ -519,7 +528,7 @@ fn main() {
         self.require_device()
         self.vela("build", file, "-o", "cpu")
         for word, status, fallbacks in (("", 0, 0), ("fail", 1, 0), ("trap", 70, 0), ("fault", 70, 1)):
-            env = {"HOME": os.environ["HOME"], "VELA_GPU": "force", "VELA_GPU_TRACE": "1"}
+            env = {"HOME": os.environ["HOME"], "VELA_GPU": "force", "VELA_GPU_TRACE": "1", **settings()}
             gpu, cpu = (subprocess.run([self.work / name, word], env=env, capture_output=True, text=True, timeout=120)
                         for name in ("gpu", "cpu"))
             lines = gpu.stderr.splitlines(True)

@@ -1,17 +1,24 @@
 """Run the GPU test files side by side and sum up what was really tested.
 
     python3 -B packages/vela/bootstrap/gpu/suite.py [--jobs N] [FILE ...]
+    python3 -B packages/vela/bootstrap/gpu/suite.py --trial SECONDS [FILE ...]
 
 The output of each file is printed in one piece when it ends. The last line
 names the case of metal.py, the device and the number of tests that ran. A file
 that fails, crashes or reports no result makes the command fail. Without FILE,
 run all files except the four that test the planner and the launcher.
+
+--trial describes the first Metal device and then runs only the tests that use
+it, even if it lacks Apple7. Ordinary builds refuse such a device, so these
+are test builds. What has not ended after SECONDS is stopped and counted.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import importlib.util
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,16 +32,48 @@ ROOT = Path(__file__).resolve().parents[4]
 LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
 # These take longest and start first, so that none of them is left to run alone.
 SLOW = ["failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
+# These say most about a device and start first in a trial.
+TELLING = ["bridge_test.py", "numeric_test.py", "memory_test.py", "shader_test.py", "matrix_test.py", "failure_test.py",
+           "differential_test.py", "batch_test.py"]
 LIMIT = 600  # seconds for one file, so that the Mac job still prints the summary within its 20 minutes
 
 
-def rest():
+def every_file():
     """Find the files instead of listing them, so that a new one cannot be forgotten."""
     found = [*ROOT.glob("packages/vela/bootstrap/gpu/*_test.py"), *ROOT.glob("tools/darwin/gpu/*_test.py"),
              *ROOT.glob("examples/gpu/*/*_test.py")]
-    rank = {name: at for at, name in enumerate(SLOW)}
-    return [str(path.relative_to(ROOT)) for path in sorted(found, key=lambda path: (rank.get(path.name, len(SLOW)), path))
-            if path.name not in LAUNCHER]
+    first = TELLING if metal.trial() else SLOW
+    rank = {name: at for at, name in enumerate(first)}
+    return [str(path.relative_to(ROOT)) for path in sorted(found, key=lambda path: (rank.get(path.name, len(first)), path))
+            if metal.trial() or path.name not in LAUNCHER]
+
+
+class Result(unittest.TextTestResult):
+    """Keep the counts on disk, because a device that hangs ends the process."""
+    report, count, ended = None, 0, set()
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        self.ended.add(test.id())
+        self.write()
+
+    def write(self):
+        # A class that could not start is not a test, but it is listed.
+        names = lambda found: {getattr(test, "test_case", test).id() for test in found}
+        skipped = names(test for test, _ in self.skipped)
+        failed = names([test for test, _ in self.failures + self.errors] + self.unexpectedSuccesses)
+        ran = self.ended - skipped
+        Path(self.report).write_text(json.dumps({"all": self.count, "ran": len(ran), "skipped": len(skipped),
+                                                 "passed": len(ran - failed), "failed": sorted(failed)}))
+
+
+def marked(tests):
+    """The tests that use the device."""
+    for test in tests:
+        if isinstance(test, unittest.TestSuite):
+            yield from marked(test)
+        elif getattr(getattr(test, test._testMethodName), "uses_device", getattr(test, "uses_device", False)):
+            yield test
 
 
 def run_one(file, report):
@@ -47,54 +86,108 @@ def run_one(file, report):
     sys.modules[path.stem] = module
     spec.loader.exec_module(module)
     tests = unittest.defaultTestLoader.loadTestsFromModule(module)
-    count = tests.countTestCases()
-    result = unittest.TextTestRunner(verbosity=2).run(tests)
+    if metal.trial():
+        tests = unittest.TestSuite(marked(tests))
+    Result.report, Result.count = report, tests.countTestCases()
+    if not Result.count:
+        Path(report).write_text(json.dumps({"all": 0, "ran": 0, "skipped": 0, "passed": 0, "failed": []}))
+        return 0 if metal.trial() else 1
+    runner = unittest.TextTestRunner(verbosity=2, resultclass=Result)
+    # Also write before the first and after the last test. A class that takes
+    # long to start or fails to do so has no test that ends.
+    runner._makeResult().write()
+    result = runner.run(tests)
+    result.write()
     # A class that skips itself as a whole does not name its tests.
     unnamed = [test.id() for test, _ in result.skipped if not isinstance(test, unittest.TestCase)]
     if unnamed:
         print("skipped without naming the tests:", *unnamed)
         return 1
-    skipped = {getattr(test, "test_case", test).id() for test, _ in result.skipped}
-    Path(report).write_text(json.dumps({"ran": count - len(skipped), "skipped": len(skipped)}))
-    return 0 if result.wasSuccessful() and count else 1
+    return 0 if result.wasSuccessful() else 1
 
 
-def launch(file, work):
+def launch(file, work, deadline):
     report = Path(work) / file.replace("/", "_")
     log = report.with_suffix(".log")
     began = time.monotonic()
-    with log.open("wb") as out:
-        try:
-            status = subprocess.run([sys.executable, "-B", __file__, "--one", file, report], cwd=ROOT, env=metal.environment(),
-                                    stdin=subprocess.DEVNULL, stdout=out, stderr=out, timeout=LIMIT).returncode
-        except subprocess.TimeoutExpired:
-            status = f"no end after {LIMIT} s"
+    limit = min(LIMIT, deadline - began)
+    status = "not started"
+    if limit > 0:
+        with log.open("wb") as out:
+            # Stop the programs of a test as well, since they would keep the device.
+            running = subprocess.Popen([sys.executable, "-B", __file__, "--one", file, report], cwd=ROOT, env=metal.environment(),
+                                       stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=metal.trial())
+            try:
+                status = running.wait(limit)
+            except subprocess.TimeoutExpired:
+                status = f"no end after {limit:.0f} s"
+                os.killpg(running.pid, signal.SIGKILL) if metal.trial() else running.kill()
     counts = json.loads(report.read_text()) if report.exists() else None
-    return status, log.read_text(errors="replace"), counts, time.monotonic() - began
+    return status, log.read_text(errors="replace") if log.exists() else "", counts, time.monotonic() - began
+
+
+def describe():
+    """Print what the device can do, apart from what the tests make of it."""
+    with tempfile.TemporaryDirectory() as work:
+        report, program, source = (Path(work) / name for name in ("report", "program", "program.metal"))
+        subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", Path(__file__).with_name("device_report.m"),
+                        "-framework", "Metal", "-framework", "Foundation", "-o", report], check=True, timeout=120)
+        subprocess.run([ROOT / "vela", "build", ROOT / "examples/gpu/matrix/main.vel", "--with-gpu", "-o", program], check=True,
+                       cwd=ROOT, env=metal.environment(), stderr=subprocess.DEVNULL, timeout=240)
+        found = program.read_bytes()
+        source.write_bytes(found[found.index(b"#include <metal_stdlib>"):].split(b"\0")[0])
+        try:
+            subprocess.run([report, source], timeout=60)
+        except subprocess.TimeoutExpired:
+            print("  no end after 60 s")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--trial", type=int, metavar="SECONDS")
     parser.add_argument("files", nargs="*", metavar="FILE")
     options = parser.parse_args()
-    files = [str(Path(file).resolve().relative_to(ROOT)) for file in options.files] or rest()
+    began = time.monotonic()
+    if options.trial:
+        os.environ["GPU_TRIAL"] = "1"
+    files = [str(Path(file).resolve().relative_to(ROOT)) for file in options.files] or every_file()
     mac = metal.mac()
-    failed, ran, skipped = [], 0, 0
+    if options.trial:
+        if mac.reason:
+            print(f"GPU trial: nothing to try, {mac.reason}.")
+            return 0
+        describe()
+    failed, stopped, bad, ran, skipped, passed, unfinished = [], [], [], 0, 0, 0, 0
+    deadline = began + (options.trial or len(files) * LIMIT)
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(options.jobs) as pool:
-        running = {pool.submit(launch, file, work): file for file in files}
+        running = {pool.submit(launch, file, work, deadline): file for file in files}
         for done in as_completed(running):
             file = running[done]
             status, output, counts, seconds = done.result()
-            if status or not counts:
+            if options.trial and isinstance(status, str):
+                stopped.append(file)
+            elif status or not counts:
                 failed.append(file)
-            counts = counts or {"ran": 0, "skipped": 0}
+            counts = counts or {"all": 0, "ran": 0, "skipped": 0, "passed": 0, "failed": []}
+            if options.trial and not status and not counts["all"]:
+                continue
             ran += counts["ran"]
             skipped += counts["skipped"]
-            print(f"===== {file}: {'FAILED, status ' + str(status) if file in failed else 'ok'}, "
+            passed += counts["passed"]
+            bad += counts["failed"]
+            unfinished += counts["all"] - counts["ran"] - counts["skipped"]
+            verdict = f"FAILED, status {status}" if file in failed else status if file in stopped else "ok"
+            print(f"===== {file}: {verdict}, "
                   f"{counts['ran']} tests ran, {counts['skipped']} skipped, {seconds:.0f} s\n{output}", flush=True)
+    for name in bad if options.trial else ():
+        print(f"failed {name}")
     for file in failed:
         print(f"FAILED {file}")
+    if options.trial:
+        print(f"GPU trial: device {mac.device}. {passed} of {ran} tests passed, {skipped} skipped, "
+              f"{unfinished} did not end. {len(failed)} files failed, {len(stopped)} of {len(files)} were stopped or not started.")
+        return 1 if failed or stopped else 0
     detail = f" ({mac.reason})" if mac.reason else ""
     print(f"GPU tests: case {mac.case}, device {mac.device}{detail}. {ran} tests ran, {skipped} skipped, "
           f"{len(failed)} of {len(files)} files failed.")

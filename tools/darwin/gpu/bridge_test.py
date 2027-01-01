@@ -9,7 +9,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "packages/vela/bootstrap/gpu"))
-from metal import needs_device  # noqa: E402
+from metal import environment, needs_device, trial  # noqa: E402
 
 SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "stream.m", "batch.m", "memory.m", "buffers.m")
 LINE = re.compile(r"vela-gpu: (dispatch|batch|fallback|summary)((?: [a-z_]+=\S+)+)")
@@ -23,7 +23,9 @@ class Bridge(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.work = Path(temp.name)
-        builds = {"driver": [], "broken": ["-DBROKEN_SOURCE"], "failing": ["-DVELA_GPU_TEST"]}
+        test = ["-DVELA_GPU_TEST"]
+        other = test if trial() else []
+        builds = {"driver": other, "broken": ["-DBROKEN_SOURCE", *other], "failing": test}
         running = [subprocess.Popen(
             ["/usr/bin/clang", "-arch", "arm64", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
              "-mmacosx-version-min=11.0", *flags, *(HERE / name for name in SOURCES),
@@ -33,8 +35,10 @@ class Bridge(unittest.TestCase):
             raise AssertionError("the bridge does not compile without warnings")
 
     def run_case(self, *args, mode=None, trace=True, program="driver", status=0, **more):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
-        env.update(more)
+        env = environment(**more)
+        if more.get("VELA_GPU_FAIL") == "family" and "VELA_GPU_ANY_DEVICE" not in more:
+            # In a trial, accepting any device would win over this failure.
+            env.pop("VELA_GPU_ANY_DEVICE", None)
         if mode is not None:
             env["VELA_GPU"] = mode
         if trace:
@@ -270,6 +274,8 @@ class Bridge(unittest.TestCase):
         self.run_case("trap", mode="require", program="failing", VELA_GPU_FAIL="family", VELA_GPU_ANY_DEVICE="1")
         self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL="device", VELA_GPU_ANY_DEVICE="1")
         self.one_fallback("device")
+        if trial():
+            return  # every program is a test build
         # An ordinary build has no such switches.
         self.run_case("trap", mode="require", VELA_GPU_FAIL="device")
         for name in (b"VELA_GPU_FAIL", b"VELA_GPU_ANY_DEVICE"):
