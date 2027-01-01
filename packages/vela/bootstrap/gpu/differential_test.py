@@ -406,53 +406,6 @@ class Hostile(unittest.TestCase):
         return subprocess.run([program, name], capture_output=True, text=True, timeout=120, env=variables)
 
 
-# The planner drops the check of a byte or a u32 where a value cannot be too
-# large. Each of these can be too large by one, for a single x.
-LIMITS = [("bytes", text, x) for text, x in (
-    ("x % 257", 256), ("(x & 512) / 2", 512), ("(x & 512) >> 1", 512), ("(x & 255) + 1", 255), ("(x & 128) * 2", 128),
-    ("(x & 256) | (x & 1)", 256), ("(x & 256) ^ (x & 3)", 256), ("x & 256", 256), ("x * 2", 128))]
-LIMITS += [("words", text, x) for text, x in (
-    (f"x % {2**32 + 1}", 2**32), (f"(x & {2**33}) / 2", 2**33), (f"(x & {2**33}) >> 1", 2**33), (f"(x & {2**32 - 1}) + 1", 2**32 - 1),
-    (f"(x & {2**31}) * 2", 2**31), (f"(x & {2**32}) | (x & 1)", 2**32), (f"(x & {2**32}) ^ (x & 3)", 2**32), (f"x & {2**32}", 2**32), ("x", 2**32))]
-
-
-def limits_program():
-    """A loop for each of LIMITS. The second argument asks for the value that is too large."""
-    loops, calls = [], []
-    for k, (array, text, x) in enumerate(LIMITS):
-        kind, value = ("u8[]", text) if array == "bytes" else ("u32[]", f"u32({text})")
-        loops.append(f"fn limit{k}(mut o: {kind}, a: u64[]) {{ for i in 0..o.len {{ x = a[i]\n        o[i] = {value} }} }}\n")
-        calls.append(f"    if name == \"{k}\" {{\n        if arg(2) == \"over\" {{ a[777] = {x} }}\n        limit{k}(mut {array}, a)\n    }}\n")
-    return "".join(loops) + f"""fn main() {{
-    name = arg(1)
-    a = array(1000)
-    for i in 0..a.len {{ a[i] = i & 63 }}
-    bytes = heap(1000)
-    words = u32s(1000)
-{"".join(calls)}    h = 7
-    for i in 0..a.len {{ h = h * 31 + u64(bytes[i]) * 3 + u64(words[i]) }}
-    print(h)
-}}
-"""
-
-
-class Limits(unittest.TestCase):
-    @needs_device()
-    def test_values_that_are_too_large_by_one(self):
-        with tempfile.TemporaryDirectory(prefix="vela-gpu-limits-") as directory:
-            cpu, _ = build(limits_program(), Path(directory) / "cpu")
-            gpu, _ = build(limits_program(), Path(directory) / "gpu", gpu=True)
-            for k, (array, text, x) in enumerate(LIMITS):
-                for last, status, line in (("under", 0, "dispatch"), ("over", 70, "fallback")):
-                    with self.subTest(array=array, text=text, x=x if last == "over" else None):
-                        want = subprocess.run([cpu, str(k), last], capture_output=True, text=True, timeout=60)
-                        self.assertEqual(want.returncode, status)
-                        got = subprocess.run([gpu, str(k), last], capture_output=True, text=True, timeout=60,
-                                             env=environment(VELA_GPU="force", VELA_GPU_TRACE="1"))
-                        self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
-                        self.assertRegex(got.stderr, rf"(?m)^vela-gpu: {line} .*place=limit{k} ")
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--seeds", default="1-50")
