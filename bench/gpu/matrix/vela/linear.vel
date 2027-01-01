@@ -1,0 +1,83 @@
+// Vector and matrix operations over packed 32-bit arrays.
+//
+// A matrix is stored row by row, so element (row, col) of a matrix with n
+// columns is at row * n + col. Every operation writes a separate result except
+// scaleAdd, which updates y in place.
+
+fn sameLength(a: u64, b: u64) {
+    if a != b { fail("vector lengths differ") }
+}
+
+fn matrixSize(length: u64, rows: u64, cols: u64) {
+    if length != rows * cols { fail("matrix size does not match its rows and columns") }
+}
+
+// y = k * x + y
+fn scaleAdd(k: f32, x: f32[], mut y: f32[]) {
+    sameLength(x.len, y.len)
+    for i in 0..y.len { y[i] = k * x[i] + y[i] }
+}
+
+// out = x * y, one element at a time
+fn multiply(x: f32[], y: f32[], mut out: f32[]) {
+    sameLength(x.len, out.len)
+    sameLength(y.len, out.len)
+    for i in 0..out.len { out[i] = x[i] * y[i] }
+}
+
+// out = a * x, where a has out.len rows and x.len columns
+fn timesVector(a: f32[], x: f32[], mut out: f32[]) {
+    matrixSize(a.len, out.len, x.len)
+    for row in 0..out.len {
+        sum = f32(0.0)
+        for col in 0..x.len {
+            sum = sum + a[row * x.len + col] * x[col]
+        }
+        out[row] = sum
+    }
+}
+
+// out = a * b, where a is rows by inner and b is inner by cols. Each element is
+// summed from left to right, so the rounding is the same on every device.
+fn product(a: f32[], b: f32[], rows: u64, inner: u64, cols: u64, mut out: f32[]) {
+    matrixSize(a.len, rows, inner)
+    matrixSize(b.len, inner, cols)
+    matrixSize(out.len, rows, cols)
+    for row in 0..rows {
+        for col in 0..cols {
+            sum = f32(0.0)
+            for k in 0..inner {
+                sum = sum + a[row * inner + k] * b[k * cols + col]
+            }
+            out[row * cols + col] = sum
+        }
+    }
+}
+
+// out is a with its rows and columns exchanged. a is rows by cols.
+fn transpose(a: f32[], rows: u64, cols: u64, mut out: f32[]) {
+    matrixSize(a.len, rows, cols)
+    matrixSize(out.len, cols, rows)
+    for row in 0..cols {
+        for col in 0..rows {
+            out[row * rows + col] = a[col * cols + row]
+        }
+    }
+}
+
+// The same product modulo 2^32. Integers never round, so this result does not
+// depend on the order of the additions.
+fn productWords(a: u32[], b: u32[], rows: u64, inner: u64, cols: u64, mut out: u32[]) {
+    matrixSize(a.len, rows, inner)
+    matrixSize(b.len, inner, cols)
+    matrixSize(out.len, rows, cols)
+    for row in 0..rows {
+        for col in 0..cols {
+            sum = u32(0)
+            for k in 0..inner {
+                sum = sum + a[row * inner + k] * b[k * cols + col]
+            }
+            out[row * cols + col] = sum
+        }
+    }
+}

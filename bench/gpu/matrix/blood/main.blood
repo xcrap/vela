@@ -1,0 +1,175 @@
+namespace matrix
+
+// The same loops as examples/gpu/matrix/linear.vel. See ../../PROTOCOL.md for
+// the arguments and the output.
+
+@overflow(wrap)
+priv fn numbers(seed: u64, n: u64) -> Vec<f32> {
+    let out = Vec.filled<f32>(n, 0.0)
+    let state = seed
+    for i in 0..n {
+        state = state * 6364136223846793005 + 1442695040888963407
+        out[i] = ((((state >> 40) & 65535).to_f64() - 32768.0) / 4096.0).to_f32()
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn words(seed: u64, n: u64) -> Vec<u32> {
+    let out = Vec.filled<u32>(n, 0)
+    let state = seed
+    for i in 0..n {
+        state = state * 6364136223846793005 + 1442695040888963407
+        out[i] = (state >> 32).to_u32()
+    }
+    out
+}
+
+priv fn scale_add(k: f32, x: [f32], mut y: [f32]) {
+    for i in 0..y.len { y[i] = k * x[i] + y[i] }
+}
+
+priv fn multiply(x: [f32], y: [f32], mut out: [f32]) {
+    for i in 0..out.len { out[i] = x[i] * y[i] }
+}
+
+@overflow(wrap)
+priv fn times_vector(a: [f32], x: [f32], mut out: [f32]) {
+    for row in 0..out.len {
+        let sum: f32 = 0.0
+        let line = a[(row * x.len)..((row + 1) * x.len)]
+        for col in 0..x.len { sum = sum + line[col] * x[col] }
+        out[row] = sum
+    }
+}
+
+@overflow(wrap)
+priv fn product(a: [f32], b: [f32], rows: u64, inner: u64, cols: u64, mut out: [f32]) {
+    for row in 0..rows {
+        let line = a[(row * inner)..((row + 1) * inner)]
+        for col in 0..cols {
+            let sum: f32 = 0.0
+            for k in 0..inner { sum = sum + line[k] * b[k * cols + col] }
+            out[row * cols + col] = sum
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn transpose(a: [f32], rows: u64, cols: u64, mut out: [f32]) {
+    for row in 0..cols {
+        for col in 0..rows { out[row * rows + col] = a[col * cols + row] }
+    }
+}
+
+@overflow(wrap)
+priv fn product_words(a: [u32], b: [u32], rows: u64, inner: u64, cols: u64, mut out: [u32]) {
+    for row in 0..rows {
+        let line = a[(row * inner)..((row + 1) * inner)]
+        for col in 0..cols {
+            let sum: u32 = 0
+            for k in 0..inner { sum = sum + line[k] * b[k * cols + col] }
+            out[row * cols + col] = sum
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn checksum(values: [f32]) -> u64 {
+    let hash: u64 = 14695981039346656037
+    for i in 0..values.len { hash = (hash ^ values[i].to_bits().to_u64()) * 1099511628211 }
+    hash
+}
+
+@overflow(wrap)
+priv fn checksum_words(values: [u32]) -> u64 {
+    let hash: u64 = 14695981039346656037
+    for i in 0..values.len { hash = (hash ^ values[i].to_u64()) * 1099511628211 }
+    hash
+}
+
+priv fn begin() -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("begin\n")?
+    std.perf.now_ns()
+}
+
+priv fn sample(start: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let spent = std.perf.now_ns() - start
+    std.sys.Stdio.write_out("sample ${spent}\n")?
+}
+
+priv fn run(name: str, n: u64, reps: u64) -> u64
+    needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed }
+{
+    if name == "multiply" || name == "scaleAdd" {
+        let x = numbers(1, n)
+        let y = numbers(2, n)
+        let out = Vec.filled<f32>(n, 0.0)
+        for rep in 0..reps {
+            if name == "multiply" {
+                let start = begin()?
+                multiply(x, y, mut out)
+                sample(start)?
+            } else {
+                for i in 0..n { out[i] = y[i] }
+                let start = begin()?
+                scale_add(1.7, x, mut out)
+                sample(start)?
+            }
+            if n > 0 { let _ = out[n - 1].to_bits().black_box() }
+        }
+        return checksum(out)
+    }
+    if name == "productWords" {
+        let a = words(6, n * n)
+        let b = words(7, n * n)
+        let out = Vec.filled<u32>(n * n, 0)
+        for rep in 0..reps {
+            let start = begin()?
+            product_words(a, b, n, n, n, mut out)
+            sample(start)?
+            if n > 0 { let _ = out[n * n - 1].black_box() }
+        }
+        return checksum_words(out)
+    }
+    let a = numbers(3, n * n)
+    if name == "timesVector" {
+        let x = numbers(5, n)
+        let out = Vec.filled<f32>(n, 0.0)
+        for rep in 0..reps {
+            let start = begin()?
+            times_vector(a, x, mut out)
+            sample(start)?
+            if n > 0 { let _ = out[n - 1].to_bits().black_box() }
+        }
+        return checksum(out)
+    }
+    let out = Vec.filled<f32>(n * n, 0.0)
+    if name == "transpose" {
+        for rep in 0..reps {
+            let start = begin()?
+            transpose(a, n, n, mut out)
+            sample(start)?
+            if n > 0 { let _ = out[n * n - 1].to_bits().black_box() }
+        }
+        return checksum(out)
+    }
+    if name != "product" { fail std.Malformed { at: 0 } }
+    let b = numbers(4, n * n)
+    for rep in 0..reps {
+        let start = begin()?
+        product(a, b, n, n, n, mut out)
+        sample(start)?
+        if n > 0 { let _ = out[n * n - 1].to_bits().black_box() }
+    }
+    checksum(out)
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 { fail std.Malformed { at: 0 } }
+        let hash = run(args[0], std.num.parse_u64(args[1])?, std.num.parse_u64(args[2])?)?
+        std.sys.Stdio.write_out("checksum ${hash}\n")?
+    }
+}

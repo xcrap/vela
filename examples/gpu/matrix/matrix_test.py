@@ -15,7 +15,8 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-VELA = HERE.parents[2] / "vela"
+ROOT = HERE.parents[2]
+VELA = ROOT / "vela"
 
 # Elements, rows, inner and columns. Zero and one are boundary cases, the odd
 # sizes leave a partial vector and a partial thread group behind.
@@ -94,6 +95,11 @@ class Matrix(unittest.TestCase):
         for size in SIZES:
             with self.subTest(size=size):
                 self.assertEqual(self.compare("results", size), "")
+
+    def test_the_comparison_measures_these_loops(self):
+        for name in ("linear.vel", "inputs.vel"):
+            copy = ROOT / "bench/gpu/matrix/vela" / name
+            self.assertEqual(copy.read_text(), (HERE / name).read_text(), copy)
 
     def test_bad_sizes_stop_the_program(self):
         for args, status in ((["x"], 1), (["5", "-1"], 1), (["16777216"], 70)):
