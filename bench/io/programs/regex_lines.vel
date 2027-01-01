@@ -1,0 +1,84 @@
+import http
+import regex
+import scan
+
+// Print the lines of a file that match a pattern, or count them if the
+// third argument is "count". Reads 256 KiB at a time and keeps the
+// unfinished line at the front of the buffer.
+const window = 262144
+
+struct Totals { lines: u64, held: u64 }
+
+// Collect whole lines in out and write them in large pieces.
+fn flush(out: u8[], held: u64) -> Result {
+    if held != 0 { print(scan.asText(view(out, 0, held - 1))?) }
+    return success("")
+}
+
+fn block(p: regex.Pattern, data: u8[], counting: bool, held: u64, mut out: u8[]) -> Result<Totals> {
+    if counting { return success(Totals(regex.countLines(p, data), 0)) }
+    spans = vector()
+    total = regex.lines(p, data, mut spans)
+    used = held
+    for i in 0..total {
+        start = spans[i * 2]
+        size = spans[i * 2 + 1] - start
+        if size + 1 > out.len - used {
+            flush(out, used)?
+            used = 0
+        }
+        if size + 1 > out.len { print(scan.asText(view(data, start, size))?) }
+        else {
+            copyBytes(mut out, used, data, start, size)
+            out[used + size] = 10
+            used = used + size + 1
+        }
+    }
+    return success(Totals(total, used))
+}
+
+fn search(file: string, p: regex.Pattern, counting: bool) -> Result<u64> {
+    length = http.assetSize(file)?
+    data = heap(length)
+    if length > window * 2 { return stream(file, p, counting, length) }
+    if length != 0 { http.readAssetInto(file, 0, mut data)? }
+    out = heap(65536)
+    t = block(p, data, counting, 0, mut out)?
+    flush(out, t.held)?
+    return success(t.lines)
+}
+
+fn stream(file: string, p: regex.Pattern, counting: bool, length: u64) -> Result<u64> {
+    chunk = heap(window)
+    data = heap(window * 2)
+    out = heap(65536)
+    total = 0
+    held = 0
+    used = 0
+    at = 0
+    while at < length {
+        count = http.readAssetInto(file, at, mut chunk)?
+        if count == 0 || used + count > data.len { return failure("line is too long") }
+        copyBytes(mut data, used, chunk, 0, count)
+        at = at + count
+        used = used + count
+        cut = used
+        if at < length { while cut > 0 && data[cut - 1] != 10 { cut = cut - 1 } }
+        t = block(p, view(data, 0, cut), counting, held, mut out)?
+        total = total + t.lines
+        held = t.held
+        for i in cut..used { data[i - cut] = data[i] }
+        used = used - cut
+    }
+    flush(out, held)?
+    return success(total)
+}
+
+fn main() {
+    p = regex.compile(arg(2))?
+    file = http.openAsset(arg(1))?
+    found = search(file, p, arg(3) == "count")
+    http.closeAsset(file)?
+    if !found.ok { fail(found.error) }
+    if arg(3) == "count" { print(found.value) }
+}
