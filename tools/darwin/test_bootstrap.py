@@ -98,6 +98,48 @@ class Standalone(unittest.TestCase):
             bundle.write_bytes(previous)
         self.assertEqual(run("run", "examples/hello.vel"), "Hello, Vela!\n")
 
+    def check_paired_append(self):
+        # Both zero and one slot left must follow the checked growth path.
+        source = self.root / "paired.vel"
+        source.write_text("""
+fn add(mut v: stringVector, left: string, right: string) {
+    push(mut v, left)
+    push(mut v, right)
+}
+fn split(mut a: vector, mut b: vector, x: u64, y: u64) {
+    push(mut a, x)
+    push(mut b, y)
+}
+fn main() {
+    v = stringVector()
+    a = vector()
+    b = vector()
+    for prefix in 0..2 {
+        clear(mut v)
+        if prefix == 1 { push(mut v, "kept") }
+        for i in 0..8193 {
+            add(mut v, text(i), "R" + text(i))
+            split(mut a, mut b, i, 0-i)
+        }
+        if v.len != 16386 + prefix { fail("length") }
+        if prefix == 1 && v[0] != "kept" { fail("prefix") }
+        for i in 0..8193 {
+            if v[2*i+prefix] != text(i) || v[2*i+prefix+1] != "R" + text(i) { fail("values") }
+            if a[i] != i || b[i] != 0-i { fail("distinct vectors") }
+        }
+        v2 = stringVector()
+        if prefix == 0 { push(mut v2, "kept") }
+        for i in 0..5 { add(mut v2, "a", "b") }
+        if v2.len != 11-prefix || v2[v2.len-1] != "b" { fail("one spare slot") }
+    }
+    print("ok")
+}
+""")
+        asm = self.root / "paired.s"
+        self.invoke("asm", source, "-o", asm)
+        self.assertEqual(asm.read_text().count("bl vc_push_pair"), 1)
+        self.assertEqual(self.invoke("run", source), "ok\n")
+
     def test_from_seed(self):
         root, run, env = self.root, self.invoke, self.env
         self.assertIn("arm64", run("--version"))
@@ -119,6 +161,8 @@ class Standalone(unittest.TestCase):
         self.assertEqual((root / "math.wasm").read_bytes()[:4], b"\0asm")
         del env["VELA_STAGE"]
         env["VELA_DRIVER"] = "self-hosted"
+
+        self.check_paired_append()
 
         # Generated assembly has the linker's 16 MiB limit, even though
         # the compiler and bundle loader take at most 2 MiB of source.

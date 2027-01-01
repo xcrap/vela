@@ -121,6 +121,7 @@ desktop.size(mut v, 0, 36)
 kit.dropdown(mut v, &quot;filter&quot;, &quot;Status&quot;, &quot;All statuses\nPublished\nDraft&quot;, selected, p)
 desktop.size(mut v, 136, 36)
 desktop.end(mut v)</code></pre></div><p>Import <code>kit</code> and <code>theme</code>. Pass <code>theme.light()</code> or <code>theme.dark()</code> as <code>p</code>. Keep the search text and zero-based selection in the model. On narrow screens, close the first row after Search and place the dropdown in a second row.</p>
+<p>In a full workspace, <code>./vela ui list --json</code> shows the components and their imports. To copy editable Vela sources into an existing project, run <code>./vela ui add button table typography --dir MyWindow</code>. The installer reuses identical files and stops before writing if a local module differs.</p>
 <h2 id="controls" tabindex="-1"><a href="#controls">Choose a control</a></h2>
 <div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>API and example</th></tr></thead><tbody>
 <tr><td>Forms</td><td>Use <code>kit.input</code>, <code>desktop.field</code>, <code>desktop.editor</code> and <code>desktop.checkbox</code>. The <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/checklist.vel">checklist</a> handles both Return and clicks.</td></tr>
@@ -136,8 +137,11 @@ typed.bind(mut bindings, typed.View(&quot;add&quot;, desktop.Action.Click, messa
 typed.after(mut bindings, typed.Command(&quot;idle&quot;, 30000, messages.App.Reset), window.after)
 event = window.next(v)?
 message = typed.resolve(bindings, event, messages.App.Ignore)</code></pre></div><p>Keep one binding dictionary per window. Reusing the timer key replaces the pending command. Use <code>desktop.attach</code> to prefix child keys when repeating a component.</p>
+<p>Use <code>reactive.observe</code> to subscribe to an unsigned value, <code>reactive.update</code> to change it and <code>reactive.drain</code> to collect one message per pending subscription. Release the handle when its owner closes. The <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/tasks_test.vel">worker example</a> cancels a numeric background job and delivers a replacement through a Wake event on AppKit, Qt or standalone WebAssembly.</p>
 <h2 id="resize" tabindex="-1"><a href="#resize">Handle resize and scrolling</a></h2>
 <p>Read <code>window.width()</code> before drawing. AppKit can deliver a Resize event during a drag. Rebuild any layout that depends on a breakpoint. For repeated frames, keep one previous <code>stringVector</code> and one frame <code>vector</code> per window and call <code>window.nextCached(v, mut previous, mut frames)?</code>.</p><p>Use <code>window.scrollTo</code> after changing a list query or page. Keep selection keyed to the original record ID so a sort cannot move it to another record.</p>
+<p>For a <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/million.vel">million-row list</a>, build just the range from <code>desktop.list</code> and finish with <code>desktop.endList</code>. Use <code>desktop.viewport</code> to select both axes of a sheet. Each logical extent must stay below 100,000,000 points. Use <code>rowindex.resize</code> to keep the first visible item anchored as variable heights change.</p>
+<p>For headless input, <code>scene.compile</code> clips a validated layout and its scroll offsets. Pass the view and commands to <code>scene.pick</code> to find the topmost control at a point. The <a href="https://github.com/xcrap/vela-ui/blob/main/docs/desktop.md#retained-layout-and-input">engine guide</a> covers cache ownership and hit testing.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="admin.html">Vela Admin →</a></nav></main>
 <aside><p>On this page</p><a href="#layout">Build a layout</a>
 <a href="#controls">Choose a control</a>

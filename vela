@@ -4,6 +4,10 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 build="$root/.build"
 packages="$root/packages"
 compiler="$packages/vela"
+if [ "${1-}" = ui ]; then
+    shift
+    exec "$packages/vela-ui/ui" "$@"
+fi
 source_dir="$compiler/src"
 tokens="$root/apps/vela-tokens"
 web="$packages/vela-web"

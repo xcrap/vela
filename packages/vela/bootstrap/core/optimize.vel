@@ -1755,13 +1755,34 @@ fn indexedUpdate(mut dst: stringVector, intern: bool) -> bool {
     return true
 }
 
+// Two consecutive pushes from preserved locals can share one capacity
+// check. Reject caller-saved inputs and anything between the two calls.
+fn appendPair(lines: stringVector, i: u64, mut dst: stringVector) -> bool {
+    if i + 7 >= lines.len || lines[i+3] != "bl vc_push" || lines[i+7] != "bl vc_push" ||
+       lines[i+1] != "mov x1, x0" || lines[i+5] != "mov x1, x0" || lines[i+2] != lines[i+6] { return false }
+    first = promotedSource(lines[i], "mov x0, x")
+    second = promotedSource(lines[i+4], "mov x0, x")
+    base = promotedSource(lines[i+2], "mov x0, x")
+    if first < 19 || first > 28 || second < 19 || second > 28 || base < 19 || base > 28 { return false }
+    push(mut dst, "mov x1, x" + text(first))
+    push(mut dst, "mov x2, x" + text(second))
+    push(mut dst, lines[i+2])
+    push(mut dst, "bl vc_push_pair")
+    return true
+}
+
 fn emit(lines: stringVector) {
+    pairs = arg(2) == "--darwin-pairs"
     dst = stringVector()
     end = 0
     saved = ""
     skip = 0
     for i in 0..lines.len {
         if i < skip { continue }
+        if pairs && appendPair(lines, i, mut dst) {
+            skip = i + 8
+            continue
+        }
         s = lines[i]
         if at(s, 0, "b .Lcore") && i + 1 < lines.len && backEdge(mut dst, lines, i) { continue }
         if at(s, 0, "mov x1, x") {

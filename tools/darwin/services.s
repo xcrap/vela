@@ -285,3 +285,29 @@ Lservice_done:
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #64
     ret
+
+// x0 = word/string vector, x1 and x2 = items. The checked growth path
+// keeps the second item rooted on the managed stack while the first push
+// can collect. A full or one-slot buffer uses ordinary push semantics.
+.text
+.p2align 2
+vc_push_pair:
+    ldp x9, x10, [x0]
+    cmp x9, x10
+    b.hi vc_trap
+    sub x11, x10, x9
+    cmp x11, #2
+    b.lo Lpush_pair_grow
+    ldr x12, [x0, #16]
+    add x12, x12, x9, lsl #3
+    stp x1, x2, [x12]
+    add x9, x9, #2
+    str x9, [x0]
+    ret
+Lpush_pair_grow:
+    stp x0, x2, [sp, #-32]!
+    str x30, [sp, #16]
+    bl vc_push
+    ldr x30, [sp, #16]
+    ldp x0, x1, [sp], #32
+    b vc_push

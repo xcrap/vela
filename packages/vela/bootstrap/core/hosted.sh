@@ -411,7 +411,11 @@ else
 fi
 case "$cmd" in
     build|run|asm|native-object|test-source)
-        run_tool "$stage/vela-optimize" "$stage/program.s" >"$stage/optimized.s"
+        if [ "$target" = arm64-apple-darwin ]; then
+            run_tool "$stage/vela-optimize" "$stage/program.s" --darwin-pairs >"$stage/optimized.s"
+        else
+            run_tool "$stage/vela-optimize" "$stage/program.s" >"$stage/optimized.s"
+        fi
         mv "$stage/optimized.s" "$stage/program.s" ;;
 esac
 # Type checking, ownership analysis and lowering run together. Buffer the
