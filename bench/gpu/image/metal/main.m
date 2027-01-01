@@ -206,7 +206,8 @@ static void pipeline(long frames, long side, long reps) {
         puts("begin");
         uint64_t start = nanos();
         if (!device) {
-            device = MTLCreateSystemDefaultDevice();
+            // Like the Vela bridge. The default device would ask the window server first.
+            device = MTLCopyAllDevices().firstObject;
             if (!device) stop("no Metal device");
             setup(@[@"bench_adjust", @"bench_rows", @"bench_columns", @"bench_premultiply", @"bench_over"]);
             for (int i = 0; i < 2 + FLIGHT; i++)
@@ -304,7 +305,7 @@ int main(int argc, char **argv) {
                 puts("begin");
                 uint64_t start = nanos();
                 if (!device) {
-                    device = MTLCreateSystemDefaultDevice();
+                    device = MTLCopyAllDevices().firstObject;
                     if (!device) stop("no Metal device");
                     setup(names);
                     void *all[4] = {in, out, under, between};

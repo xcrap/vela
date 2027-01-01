@@ -94,7 +94,8 @@ int main(int argc, char **argv) {
         unsigned long reps = strtoul(argv[3], NULL, 10);
 
         uint64_t start = now();
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        // Like the Vela bridge. The default device would ask the window server first.
+        id<MTLDevice> device = MTLCopyAllDevices().firstObject;
         if (!device) stop(@"no device");
         uint64_t opened = now();
         NSError *error = nil;

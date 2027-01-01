@@ -185,7 +185,8 @@ int main(int argc, char **argv) {
         int lanes = [work isEqual:@"tumble"] ? 4 : 6, slots = [work isEqual:@"bodies"] ? 10 : lanes;
 
         uint64_t t0 = now();
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        // Like the Vela bridge. The default device would ask the window server first.
+        id<MTLDevice> device = MTLCopyAllDevices().firstObject;
         if (!device) stop(@"no Metal device");
         uint64_t t1 = now();
         NSError *error = nil;
