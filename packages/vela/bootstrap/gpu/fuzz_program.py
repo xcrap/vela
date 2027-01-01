@@ -482,14 +482,28 @@ class Generator:
         return before + [outer] + after
 
     def lonely_loop(self, array):
-        """A late copy and nothing else, as any other check would hide a lost one."""
+        """A late copy or a steered store and nothing else, as any other check
+        would hide a lost one."""
         i, mark = self.name("i"), len(self.scope)
         array.update(length="n", store=var("u64", i), offsets=None)
         self.loops = [array["store"]]
-        body = self.late_copy(array)
+        body = self.late_copy(array) if self.chance(0.6) else self.steered(array)
         array["store"], self.loops = None, []
         del self.scope[mark:]
         return [["for", i, const("u64", self.random.choice((0, 0, 1))), ["len", "u64", array["name"]], body]]
+
+    def steered(self, array):
+        """Store or not, depending on a value that the device may flush.
+
+        Nothing loads the array, so only an untouched element shows that the
+        device kept its hands off after a check failed."""
+        r = self.random
+        floats = [a for a in self.arrays if a["element"] == "f32" and a is not array]
+        x = self.load(r.choice(floats)) if floats and self.chance(0.8) else var("f32", "x")
+        if self.chance(0.6):
+            x = binary(r.choice("**+-/"), x, const("f32", r.choice((0x3F800000, 0x3F000000, 0xBF800000, 0x3FC00000))))
+        test = ["cmp", "bool", r.choice(("<", ">", "==", "!=", "<=", ">=")), x, const("f32", 0)]
+        return [["if", test, [["store", array["name"], array["store"], self.constant_for(array)]], []]]
 
     def element_loop(self, array):
         """Change every element of an array through the loop variable."""
