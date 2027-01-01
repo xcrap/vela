@@ -39,6 +39,14 @@ fn kernel(source: string, vectorMode: bool) -> string {
         "    sub sp, sp, #32\n    str x2, [sp, #16]\n    uxtw x0, w0\n    stp x0, x1, [sp]\n    mov x10, sp")
     s = patch(s, "    add x9, x9, x0, lsl #3\n    ldr x10, [x9, #8]",
         "    ldr x9, [x9, #8]\n    ldr x10, [x9, x0, lsl #3]")
+    // Print sends a text and its line feed with one call to abi.s.
+    line = ".Kline:\n    stp x0, x30, [sp, #-16]!\n    ldur x2, [x1, #-8]\n    bl .Kwrite\n" +
+        "    ldp x0, x30, [sp], #16\n    adrp x1, .Klf\n    add x1, x1, :lo12:.Klf\n    mov x2, #1\n"
+    write = ".Kwrite:\n    cbz x2, .Kwritten\n    mov x9, x0\n.Kwrite_more:\n    mov x0, x9\n" +
+        "    mov x8, #64\n    svc #0\n    cmn x0, #4\n    b.eq .Kwrite_more\n    cmp x0, #0\n" +
+        "    b.le .Kwrite_failed\n    add x1, x1, x0\n    subs x2, x2, x0\n    b.ne .Kwrite_more\n"
+    s = patch(s, line + write, ".Kline:\n    ldur x2, [x1, #-8]\n    mov x9, x0\n" +
+        "    mov x8, #512\n    svc #0\n    cbnz x0, .Kwrite_failed\n")
     if vectorMode {
         head = "// surrogate code points and scalars above U+10FFFF.\n.Kvalidate:\n"
         tail = "    cbz x11, .Kstring\n    ldrb w12, [x10], #1\n"

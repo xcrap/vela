@@ -17,6 +17,37 @@ ENTRY = """    sub sp, sp, #32
     mov x10, sp"""
 ARG = """    ldr x9, [x9, #8]
     ldr x10, [x9, x0, lsl #3]"""
+# Print sends a text and its line feed with one call to abi.s.
+LINE = """.Kline:
+    stp x0, x30, [sp, #-16]!
+    ldur x2, [x1, #-8]
+    bl .Kwrite
+    ldp x0, x30, [sp], #16
+    adrp x1, .Klf
+    add x1, x1, :lo12:.Klf
+    mov x2, #1
+.Kwrite:
+    cbz x2, .Kwritten
+    mov x9, x0
+.Kwrite_more:
+    mov x0, x9
+    mov x8, #64
+    svc #0
+    cmn x0, #4
+    b.eq .Kwrite_more
+    cmp x0, #0
+    b.le .Kwrite_failed
+    add x1, x1, x0
+    subs x2, x2, x0
+    b.ne .Kwrite_more
+"""
+DARWIN_LINE = """.Kline:
+    ldur x2, [x1, #-8]
+    mov x9, x0
+    mov x8, #512
+    svc #0
+    cbnz x0, .Kwrite_failed
+"""
 CALL = """    stp x29, x30, [sp, #-16]!
     bl _vela_darwin_syscall
     ldp x29, x30, [sp], #16"""
@@ -110,9 +141,10 @@ def runtime(profile):
         (".globl _start\n_start:", ".globl _main\n_main:"),
         ("    mov x10, sp", ENTRY),
         ("    add x9, x9, x0, lsl #3\n    ldr x10, [x9, #8]", ARG),
+        (LINE, DARWIN_LINE),
     ):
         if kernel.count(before) != 1:
-            raise ValueError("unexpected kernel entry or argument layout")
+            raise ValueError("unexpected kernel entry, argument or print code")
         kernel = kernel.replace(before, after)
     yield (CORE / (profile + ".s")).read_text()
     yield kernel

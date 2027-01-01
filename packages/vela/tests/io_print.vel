@@ -1,0 +1,42 @@
+// Driven by io_print.py.
+import builder
+import fs
+import scan
+
+fn number(n: u64) -> u64 {
+    v = scan.integer(arg(n), 0)
+    return u64(v.value)
+}
+
+fn main() {
+    mode = arg(1)
+    if mode == "text" { print(arg(2)) }
+    else if mode == "long" {
+        out = byteVector()
+        for i in 0..number(2) { push(mut out, 97 + i % 26) }
+        made = builder.finish(out)
+        print(made.value)
+        print("end")
+    } else if mode == "many" {
+        for i in 0..number(2) { print(arg(3)) }
+    } else if mode == "values" {
+        print("")
+        print(0)
+        print(18446744073709551615)
+        print(i64(0) - 5)
+        print(1.5)
+        print(false)
+        print("é")
+    } else if mode == "order" {
+        // Standard output and standard error take turns, a line at a time.
+        for i in 0..number(2) {
+            print("out " + text(i))
+            err = byteVector()
+            push(mut err, "err " + text(i) + "\n")
+            sent = fs.append("/dev/stderr", mut err, 0)
+            if !sent.ok { fail(sent.error) }
+        }
+        print("last")
+        fail("stopped")
+    } else { fail(arg(2)) }
+}

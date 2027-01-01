@@ -136,7 +136,7 @@ def cases(ctx):
         "vela": [vela, "emit", lines], "rust tuned": [rust, "tuned", "emit", lines],
         "blood std": [blood, "std", "emit", lines],
     }, answer, len(answer), native))
-    lines //= 50  # Two system calls per line in print, one in println.
+    lines //= 50  # One system call per line in print and in println.
     answer = b"".join(b"%d\n" % i for i in range(lines))
     found.append(Case("print short lines", {
         "vela print": [vela, "print", lines], "vela": [vela, "emit", lines],

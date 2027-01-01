@@ -38,6 +38,8 @@ _vela_darwin_syscall:
     b.eq Labi_unmap
     cmp x8, #222
     b.eq Labi_map
+    cmp x8, #512
+    b.eq Labi_line
 .ifdef VELA_HOSTED
     mov x6, x8
     bl _vela_darwin_service
@@ -72,6 +74,37 @@ Labi_unmap:
 .endif
     bl _munmap
     b Labi_int
+
+// Number 512 is not a Linux call. assembly.vel uses it for print: write the
+// x2 bytes of text at x1 and a line feed to the descriptor in x0. One writev
+// sends both, so lines up to PIPE_BUF from several processes never mix.
+// Return zero once everything is written, or a negative errno.
+Labi_line:
+    sub sp, sp, #48
+    adrp x9, Labi_lf@PAGE
+    add x9, x9, Labi_lf@PAGEOFF
+    mov x10, #1
+    stp x1, x2, [sp]
+    stp x9, x10, [sp, #16]
+    str x0, [sp, #32]
+1:  ldr x0, [sp, #32]
+    mov x1, sp
+    mov w2, #2
+    bl _writev
+    cmp x0, #0
+    b.le 2f
+    ldp x1, x2, [sp]
+    add x1, x1, x0
+    subs x2, x2, x0                 // a borrow means the line feed is out
+    stp x1, x2, [sp]
+    b.hs 1b
+    mov x0, #0
+    b Labi_done
+2:  b.eq Labi_error
+    bl _vela_darwin_errno
+    cmn x0, #4
+    b.eq 1b
+    b Labi_done
 
 // Only anonymous private read/write allocations are used by arena.s.
 Labi_map:
@@ -212,6 +245,8 @@ Labi_done:
 // Convert the errno values handled by the file and socket services.
 // Unknown failures are EIO. Only ENOENT may enable import fallback.
 .const
+Labi_lf:
+    .ascii "\n"
 Labi_errors:
     .byte   5,  5,  2,  5,  4,  5,  5,  5,  5,  9
     .byte  10,  5,  5, 13,  5,  5,  5,  5,  5,  5
