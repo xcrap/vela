@@ -27,17 +27,24 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(board.count('data-result="ahead"'), sum(x < 0 for x in gaps))
         self.assertEqual(board.count('data-result="behind"'), sum(x > 0 for x in gaps))
         self.assertEqual(board.count('data-result="tied"'), gaps.count(0))
-        self.assertEqual(board.count('<th scope="row">'), 41 + 23)
+        self.assertEqual(board.count('<th scope="row">'), 41 + 25)
         self.assertEqual(board.count('Vela gap</th>'), 2)
         second = board.split('id="repeat"', 1)[1]
+        leading_list, trailing_list = second.split("<strong>Trailed twice", 1)
         first = json.loads(full)["cases"]
         confirmed = 0
+        trailing = 0
         for name, row in repeat["cases"].items():
             ns = row["median_ns"]
             leads = all(times["vela"] < times[rival]
                         for times in (ns, first[name]["median_ns"]) for rival in ("blood", "rust"))
-            self.assertEqual(f"<code>{name}</code>" in second, leads)
+            self.assertEqual(f"<code>{name}</code>" in leading_list, leads)
             confirmed += int(leads)
+            last = all(times["vela"] > times[rival]
+                       for times in (ns, first[name]["median_ns"]) for rival in ("blood", "rust"))
+            self.assertEqual(f"<code>{name}</code>" in trailing_list, last)
+            trailing += int(last)
+            self.assertEqual('data-trailed-twice><th scope="row">' + name + '</th>' in board, last)
             gap = ns["vela"] / min(ns["blood"], ns["rust"]) - 1
             label = f"{abs(gap):.1%}" if abs(gap) >= .0005 else "&lt;0.1%"
             expected = ("+" if gap > 0 else "−") + label if gap else "Equal"
@@ -45,7 +52,8 @@ class Dashboard(unittest.TestCase):
             self.assertIn(f'<td>{expected}</td>', values.split('</tr>', 1)[0])
             self.assertIn('id="' + target.rsplit('href="#', 1)[1] + '"', board)
         self.assertEqual(board.count(" data-led-twice"), confirmed)
-        self.assertIn(f"led both runs on {confirmed} of 23 workloads", second)
+        self.assertEqual(board.count(" data-trailed-twice"), trailing)
+        self.assertIn(f"25 workloads · {confirmed} led twice · {trailing} trailed twice", second)
         with self.assertRaises(ValueError):
             charts.native_table(full + b" ", repeat)
         # A different valid full-suite case must not replace the drain check.
@@ -66,6 +74,15 @@ class Dashboard(unittest.TestCase):
                 missed = {**win, rival: time}
                 self.assertFalse(charts.led_twice(win, missed))
                 self.assertFalse(charts.led_twice(missed, win))
+
+    def test_last_requires_two_outright_losses(self):
+        last = dict(vela=12, blood=9, rust=10)
+        self.assertTrue(charts.trailed_twice(last, last))
+        for rival in ("blood", "rust"):
+            for time in (12, 13):
+                other = {**last, rival: time}
+                self.assertFalse(charts.trailed_twice(last, other))
+                self.assertFalse(charts.trailed_twice(other, last))
 
     def test_direct_orders(self):
         def read(name):

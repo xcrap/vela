@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-collections")
+CURRENT = REPORTS.with_name("v0.9-linux-codecs")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -545,6 +545,10 @@ def led_twice(full, repeat):
     return all(ns["vela"] < min(ns["blood"], ns["rust"]) for ns in (full, repeat))
 
 
+def trailed_twice(full, repeat):
+    return all(ns["vela"] > max(ns["blood"], ns["rust"]) for ns in (full, repeat))
+
+
 def native_table(full, repeat):
     """Use only the three implementations timed in the same schedule."""
     report = json.loads(full)
@@ -556,25 +560,36 @@ def native_table(full, repeat):
         "interner_100k", "map_str_insert", "map_count_words", "map_insert_u64",
         "nested_map_vec_mut", "hashmap", "vec_sort_str", "vec_sort_u64",
         "wire_varint_codec", "diff_10k", "ast_enum_fold", "fails_propagate",
+        "zstd_decompress", "f64_parse_and_fmt",
     }
     require(repeat["cases"].keys() == workloads <= report["cases"].keys(), "repeat suite")
     leads = []
+    losses = []
     for key, case in repeat["cases"].items():
         first = report["cases"][key]
         require(case["checksum"] == first["checksum"], key)
         if led_twice(first["median_ns"], case["median_ns"]):
             leads.append(key)
-    names = " · ".join(f"<code>{escape(key)}</code>" for key in leads)
+        elif trailed_twice(first["median_ns"], case["median_ns"]):
+            losses.append(key)
+
+    def names(title, keys):
+        if not keys:
+            return ""
+        items = " · ".join(f"<code>{escape(key)}</code>" for key in keys)
+        return f'<p><strong>{title} ({len(keys)})</strong><br>{items}</p>'
+
     return "\n".join([
         '<div class="rivals" id="speed">',
-        elapsed_table(report["cases"], 1, "All 41 elapsed medians in milliseconds", leads),
+        elapsed_table(report["cases"], 1, "All 41 elapsed medians in milliseconds", leads, losses),
         '</div>',
         '<details class="rivals" id="repeat"><summary>Repeat on one CPU · '
-        f'Vela led both runs on {len(leads)} of {len(workloads)} workloads</summary>',
+        f'{len(workloads)} workloads · {len(leads)} led twice · {len(losses)} trailed twice</summary>',
         '<p>We ran the same three programs in each order twice on one logical CPU. '
-        'A workload counts above only if Vela had a lower median than both Blood and Rust '
-        'in the full run and in this repeat.</p>',
-        f'<p>{names}</p>' if leads else '',
+        'These lists show where Vela’s median was lower or higher than both rivals '
+        'in the full run and again in the repeat.</p>',
+        names("Led twice", leads),
+        names("Trailed twice", losses),
         '<p>The gap compares Vela with the faster rival in the repeat. '
         'Select a workload to see its time in the full run.</p>',
         elapsed_table(repeat["cases"], 2, "One CPU elapsed medians in milliseconds"),
@@ -582,7 +597,7 @@ def native_table(full, repeat):
     ])
 
 
-def elapsed_table(cases, rotations, caption, repeated_leads=()):
+def elapsed_table(cases, rotations, caption, repeated_leads=(), repeated_losses=()):
     """Rank each schedule independently against the faster rival on each row."""
     rankings = []
     for name, case in cases.items():
@@ -602,6 +617,8 @@ def elapsed_table(cases, rotations, caption, repeated_leads=()):
         anchor = escape(targets.get(name, name))
         if rotations == 1:
             confirmed = ' data-led-twice' if name in repeated_leads else ''
+            if name in repeated_losses:
+                confirmed = ' data-trailed-twice'
             row = f'<tr id="{anchor}" data-result="{result}"{confirmed}>'
             title = escape(name)
         else:

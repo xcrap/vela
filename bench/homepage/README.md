@@ -1,8 +1,8 @@
 # Comparing Vela on the Blood homepage workloads
 
-The [interactive results](https://xcrap.github.io/vela/benchmarks/) cover all 21 rows on [Blood’s benchmark page](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159). We run Vela, Blood, Rust and the specialist tools on the same host. Tool versions, search inputs and measurement boundaries can differ from Blood’s published numbers. Use the results within each row. The [nine native suites](../results/v0.9-linux-collections/README.md) include a separate strict CPU comparison.
+The [interactive results](https://xcrap.github.io/vela/benchmarks/) cover all 21 rows on [Blood’s benchmark page](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159). We run Vela, Blood, Rust and the specialist tools on the same host. Tool versions, search inputs and measurement boundaries can differ from Blood’s published numbers. Use the results within each row. The [nine native suites](../results/v0.9-linux-codecs/README.md) include a separate strict CPU comparison.
 
-The [latest public samples](../results/v0.9-linux-collections/public/README.md) use `df8390d`. The [native comparison table](https://xcrap.github.io/vela/benchmarks/#builds) shows elapsed medians against Blood and Rust on 41 workloads. The gap uses the lower of the two rival medians as its denominator. The **Led twice** filter includes only workloads where Vela had a strictly lower median than both rivals in the full run and again in the [one-CPU repeat](https://xcrap.github.io/vela/benchmarks/#repeat).
+The [latest public samples](../results/v0.9-linux-codecs/public/README.md) use `b594d5a`. The [native comparison table](https://xcrap.github.io/vela/benchmarks/#builds) shows elapsed medians against Blood and Rust on 41 workloads. The gap uses the lower of the two rival medians as its denominator. The **Trailed twice** filter shows where Vela took longer than each rival in both runs. The **Led twice** filter includes only workloads where Vela had a strictly lower median than both rivals in the full run and again in the [one-CPU repeat](https://xcrap.github.io/vela/benchmarks/#repeat).
 
 ## Scope
 
@@ -18,7 +18,7 @@ The [latest public samples](../results/v0.9-linux-collections/public/README.md) 
 
 Vela and Rust use native adapters for libdeflate, libjpeg-turbo and libwebp. Those rows measure complete programs using these libraries. The Wasm module combines Vela scalar code with a Rust provider. The sizes include both. All other timing rows use separate implementations. Host load, startup and file handling can influence elapsed times. Run only one timing harness at a time.
 
-Run `python3 -B tools/home_comparisons.py --check` to validate the seven charts and the 41-row table. The [repeat](../results/v0.9-linux-collections/repeat.json) checks 23 workloads with all three binaries on one logical CPU. The earlier [runtime measurements](../results/v0.9-linux-churn/runtime/README.md) remain available for diagnostics.
+Run `python3 -B tools/home_comparisons.py --check` to validate the seven charts and the 41-row table. The [repeat](../results/v0.9-linux-codecs/repeat.json) checks 25 workloads with all three binaries on one logical CPU. The earlier [runtime measurements](../results/v0.9-linux-churn/runtime/README.md) remain available for diagnostics.
 
 ## Check the five command-line tasks
 
@@ -88,7 +88,7 @@ python3 -B bench/homepage/run.py --scale full \
     --rivals --rounds 20 --wall .build/homepage-wall.json
 ```
 
-The runner checks every task before starting a clock. It verifies exit status and output again after every sample. With three workers the default 12 rounds cover all six orders twice. The [published run](../results/v0.9-linux-collections/public/README.md) includes one or two specialist programs per task. The 20 rounds balance each program’s position and its immediate neighbors across all four or five workers.
+The runner checks every task before starting a clock. It verifies exit status and output again after every sample. With three workers the default 12 rounds cover all six orders twice. The [published run](../results/v0.9-linux-codecs/public/README.md) includes one or two specialist programs per task. The 20 rounds balance each program’s position and its immediate neighbors across all four or five workers.
 
 The report includes the commands, execution order, raw seconds and median for every implementation. Samples include process startup, file access and capturing stdout. Fixture generation, compilation and comparing answers happen outside each sample. These elapsed-time results describe whole applications and stay separate from the [strict CPU comparisons](../README.md).
 
