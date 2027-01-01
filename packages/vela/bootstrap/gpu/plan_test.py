@@ -283,6 +283,41 @@ for i in 0..a.len {
         self.accepted("for i in 0..n { out[2 * i] = a[i] + u32(1)\n out[2 * i + 1] = out[2 * i] * out[1 + i + i - 0 * k] }")
 
 
+class Work(Case):
+    """The estimate in front of the call decides between the CPU and the device."""
+
+    def factor(self, loop):
+        plan = self.body(loop)
+        self.assertEqual(plan.kernels, 1, plan.loops)
+        text = re.sub(r"(gpu[A-Z][a-z]+)\d+", r"\1", plan.rewritten.decode())
+        # The factor beside the range is the cost of one iteration.
+        return int(re.search(r"gpuWork\(gpuTimes\((?:n|gpuTimes\(n, k\)), (\d+)\)\)", text)[1])
+
+    def test_jumping_accesses_weigh_more(self):
+        near = self.factor("for i in 0..n { out[i] = a[i] + u32(1) }")
+        self.assertEqual(near, 3)
+        for loop in ("for i in 0..n { out[i] = a[i * k] }", "for i in 0..n { out[i] = a[i * 9 + 1] }",
+                     "for i in 0..n { out[i] = a[u64(b[i])] }", "for i in 0..n { p = u64(b[i]) & 255\n out[i] = a[p + 1] }",
+                     "for i in 0..n { out[i << 4] = a[i] }", "for y in 0..n { for x in 0..k { out[y * k + x] = a[x * n + y] } }"):
+            with self.subTest(loop=loop):
+                self.assertGreaterEqual(self.factor(loop), near + 15)
+        for loop in ("for i in 0..n { out[i] = a[k - i + 3] + a[k * 9] }", "for i in 0..n { out[i * 4 + 1] = a[i * 4 + 2] }",
+                     "for y in 0..n { for x in 0..k { out[y * k + x] = a[y * k + x] } }"):
+            with self.subTest(loop=loop):
+                self.assertLess(self.factor(loop), 12)
+
+    def test_inner_loop_decides(self):
+        # The same element expression runs along a row or down a column.
+        text = []
+        for index in ("i * n + j", "j * n + i"):
+            plan = self.body(f"for i in 0..n {{ s = u32(0)\n for j in 0..n {{ s = s + a[{index}] }}\n out[i] = s }}")
+            text.append(int(re.search(r"gpuTimes\d+\(n, (\d+)\)", plan.rewritten.decode())[1]))
+        self.assertGreaterEqual(text[1], text[0] + 15)
+
+    def test_lookup_without_arithmetic(self):
+        self.assertGreater(self.factor("for i in 0..n { out[i] = a[u64(b[i])] }"), 16)
+
+
 class Refused(Case):
     def refused(self, reason, loop, **options):
         plan = self.body(loop, **options)

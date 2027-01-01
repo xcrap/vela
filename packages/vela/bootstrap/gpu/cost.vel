@@ -2,6 +2,12 @@
 // evaluated right before it. Both sides of a branch count, because a thread
 // group waits for the longer one. Loops with an unknown end count as a small
 // fixed number of steps.
+//
+// The unit is the time that a simple operation takes in a loop over
+// neighboring elements. There a load costs no more than an addition. An
+// access that jumps around in memory keeps the CPU from using vectors and
+// its caches well, so it counts as many operations. c[12] holds the variable
+// of the innermost loop around an expression and decides which kind it is.
 import indices
 import program
 import tree
@@ -14,6 +20,62 @@ struct Cost {
 }
 
 fn unknownSteps() -> u64 { return 16 }
+fn farAccess() -> u64 { return 16 }
+
+// How an index moves with the innermost loop: 0 stays, 1 goes to a neighbor
+// and 2 jumps. Called functions have no arrays and ask with c[0] = 0.
+fn motion(
+    words: stringVector, nodes: u64[], links: u64[], b: u64[], c: u64[], start: u64, depth: u64
+) -> u64 {
+    if depth == 0 { return 1 }
+    n = indices.resolved(nodes, links, b, c, start)
+    at = n * 5
+    kind = indices.kindAt(nodes, n)
+    if kind == tree.kindVar() {
+        if links[n] == c[12] { return 1 }
+        // A variable that the body updates moves in an unknown way.
+        if links[n] != 0 && indices.inside(b, c, links[n]) && b[links[n]+3] == 1 { return 1 }
+        return 0
+    }
+    if kind == tree.kindUnary() { return motion(words, nodes, links, b, c, nodes[at+3], depth - 1) }
+    if kind == tree.kindIndex() {
+        if motion(words, nodes, links, b, c, nodes[at+3], depth - 1) != 0 { return 2 }
+        return 0
+    }
+    if kind == tree.kindCall() {
+        most = 0
+        item = nodes[at+3]
+        while item != 0 {
+            one = motion(words, nodes, links, b, c, item, depth - 1)
+            if one > most { most = one }
+            item = nodes[item*5+4]
+        }
+        if links[n] != 0 && most != 0 { return 2 }
+        return most
+    }
+    if kind != tree.kindBinary() { return 0 }
+    left = motion(words, nodes, links, b, c, nodes[at+2], depth - 1)
+    right = motion(words, nodes, links, b, c, nodes[at+3], depth - 1)
+    op = indices.operatorAt(nodes, n)
+    if op == '*' && left + right != 0 {
+        other = indices.resolved(nodes, links, b, c, nodes[at+2])
+        if left != 0 { other = indices.resolved(nodes, links, b, c, nodes[at+3]) }
+        if indices.kindAt(nodes, other) != tree.kindNum() || nodes[other*5+2] > 8 { return 2 }
+    }
+    if op == typing.shiftLeft() && left + right != 0 {
+        bits = indices.resolved(nodes, links, b, c, nodes[at+3])
+        if indices.kindAt(nodes, bits) != tree.kindNum() || nodes[bits*5+2] > 3 { return 2 }
+    }
+    if left > right { return left }
+    return right
+}
+
+// One load or store without the cost of its index.
+fn access(words: stringVector, nodes: u64[], links: u64[], b: u64[], mut c: u64[], index: u64) -> u64 {
+    if motion(words, nodes, links, b, c, index, 8) < 2 { return 1 }
+    c[13] = 1
+    return farAccess()
+}
 
 // A sum of literals cannot get near the limit of u64. Products can.
 fn scaled(n: u64, by: u64) -> u64 {
@@ -36,41 +98,53 @@ fn spelling(h: indices.Helpers, x: Cost) -> string {
 }
 
 fn expression(
-    words: stringVector, mut d: u64[], nodes: u64[], links: u64[], n: u64
+    words: stringVector, mut d: u64[], nodes: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
 ) -> u64 {
     kind = indices.kindAt(nodes, n)
     at = n * 5
-    if kind == tree.kindUnary() || kind == tree.kindIndex() { return 1 + expression(words, mut d, nodes, links, nodes[at+3]) }
+    if kind == tree.kindUnary() { return 1 + expression(words, mut d, nodes, links, b, mut c, nodes[at+3]) }
+    if kind == tree.kindIndex() {
+        return access(words, nodes, links, b, mut c, nodes[at+3]) +
+            expression(words, mut d, nodes, links, b, mut c, nodes[at+3])
+    }
     if kind == tree.kindBinary() {
-        return 1 + expression(words, mut d, nodes, links, nodes[at+2]) + expression(words, mut d, nodes, links, nodes[at+3])
+        return 1 + expression(words, mut d, nodes, links, b, mut c, nodes[at+2]) +
+            expression(words, mut d, nodes, links, b, mut c, nodes[at+3])
     }
     if kind != tree.kindCall() { return 0 }
+    // A converted literal such as u32(3) is a constant.
+    inside = indices.kindAt(nodes, nodes[at+3])
+    if links[n] == 0 && (inside == tree.kindNum() || inside == tree.kindFloat()) { return 0 }
     total = 1
-    if links[n] != 0 { total = function(words, mut d, nodes, links, links[n]) }
+    if links[n] != 0 { total = function(words, mut d, nodes, links, b, mut c, links[n]) }
     item = nodes[at+3]
     while item != 0 {
-        total = total + expression(words, mut d, nodes, links, item)
+        total = total + expression(words, mut d, nodes, links, b, mut c, item)
         item = nodes[item*5+4]
     }
     return total
 }
 
 // The cost of one call, remembered with one added in the unused d[f+9].
-fn function(words: stringVector, mut d: u64[], nodes: u64[], links: u64[], f: u64) -> u64 {
+fn function(
+    words: stringVector, mut d: u64[], nodes: u64[], links: u64[], b: u64[], mut c: u64[], f: u64
+) -> u64 {
     if d[f+9] != 0 { return d[f+9] - 1 }
-    total = plainBlock(words, mut d, nodes, links, d[f+4])
+    total = plainBlock(words, mut d, nodes, links, b, mut c, d[f+4])
     if total > 1 << 40 { total = 1 << 40 }
     d[f+9] = total + 1
     return total
 }
 
-fn plainBlock(words: stringVector, mut d: u64[], nodes: u64[], links: u64[], n: u64) -> u64 {
+fn plainBlock(
+    words: stringVector, mut d: u64[], nodes: u64[], links: u64[], b: u64[], mut c: u64[], n: u64
+) -> u64 {
     total = 0
     at = nodes[n*5+3]
     while at != 0 {
         kind = indices.kindAt(nodes, at)
         first = nodes[at*5+3]
-        if first != 0 && kind != tree.kindEach() { total = total + expression(words, mut d, nodes, links, first) }
+        if first != 0 && kind != tree.kindEach() { total = total + expression(words, mut d, nodes, links, b, mut c, first) }
         steps = 1
         if kind == tree.kindWhile() { steps = unknownSteps() }
         branch = 0
@@ -81,7 +155,7 @@ fn plainBlock(words: stringVector, mut d: u64[], nodes: u64[], links: u64[], n: 
             branch = nodes[end*5+4]
         }
         while branch != 0 {
-            total = total + scaled(1 + plainBlock(words, mut d, nodes, links, branch), steps)
+            total = total + scaled(1 + plainBlock(words, mut d, nodes, links, b, mut c, branch), steps)
             branch = nodes[branch*5+4]
         }
         if total > 1 << 40 { total = 1 << 40 }
@@ -122,13 +196,13 @@ fn statement(
 ) -> Cost {
     kind = indices.kindAt(nodes, at)
     first = nodes[at*5+3]
-    if kind == tree.kindAssign() { return Cost(expression(words, mut d, nodes, links, first), "") }
+    if kind == tree.kindAssign() { return Cost(expression(words, mut d, nodes, links, b, mut c, first), "") }
     if kind == tree.kindSetIndex() {
-        return Cost(1 + expression(words, mut d, nodes, links, first) +
-            expression(words, mut d, nodes, links, nodes[first*5+4]), "")
+        return Cost(access(words, nodes, links, b, mut c, first) + expression(words, mut d, nodes, links, b, mut c, first) +
+            expression(words, mut d, nodes, links, b, mut c, nodes[first*5+4]), "")
     }
     if kind == tree.kindIf() {
-        total = Cost(expression(words, mut d, nodes, links, first), "")
+        total = Cost(expression(words, mut d, nodes, links, b, mut c, first), "")
         branch = nodes[first*5+4]
         while branch != 0 {
             part = block(h, words, mut d, nodes, kinds, links, b, mut c, branch)
@@ -138,14 +212,17 @@ fn statement(
         return total
     }
     if kind == tree.kindWhile() {
-        step = expression(words, mut d, nodes, links, first)
+        step = expression(words, mut d, nodes, links, b, mut c, first)
         body = block(h, words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4])
         return repeated(h, text(unknownSteps()), sum(h, Cost(step, ""), body))
     }
     if kind != tree.kindRange() && kind != tree.kindEach() { return Cost(0, "") }
     body = first
     if kind == tree.kindRange() { body = nodes[nodes[first*5+4]*5+4] }
+    outer = c[12]
+    c[12] = links[at]
     inner = block(h, words, mut d, nodes, kinds, links, b, mut c, body)
+    c[12] = outer
     if at == c[4] { return inner }
     return repeated(h, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, Cost(1, ""), inner))
 }
