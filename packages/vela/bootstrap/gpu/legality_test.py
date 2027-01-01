@@ -19,6 +19,8 @@ import subprocess
 import tempfile
 import unittest
 
+from metal import needs_device
+
 ROOT = Path(__file__).resolve().parents[4]
 RUNTIME = re.compile(r"^vela-gpu: .*\n?", re.M)
 HUGE = 2**64
@@ -453,6 +455,37 @@ for i in 0..n {
     for j in 0..m { t = t * q }
     out[i] = out[i] + t
 }""", [Run(n=299, device=True), Run()]),
+    "trap before a loop without checks": ("""
+for i in 0..out.len {
+    t = a[i + k]
+    sum = u32(1)
+    for j in 0..3 { sum = sum * q + t }
+    out[i] = sum
+}""", runs(0) + runs(1, device=False)),
+    "trap before a loop over elements": ("""
+for mut e in out {
+    t = e / (e / u32(65536) + u32(1)) + a[k + 400 * u64(e & u32(k & 1))]
+    for j in 0..3 { t = t * q + u32(j) }
+    e = t
+}""", runs(0) + runs(1, 400, device=False)),
+    "trap within a loop before the store": ("""
+for i in 0..out.len {
+    sum = u32(1)
+    for j in 0..3 { sum = sum * q + a[i + k * j] }
+    out[i] = sum
+}""", runs(0) + runs(1, 300, device=False)),
+    "trap in the first branch before the store": ("""
+for i in 0..out.len {
+    t = q
+    if i % 400 == 399 { t = a[i + k] } else { t = t * u32(3) }
+    out[i] = t
+}""", runs(0) + runs(1, device=False)),
+    "trap in the last branch before the store": ("""
+for i in 0..out.len {
+    t = q
+    if i % 400 != 399 { t = t * u32(3) } else { t = a[i + k] }
+    out[i] = t
+}""", runs(0) + runs(1, device=False)),
     "trap before continue": ("""
 for i in 0..n {
     t = a[i + 101]
@@ -475,6 +508,8 @@ for i in 0..n {
     out[i] = out[i] + t
 }""", [Run(n=299, device=True), Run()]),
     "trap in a function": ("for i in 0..n { out[i] = quotient(a[i], 299 - i) * q }", [Run(n=299, device=True), Run()]),
+    "trap in a function before the store": ("for i in 0..out.len { out[i] = quotient(q, i + k) }",
+                                            runs(1) + runs(0, 2**64 - 399, device=False)),
     "trap in an argument": ("for i in 0..n { big[i] = halved(w[i + 101]) + 1 }", [Run(n=299, device=True), Run()]),
     "trap in an unused call": ("""
 for i in 0..n {
@@ -503,6 +538,11 @@ for i in 0..n {
     v = i64(1) << (63 - i % 2)
     d = -1
     big[i] = u64(v / d) ^ u64(v % d) ^ u64(v / -3)
+}""", device()),
+    "signed division by minus one": ("""
+for i in 0..n {
+    v = i64(1) << (63 - i % 2)
+    big[i] = u64(v / -1) * 3 + u64(v % -1)
 }""", device()),
     "shift counts": ("""
 for i in 0..n {
@@ -587,6 +627,13 @@ for i in 0..n {
     if z == f32(0.0) { out[i] = q }
 }""", CPU),
     "f32 chain through functions": ("for i in 0..n { y = raise(f[i])\n if y < x { f[i] = -y + raise(x) } }", CPU),
+    "root of a negative number in place": ("for mut e in f { e = sqrt(e) }", CPU),
+    "product too small in place": ("""
+f[390] = f32FromBits(u32(0x10000000))
+for mut e in f { e = e * e }""", CPU),
+    "only one check in place": ("""
+f[390] = f32FromBits(u32(1))
+for mut e in f { if e < f32(10.0) { e = -e } }""", CPU),
     "sign of zero": ("for i in 0..n { y = f[i] * f32(0.0)\n f[i] = -y\n big[i] = u64(f32Bits(y)) + 1 }", device()),
 }
 
@@ -630,6 +677,10 @@ c = u32s(400)
 for step in 0..n { nested(mut out, mut c, step) }
 add(c, mut out)""", [Run(n=5, device=True)]),
     "guard that fails in a later step": ("for step in 0..n { spread(mut out, 4 - step) }", [Run(n=4, device=True), Run(n=5)]),
+    "guard that fails in every step": ("""
+for step in 0..k {
+    for i in 0..n { out[i * u64(q)] = out[i * u64(q)] * u32(3) + u32(i) }
+}""", [Run(n=90, q=0), Run(n=90, q=4, device=True), Run(n=0, q=0)]),
     "guard that fails in the first step": ("for step in 0..n { spread(mut out, step) }", [Run(n=5)]),
     "reads an element between its loops": ("""
 for step in 0..n {
@@ -673,7 +724,7 @@ for step in 0..n { add(view(out, step * k, 100), mut c) }
 for e in c { print(u64(e)) }""", [Run(n=5), Run(n=5, k=100)]),
     "trap before a bad view": ("""
 c = u32s(64)
-for i in 0..64 { c[i] = u32(3) }
+for i in 0..64 { c[i] = u32(2) }
 for step in 0..n {
     for i in 0..64 { c[i] = c[i] - u32(1) }
     divided(mut out, view(c, step * 32, 32))
@@ -1057,6 +1108,7 @@ def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
 
 
+@needs_device(but=("test_without_the_device",))
 class Hard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1067,8 +1119,6 @@ class Hard(unittest.TestCase):
         source.write_text(text)
         cls.cpu, cls.gpu = (Path(directory.name) / name for name in ("cpu", "gpu"))
         cls.build(source, cls.cpu, cls.gpu)
-        if "reason=device" in cls.start(cls.gpu, 0, VELA_GPU="force", VELA_GPU_TRACE="1").stderr:
-            raise unittest.SkipTest("no Metal device")
 
     @staticmethod
     def build(source, cpu, gpu):
@@ -1082,9 +1132,9 @@ class Hard(unittest.TestCase):
     def start(program, call, **variables):
         return subprocess.run([program, str(call)], capture_output=True, text=True, timeout=120, env=dict(clean(), **variables))
 
-    def compare(self, call):
+    def compare(self, call, mode="force"):
         want = self.start(self.cpu, call)
-        got = self.start(self.gpu, call, VELA_GPU="force", VELA_GPU_TRACE="1")
+        got = self.start(self.gpu, call, VELA_GPU=mode, VELA_GPU_TRACE="1")
         ordinary = RUNTIME.sub("", got.stderr)
         return (want.returncode, want.stdout, want.stderr), (got.returncode, got.stdout, ordinary), got.stderr
 
@@ -1098,6 +1148,15 @@ class Hard(unittest.TestCase):
                 # Otherwise a loop that is now refused would pass without a test.
                 if start.device and "INTERRUPTED" not in trace:
                     self.assertRegex(trace, r"(?m)^vela-gpu: (dispatch|batch) ", "nothing ran on the device")
+
+    def test_without_the_device(self):
+        # The rewritten program has to keep its meaning when every offer is refused.
+        with ThreadPoolExecutor(3) as pool:
+            results = list(pool.map(lambda call: self.compare(call, "off"), range(len(self.calls))))
+        for (name, _, start), (want, got, trace) in zip(self.calls, results):
+            with self.subTest(name, run=start.text):
+                self.assertEqual(got, want, trace)
+                self.assertNotRegex(trace, r"(?m)^vela-gpu: (dispatch|batch) ")
 
     def test_indices(self):
         self.group("indices")

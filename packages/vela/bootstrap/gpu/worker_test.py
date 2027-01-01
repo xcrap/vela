@@ -10,7 +10,8 @@ import os
 import subprocess
 import unittest
 
-from flag_test import Case, missing_device
+from flag_test import Case
+from metal import mac
 
 LOOPS = """
 fn step(mut a: u32[], k: u32) {
@@ -178,7 +179,7 @@ class Workers(Case):
         # Jobs finish in any order. Everything else is deterministic.
         cpu = run("cpu")
         self.assertEqual(cpu.returncode, 0, cpu.stderr)
-        gpu, skipped = self.work / "gpu", missing_device(self.work / "gpu")
+        gpu, skipped = self.work / "gpu", mac().reason
         for mode in ["off", "force", "force"] + [""] * repeat:
             done = run("gpu", VELA_GPU_TRACE="1", VELA_GPU=mode)
             self.assertEqual((done.returncode, sorted(done.stdout.split("\n"))), (0, sorted(cpu.stdout.split("\n"))),

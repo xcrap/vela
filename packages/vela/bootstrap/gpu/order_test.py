@@ -1,0 +1,224 @@
+"""Check in the generated Metal that no thread stores or finishes before it has
+looked at what it found. trap_order.py explains the rules.
+
+    python3 -B packages/vela/bootstrap/gpu/order_test.py
+    ORDER_SEEDS=1-1000 python3 -B packages/vela/bootstrap/gpu/order_test.py Generated
+
+This only reads text and needs no GPU.
+"""
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import fuzz_program
+import operand_test
+import shader_test
+import trap_order
+from plan_test import ROOT, TOOLS, environment
+
+HERE = Path(__file__).resolve().parent
+PROGRAMS = ("examples/gpu/*/main.vel", "examples/gpu/*/*_probe.vel", "bench/gpu/*/vela/main.vel", "packages/vela/bootstrap/gpu/*_program.vel")
+TAKEN = {
+    "test": re.compile(r"^ *if \(trap != 0\) \{\n *vela_report\(fault, trap\);\n *return;\n *\}\n", re.M),
+    "guard": re.compile(r"(?<=; )trap == 0 && |(?<=while \()trap == 0 && "),
+    "report": re.compile(r"^    vela_report\(fault, trap\);\n(?=\}\n)", re.M),
+    "report before continue": re.compile(r"(?<!if \(trap != 0\) \{\n)^ *vela_report\(fault, trap\);\n(?= *return;)", re.M),
+}
+ESCAPED = re.compile(rb"\\([0-7]{3}|.)", re.S)
+
+
+def silent(assembly, source):
+    """Kernels that can report a trap although the table says that they cannot.
+    The bridge does not look at the fault word after such a kernel."""
+    text = assembly.decode()
+    names = re.findall(r'^Lvela_gpu_name\d+:\n?\s*\.asciz "(\w*)"', text, re.M)
+    flags = re.findall(r"^\s*\.quad Lvela_gpu_name\d+, .*\n\s*\.quad \d+, \d+, (\d+)", text, re.M)
+    if not names or len(names) != len(flags):
+        raise AssertionError("the table has an unknown form")
+    quiet = {name for name, flag in zip(names, flags) if int(flag) & 1 == 0}
+    return [name for name, body in re.findall(r"^kernel void (\w+)\((.*?)^}", source, re.M | re.S) if "vela_report(" in body and name in quiet]
+
+
+def metal(assembly):
+    """The source that the assembly holds."""
+    def plain(found):
+        code = found[1]
+        return bytes([int(code, 8)]) if len(code) == 3 else {b"n": b"\n", b"t": b"\t"}.get(code, code)
+    text = b"".join(ESCAPED.sub(plain, part) for part in re.findall(rb'^\s*\.ascii "(.*)"$', assembly, re.M))
+    start = text.find(b"#include <metal_stdlib>")
+    return "" if start < 0 else text[start:].split(b"\0")[0].decode()
+
+
+HEAD = """kernel void vela_k0(
+    device atomic_uint *fault [[buffer(1)]],
+    uint at [[thread_position_in_grid]])
+{
+    uint trap = 0;
+"""
+TEST = """if (trap != 0) {
+        vela_report(fault, trap);
+        return;
+    }
+"""
+LOAD = "const ulong value1 = vela_load(v_a, v_i, len_a, trap);\n"
+STORE = "v_out[v_i] = value1;\n"
+
+
+class Reader(unittest.TestCase):
+    """The rules on small texts, which needs neither the compiler nor a Mac."""
+    def problems(self, body):
+        # Only the brace that ends the kernel stands at the start of a line.
+        return trap_order.problems(HEAD + "".join(f"    {line}\n" for line in body.splitlines()) + "}\n")
+
+    def test_accepted(self):
+        for name, body in {
+                "test before the store": LOAD + TEST + STORE,
+                "nothing to test": STORE,
+                "report at the end": "ulong v_x = vela_load(v_a, v_i, len_a, trap);\nvela_report(fault, trap);\n",
+                "test after a loop": "for (ulong v_j = 0ul; trap == 0 && v_j < 3ul; v_j++) {\nv_x = vela_load(v_a, v_j, len_a, trap);\n}\n" + TEST + "v_out[v_i] = v_x;\n",
+                "guard before the store": "for (ulong v_j = 0ul; trap == 0 && v_j < 3ul; v_j++) {\nv_out[v_i] = v_j;\nif (v_j == 1ul) {\nv_x = vela_load(v_a, v_j, len_a, trap);\ncontinue;\n}\n}\nvela_report(fault, trap);\n"}.items():
+            with self.subTest(name):
+                self.assertEqual(self.problems(body), [])
+
+    def test_refused(self):
+        loop = "for (ulong v_j = 0ul; trap == 0 && v_j < v_n; v_j++) {\n"
+        for name, body in {
+                "no test": LOAD + STORE + "vela_report(fault, trap);\n",
+                "test after the store": LOAD + STORE + TEST,
+                "no report at the end": "ulong v_x = vela_load(v_a, v_i, len_a, trap);\n",
+                "test only in one branch": LOAD + "if (v_i < 3ul) {\n" + TEST + "} else {\nv_x = 1ul;\n}\n" + STORE,
+                "trap in one branch": "if (v_i < 3ul) {\nv_x = vela_load(v_a, v_i, len_a, trap);\n} else {\nv_x = 1ul;\n}\n" + STORE,
+                "test in a loop that may not run": LOAD + loop + TEST + "v_out[v_j] = 1ul;\n}\n",
+                "trap in a loop": loop + "v_x = vela_load(v_a, v_j, len_a, trap);\n}\n" + STORE,
+                "trap before a break": loop + "if (v_j == 1ul) {\nv_x = vela_load(v_a, v_j, len_a, trap);\nbreak;\n}\n}\n" + STORE,
+                "trap in the condition of a loop": "while (trap == 0 && v_x < vela_load(v_a, v_x, len_a, trap)) {\nv_out[v_i] = 1ul;\n}\nvela_report(fault, trap);\n",
+                "trap in a condition after the test": LOAD + TEST + "if (vela_load(v_a, v_j, len_a, trap) == 1ul) {\n" + STORE + "}\nvela_report(fault, trap);\n",
+                "trap in the place of a store": "v_out[vela_load(v_a, v_i, len_a, trap)] = 1ul;\nvela_report(fault, trap);\n",
+                "test joined with another condition": LOAD + TEST.replace("trap != 0", "trap != 0 && v_i == 0ul") + STORE,
+                "loop without a guard": LOAD + "for (ulong v_j = 0ul; v_j < value1; v_j++) {\nv_x = v_x + 1ul;\n}\nvela_report(fault, trap);\n"}.items():
+            with self.subTest(name):
+                self.assertNotEqual(self.problems(body), [])
+
+    def test_unknown_text(self):
+        for name, body in {"statement": "do_something(trap);\n", "missing brace": "if (v_i < 3ul) {\nv_x = 1ul;\n", "text after a jump": "return;\nv_x = 1ul;\n"}.items():
+            with self.subTest(name):
+                self.assertRaises(trap_order.Unknown, self.problems, body)
+
+
+@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
+class Generated(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.work = Path(directory.name).resolve()
+        start = cls.work / "start.vel"
+        start.write_text("fn main() {\n    a = u32s(100)\n    for i in 0..a.len { a[i] = u32(i) * u32(3) }\n}\n")
+        # This also builds the planner, which the other tests run directly.
+        subprocess.run([ROOT / "vela", "build", start, "--with-gpu", "-o", cls.work / "start"], check=True, capture_output=True, env=environment())
+        cls.seen = Counter()
+
+    @classmethod
+    def tearDownClass(cls):
+        print(", ".join(f"{count} {name}" for name, count in cls.seen.items()), file=sys.stderr)
+
+    def source(self, path):
+        """The Metal source for a program, empty if no loop was selected."""
+        with tempfile.TemporaryDirectory(dir=self.work) as work:
+            outputs = [Path(work) / name for name in ("flat.vel", "out.vel", "out.s", "out.report")]
+            done = subprocess.run([TOOLS / "vela-bundle", "--hosted", ROOT, path], capture_output=True, timeout=120)
+            if done.returncode == 0:
+                outputs[0].write_bytes(done.stdout)
+                done = subprocess.run([TOOLS / "vela-gpu", *outputs], capture_output=True, timeout=120)
+            if done.returncode:
+                raise AssertionError(f"{path}: {done.stdout.decode()}{done.stderr.decode()}")
+            assembly = outputs[2].read_bytes()
+            source = metal(assembly)
+            if source:
+                self.assertEqual(silent(assembly, source), [], path)
+            return source
+
+    def read(self, name, source):
+        readers = trap_order.read(source)
+        for reader in readers:
+            self.seen[{"kernel": "checked kernels", "quick": "quick versions", "function": "functions"}[reader.kind]] += 1
+            self.seen["stores"] += len(reader.stores)
+            self.seen["exits"] += len(reader.exits)
+            self.seen["tests"] += len(reader.tests)
+        found = [text for reader in readers for text in reader.problems.values()]
+        with self.subTest(name):
+            self.assertEqual(found, [])
+        return len(readers)
+
+    def test_programs(self):
+        paths = sorted(path for pattern in PROGRAMS for path in ROOT.glob(pattern))
+        with ThreadPoolExecutor(3) as pool:
+            for path, source in zip(paths, pool.map(self.source, paths)):
+                self.assertGreater(self.read(path.relative_to(ROOT), source), 0, f"{path} has no kernel")
+        self.assertGreater(len(paths), 8)
+
+    def test_kernels_of_the_shader_tests(self):
+        shader_test.Program.prepare()
+        written = "\n".join(shader_test.Written(seed).function(f"k_{seed}") for seed in range(200))
+        sources = {name: getattr(shader_test, name) for name in ("CONTROL", "SUMS", "LIMITS")}
+        sources["random"] = shader_test.MIXERS + written
+        every = list(operand_test.statements())
+        for i in range(0, len(every), operand_test.MANY):
+            sources[f"operands{i}"] = operand_test.source_of(operand_test.groups_of(every[i:i + operand_test.MANY]))
+        for name, text in sources.items():
+            paths = [self.work / f"{name}.{end}" for end in ("vel", "metal", "s")]
+            paths[0].write_text(text)
+            subprocess.run([shader_test.Program.fixture, *paths], check=True, capture_output=True)
+            self.read(name, paths[1].read_text())
+            self.assertEqual(silent(paths[2].read_bytes(), paths[1].read_text()), [], name)
+
+    def test_random_programs(self):
+        first, _, last = os.environ.get("ORDER_SEEDS", "1-60").partition("-")
+        seeds = range(int(first), int(last or first) + 1)
+
+        def one(seed):
+            path = self.work / f"fuzz{seed}.vel"
+            path.write_text(fuzz_program.vela(fuzz_program.generate(seed)))
+            return self.source(path)
+
+        with ThreadPoolExecutor(3) as pool:
+            kernels = sum(self.read(f"seed {seed}", source) for seed, source in zip(seeds, pool.map(one, seeds)))
+        self.assertGreater(kernels, len(seeds) // 2)
+
+    def test_the_reader_misses_nothing_that_is_taken_out(self):
+        """Without any one test, guard or report the text has to be refused.
+        Few are spare, because another one before them has already looked at
+        the same traps. Without all of them the text has to be refused."""
+        sources = [self.source(ROOT / name) for name in ("examples/gpu/particles/main.vel", "packages/vela/bootstrap/gpu/hostile_program.vel")]
+        for seed in range(1, 41):
+            path = self.work / f"taken{seed}.vel"
+            path.write_text(fuzz_program.vela(fuzz_program.generate(seed)))
+            sources.append(self.source(path))
+        taken, covered = Counter(), Counter()
+        for source in sources:
+            before = source[:source.find("\nkernel void ")] + "\n"
+            for kernel in re.findall(r"^kernel void .*?^}\n", source, re.M | re.S):
+                for name, form in TAKEN.items():
+                    for found in form.finditer(kernel):
+                        without = kernel[:found.start()] + kernel[found.end():]
+                        taken[name] += 1
+                        if not trap_order.problems(before + without):
+                            covered[name] += 1
+                            for other in TAKEN.values():
+                                without = other.sub("", without)
+                            with self.subTest(name):
+                                self.assertNotEqual(trap_order.problems(before + without), [], f"nobody misses {found[0]} in\n{kernel}")
+        print(f"taken out: {dict(taken)}, spare: {dict(covered)}", file=sys.stderr)
+        self.assertEqual(set(taken), set(TAKEN))
+        self.assertLess(sum(covered.values()), sum(taken.values()) / 10)
+
+
+if __name__ == "__main__":
+    unittest.main()

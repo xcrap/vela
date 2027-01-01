@@ -1,0 +1,62 @@
+"""Ask Metal which GPU tests this Mac can run.
+
+The bridge cannot answer that, because a broken bridge would then skip the
+tests that should notice it. There are three cases:
+
+    a  Metal lists no device. Only a virtual Mac may have none.
+    b  A device meets the requirements of docs/gpu.md. Every test must use it.
+    c  Metal lists only devices that do not meet them.
+"""
+import functools
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
+from typing import NamedTuple
+import unittest
+
+HERE = Path(__file__).resolve().parent
+
+
+class Mac(NamedTuple):
+    case: str
+    device: str
+    reason: str  # why no test can use a device, empty in case b
+
+
+@functools.lru_cache(None)
+def mac():
+    if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
+        return Mac("a", "none", "this is not a Mac with Apple silicon")
+    with tempfile.TemporaryDirectory() as work:
+        probe = Path(work) / "probe"
+        subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", HERE / "metal_probe.m",
+                        "-framework", "Metal", "-framework", "Foundation", "-o", probe], check=True, timeout=120)
+        listed = subprocess.run([probe], check=True, capture_output=True, text=True, timeout=60).stdout
+    devices = [line.split("\t") for line in listed.splitlines()]
+    for name, lacking in devices:
+        if not lacking:
+            return Mac("b", name, "")
+    if devices:
+        name, lacking = devices[0]
+        return Mac("c", name, f"Metal lists {name}, which lacks {lacking}")
+    virtual = subprocess.run(["sysctl", "-n", "kern.hv_vmm_present"], capture_output=True, text=True).stdout.strip()
+    if virtual != "1":
+        raise AssertionError("Metal lists no device on this physical Mac. A sandbox may hide it.")
+    return Mac("a", "none", "Metal lists no device on this virtual Mac")
+
+
+def needs_device(but=()):
+    """Skip a test, or each test of a class except those named, without a usable device."""
+    def mark(test):
+        if but and not set(but) <= set(unittest.defaultTestLoader.getTestCaseNames(test)):
+            raise ValueError(f"{test.__name__} has no test of that name: {but}")
+        if not mac().reason:
+            return test
+        if not but:
+            return unittest.skip(mac().reason)(test)
+        for name in unittest.defaultTestLoader.getTestCaseNames(test):
+            if name not in but:
+                setattr(test, name, unittest.skip(mac().reason)(getattr(test, name)))
+        return test
+    return mark

@@ -1,4 +1,4 @@
-// Shared by bridge.m, batch.m, encode.m, device.m and trace.m. The program sees only vela_gpu.h.
+// Shared by bridge.m, batch.m, stream.m, encode.m, device.m and trace.m. The program sees only vela_gpu.h.
 #ifndef VELA_GPU_BRIDGE_H
 #define VELA_GPU_BRIDGE_H
 #import <Metal/Metal.h>
@@ -34,19 +34,20 @@ struct vela_gpu_refusal {
     const char *detail; // Metal's own message or NULL, never freed
 };
 
-struct vela_gpu_times {
-    uint64_t gpu_ns; // between the command buffer's device timestamps
-    uint64_t wall_ns;
+// What the device completed for one loop or batch.
+struct vela_gpu_progress {
+    uint64_t gpu_ns; // between the device timestamps of the command buffers
+    uint64_t loops, pieces;
 };
 
 // trace.m
 extern enum vela_gpu_mode vela_gpu_mode;
 extern bool vela_gpu_forked;
 uint64_t vela_gpu_clock(void);
-void vela_gpu_dispatched(uint64_t index, uint64_t n, struct vela_gpu_times times,
-                         const struct vela_gpu_use *use);
-void vela_gpu_batched(uint64_t index, uint64_t steps, uint64_t dispatches,
-                      struct vela_gpu_times times, const struct vela_gpu_use *use);
+void vela_gpu_dispatched(uint64_t index, uint64_t n, struct vela_gpu_progress done,
+                         uint64_t wall_ns, const struct vela_gpu_use *use);
+void vela_gpu_batched(uint64_t index, uint64_t steps, struct vela_gpu_progress done,
+                      uint64_t wall_ns, const struct vela_gpu_use *use);
 // Count and trace a loop that stays on the CPU. Does not return when
 // VELA_GPU=require forbids that. After a batch the original loops are offered
 // one by one, and each of them decides for itself.
@@ -97,8 +98,17 @@ void vela_gpu_encode(id<MTLComputeCommandEncoder> encoder, uint64_t index, MTLSi
                      id<MTLComputePipelineState> pipeline, const struct vela_gpu_call *call);
 // A shader sets this word when it must not decide the result. NULL without memory.
 volatile uint32_t *vela_gpu_fault_word(void);
-uint64_t vela_gpu_device_ns(id<MTLCommandBuffer> commands);
 struct vela_gpu_refusal vela_gpu_command_failure(id<MTLCommandBuffer> commands);
+
+// stream.m
+// Open a stream, add loops to it, then close it and learn whether the device
+// completed all of them. The caller binds the arrays before and publishes or
+// restores them after.
+void vela_gpu_stream_open(void);
+bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
+                         id<MTLComputePipelineState> pipeline, struct vela_gpu_call *call);
+void vela_gpu_stream_break(struct vela_gpu_refusal refusal);
+struct vela_gpu_refusal vela_gpu_stream_close(struct vela_gpu_progress *done);
 
 // batch.m
 bool vela_gpu_batch_open(void);

@@ -37,6 +37,10 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `table.vel` | The assembly tables |
 | `semantics.md` | CPU behavior at each edge that a shader must copy or report |
 | `testing/` | A fixture planner and a device runner for the shader tests |
+| `suite.py` | Runs the GPU test files and those of `examples/gpu` side by side and sums up what was tested |
+| `metal.py` | Asks Metal, not the bridge, whether this Mac has a device that the tests must use |
+
+A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure. `fallback_test.py` checks the programs of `examples/gpu` without a device on every Mac.
 
 ## Shader calling convention
 
@@ -46,6 +50,7 @@ Only loops written in the user's own modules can run on the GPU, including local
 - With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.
 - The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
 - The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 512 arguments.
+- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. The flag says nothing about the time of an operation. The bridge assumes the slowest kind.
 
 ## Reductions
 

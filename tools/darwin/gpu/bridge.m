@@ -9,9 +9,14 @@ static bool dispatched; // memory.m may hold buffers from here on
 // 0.3 ms? Provisional, to be tuned with measurements.
 static bool worth(uint64_t work) { return work >= 4000000 && work < UINT64_C(1) << 63; }
 
-// A step of a batch has no wait, but the device still needs some microseconds
-// for each dispatch. Provisional as well.
-static bool worth_batch(uint64_t work, uint64_t steps) { return worth(work) && work / steps >= 65536; }
+// A batch waits once, about a millisecond in all, and then needs some 7
+// microseconds of device time for each short loop. In tumble, drift and bodies
+// one operation takes the CPU 0.1 to 0.6 ns. They drew level at 14, 5 and 8
+// million operations, and at 36 million in 1,000 steps. These are the best
+// times on a busy machine, so they are still provisional.
+static bool worth_batch(uint64_t work, uint64_t steps) {
+    return work >= 8000000 + steps * 32768 && work < UINT64_C(1) << 63;
+}
 
 // How long a loop may wait for its kernel, in nanoseconds. One operation took
 // the CPU between 0.1 and 3 ns in the examples. Waiting for a fraction of the
@@ -55,34 +60,21 @@ static struct vela_gpu_refusal execute(uint64_t index, const uint64_t *args, MTL
     struct vela_gpu_use use = { 0 };
     if (!vela_gpu_prepare_call(index, args, &call))
         return (struct vela_gpu_refusal){ .reason = VELA_GPU_ARGUMENTS };
-    volatile uint32_t *fault = vela_gpu_fault_word();
-    if (!fault || vela_gpu_fails("buffer") || !vela_gpu_memory_bind(call.arrays, call.count, call.slots, &use))
+    if (!vela_gpu_fault_word() || vela_gpu_fails("buffer") ||
+        !vela_gpu_memory_bind(call.arrays, call.count, call.slots, &use))
         return (struct vela_gpu_refusal){ .reason = VELA_GPU_MEMORY };
-
-    *fault = 0;
-    id<MTLComputeCommandEncoder> encoder = nil;
-    id<MTLCommandBuffer> commands = vela_gpu_open_commands(&encoder);
-    vela_gpu_encode(encoder, index, grid, pipeline, &call);
-    [encoder endEncoding];
-    [commands commit];
-    [commands waitUntilCompleted];
-    bool completed = commands.status == MTLCommandBufferStatusCompleted && !vela_gpu_fails("command");
-    if (vela_gpu_fails("fault")) *fault = VELA_GPU_FAULT_FLOAT;
-    if (completed && !*fault) {
-        vela_gpu_memory_commit();
-        struct vela_gpu_times times = {
-            .gpu_ns = vela_gpu_device_ns(commands),
-            .wall_ns = vela_gpu_clock() - began,
-        };
-        vela_gpu_dispatched(index, grid.width * grid.height, times, &use);
-        return (struct vela_gpu_refusal){ .reason = VELA_GPU_ACCEPTED };
+    struct vela_gpu_progress done;
+    vela_gpu_stream_open();
+    vela_gpu_stream_add(index, args[0], grid, pipeline, &call);
+    struct vela_gpu_refusal refusal = vela_gpu_stream_close(&done);
+    if (refusal.reason) {
+        vela_gpu_memory_rollback();
+        // A command that failed once may have hung the device for seconds.
+        if (refusal.reason == VELA_GPU_COMMAND) vela_gpu_retire(index, refusal);
+        return refusal;
     }
-    vela_gpu_memory_rollback();
-    if (completed)
-        return (struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = *fault };
-    // A command that failed once may have hung the device for seconds.
-    struct vela_gpu_refusal refusal = vela_gpu_command_failure(commands);
-    vela_gpu_retire(index, refusal);
+    vela_gpu_memory_commit();
+    vela_gpu_dispatched(index, grid.width * grid.height, done, vela_gpu_clock() - began, &use);
     return refusal;
 }
 

@@ -94,7 +94,7 @@ static __strong id<MTLLibrary> library;
 static struct vela_gpu_use use; // of the last bind
 
 static void setup(void) {
-    device = MTLCreateSystemDefaultDevice();
+    device = MTLCopyAllDevices().firstObject;
     queue = [device newCommandQueue];
     NSError *error = nil;
     library = [device newLibraryWithSource:source options:nil error:&error];

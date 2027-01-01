@@ -46,7 +46,7 @@ build_bridge() {
     if [ "${VELA_GPU_TEST-}" = 1 ]; then set -- "$@" -DVELA_GPU_TEST; fi
     (
         cd "$here/gpu" &&
-            shasum -a 256 bridge.m batch.m encode.m device.m trace.m memory.m buffers.m ./*.h &&
+            shasum -a 256 bridge.m batch.m stream.m encode.m device.m trace.m memory.m buffers.m ./*.h &&
             printf '%s\n' "$@" "$sdk_version" &&
             /usr/bin/clang --version
     ) > "$work/bridge.inputs" || die "incomplete Metal bridge in $here/gpu"
@@ -55,7 +55,7 @@ build_bridge() {
     if [ -d "$bridge" ]; then return; fi
     mkdir "$work/bridge"
     jobs=
-    for name in bridge batch encode device trace memory buffers; do
+    for name in bridge batch stream encode device trace memory buffers; do
         /usr/bin/clang "$@" -c "$here/gpu/$name.m" -o "$work/bridge/$name.o" &
         jobs="$jobs $!"
     done

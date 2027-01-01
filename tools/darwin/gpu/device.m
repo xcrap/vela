@@ -39,17 +39,24 @@ static NSString *source(void) {
 // Exact results were only established for Apple silicon, whose Macs have one
 // GPU. Asking for the system default device also asks the window server which
 // one drives the display, which takes longer than all other steps together.
-static id<MTLDevice> find_device(void) {
-    for (id<MTLDevice> device in MTLCopyAllDevices())
-        if ([device supportsFamily:MTLGPUFamilyApple7]) return device;
+static id<MTLDevice> find_device(struct vela_gpu_refusal *refusal) {
+    NSArray<id<MTLDevice>> *devices = vela_gpu_fails("device") ? @[] : MTLCopyAllDevices();
+    bool unsupported = vela_gpu_fails("family");
+    for (id<MTLDevice> device in devices)
+        if (!unsupported && [device supportsFamily:MTLGPUFamilyApple7]) return device;
+    // A virtual Mac can have a device of another family.
+    NSString *why = @"no Metal device";
+    if (devices.count)
+        why = [NSString stringWithFormat:@"unsupported device %@, which lacks Apple7", devices[0].name];
+    *refusal = refuse(VELA_GPU_DEVICE, nil, strdup(why.UTF8String));
     return nil;
 }
 
 static struct vela_gpu_refusal open_library(id<MTLLibrary> __strong *library) {
     if (@available(macOS 15.0, *)) {
-        id<MTLDevice> device = find_device();
-        if (!device || vela_gpu_fails("device"))
-            return refuse(VELA_GPU_DEVICE, nil, "no Apple silicon GPU");
+        struct vela_gpu_refusal refusal;
+        id<MTLDevice> device = find_device(&refusal);
+        if (!device) return refusal;
         id<MTLCommandQueue> created = [device newCommandQueue];
         if (!created || vela_gpu_fails("queue")) return refuse(VELA_GPU_DEVICE, nil, "no command queue");
         pthread_mutex_lock(&lock);
@@ -72,17 +79,6 @@ static struct vela_gpu_refusal open_library(id<MTLLibrary> __strong *library) {
     return refuse(VELA_GPU_DEVICE, nil, "macOS 15 or later is required");
 }
 
-static struct entry compile(id<MTLLibrary> library, uint64_t index) {
-    struct entry entry = { .settled = true };
-    id<MTLFunction> function = [library newFunctionWithName:@(vela_gpu_kernels[index].name)];
-    NSError *error = nil;
-    if (function)
-        entry.pipeline = [library.device newComputePipelineStateWithFunction:function error:&error];
-    if (!entry.pipeline)
-        entry.refusal = refuse(VELA_GPU_PIPELINE, error, function ? "no pipeline" : "the function is missing");
-    return entry;
-}
-
 static void settle(uint64_t index, struct entry entry) {
     pthread_mutex_lock(&lock);
     entries[index] = entry;
@@ -90,20 +86,53 @@ static void settle(uint64_t index, struct entry entry) {
     pthread_mutex_unlock(&lock);
 }
 
+// Return false if the compiler, which is a process of its own, crashed. Any
+// of the kernels that it had in hand can be the reason.
+//
+// Metal remembers each of them as broken and would repeat the error. Another
+// limit for the threads of a group makes it a different pipeline.
+static bool compile(id<MTLLibrary> library, uint64_t index, bool again) {
+    struct entry entry = { .settled = true };
+    id<MTLFunction> function = [library newFunctionWithName:@(vela_gpu_kernels[index].name)];
+    NSError *error = nil;
+    if (function) {
+        MTLComputePipelineDescriptor *wanted = [MTLComputePipelineDescriptor new];
+        wanted.computeFunction = function;
+        if (again) wanted.maxTotalThreadsPerThreadgroup = 256;
+        entry.pipeline = [library.device newComputePipelineStateWithDescriptor:wanted
+                                                                       options:MTLPipelineOptionNone
+                                                                    reflection:nil
+                                                                         error:&error];
+    }
+    if (!entry.pipeline)
+        entry.refusal = refuse(VELA_GPU_PIPELINE, error, function ? "no pipeline" : "the function is missing");
+    if (vela_gpu_fails("compiler"))
+        entry = (struct entry){ .settled = true, .refusal = { VELA_GPU_PIPELINE, MTLLibraryErrorInternal, "crashed" } };
+    if (!again && entry.refusal.code == MTLLibraryErrorInternal) return false;
+    settle(index, entry);
+    return true;
+}
+
 // Compile every kernel at once. macOS compiles them in parallel, so all take
-// little longer than one, and a program tends to need the others soon.
+// little longer than one, and a program tends to need the others soon. After
+// a crash, those that were lost get another chance one by one.
 static void prepare(void) {
     uint64_t began = vela_gpu_clock();
     id<MTLLibrary> library = nil;
     struct vela_gpu_refusal broken = open_library(&library);
+    bool *lost = calloc(vela_gpu_kernel_count, sizeof *lost);
+    if (!lost) vela_gpu_stop("out of memory");
     dispatch_apply(vela_gpu_kernel_count, DISPATCH_APPLY_AUTO, ^(size_t index) {
         // A batch may use any kernel, so its own records wait for all.
         if (vela_gpu_kernels[index].flags & (VELA_GPU_BEGIN | VELA_GPU_END)) return;
         @autoreleasepool {
-            settle(index, broken.reason ? (struct entry){ .settled = true, .refusal = broken }
-                                        : compile(library, index));
+            if (broken.reason) settle(index, (struct entry){ .settled = true, .refusal = broken });
+            else lost[index] = !compile(library, index, false);
         }
     });
+    for (uint64_t index = 0; index < vela_gpu_kernel_count; index++)
+        if (lost[index]) compile(library, index, true);
+    free(lost);
     for (uint64_t index = 0; index < vela_gpu_kernel_count; index++)
         if (vela_gpu_kernels[index].flags & (VELA_GPU_BEGIN | VELA_GPU_END))
             settle(index, (struct entry){ .settled = true, .refusal = broken });

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Compare every element of the matrix example with an independent C program.
 
-The flagged build runs too once this checkout has the GPU planner. Its trace has
-to show which functions completed on the device. Equal output alone could come
-from the CPU loop.
+The trace of the flagged build has to show which functions completed on the
+device. Equal output alone could come from the CPU loop.
 """
 import os
 from pathlib import Path
@@ -17,7 +16,8 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 VELA = ROOT / "vela"
-PLANNER = ROOT / "packages/vela/bootstrap/gpu/main.vel"
+sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
+from metal import mac, needs_device  # noqa: E402
 
 # Elements, rows, inner and columns. Zero and one are boundary cases, the odd
 # sizes leave a partial vector and a partial thread group behind.
@@ -71,9 +71,7 @@ class Matrix(unittest.TestCase):
             run(VELA, "build", HERE / f"{name}.vel", "-o", cls.base / name)
 
     def flagged(self, name):
-        """Build with --with-gpu. Only a checkout without the planner may skip."""
-        if not PLANNER.exists():
-            self.skipTest("the GPU planner is not in this checkout yet")
+        """Build with --with-gpu once."""
         program = f"{name}-gpu"
         if not (self.base / program).exists():
             run(VELA, "build", HERE / f"{name}.vel", "--with-gpu", "-o", self.base / program)
@@ -112,6 +110,14 @@ class Matrix(unittest.TestCase):
             with self.subTest(args=args):
                 run(self.base / "main", *args, status=status)
 
+    def test_every_element_without_the_device(self):
+        program = self.flagged("results")
+        for size in SIZES:
+            with self.subTest(size=size):
+                stderr = self.compare(program, size, VELA_GPU="off", VELA_GPU_TRACE="1")
+                self.assertEqual(trace(stderr, "dispatch"), [], stderr)
+
+    @needs_device()
     def test_every_element_on_the_device(self):
         program = self.flagged("results")
         for size in SIZES:
@@ -131,6 +137,7 @@ class Matrix(unittest.TestCase):
                 lost = [line["place"] for line in trace(stderr, "fallback")]
                 self.assertEqual(lost, ["linear_multiply"], stderr)
 
+    @needs_device()
     def test_the_default_mode_on_both_sides_of_the_threshold(self):
         program = self.flagged("results")
         stderr = self.compare(program, SMALL, VELA_GPU_TRACE="1")
@@ -148,7 +155,7 @@ class Matrix(unittest.TestCase):
             with self.subTest(mode=mode):
                 p = run(self.base / program, *args, VELA_GPU=mode, VELA_GPU_TRACE="1")
                 self.assertEqual(p.stdout, plain)
-                self.assertEqual(bool(trace(p.stderr, "dispatch")), mode == "force", p.stderr)
+                self.assertEqual(bool(trace(p.stderr, "dispatch")), mode == "force" and not mac().reason, p.stderr)
 
 
 if __name__ == "__main__":

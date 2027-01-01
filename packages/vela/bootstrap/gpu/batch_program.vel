@@ -180,6 +180,89 @@ fn leftLimit(mut limits: u64[], mut sums: u64[], x: f32[], data: u64[], tiny: f3
     }
 }
 
+// The same with a limit that only a break keeps small.
+fn leftBreak(mut limits: u64[], mut sums: u64[], x: f32[], data: u64[], tiny: f32, steps: u64, at: u64) {
+    for step in 0..steps {
+        factor = f32(1.0)
+        if step == at { factor = tiny }
+        for i in 0..limits.len {
+            if x[i] * factor > f32(0.5) { limits[i] = 16 } else { limits[i] = 9 }
+        }
+        for i in 0..sums.len {
+            t = sums[i]
+            for j in 0..1000 {
+                if j >= limits[i] { break }
+                t = t * 3 + data[j]
+            }
+            sums[i] = t
+        }
+        for i in 0..limits.len { limits[i] = 19 + (limits[i] >> 5) }
+    }
+}
+
+// With a long loop in a branch that only an old element selects.
+fn leftBranch(mut limits: u64[], mut sums: u64[], x: f32[], data: u64[], tiny: f32, steps: u64, at: u64) {
+    for step in 0..steps {
+        factor = f32(1.0)
+        if step == at { factor = tiny }
+        for i in 0..limits.len {
+            if x[i] * factor > f32(0.5) { limits[i] = 16 } else { limits[i] = 9 }
+        }
+        for i in 0..sums.len {
+            t = sums[i]
+            if limits[i] > 16 {
+                for j in 0..1000 { t = t * 3 + data[j] }
+            } else { t = t * 5 + limits[i] }
+            sums[i] = t
+        }
+        for i in 0..limits.len { limits[i] = 19 + (limits[i] >> 5) }
+    }
+}
+
+// With a long loop that only an old element does not skip.
+fn leftSkip(mut limits: u64[], mut sums: u64[], x: f32[], data: u64[], tiny: f32, steps: u64, at: u64) {
+    for step in 0..steps {
+        factor = f32(1.0)
+        if step == at { factor = tiny }
+        for i in 0..limits.len {
+            if x[i] * factor > f32(0.5) { limits[i] = 16 } else { limits[i] = 9 }
+        }
+        for i in 0..sums.len {
+            if limits[i] <= 16 { continue }
+            t = sums[i]
+            for j in 0..1000 { t = t * 3 + data[j] }
+            sums[i] = t
+        }
+        for i in 0..limits.len { limits[i] = 19 + (limits[i] >> 5) }
+    }
+}
+
+// It would divide by zero in the nineteenth round.
+fn rounds(limit: u64) -> u64 {
+    t = 1
+    for j in 0..1000 {
+        if j >= limit { return t }
+        t = t * 3 + 100 / (18 - j)
+    }
+    return t
+}
+fn roundsMore(limit: u64) -> u64 { return rounds(limit) + 1 }
+
+// With a function that returns early, called by another one.
+fn leftReturn(mut limits: u64[], mut sums: u64[], x: f32[], data: u64[], tiny: f32, steps: u64, at: u64) {
+    for step in 0..steps {
+        factor = f32(1.0)
+        if step == at { factor = tiny }
+        for i in 0..limits.len {
+            if x[i] * factor > f32(0.5) { limits[i] = 16 } else { limits[i] = 9 }
+        }
+        for i in 0..sums.len {
+            sums[i] = sums[i] * 5 + roundsMore(limits[i])
+        }
+        for i in 0..limits.len { limits[i] = 19 + (limits[i] >> 5) }
+    }
+}
+
 // Both loops would trap in step AT. The first one decides the message.
 fn twoTraps(mut w: u32[], mut q: u32[], a: u32[], steps: u64) {
     for step in 0..steps {
@@ -611,7 +694,7 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
         w[n - 1] = u32(at + 1)
         twoTraps(mut w, mut q, a, steps)
     }
-    if name == "leftLimit" {
+    if name == "leftLimit" || name == "leftBreak" || name == "leftBranch" || name == "leftSkip" || name == "leftReturn" {
         limits = array(n)
         sums = array(n)
         x = f32s(n)
@@ -623,7 +706,11 @@ fn wordScenario(name: string, n: u64, steps: u64, at: u64) {
         }
         for i in 0..16 { data[i] = i * i }
         x[n / 3] = tiny
-        leftLimit(mut limits, mut sums, x, data, tiny, steps, at)
+        if name == "leftLimit" { leftLimit(mut limits, mut sums, x, data, tiny, steps, at) }
+        if name == "leftBreak" { leftBreak(mut limits, mut sums, x, data, tiny, steps, at) }
+        if name == "leftBranch" { leftBranch(mut limits, mut sums, x, data, tiny, steps, at) }
+        if name == "leftSkip" { leftSkip(mut limits, mut sums, x, data, tiny, steps, at) }
+        if name == "leftReturn" { leftReturn(mut limits, mut sums, x, data, tiny, steps, at) }
         showLongs("sums", sums)
     }
     if name == "outgrow" {

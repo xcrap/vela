@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import unittest
 
+from metal import needs_device
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 SOURCE = HERE / "failure_program.vel"
@@ -33,6 +35,7 @@ def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
 
 
+@needs_device(but=("test_every_scenario_without_a_device", "test_switched_off", "test_variables_never_enable_the_gpu"))
 class Failures(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -45,9 +48,6 @@ class Failures(unittest.TestCase):
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
         cls.expected = {}
-        probe = cls.start(cls.gpu, "rounds", COPIED, VELA_GPU="force", VELA_GPU_TRACE="1")
-        if "reason=device" in probe.stderr:
-            raise unittest.SkipTest("no Metal device")
 
     @staticmethod
     def start(program, scenario, size, **variables):
@@ -113,6 +113,18 @@ class Failures(unittest.TestCase):
                         # The device, queue and library are opened only once.
                         if count != ":2" or point not in ("device", "queue", "library"):
                             self.assertEqual(self.reasons(counts), {reason}, self.trace)
+
+    def test_every_scenario_without_a_device(self):
+        # These two points need no GPU, so a Mac without one runs them as well.
+        scenarios = ("rounds", "subnormal", "nan", "batches", "stopped", "neighbours", "recycled", "workers", "fail", "late",
+                     "divide", "index", "narrow", "byte", "zero")
+        for scenario in scenarios:
+            for size in (COPIED, SHARED):  # the third size only matters to a device
+                for point in ("device:0", "family:0"):
+                    with self.subTest(scenario=scenario, size=size, point=point):
+                        counts, _ = self.same(scenario, size, VELA_GPU_FAIL=point)
+                        self.assertNotIn("dispatch", counts)
+                        self.assertEqual(self.reasons(counts) - {"fork"}, {"device"}, self.trace)
 
     def batched(self):
         """The steps and dispatches of each completed batch."""

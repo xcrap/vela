@@ -19,6 +19,8 @@ import subprocess
 import tempfile
 import unittest
 
+from metal import needs_device
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 SOURCE = HERE / "batch_program.vel"
@@ -71,9 +73,14 @@ WRONG = {
     "storePast": (TRAP, "index {last}, length {last}", {BOUNDS}),
     "twoTraps": (TRAP, "index {last}, length {last}", {BOUNDS, DIVIDE}),
     "outgrow": (TRAP, "u32 out of range", {RANGE}),
-    # BOUNDS here means that a loop ran up to a limit left behind by a fault.
+    # BOUNDS or DIVIDE here means that a loop ran up to a limit left behind by a fault.
     "leftLimit": (0, "", {FLOAT}),
+    "leftBreak": (0, "", {FLOAT}),
+    "leftBranch": (0, "", {FLOAT}),
+    "leftSkip": (0, "", {FLOAT}),
+    "leftReturn": (0, "", {FLOAT}),
 }
+LEFT = ("leftLimit", "leftBreak", "leftBranch", "leftSkip", "leftReturn")
 # These have a check in the step after AT, which also has to exist.
 CHECKED_LATER = ("fadeStopInline", "fadeStopCall", "trapStopInline", "trapStopCall")
 # Repeating the finished steps would end these with a trap instead.
@@ -84,6 +91,8 @@ def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
 
 
+@needs_device(but=("test_an_element_is_reason_enough_to_wait", "test_device_turned_off",
+                   "test_finished_steps_are_not_applied_twice"))
 class Batches(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -95,9 +104,6 @@ class Batches(unittest.TestCase):
                                   capture_output=True, text=True, timeout=240)
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
-        probe = cls.start(cls.gpu, ("inline", COPIED, 1, 0), "force")
-        if "reason=device" in probe.stderr:
-            raise unittest.SkipTest("no Metal device")
 
     @staticmethod
     def start(program, case, mode="", warm=0):
@@ -169,8 +175,14 @@ class Batches(unittest.TestCase):
         def check(case, end, traces):
             self.assertNotRegex(traces["off"], r"(?m)^vela-gpu: (dispatch|batch) ")
 
-        self.run_all([(name, COPIED, 3, 0) for name in (*BATCHED, *WAITING)]
-                     + [(name, COPIED, WRONG_STEPS, 3) for name in WRONG], check, ("off",))
+        # Nothing here needs a GPU, so a Mac without one still compares every
+        # scenario with the ordinary build.
+        names = (*BATCHED, *WAITING)
+        cases = [(name, COPIED, steps, 1) for name in names for steps in COUNTS]
+        cases += [(name, n, 3, 0) for name in names for n in (0, 1, SHARED)]
+        cases += [(name, COPIED, WRONG_STEPS, at) for name in WRONG for at in (0, 4, WRONG_STEPS - 1)]
+        cases += [("phases", 3, 1000, 0), ("breakAt", 2, 700, 444), ("shrink", 5, 8, 0), ("grow", 5, 8, 0)]
+        self.run_all(cases, check, ("off",))
 
     def test_every_number_of_steps(self):
         self.run_all([(name, COPIED, steps, 1) for name in (*BATCHED, *WAITING) for steps in COUNTS], self.survived,
@@ -222,19 +234,19 @@ class Batches(unittest.TestCase):
                      self.went_wrong)
 
     def test_a_fault_ends_with_its_batch(self):
-        # One loop of leftLimit looks for an earlier fault when it starts. After
+        # One loop of each program looks for an earlier fault when it starts. After
         # the batch it runs alone. If the word were still set, it would return
         # at once, and every loop would quietly fall back to the CPU.
         def check(case, end, traces):
             self.went_wrong(case, end, traces)
             trace = traces["force"]
-            alone = re.findall(r"(?m)^vela-gpu: (dispatch|fallback) kernel=\S+ place=leftLimit\b.*?(reason=.*)?$",
+            alone = re.findall(r"(?m)^vela-gpu: (dispatch|fallback) kernel=\S+ place=left\w+\b.*?(reason=.*)?$",
                                trace[GIVEN_UP.search(trace).end():])
             self.assertEqual(alone.count(("dispatch", "")), 3 * case[2] - 1, trace[-1500:])
             # The subnormal number is still there and ends one loop again.
             self.assertEqual([reason for kind, reason in alone if kind == "fallback"], [f"reason={FLOAT}"])
 
-        self.run_all([("leftLimit", n, 9, at) for n in (COPIED, SHARED) for at in (0, 4, 8)], check)
+        self.run_all([(name, n, 9, at) for name in LEFT for n in (COPIED, SHARED) for at in (0, 4, 8)], check)
 
     def test_batches_after_a_failed_one(self):
         def check(case, end, traces):

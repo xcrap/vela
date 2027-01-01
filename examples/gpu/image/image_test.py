@@ -1,18 +1,22 @@
 """Compare every element of the image operations with an independent C program.
 
-The same cases run in an ordinary build and, once the toolchain accepts it, in a
---with-gpu build, where trace lines must show that the device did the work.
+The same cases run in an ordinary build and in a --with-gpu build, where trace
+lines must show that the device did the work.
 """
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
+from metal import mac  # noqa: E402
+
 NAMES = ["premultiply", "grayscale", "lumaPlane", "adjust", "over", "blurRows",
          "blurColumns", "sobel", "convolve", "mandelbrot", "testCard"]
 OP = {name: n for n, name in enumerate(NAMES)}
@@ -149,15 +153,13 @@ class ImageTest(unittest.TestCase):
         self.assertNotIn("Metal", libraries)
 
     def test_device(self):
-        # Once the planner exists, a flagged build that fails is a failure.
-        planner = ROOT / "packages/vela/bootstrap/gpu"
-        if not all((planner / f"{name}.vel").exists() for name in ("main", "shader", "table")):
-            self.skipTest("the GPU planner is not in this checkout")
         probe = self.build("image_probe.vel", "gpu-probe", "--with-gpu")
         example = self.build("main.vel", "gpu-example", "--with-gpu")
         cases = point_cases() + grid_cases()
         # The flagged program must also be right when it never uses the device.
         self.assertNotIn("vela-gpu: dispatch", self.check(probe, cases, VELA_GPU="off", VELA_GPU_TRACE="1"))
+        if mac().reason:
+            self.skipTest("compared on the CPU only, " + mac().reason)
         trace = self.check(probe, cases, VELA_GPU="require", VELA_GPU_TRACE="1")
         trace += self.pipeline(example, VELA_GPU="require", VELA_GPU_TRACE="1")
         self.refusals(probe, VELA_GPU="require")

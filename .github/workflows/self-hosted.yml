@@ -50,6 +50,7 @@ on:
       - 'examples/transport/main.vel'
       - 'packages/vela/src/runtime/*.vel'
       - 'packages/vela/src/hostsys_darwin.s'
+      - 'examples/gpu/**'
       - 'examples/net/**'
       - 'examples/async/pool.vel'
       - 'examples/async/race.vel'
@@ -123,14 +124,17 @@ jobs:
             SQLite.test_result_json_bytes SQLite.test_bad_rows_discard_previous_output \
             SQLite.test_result_growth SQLite.test_plain_fields_and_escape_boundaries
           python3 -B bench/darwin/apps_test.py Builds Reports Native.test_sqlite_fixtures
-      - name: Test --with-gpu, and list each device test that this virtual Mac cannot run
+      - name: Test --with-gpu, and list each device test that this Mac cannot run
         env:
           VELA_DRIVER: self-hosted
+        # The last line says which GPU this Mac has and how many tests ran.
         run: |
-          python3 -B packages/vela/bootstrap/gpu/flag_test.py -v
-          python3 -B packages/vela/bootstrap/gpu/library_test.py -v
-          python3 -B packages/vela/bootstrap/gpu/worker_test.py -v
-          python3 -B packages/vela/bootstrap/gpu/plan_test.py -v
+          cd packages/vela/bootstrap/gpu
+          python3 -B suite.py flag_test.py plan_test.py library_test.py worker_test.py
+      - name: Test batches, shaders, the bridge and the GPU examples, or their fallback without a GPU
+        env:
+          VELA_DRIVER: self-hosted
+        run: python3 -B packages/vela/bootstrap/gpu/suite.py
       - name: Test the standalone archive on Apple Silicon
         run: |
           python3 -B tools/test_standalone.py

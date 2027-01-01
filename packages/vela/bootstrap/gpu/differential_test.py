@@ -3,6 +3,8 @@
     python3 differential_test.py                   a short run for the test suite
     python3 differential_test.py --seeds 100-400   more programs
     python3 differential_test.py --seeds 17 --show print one program
+    python3 differential_test.py --default         large programs in default mode
+    python3 differential_test.py --pieces          longer loops in many command buffers
     python3 differential_test.py --cpu             check the CPU compiler against C
 
 Each program runs about ten cases with different sizes, scalars and contents.
@@ -24,6 +26,7 @@ import tempfile
 import unittest
 
 import fuzz_program
+from metal import mac, needs_device
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -41,7 +44,11 @@ def build(source, path, gpu=False):
     file = path / "fuzz.vel"
     file.write_text(source)
     command = [ROOT / "vela", "build", file, *(["--with-gpu"] if gpu else []), "-o", path / "fuzz"]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180)
+    # A build for tests knows VELA_GPU_PIECE_NS and the failure points.
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+    if gpu == "pieces":
+        environment["VELA_GPU_TEST"] = "1"
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180, env=environment)
     if result.returncode:
         raise BuildError(f"{'GPU' if gpu else 'CPU'} build: {result.stdout}{result.stderr}")
     return path / "fuzz", result.stderr
@@ -60,7 +67,13 @@ def run(program, cases, gpu=None):
     results, trace, first = [], [], 0
     environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
     if gpu:
-        environment.update(VELA_GPU=gpu, VELA_GPU_TRACE="1")
+        environment["VELA_GPU_TRACE"] = "1"
+    if gpu in ("force", "pieces"):
+        environment["VELA_GPU"] = "force"
+    if gpu == "off":
+        environment["VELA_GPU"] = "off"
+    if gpu == "pieces":
+        environment["VELA_GPU_PIECE_NS"] = "1000"
     while first < cases:
         try:
             done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=environment)
@@ -96,6 +109,11 @@ def shorten(result):
     return f"status {status} {out.split()} {err.strip()!r}"
 
 
+# The generator promises valid programs, so this is its own error. It says
+# nothing about the GPU, but what the seed was meant to test went untested.
+REJECTED = "invalid program, rejected by the ordinary build"
+
+
 class Check:
     """Compare one program. The name of a mode says what runs beside the CPU."""
 
@@ -111,7 +129,8 @@ class Check:
             try:
                 executable, _ = build(source, directory / "cpu")
             except BuildError as error:
-                return str(error), None, stats
+                stats["programs rejected by the ordinary build"] += 1
+                return f"{REJECTED}: {error}", None, stats
             runs.append(run(executable, count)[0])
             stats["cases"] += count
             stats["traps"] += sum(status == 70 for _, status, _ in runs[0])
@@ -120,18 +139,29 @@ class Check:
                 runs.append(run(build_c(fuzz_program.c(program), directory / "c"), count)[0])
             if "gpu" in self.modes:
                 try:
-                    executable, _ = build(source, directory / "gpu", gpu=True)
+                    executable, _ = build(source, directory / "gpu", gpu="pieces" if "pieces" in self.modes else True)
                 except BuildError as error:
                     return str(error), None, stats
-                results, trace = run(executable, count, "force")
-                names.append("gpu")
-                runs.append(results)
+                trace = []
+                # The first run in default mode may end before its kernels
+                # are compiled. The second one finds them in Metal's cache.
+                for mode in ("default", "default again") if "default" in self.modes else ("pieces",) if "pieces" in self.modes else ("off",) if "off" in self.modes else ("force",):
+                    results, lines = run(executable, count, mode)
+                    names.append(f"gpu ({mode})")
+                    runs.append(results)
+                    trace += lines
+                stats["loops in pieces"] += sum(" pieces=" in line for line in trace)
+                ran = {line.split()[1] for line in trace}
+                stats["programs on the device"] += bool(ran & {"dispatch", "batch"})
+                stats["programs with a batch"] += "batch" in ran
                 for line in trace:
                     words = line.split()
                     if words[1] == "dispatch":
                         stats["dispatches"] += 1
                     elif words[1] == "batch":
                         stats["batches"] += 1
+                    elif words[1] == "fallback" and "reason=library" in words:
+                        return f"GPU build: {line}", None, stats
                     elif words[1] == "fallback":
                         stats["fallback " + next((w for w in words if w.startswith("reason=")), "reason=?")] += 1
             found = difference(names, runs)
@@ -144,6 +174,8 @@ def statements(body, path=()):
     for i, s in enumerate(body):
         yield path + (i,)
         for part, value in enumerate(s):
+            if s[0] == "do" and part != 5:
+                continue  # A call keeps its arguments.
             if isinstance(value, list) and value and isinstance(value[0], list):
                 yield from statements(value, path + (i, part))
 
@@ -224,7 +256,7 @@ def candidates(program, case):
 
 def kind(message):
     """Keep a reduction on the same sort of failure."""
-    return "build" if " build: " in message else "timeout" if "timeout" in message else "result"
+    return REJECTED if message.startswith(REJECTED) else "build" if " build: " in message else "timeout" if "timeout" in message else "result"
 
 
 def shrink(check, program, message, case, limit=250):
@@ -240,8 +272,7 @@ def shrink(check, program, message, case, limit=250):
                 found, where, _ = check(smaller)
             except (subprocess.SubprocessError, KeyError, IndexError):
                 continue
-            # Deleting a declaration breaks both builds. That is not the failure.
-            if found and kind(found) == kind(message) and not (kind(found) == "build" and "CPU build" in found and "CPU build" not in message):
+            if found and kind(found) == kind(message):
                 program, message, case, progress = smaller, found, where, True
                 break
     return program, message, tried
@@ -249,10 +280,10 @@ def shrink(check, program, message, case, limit=250):
 
 def examine(seed, modes, reduce=True):
     check = Check(modes)
-    program = fuzz_program.generate(seed)
+    program = fuzz_program.generate(seed, "large" if "default" in modes else "medium" if "pieces" in modes else None)
     message, case, stats = check(program)
     if message:
-        if reduce:
+        if reduce and kind(message) != REJECTED:
             program, message, _ = shrink(check, program, message, case)
         FAILURES.mkdir(parents=True, exist_ok=True)
         (FAILURES / f"{seed}.vel").write_text(f"// seed {seed}, {' '.join(message.split())}\n" + fuzz_program.vela(program))
@@ -272,25 +303,11 @@ def sweep(seeds, modes, jobs=3, reduce=True, report=say):
             if message:
                 failed.append((seed, message))
                 report(f"seed {seed}: {message}\n  {FAILURES / f'{seed}.vel'}")
-    report(f"{len(seeds)} programs, {len(failed)} failures, " + ", ".join(f"{v} {k}" for k, v in sorted(total.items())))
+    rejected = [seed for seed, message in failed if kind(message) == REJECTED]
+    report(f"{len(seeds)} programs, {len(failed) - len(rejected)} failures, " + ", ".join(f"{v} {k}" for k, v in sorted(total.items())))
+    if rejected:
+        report(f"ERROR IN THE GENERATOR: {len(rejected)} programs are not valid Vela and tested nothing, seeds {rejected}")
     return failed, total
-
-
-def missing_device():
-    """Say why there is no GPU to compare with, or return nothing.
-
-    Only a machine without a Metal device may skip these tests. A failed
-    build or a refused loop is an error of the compiler or the bridge."""
-    source = "fn f(a: u32[], mut b: u32[]) {\n    for i in 0..a.len { b[i] = a[i] + u32(1) }\n}\nfn main() {\n    a = u32s(5000)\n    b = u32s(5000)\n    f(a, mut b)\n    print(b[4999])\n}\n"
-    with tempfile.TemporaryDirectory() as directory:
-        program, _ = build(source, Path(directory) / "gpu", gpu=True)
-        environment = dict(os.environ, VELA_GPU="force", VELA_GPU_TRACE="1")
-        done = subprocess.run([program], capture_output=True, text=True, timeout=60, env=environment)
-    if "reason=device" in done.stderr:
-        return "no Metal device"
-    if "vela-gpu: dispatch" not in done.stderr:
-        raise AssertionError(f"a trivial loop was not dispatched: {done.stderr.strip()}")
-    return None
 
 
 class Differential(unittest.TestCase):
@@ -299,10 +316,14 @@ class Differential(unittest.TestCase):
         self.assertEqual(failed, [])
         self.assertGreater(total["cases"], 100)
 
+    def test_rewritten_programs_without_the_device(self):
+        failed, total = sweep(range(100, 124), ("gpu", "off"), report=lambda text: None)
+        self.assertEqual(failed, [])
+        self.assertEqual(total["programs on the device"], 0)
+        self.assertGreater(total["fallback reason=off"], 50)
+
+    @needs_device()
     def test_gpu_agrees_with_cpu(self):
-        reason = missing_device()
-        if reason:
-            self.skipTest(reason)
         failed, total = sweep(range(100, 124), ("gpu",), report=lambda text: None)
         self.assertEqual(failed, [])
         self.assertGreater(total["dispatches"], 50)
@@ -317,36 +338,63 @@ HOSTILE = {
     "stop": (1, {"steps": 9}),
     "stale": (0, {"spin": 3, "halve": 0, "stale": 0}),
     "reach": (70, {"reach": 0}),
+    "spill": (0, {"spill": 0}),
+    "leave": (0, {"leave": 0}),
+    "hollow": (70, {}),
+    "narrowing": (70, {}),
+    "level": (0, {"hollow": 0}),
+    "late": (0, {"late": 0}),
+    "later": (70, {"late": 0}),
+    "fade": (0, {"fade": 8}),
 }
 
 
 class Hostile(unittest.TestCase):
+    @needs_device()
     def test_fixed_programs(self):
-        reason = missing_device()
-        if reason:
-            self.skipTest(reason)
         source = (HERE / "hostile_program.vel").read_text()
         with tempfile.TemporaryDirectory(prefix="vela-gpu-hostile-") as directory:
             cpu, _ = build(source, Path(directory) / "cpu")
             gpu, _ = build(source, Path(directory) / "gpu", gpu=True)
+            pieces, _ = build(source, Path(directory) / "pieces", gpu="pieces")
+            split = 0
             for name, (status, expected) in HOSTILE.items():
                 want = self.launch(cpu, name)
                 self.assertEqual(want.returncode, status, name)
-                for mode in ("force", "default"):
+                for mode in ("force", "default", "pieces"):
                     with self.subTest(name=name, mode=mode):
-                        got = self.launch(gpu, name, mode)
+                        got = self.launch(pieces if mode == "pieces" else gpu, name, mode)
+                        split += len(re.findall(r" pieces=\d+", got.stderr))
                         self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
-                        if mode == "force":
-                            kind = "batch" if "steps" in expected else "dispatch"
+                        self.assertNotIn("reason=library", got.stderr)
+                        if mode != "default":
+                            kind = "batch" if {"steps", "hollow", "late", "fade"} & set(expected) else "dispatch"
                             ran = Counter(re.findall(rf"^vela-gpu: {kind} .*?place=(\w+)", got.stderr, re.M))
                             self.assertEqual({place: ran[place] for place in expected}, expected)
+            self.assertGreater(split, 50, "hardly any loop ran in pieces")
+
+    def test_fixed_programs_without_the_device(self):
+        source = (HERE / "hostile_program.vel").read_text()
+        with tempfile.TemporaryDirectory(prefix="vela-gpu-hostile-") as directory:
+            cpu, _ = build(source, Path(directory) / "cpu")
+            gpu, _ = build(source, Path(directory) / "gpu", gpu=True)
+            for name, (status, _) in HOSTILE.items():
+                with self.subTest(name=name):
+                    want, got = self.launch(cpu, name), self.launch(gpu, name, "off")
+                    self.assertEqual(want.returncode, status)
+                    self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
+                    self.assertNotRegex(got.stderr, r"(?m)^vela-gpu: (dispatch|batch) ")
 
     def launch(self, program, name, mode=None):
         environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
         if mode:
             environment["VELA_GPU_TRACE"] = "1"
-        if mode == "force":
-            environment["VELA_GPU"] = mode
+        if mode in ("force", "pieces"):
+            environment["VELA_GPU"] = "force"
+        if mode == "off":
+            environment["VELA_GPU"] = "off"
+        if mode == "pieces":
+            environment["VELA_GPU_PIECE_NS"] = "1000"
         return subprocess.run([program, name], capture_output=True, text=True, timeout=120, env=environment)
 
 
@@ -355,6 +403,8 @@ def main():
     parser.add_argument("--seeds", default="1-50")
     parser.add_argument("--cpu", action="store_true", help="compare only the CPU build with C")
     parser.add_argument("--all", action="store_true", help="compare the CPU, the GPU and C")
+    parser.add_argument("--default", action="store_true", help="large programs without VELA_GPU=force")
+    parser.add_argument("--pieces", action="store_true", help="longer loops, each cut into many pieces")
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--no-shrink", action="store_true")
     parser.add_argument("--show", action="store_true", help="print the programs and stop")
@@ -363,16 +413,21 @@ def main():
     seeds = range(int(first), int(last or first) + 1)
     if options.show:
         for seed in seeds:
-            print(fuzz_program.vela(fuzz_program.generate(seed)))
+            print(fuzz_program.vela(fuzz_program.generate(seed, "large" if options.default else "medium" if options.pieces else None)))
         return 0
     modes = ("c",) if options.cpu else ("c", "gpu") if options.all else ("gpu",)
+    if options.default:
+        modes += ("default",)
+    if options.pieces:
+        modes += ("pieces",)
     if "gpu" in modes:
-        reason = missing_device()
+        reason = mac().reason
         if reason:
             print(reason, file=sys.stderr)
             return 2
     failed, _ = sweep(seeds, modes, options.jobs, not options.no_shrink)
-    return 1 if failed else 0
+    # 1 means a difference, 3 that only the generator was wrong.
+    return 1 if any(kind(message) != REJECTED for _, message in failed) else 3 if failed else 0
 
 
 if __name__ == "__main__":

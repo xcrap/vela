@@ -150,6 +150,88 @@ fn reach(mut o: u32[], a: u32[], n: u64) {
     }
 }
 
+// The rows of the second grid have no columns, but each of them loads an
+// element first. Row 4 has none to load.
+fn hollow(a: u32[], mut o: u32[], mut c: u32[], rows: u64, from: u64, columns: u64, count: u64) {
+    for step in 0..count {
+        for i in 0..c.len { c[i] = c[i] * u32(3) + u32(step & 255) }
+        for y in 0..rows {
+            t = a[y] + u32(1)
+            for x in from * step..columns { o[y * columns + x] = t * u32(3) }
+        }
+    }
+}
+
+// Leave the loop itself, which only the CPU can do in order.
+fn leave(a: u32[], mut o: u32[]) {
+    for i in 0..a.len {
+        if a[i] == u32(77) { break }
+        o[i] = a[i] + u32(1)
+    }
+}
+
+// The device flushes one product to zero and would take the branch, while the
+// CPU does not. That store lies past the end of o, where no rollback reaches.
+fn spill(mut o: u32[], x: f32[], k: u64) {
+    for i in 0..x.len {
+        if x[i] * f32(0.5) == f32(0.0) { o[i + k] = u32(7) }
+    }
+}
+fn spills(n: u64) -> u64 {
+    total = 0
+    for k in 1..40 {
+        left = u32s(n)
+        o = u32s(n)
+        right = u32s(n)
+        x = f32s(n)
+        for i in 0..n { x[i] = f32(1.0) }
+        x[n - 1] = f32FromBits(u32(0x00800000))
+        spill(mut o, x, k * k)
+        for v in left { total = total + u64(v) }
+        for v in right { total = total + u64(v) }
+        for v in o { total = total + u64(v) }
+    }
+    return total
+}
+
+// From some step on the rows have no columns, and from that step on the last
+// row has no element to load.
+fn late(a: u32[], mut o: u32[], mut c: u32[], count: u64) {
+    for step in 0..count {
+        for i in 0..c.len { c[i] = c[i] * u32(3) + u32(step & 255) }
+        for y in 0..100 {
+            t = a[y + step] + u32(1)
+            for x in step..30 { o[y * 30 + x] = t * u32(3) }
+        }
+    }
+}
+
+// The last element of f becomes subnormal in one of the last steps. By then
+// the batch has changed every array many times.
+fn fade(mut a: u32[], mut b: u8[], mut c: u64[], mut f: f32[], count: u64) {
+    for step in 0..count {
+        for i in 0..a.len { a[i] = a[i] * u32(3) + u32(step & 255) }
+        for i in 0..b.len { b[i] = (b[i] * 5 + u64(a[i])) & 255 }
+        for i in 0..c.len { c[i] = (c[i] ^ u64(a[i])) * 1099511628211 + b[i] }
+        for i in 0..f.len { f[i] = f[i] * f32(0.5) }
+    }
+}
+fn fades(n: u64, count: u64, spare: u64) {
+    a = u32s(n)
+    b = heap(n)
+    c = array(n)
+    f = f32s(n)
+    for i in 0..n { f[i] = f32(1.0) }
+    f[n - 1] = f32FromBits(u32((count - 1 + spare) << 23))
+    for round in 0..3 { fade(mut a, mut b, mut c, mut f, count) }
+    show("a", a)
+    h = 7
+    for x in b { h = mix(h, x) }
+    for x in c { h = mix(h, x) }
+    for x in f { h = mix(h, u64(f32Bits(x))) }
+    print(h)
+}
+
 fn mix(h: u64, x: u64) -> u64 { return (h ^ x) * 1099511628211 }
 
 fn show(name: string, a: u32[]) {
@@ -242,6 +324,45 @@ fn main() {
         v[n - 1] = f32FromBits(u32(0x00800000))
         stale(mut v, mut c, mut o, 3)
         show("o", o)
+    }
+    if name == "spill" {
+        for n in 1..16 { print(spills(n * 20000)) }
+    }
+    if name == "leave" {
+        a = u32s(5000)
+        o = u32s(5000)
+        a[3000] = u32(77)
+        leave(a, mut o)
+        show("o", o)
+    }
+    // No columns in any step, none from the second step on, and enough rows
+    // to trap in the first step or only to come close.
+    if name == "hollow" || name == "narrowing" || name == "level" {
+        a = u32s(4)
+        o = u32s(70000)
+        c = u32s(70000)
+        if name == "level" { hollow(a, mut o, mut c, 4, 9, 9, 5) }
+        show("c", c)
+        if name == "narrowing" { hollow(a, mut o, mut c, 100, 9, 9, 5) }
+        if name == "hollow" { hollow(a, mut o, mut c, 100, 0, a.len - 4, 5) }
+        show("o", o)
+    }
+    if name == "late" || name == "later" {
+        size = 200
+        if name == "later" { size = 129 }
+        a = u32s(size)
+        for i in 0..size { a[i] = u32(i * 7) }
+        o = u32s(70000)
+        c = u32s(70000)
+        late(a, mut o, mut c, 40)
+        show("o", o)
+        show("c", c)
+    }
+    if name == "fade" {
+        for spare in 0..3 {
+            fades(60000, 30, spare)
+            fades(300007, 30, spare)
+        }
     }
     if name == "reach" {
         a = u32s(200000)

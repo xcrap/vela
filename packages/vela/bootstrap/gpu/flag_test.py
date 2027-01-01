@@ -6,12 +6,10 @@
 With --baseline, also compare ordinary listings and executables with another
 built checkout, such as the commit before a change to the toolchain.
 
-Every physical Mac must dispatch. A virtual one, such as a CI runner, may have
-no usable GPU. The tests that need one are then skipped with the reason that
-the program itself gave for staying on the CPU.
+The tests that need a GPU are skipped only if Metal itself, asked by metal.py,
+lists no device that meets the requirements.
 """
 from concurrent.futures import ThreadPoolExecutor
-import functools
 import json
 import os
 from pathlib import Path
@@ -22,6 +20,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from metal import mac
 
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
@@ -53,19 +53,6 @@ def triple_sum():
     for i in range(100000):
         total = (total * 31 + (i * 40503 * 3 + 1) % 2**32) % 2**64
     return f"{total}\n"
-
-
-@functools.cache
-def missing_device(program):
-    """Why a virtual machine cannot run the program's loop on a GPU, if so."""
-    done = subprocess.run(["sysctl", "-n", "kern.hv_vmm_present"], capture_output=True, text=True)
-    if done.stdout.strip() != "1":
-        return None
-    done = subprocess.run([program], env={"HOME": os.environ["HOME"], "VELA_GPU": "force", "VELA_GPU_TRACE": "1"},
-                          capture_output=True, text=True, timeout=300)
-    if "vela-gpu: dispatch " in done.stderr:
-        return None
-    return "no usable GPU in this virtual machine: " + done.stderr.strip().split("\n")[0]
 
 
 def clean(text):
@@ -482,15 +469,14 @@ class Flagged(Case):
         self.vela("build", self.source, *args, **env)
         return self.work / "out"
 
-    def require_device(self, program):
-        reason = missing_device(program)
-        if reason:
-            self.skipTest(reason)
+    def require_device(self):
+        if mac().reason:
+            self.skipTest(mac().reason)
 
     def test_dispatch(self):
         out = self.built("--with-gpu", "-o", "out")
         self.assertIn("Metal.framework", self.libraries(out))
-        self.require_device(out)
+        self.require_device()
         run = lambda **env: subprocess.run([out], env={"HOME": os.environ["HOME"], **env}, capture_output=True,
                                            text=True, timeout=120)
         done = run(VELA_GPU="require", VELA_GPU_TRACE="1")
@@ -529,7 +515,7 @@ fn main() {
 }
 """)
         self.vela("build", file, "--with-gpu", "-o", "gpu")
-        self.require_device(self.work / "gpu")
+        self.require_device()
         self.vela("build", file, "-o", "cpu")
         for word, status, fallbacks in (("", 0, 0), ("fail", 1, 0), ("trap", 70, 0), ("fault", 70, 1)):
             env = {"HOME": os.environ["HOME"], "VELA_GPU": "force", "VELA_GPU_TRACE": "1"}
@@ -648,7 +634,7 @@ fn main() {
 
 def complete():
     parts = [ROOT / "packages/vela/bootstrap/gpu/main.vel"]
-    parts += [ROOT / f"tools/darwin/gpu/{name}.m" for name in ("bridge", "batch", "encode", "device", "trace", "memory", "buffers")]
+    parts += [ROOT / f"tools/darwin/gpu/{name}.m" for name in ("bridge", "batch", "stream", "encode", "device", "trace", "memory", "buffers")]
     return all(path.is_file() for path in parts)
 
 

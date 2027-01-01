@@ -8,7 +8,7 @@
 
 A plain build contains no GPU code and links no GPU framework. A manifest, an import, a device or an environment variable cannot turn the flag on. A `--with-gpu` after `--` belongs to the program. The compiler itself always runs on the CPU.
 
-The flag works with `vela build` and `vela run` on Apple Silicon and needs the Xcode Command Line Tools. Running on the device needs macOS 15 or later. The flag cannot be combined with `--native`, `--package`, `--target`, `--sysroot`, `import sqlite`, `VELA_DRIVER=legacy` or `VELA_DRIVER=reference`. These combinations stop with an error before anything is built.
+The flag works with `vela build` and `vela run` on Apple Silicon and needs the Xcode Command Line Tools. Running on the device needs macOS 15 or later and a Metal device of the family Apple7 or newer, which every Mac with Apple silicon has. A virtual Mac may list no device or one without that family. All loops then run on the CPU. The flag cannot be combined with `--native`, `--package`, `--target`, `--sysroot`, `import sqlite`, `VELA_DRIVER=legacy` or `VELA_DRIVER=reference`. These combinations stop with an error before anything is built.
 
 ## A loop that fits
 
@@ -134,6 +134,12 @@ vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 
 A group of steps prints one `batch` line with the number of steps and dispatches instead of a line for each loop. `steps` is the number of steps that were offered. If the step loop ends early with `break`, only `dispatches` shows how much ran. Both kinds of lines are printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
 
+`reason=device` means that this Mac has no device that Vela can use. The line then ends with one of these details:
+
+- `detail=no_Metal_device` if Metal lists none.
+- `detail=unsupported_device_NAME,_which_lacks_Apple7` with the name of the device. Spaces in it become underscores.
+- `detail=macOS_15_or_later_is_required`.
+
 A worker process prints one fallback with `reason=fork` for each loop it meets. It prints a summary only if it fails. A program that leaves through `linuxsys.osExit` prints none.
 
 Without `VELA_GPU`, a loop waits for its shader only for a fraction of the time that the CPU would need. A short program such as the example above can therefore end without using the device.
@@ -189,6 +195,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 | A failed bounds check, division or conversion stops the program like an ordinary build | Checked by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) at three sizes |
 | A failure of the device, shader, memory or command leaves the inputs intact and the CPU finishes the loop | Checked with injected failures by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) and [bridge_test.py](../tools/darwin/gpu/bridge_test.py) |
 | Grouped time steps give the same result as single ones, also when a step fails, stops the program or reads its arrays | Checked by [batch_test.py](../packages/vela/bootstrap/gpu/batch_test.py) |
+| Without a usable device the [examples](../examples/gpu/) give the ordinary result, and `VELA_GPU=require` stops them with status 70 | Checked by [fallback_test.py](../packages/vela/bootstrap/gpu/fallback_test.py) |
 | Loops of standard modules and the bundled HTTP package never become GPU code | Checked by [library_test.py](../packages/vela/bootstrap/gpu/library_test.py) |
 | Worker processes give the same result on the CPU while their parent uses the device | Checked by [worker_test.py](../packages/vela/bootstrap/gpu/worker_test.py) |
 | A real device loss or GPU timeout during a command | Open, only simulated |

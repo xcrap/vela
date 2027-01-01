@@ -157,9 +157,9 @@ fn kernel(
     if plans[r+4] == 2 { spelling.add(mut out, margin + "uint2 at [[thread_position_in_grid]])\n{") }
     else { spelling.add(mut out, margin + "uint at [[thread_position_in_grid]])\n{") }
     // A kernel of a batch may find arrays that an earlier one left unfinished.
-    // Only a loop limit taken from them could then keep it busy for long, so
-    // only a kernel with such a limit looks for a fault first, and only if a
-    // batch uses it.
+    // Only if they decide how long its loops run could it then be busy for
+    // long, so only such a kernel looks for a fault first, and only if a batch
+    // uses it.
     //
     // Keep this a plain read. In a kernel with little work, 16.8 million
     // threads took 1.13 ms without a read, 1.20 ms with this one and 6.91 ms
@@ -169,7 +169,8 @@ fn kernel(
     // the same kernel may set the word during the read. Either value is fine
     // then, because after a fault the program discards all of it, and a fault
     // missed here only wastes time.
-    steered = facts.steered(nodes, links, b, bodyOf(nodes, outer), nodes[5*outer+1])
+    inside = bodyOf(nodes, outer)
+    steered = facts.loops(nodes, inside) && facts.steered(nodes, links, b, inside, nodes[5*outer+1])
     for j in 0..plans[r+8] {
         if facts.repeats(d, nodes, plans[r+9+3*free+j]) { steered = true }
     }
@@ -212,8 +213,8 @@ fn kernel(
     }
     spelling.append(mut out, body)
     spelling.add(mut out, "\n}\n")
-    plans[r+6] = 0
-    if p[3] != 0 { plans[r+6] = 1 }
+    plans[r+6] = plans[r+6] & 16
+    if p[3] != 0 { plans[r+6] = plans[r+6] | 1 }
 }
 
 // Write one Metal source for every plan. Each helper and function appears
