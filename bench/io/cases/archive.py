@@ -10,7 +10,7 @@ import gzip
 import random
 
 from corpus import get
-from harness import HERE, Case
+from harness import HERE, Case, store
 import hostile
 
 SIZE = {"small": 1 << 20, "full": 15 << 20}
@@ -41,7 +41,7 @@ def part(ctx, name):
         else:
             with whole.open("rb") as file:
                 data = file.read(size)
-        path.write_bytes(data)
+        store(path, data)
     return path
 
 
@@ -67,7 +67,7 @@ def cases(ctx):
         if present(ctx, "gunzip"):
             small = ctx.data / f"archive-{name}-{ctx.scale}.gz"
             if not small.exists():
-                small.write_bytes(gzip.compress(body, 6, mtime=0))
+                store(small, gzip.compress(body, 6, mtime=0))
             yield Case(f"gunzip {name}", {
                 "vela": [ctx.bin / "archive_gunzip", small, out], "rust": [ctx.bin / "codec", "gunzip", small, out],
                 "libdeflate-gzip": [TOOL, "-d", "-c", small], "gzip": ["/usr/bin/gzip", "-d", "-c", small]},

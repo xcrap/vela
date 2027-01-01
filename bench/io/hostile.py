@@ -24,12 +24,34 @@ BY_DESIGN = {
 }
 # A statement before each call, for functions that need an open resource.
 PRELUDE = {"user_9600_batch_window": "opened = batch.windowOpen(65536)"}
-# Kernels that need consistent tables, which random values never form. Each file
-# builds such state between unmapped pages and fails if a kernel never ran.
-TESTED_BY = {
-    "user_9600_flate_pack": "packages/vela/tests/io_compress.c",
-    "user_9600_flate_inflate": "packages/vela/tests/io_inflate.c",
-    "user_9600_regex_": "packages/vela/tests/io_regex/guard.c",
+# Parts of a workspace whose owner documents that kernels may leave anything
+# there: constants of the module that hold the start, the end and the least
+# length of a workspace. Everything else has to match the body, word for word.
+SCRATCH = {
+    "user_9600_flate_packLengths": (("packTree", "packRows", "packWords"), ("packScratch", "packWords", "packWords")),
+    "user_9600_flate_pack": (("packScratch", "packWords", "packWords"),),
+}
+# Output buffers that count only up to the position in the first word of another
+# argument. A kernel may store whole words, so bytes behind that can differ.
+ENDS = {"user_9600_flate_packWrite": ("out", "work")}
+# Kernels that may stop anywhere and leave the rest to Vela code. Both builds
+# finish the work first, and only then are the results compared. Bits that were
+# read ahead are counted back, because either side may hold more of them.
+FINISH = {"user_9600_flate_inflateFast": """status = flate.inflateRun(mut {s}, {data}, mut {out})
+print(status)
+if status < 4 {{  // After an error the position and the output mean nothing.
+    print({s}[4] * 8 - {s}[3])
+    print(hostileSumUpTo({out}, {s}[5]))
+}}"""}
+# Tables in a workspace that a kernel keeps its own copy of, so that damage to
+# them changes only the answer of the body. Most recorded calls get these words
+# back and are compared in full. Differences in the others are counted and
+# reported apart from the failures, and a crash or a hang still is a failure.
+# Each entry names the argument, the constants around the words to restore and
+# the constants of words to clear, which makes a kernel build its copy again.
+COPIES = {
+    "user_9600_flate_inflateFast": ("s", (), ("inflateJoined",)),
+    "user_9600_flate_pack": ("work", (("packLengthSlot", "packSizes"),), ()),
 }
 LARGEST = 200_000  # elements in one generated buffer
 
@@ -39,7 +61,7 @@ def special(table, symbol):
 
 
 # Runtime routines that a hook may replace, with the built-in that calls them.
-BUILTINS = {"vc_contains": ("", "contains", "contains", ["s: string", "part: string"], "bool")}
+ROUTINES = {"vc_contains": ("", "contains", "contains", ["s: string", "part: string"], "bool")}
 SLOTS = 5  # Program arguments per parameter: size, mode, seed, view start, view length.
 
 
@@ -102,8 +124,8 @@ class Library:
         standard = loader.split("fn standard(", 1)[1].split("\n}", 1)[0]
         for name in re.findall(r'name == "(\w+)"', standard):
             groups.setdefault(name, [name])
-        self.functions, self.records, self.enums = dict(BUILTINS), {}, {}
-        self.home, self.constants = {}, {}
+        self.functions, self.records, self.enums = dict(ROUTINES), {}, {}
+        self.home, self.constants, self.named = {}, {}, {}
         for module, files in groups.items():
             for file in files:
                 self.read(module, runtime / (file + ".vel"), lambda name: (f"user_9600_{module}_{name}", f"{module}.{name}"))
@@ -122,6 +144,8 @@ class Library:
         # Sizes, limits and masks that the code compares with make good arguments.
         found = {int(n.replace("_", ""), 0) for n in re.findall(r"\b(0x[0-9a-f_]+|\d[\d_]*)\b", text)}
         self.constants.setdefault(module, set()).update(n for n in found if n > 2)
+        for name, value in re.findall(r"^const (\w+) = ([\d_]+)\s*$", text, re.M):
+            self.named[module, name] = int(value.replace("_", ""))
         for name, body in re.findall(r"^struct (\w+)\s*\{(.*?)\}", text, re.M | re.S):
             self.records[module, name] = re.findall(r"(\w+)\s*:\s*([\w.]+(?:<[\w.\[\]]+>)?(?:\[\])?)", body)
         for name, body in re.findall(r"^enum (\w+)\s*\{(.*?)\}", text, re.M | re.S):
@@ -160,8 +184,15 @@ fn hostileLine(s: string, start: u64, mut w: u64[]) -> u64 {
     return at + 1
 }
 // Modes: 0 zeros, 1 random, 2 all ones, 3 short lines, 4 small values,
-// 5 ascending, 6 small values with flags.
-fn hostileValue(mode: u64, x: u64, i: u64, top: u64) -> u64 {
+// 5 ascending, 6 small values with flags, 7 lines of equal length, 8 one small
+// value everywhere, 99 from a file, 1000 + n values up to slightly more than n.
+fn hostileValue(mode: u64, seed: u64, x: u64, i: u64, top: u64) -> u64 {
+    if mode == 7 {
+        if (i + 1) % (8 << seed % 5) == 0 { return 10 }
+        return 97 + (x >> 33) % 4
+    }
+    if mode == 8 { return seed % 70 }
+    if mode >= 1000 { return (x >> 30) % (mode - 998) & top }
     if mode == 1 { return (x >> 7) & top }
     if mode == 2 { return top }
     if mode == 3 {
@@ -177,37 +208,65 @@ fn hostileValue(mode: u64, x: u64, i: u64, top: u64) -> u64 {
     return 0
 }
 fn hostileNext(x: u64) -> u64 { return x * 6364136223846793005 + 1442695040888963407 }
+fn hostileFile(n: u64) -> Blob {
+    r = readBlob("recorded" + text(n))
+    if !r.ok { fail(r.error) }
+    return r.value
+}
 fn hostileBytes(w: u64[], k: u64) -> u8[] {
     data = heap(w[k])
+    if w[k + 1] == 99 {
+        raw = hostileFile(w[k + 2])
+        for i in 0..data.len { data[i] = raw[i] }
+        return move data
+    }
     x = hostileNext(w[k + 2])
     mode = w[k + 1]
     for i in 0..data.len {
-        data[i] = hostileValue(mode, x, i, 255)
+        data[i] = hostileValue(mode, w[k + 2], x, i, 255)
         x = hostileNext(x)
     }
     return move data
 }
 fn hostileWords(w: u64[], k: u64) -> u64[] {
     data = array(w[k])
+    if w[k + 1] == 99 {
+        raw = hostileFile(w[k + 2])
+        for i in 0..raw.len { data[i >> 3] = data[i >> 3] | (raw[i] << ((i & 7) * 8)) }
+        return move data
+    }
     x = hostileNext(w[k + 2])
     mode = w[k + 1]
     for i in 0..data.len {
-        data[i] = hostileValue(mode, x, i, 0xffffffffffffffff)
+        data[i] = hostileValue(mode, w[k + 2], x, i, 0xffffffffffffffff)
         x = hostileNext(x)
     }
     return move data
 }
 fn hostileHalves(w: u64[], k: u64) -> u32[] {
     data = u32s(w[k])
+    if w[k + 1] == 99 {
+        raw = hostileFile(w[k + 2])
+        for i in 0..data.len {
+            j = i * 4
+            data[i] = u32(raw[j] | (raw[j + 1] << 8) | (raw[j + 2] << 16) | (raw[j + 3] << 24))
+        }
+        return move data
+    }
     x = hostileNext(w[k + 2])
     mode = w[k + 1]
     for i in 0..data.len {
-        data[i] = u32(hostileValue(mode, x, i, 0xffffffff))
+        data[i] = u32(hostileValue(mode, w[k + 2], x, i, 0xffffffff))
         x = hostileNext(x)
     }
     return move data
 }
 fn hostileText(w: u64[], k: u64) -> string {
+    if w[k + 1] == 99 {
+        r = readFile("recorded" + text(w[k + 2]))
+        if !r.ok { fail(r.error) }
+        return r.value
+    }
     out = ""
     x = hostileNext(w[k + 2])
     // Mode 3 keeps to the letters of the short lines. Others add pattern syntax.
@@ -225,7 +284,7 @@ fn hostileText(w: u64[], k: u64) -> string {
 fn hostileVector(w: u64[], k: u64, mut out: byteVector) {
     x = hostileNext(w[k + 2])
     for i in 0..w[k] {
-        push(mut out, hostileValue(w[k + 1], x, i, 255))
+        push(mut out, hostileValue(w[k + 1], w[k + 2], x, i, 255))
         x = hostileNext(x)
     }
 }
@@ -242,6 +301,24 @@ fn hostileSumVector(data: byteVector) -> u64 {
 fn hostileSumWords(data: u64[]) -> u64 {
     h = 14695981039346656037 + data.len
     for c in data { h = (h ^ c) * 1099511628211 }
+    return h
+}
+fn hostileSumUpTo(data: u8[], position: u64) -> u64 {
+    end = data.len
+    if position < end { end = position }
+    return hostileSum(view(data, 0, end)) + position
+}
+fn hostileSumTo(data: u8[], words: u64[]) -> u64 {
+    if words.len == 0 { return hostileSum(data) }
+    return hostileSumUpTo(data, words[0])
+}
+// The same without two ranges, if the array is long enough to hold them.
+fn hostileSumBut(data: u64[], length: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    if data.len < length { return hostileSumWords(data) }
+    h = 14695981039346656037 + data.len
+    for i in 0..data.len {
+        if (i < a || i >= b) && (i < c || i >= d) { h = (h ^ data[i]) * 1099511628211 }
+    }
     return h
 }
 fn hostileSumHalves(data: u32[]) -> u64 {
@@ -265,14 +342,16 @@ class Plan:
         if not self.call:
             raise Uncovered("no user call reaches it by name")
         self.kinds, self.setup, self.marks, self.handlers = [], [], [], []
-        self.params = []
+        self.params, self.named, self.items = [], {}, text
         for item in text:
             name, kind = (x.strip() for x in item.split(":", 1))
             changed = name.startswith("mut ")
             self.params.append((self.make(kind), kind, changed))
+            self.named[name.removeprefix("mut ").strip()] = self.params[-1][0]
         known = sorted(n for n in library.constants.get(self.module, ()) if n <= LARGEST)
         self.constants = known or [64]
         self.seeds = []  # argument lists that the kernel accepted
+        self.recorded = []  # real arguments, from recorded.py
         self.shared = [n for n, k, m in self.params if k == "u8[]" and not m]
         self.forms = ["owned"] + (["view", "blob"] if self.shared else []) + (["alias"] if len(self.shared) > 1 else [])
 
@@ -392,6 +471,18 @@ class Plan:
             return [call]
         return [f"r = {call}", *self.show("r", self.result)]
 
+    def total(self, name, kind):
+        """An expression for everything in an array except its scratch areas."""
+        buffer, words = (self.named.get(n) for n in ENDS.get(self.symbol, ("", "")))
+        if name == buffer:
+            return f"hostileSumTo({name}, {words})"
+        ranges = special(SCRATCH, self.symbol) if kind == "u64[]" else None
+        if not ranges:
+            return f"{SUMS[kind]}({name})"
+        known = [[self.library.named[self.module, c] for c in r] for r in ranges]
+        known = (known + [[0, 0, 0]])[:2]
+        return f"hostileSumBut({name}, {known[0][2]}, {known[0][0]}, {known[0][1]}, {known[1][0]}, {known[1][1]})"
+
     def source(self):
         self.slots = {}
         for line in self.setup:
@@ -410,7 +501,11 @@ class Plan:
             lines += [*self.invoke(form), "}"]
         # A stray write shows up in another buffer, now or after more allocation.
         lines += ["for i in 0..4 {", "churn = heap(70000 + i)", "churn[i] = 1", "}"]
-        lines += [f"print({SUMS[k]}({n}))" for n, k in [("before", "u8[]"), ("after", "u8[]"), *self.marks]]
+        finish = special(FINISH, self.symbol)
+        marks = [] if finish else self.marks
+        if finish:
+            lines += ['print("finishing")', finish.format(**self.named)]
+        lines += [f"print({self.total(n, k)})" for n, k in [("before", "u8[]"), ("after", "u8[]"), *marks]]
         lines += ["}", "fn main() {", "jobs = readFile(arg(1))?", "at = 0", "done = 0", "while at < jobs.len {",
                   f"w = array({2 + SLOTS * len(self.kinds)})", "at = hostileLine(jobs, at, mut w)",
                   'print("call " + text(done))', "hostileCall(w)", "done = done + 1", "}"]
@@ -434,7 +529,9 @@ class Plan:
         sizes = []
         for kind in self.kinds:
             pick = rng.random()
-            if pick < .3:
+            if pick < .15 and kind != "string":  # Wide loops need long input.
+                sizes.append(rng.choice((2048, 4095, 65536, 65537, 70_000, 131_072)))
+            elif pick < .3:
                 sizes.append(min(LARGEST, rng.choice(self.constants) + rng.choice((-1, 0, 0, 1))))
             elif pick < .45 and kind == "u64[]":  # a workspace is often the largest thing in a module
                 sizes.append(self.constants[-1])
@@ -455,7 +552,10 @@ class Plan:
                     count = rng.choice((count + 1, WORD - 1, WORD - start, 1 << 63))
                 elif rng.random() < .5:
                     count = rng.randrange(count + 1)
-                mode = rng.choice((0, 1, 1, 2, 3, 3, 3, 4, 5, 6, 6))
+                if kind in ("u32[]", "u64[]"):  # Entries are often positions in another array.
+                    mode = rng.choice((0, 1, 2, 4, 5, 6, 6, 8, 8, 1000 + near, 1000 + near))
+                else:
+                    mode = rng.choice((0, 1, 1, 2, 3, 3, 3, 4, 5, 6, 7, 7, 7))
                 values += [size, mode, rng.randrange(1 << 32), start, count]
             else:
                 pick = rng.random()
@@ -487,18 +587,6 @@ def mark(folder, library, symbols):
         plain = re.sub(r"//[^\n]*", lambda m: " " * len(m[0]), text)
         at = plain.index("{", enclosed(plain, start)[1]) + 1
         path.write_text(text[:at] + f'\n    print("declined {symbol}")\n' + text[at:])
-
-
-def deeper_test(root, symbol):
-    """The file with a guard-page test of this kernel, if the checkout has one.
-    The test must name the function or the kernel's entry label."""
-    name = special(TESTED_BY, symbol)
-    path = Path(root, name or "")
-    if not name or not path.exists():
-        return None
-    text = "".join(p.read_text() for p in (path, path.with_suffix(".py")) if p.exists())
-    wanted = [symbol.rsplit("_", 1)[1], label(root, symbol)[0] or symbol]
-    return name if any(re.search(rf"(?<![\w.]){re.escape(w)}(?!\w)", text) for w in wanted) else None
 
 
 # Arguments the checker must refuse, because a kernel has no way to detect them.

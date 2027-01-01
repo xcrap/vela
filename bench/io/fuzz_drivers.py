@@ -78,6 +78,13 @@ def some_bytes(rng, limit=400):
     return bytes(rng.choice(letters) for _ in range(size))
 
 
+def long_bytes(rng):
+    """At least 64 KiB that repeat, and then an end found nowhere else."""
+    unit = some_bytes(rng, 300) or b"x"
+    size = rng.choice((65535, 65536, 65537, 100001, 140000))
+    return (unit * (size // len(unit) + 1))[:size] + some_bytes(rng, 60)
+
+
 class Driver:
     """want may be a value to compare with the printed line or a function that
     judges the line."""
@@ -132,10 +139,15 @@ fn answer(op: u64, data: u8[], other: u8[], number: u64) {
 
     def job(self, rng):
         op, data, other, number = rng.choice("ffflued"), some_bytes(rng), b"", 0
+        far = rng.random() < .03
+        if far:
+            data = long_bytes(rng)
+            if op == "l" and data.count(b"\n") > 3000:
+                op = "f"  # Its answer would take a line for each.
         if op == "f":
-            number = rng.randrange(len(data) + 2)
+            number = rng.randrange(100 if far else len(data) + 2)
             if data and rng.random() < .6:
-                at = rng.randrange(len(data))
+                at = rng.randrange(len(data) - 60 if far else 0, len(data))
                 other = data[at:at + rng.choice((1, 2, 3, 4, 8, 9, 16, 17, 33))]
             else:
                 other = some_bytes(rng, 20)
@@ -151,7 +163,7 @@ fn answer(op: u64, data: u8[], other: u8[], number: u64) {
             lines = data.split(b"\n")
             want = ",".join(map(str, [0] + [len(x) for x in (lines if lines[-1] else lines[:-1])]))
         elif op == "u":
-            number = rng.randrange(len(data) + 1)
+            number = rng.randrange(100 if far else len(data) + 1)
             try:
                 data[number:].decode()
                 want = "true"
@@ -381,15 +393,58 @@ fn answer(op: u64, data: u8[], other: u8[], number: u64) {
             text += rng.choice(("*", "+", "?", "{2}", "{1,3}", "{2,}")) + rng.choice(("", "", "?"))
         return text
 
+    # Searches in long text skip lines, take samples and remember failed
+    # attempts. These patterns lead there, and re needs no exponential time.
+    LONG = ("needle", "needle|timeout", r"needle \d+", r"(?:GET|POST) /\w+", r"error.*timeout", r"[a-z]+ed\b", r"\d{3}-\d{2}",
+            r"needle\s\w+", r"\w+=needle", r"status=5\d\d", r"[^ ]*needle[^ ]*", r"(?:one|two|three) needle", r"x[a-f0-9]{4}z",
+            r"needle.*\d$", r"^GET.*timeout", r"needle\n", r"timeout|status=\d+ needle|error", r"q", r"a[^z]*z|a", r"a(?:aa)*z|a",
+            r"(?:ab)+z|ab", r"e[^~]*~|error|e", r"a(?:aaa)*z|a", r"a(?:bb|a)*z|[ab]")
+    PAIRS = (r"error.*timeout", r"timeout.*needle", r"needle.*error \d", r"error \w+.*=needle", r"[^ ]+=needle.*timeout")
+
+    def long(self, rng):
+        source = rng.choice(self.LONG if rng.random() < .6 else self.PAIRS)
+        slow = "[^z]" in source or "[^~]" in source or ")*z" in source or ")+z" in source
+        size = rng.choice((9000, 12000)) if slow else rng.choice((4095, 16383, 16385, 40000, 70000, 140000))
+        words = [b"GET /index", b"POST /form", b"status=200", b"status=503", b"x12afz", b"555-12", b"walked", b"one", b"two", b"id=7"]
+        rare, every = [b"needle", b"needle 42", b"error", b"timeout", b"key=needle", b"q"], rng.choice((3, 40, 400, 10**9))
+        if slow and rng.random() < .6:
+            line = lambda: rng.choice((b"a", b"ab", b"aaa", b"b", b"e", b"error ")) * rng.randrange(1, 9)  # noqa: E731
+        else:
+            wide = rng.choice((1, 6, 12, 400))
+            plain = lambda: b" ".join(rng.choice(words if rng.randrange(every) else rare) for _ in range(rng.randrange(wide + 1)))  # noqa: E731
+            # Two rare words in one line, in either order and sometimes far apart.
+            both = lambda: b" ".join((rng.choice(rare), b"filler " * rng.choice((0, 1, 9, 200, 400)) + plain(), rng.choice(rare)))  # noqa: E731
+            often = rng.choice((0, .01, .2))
+            line = lambda: both() if rng.random() < often else plain()  # noqa: E731
+        ending, parts, held = rng.choice((b"\n", b"\n", b"\n", b"\r\n", b" ")), [], 0
+        while held < size:
+            parts.append(line() + ending)
+            held += len(parts[-1])
+        data = b"".join(parts)
+        if slow and rng.random() < .3:
+            # Then a long stretch with few matches, each of which reads to its
+            # end. What a search remembers by offset begins to be replaced.
+            data = data[:6000] + b"".join(b"b" * rng.randrange(300, 900) + rng.choice((b"a", b"ab", b"e", b"aa")) for _ in range(230))
+            size = len(data)
+        data = data[:size] if rng.random() < .7 else data + b"needle 1 error timeout z~"
+        return source, data
+
     def job(self, rng):
+        if rng.random() < .04:
+            source, data = self.long(rng)
+            return self.ask(rng, source, data)
         source = "".join(self.part(rng, 2) for _ in range(rng.randrange(1, 5)))
         if rng.random() < .2:
             source += "|" + self.part(rng, 1)
-        many = rng.random() < .4
         letters = rng.choice((b"abc", b"ab\n", b"abc .09\n", bytes(range(256))))
         data = bytes(rng.choice(letters) for _ in range(rng.choice((0, 5, 40, 200))))
         if r"\B" in source:  # re finds no \B in empty text, where the definition has one.
             data = re.sub(rb"\n+", b"\n", data).lstrip(b"\n") or b"a"
+        return self.ask(rng, source, data)
+
+    def ask(self, rng, source, data):
+        """The request and re's answer."""
+        many = rng.random() < .4
         number = rng.randrange(len(data) + 1)
         # Without (?m), $ means the very end, which re spells \Z.
         rule = re.compile(((b"(?m)" + source.encode()) if many else source.encode().replace(b"$", rb"\Z")))

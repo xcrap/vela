@@ -9,11 +9,14 @@ import json
 import os
 from collections import Counter
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
@@ -442,6 +445,13 @@ class Audits(unittest.TestCase):
         self.breaks("failed", lambda r: r["failures"].append({}))
         self.breaks("unknown", lambda r: r.update(schema=1))
 
+    def test_an_unfinished_report_is_never_consistent(self):
+        finished = dict(schema=5, complete=True, planned=len(self.report["rows"]))
+        self.breaks("stopped early, after 2 of 2", lambda r: r.update(finished, complete=False))
+        self.breaks("stopped early, after 2 of an unknown", lambda r: r.update(finished, complete=False, planned=None))
+        self.breaks("do not add up", lambda r: r.update(finished, planned=3))
+        self.assertEqual(verdict.replay(dict(self.report, **finished)), [])
+
 
 class Whole(Base):
     """Drive main() over a small area, including a paired run and the audit."""
@@ -474,6 +484,7 @@ def cases(ctx):
         self.assertEqual(code, 1, text)
         report = json.loads(path.read_text())
         self.assertEqual([r["case"] for r in report["rows"]], ["five"])
+        self.assertEqual([f.get("case") for f in report["failures"]], ["bad"])  # It came after the last row.
         self.assertEqual(len(report["rows"][0]["programs"]["vela"]["sha256"]), 64)
         self.assertIn("python", report["host"]["tools"])
         code, text = self.main("tiny", "--only", "five", "--rounds", 2, "--repeat", 2, "--json", path, "--work", self.ctx.work)
@@ -481,6 +492,79 @@ def cases(ctx):
         code, text = self.main("--audit", path)
         self.assertEqual(code, 0, text)
         self.assertIn("consistent", text)
+        self.assertTrue(json.loads(path.read_text())["complete"])
+        self.assertEqual(json.loads(Path(f"{path}.previous").read_text()), report)
+        self.assertEqual(list(Path(self.dir.name).glob(".*partial")), [])
+
+    def stopped(self, how):
+        """Stop a real run during its second case. Returns the report's path and
+        the process number of the program that was being timed."""
+        folder = Path(self.dir.name)
+        path, mark = folder / "out.json", folder / "pid"
+        path.write_text(json.dumps({"complete": True, "old": 1}))
+        (folder / "cases").mkdir(exist_ok=True)
+        (folder / "cases" / "tiny.py").write_text("""
+from harness import Case
+def build(ctx): pass
+def cases(ctx):
+    return [Case("quick", {"vela": [%r, "-c", "print(5)"]}, b"5\\n"),
+            Case("endless", {"vela": [%r, "-c", "import os, time; open(%r, 'w').write(str(os.getpid())); time.sleep(50)"]}, b"")]
+""" % (PY, PY, str(mark)))
+        run = subprocess.Popen([PY, "-B", "-c", "import sys, pathlib, harness\n"
+                                "harness.LOCK, harness.HERE = sys.argv.pop(1), pathlib.Path(sys.argv.pop(1))\n"
+                                "sys.exit(harness.main())", harness.LOCK, folder, "tiny", "--rounds", "2", "--json", path,
+                                "--work", self.ctx.work], cwd=Path(harness.__file__).parent,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            end = time.monotonic() + 60
+            while not (mark.exists() and mark.read_text()):
+                self.assertIsNone(run.poll())
+                self.assertLess(time.monotonic(), end)
+                time.sleep(.05)
+            run.send_signal(how)
+            run.wait(30)
+        finally:
+            run.kill()
+            run.wait()
+        return path, int(mark.read_text())
+
+    def test_a_killed_run_is_not_mistaken_for_a_finished_one(self):
+        path, timed = self.stopped(signal.SIGKILL)
+        os.kill(timed, signal.SIGKILL)  # Nobody else could.
+        report = json.loads(path.read_text())
+        self.assertFalse(report["complete"])
+        self.assertNotIn("old", report)
+        code, text = self.main("--audit", path)
+        self.assertEqual(code, 1, text)
+        self.assertIn("stopped early", text)
+        self.assertEqual(json.loads(Path(f"{path}.previous").read_text())["old"], 1)
+
+    def test_a_terminated_run_ends_the_program_it_was_timing(self):
+        path, timed = self.stopped(signal.SIGTERM)
+        self.assertFalse(json.loads(path.read_text())["complete"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(timed, 0)
+
+    def test_stored_files_are_whole(self):
+        path = Path(self.dir.name, "a", "input")
+        harness.store(path, b"one")
+        with unittest.mock.patch.object(Path, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            harness.store(path, b"two")  # stopped before the last step
+        self.assertEqual(path.read_bytes(), b"one")
+
+    def test_an_area_without_cases_is_named(self):
+        folder, path = Path(self.dir.name), Path(self.dir.name, "out.json")
+        (folder / "cases").mkdir(exist_ok=True)
+        (folder / "cases" / "later.py").write_text("def build(ctx): pass\ndef cases(ctx): return []\n")
+        with unittest.mock.patch.object(harness, "HERE", folder):
+            code, text = self.main("tiny", "later", "--only", "five", "--rounds", 2, "--json", path, "--work", self.ctx.work)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(json.loads(path.read_text())["empty"], ["later"])
+        self.assertIn("later had no cases", self.main("--audit", path)[1])
+
+    def test_check_saves_nothing_and_says_so(self):
+        with self.assertRaises(SystemExit):
+            self.main("tiny", "--check", "--json", Path(self.dir.name, "out.json"))
 
     def test_check_and_paired(self):
         code, text = self.main("tiny", "--check", "--only", "five", "--work", self.ctx.work)

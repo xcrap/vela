@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fuzz  # noqa: E402
 import fuzz_drivers  # noqa: E402
 import hostile  # noqa: E402
+import recorded  # noqa: E402
 
 HEAD = ".text\n.p2align 2\n"
 # A correct one-byte search, except for the line marked in each variant.
@@ -62,6 +63,41 @@ STRAY = """// hook user_9600_scan_putVarint .Nput
     strb w2, [x0, x3]
     b .Nput_body
 """
+# Never returns, but only for 64 KiB or more with an LF at regular places.
+LOOPS = """// hook user_9600_scan_find .Nfind
+""" + HEAD + """.Nfind:
+    tbnz x0, #63, .Nfind_body
+    ldur x3, [x0, #-8]
+    cmp x3, #16, lsl #12
+    b.lo .Nfind_body
+    ldrb w8, [x0, #127]
+    cmp w8, #10
+    b.ne .Nfind_body
+    ldrb w8, [x0, #255]
+    cmp w8, #10
+1:  b.eq 1b
+    b .Nfind_body
+"""
+# Wrong for one six-letter word, which no random argument spells.
+WORDY = """// hook user_9600_scan_find .Nfind
+""" + HEAD + """.Nfind:
+    ldur x4, [x2, #-8]
+    cmp x4, #6
+    b.ne .Nfind_body
+    ldr w5, [x2]
+    mov w6, #0x656e
+    movk w6, #0x6465, lsl #16
+    cmp w5, w6
+    b.ne .Nfind_body
+    mov x0, #0
+    ret
+"""
+WORKLOAD = ("scan", ("scan.find",), """import scan
+fn main() {
+    data = readBlob(arg(1))?
+    print(scan.find(data, 0, "needle"))
+}
+""", b"some text\n" * 300 + b"a needle\n", "")
 UNKNOWN = "// hook user_9600_scan_missing .Nmissing\n" + HEAD + ".Nmissing:\n    b .Nmissing_body\n"
 
 
@@ -71,6 +107,7 @@ class Planted(unittest.TestCase):
         base = fuzz.ROOT / ".build/io-fuzz"
         base.mkdir(parents=True, exist_ok=True)
         cls.folder = tempfile.TemporaryDirectory(dir=base)
+        Path(cls.folder.name, "found").mkdir()
         cls.addClassCleanup(cls.folder.cleanup)
         cls.root = hostile.copy(fuzz.ROOT, Path(cls.folder.name, "tree"), False)
 
@@ -84,8 +121,8 @@ class Planted(unittest.TestCase):
                 return hooks.uncovered
             (symbol, plan), = hooks.plans.items()
             rng = random.Random(1)
-            found = [o for _ in range(rounds)
-                     for o in hooks.compare(symbol, [plan.arguments(rng) for _ in range(40)])]
+            make = (lambda: recorded.replay(plan, rng)) if plan.recorded else lambda: plan.arguments(rng)
+            found = [o for _ in range(rounds) for o in hooks.compare(symbol, [make() for _ in range(40)])]
             self.assertEqual(len(found), rounds * 40)  # Every call gets an outcome, also after a trap.
             self.answered = sum(a for _, _, a in found)
             return [(c, w) for c, w, _ in found if w not in (None, "trap", "slow")]
@@ -107,6 +144,25 @@ class Planted(unittest.TestCase):
 
     def test_a_stray_write_behind_a_right_answer(self):
         self.assertTrue(self.attack(STRAY))
+
+    def test_a_loop_that_needs_long_regular_input(self):
+        with mock.patch.object(fuzz, "PATIENCE", (2, 1)):
+            found = self.attack(LOOPS)
+        self.assertTrue(found)
+        for arguments, what in found:
+            self.assertIn("processor time and its Vela body did not", what)
+            self.assertGreaterEqual(int(arguments[1]), 65536)
+
+    def test_a_mistake_that_only_recorded_calls_reach(self):
+        self.assertEqual(self.attack(WORDY, 3), [])
+        with mock.patch.object(recorded, "workloads", lambda: [WORKLOAD]):
+            found = self.attack(WORDY, 1)
+        self.assertTrue(found)
+        call, _ = found[0]
+        # The failure is saved whole and can be read back.
+        folder = fuzz.keep(Path(self.folder.name), {"symbol": "user_9600_scan_find", "arguments": call})
+        self.assertEqual((folder / "arguments").read_text().split(), list(call))
+        self.assertIn(b"needle", [p.read_bytes() for p in folder.glob("recorded*")])
 
     def test_a_kernel_that_declines_everything_is_uncovered(self):
         (self.root / "tools/darwin/native/planted.s").write_text(
@@ -130,20 +186,21 @@ class Plans(unittest.TestCase):
             with self.subTest(symbol):
                 hostile.Plan(library, symbol).source()
 
-    def test_placeholders_and_deeper_tests_are_recognized(self):
+    def test_placeholders_are_recognized(self):
         with tempfile.TemporaryDirectory() as folder:
-            native, tests = Path(folder, "tools/darwin/native"), Path(folder, "packages/vela/tests")
+            native = Path(folder, "tools/darwin/native")
             native.mkdir(parents=True)
-            tests.mkdir(parents=True)
             Path(native, "a.s").write_text("// hook user_9600_scan_find .Na\n// hook user_9600_scan_count .Nb\n"
                                            ".Na:\n    b .Na_body\n.Nb:\n    cbz x0, .Nb_body\n    b .Nb_body\n")
             self.assertTrue(hostile.stub(folder, "user_9600_scan_find"))
             self.assertFalse(hostile.stub(folder, "user_9600_scan_count"))
-            self.assertIsNone(hostile.deeper_test(folder, "user_9600_flate_packWrite"))
-            Path(tests, "io_compress.c").write_text("packIndex")
-            self.assertIsNone(hostile.deeper_test(folder, "user_9600_flate_packWrite"))
-            self.assertEqual(hostile.deeper_test(folder, "user_9600_flate_packIndex"), "packages/vela/tests/io_compress.c")
-            self.assertIsNone(hostile.deeper_test(folder, "user_9600_scan_find"))
+
+    def test_functions_behind_a_builtin_can_be_called(self):
+        """Two tables once had one name, which hid sort and thaw from every plan."""
+        library = hostile.Library(fuzz.ROOT)
+        for symbol, call in (("user_9600_scan_sortWords", "sort(mut "), ("user_9600_scan_sortBytes", "sort(mut "),
+                             ("user_9600_scan_private_thawBlob", "thaw("), ("vc_contains", "contains(")):
+            self.assertIn(call, hostile.Plan(library, symbol).source())
 
     def test_arguments_replay_from_a_seed(self):
         plan = hostile.Plan(hostile.Library(fuzz.ROOT), "user_9600_scan_find")
@@ -154,6 +211,106 @@ class Plans(unittest.TestCase):
     def test_unknown_driver_is_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
             fuzz_drivers.ready(hostile.Library(fuzz.ROOT), ["nothing"])
+
+
+class Judging(unittest.TestCase):
+    """What is left out of a comparison stays as small as its rule says."""
+    def test_only_the_named_ranges_are_left_out(self):
+        program = hostile.HELPERS + """
+fn main() {
+    words = array(40)
+    wide = hostileSumBut(words, 32, 4, 8, 20, 24)
+    narrow = hostileSumBut(words, 64, 4, 8, 20, 24)
+    line = ""
+    for i in 0..40 {
+        words[i] = 1
+        if hostileSumBut(words, 32, 4, 8, 20, 24) == wide { line = line + text(i) + " " }
+        if hostileSumBut(words, 64, 4, 8, 20, 24) == narrow { line = line + "short " }
+        words[i] = 0
+    }
+    print(line)
+    bytes = heap(12)
+    for i in 0..12 { bytes[i] = 0 }
+    words[0] = 9
+    until = hostileSumTo(bytes, words)
+    line = ""
+    for i in 0..12 {
+        bytes[i] = 1
+        if hostileSumTo(bytes, words) == until { line = line + text(i) + " " }
+        bytes[i] = 0
+    }
+    print(line)
+}
+"""
+        with tempfile.TemporaryDirectory(dir=fuzz.ROOT / ".build") as folder:
+            source = Path(folder, "sums.vel")
+            source.write_text(program)
+            fuzz.build(fuzz.ROOT, source, Path(folder, "sums"))
+            got = subprocess.run([Path(folder, "sums")], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(got.splitlines(), ["4 5 6 7 20 21 22 23 ", "9 10 11 "])
+
+    def test_a_difference_in_an_own_table_is_counted_and_shown(self):
+        strict, loose = recorded.Call(["1"]), recorded.Call(["2"])
+        loose.strict = False
+        differs, crash = "kernel printed 1 and plain 2", "crashed, status -11 with the kernel and 0 without"
+        hooks = object.__new__(fuzz.Hooks)
+        for symbol, call, what, expected in (
+                ("user_9600_flate_packPrice", strict, differs, differs),
+                ("user_9600_flate_packPrice", loose, differs, fuzz.OWN + differs),
+                ("user_9600_flate_packPrice", loose, crash, crash),
+                ("user_9600_flate_packPrice", ["3"], differs, fuzz.OWN + differs),
+                ("user_9600_scan_find", loose, differs, differs)):
+            hooks.outcomes = lambda *_: iter([(call, what, True)])
+            self.assertEqual([w for _, w, _ in hooks.compare(symbol, [call])], [expected])
+        plan = mock.Mock(recorded=[], seeds=[], arguments=lambda rng: loose)
+        hooks.plans, hooks.uncovered = {"user_9600_flate_packPrice": plan}, []
+        hooks.library = mock.Mock(home={"user_9600_flate_packPrice": ("", "")})
+        hooks.outcomes, failures = lambda _, calls: iter([(loose, differs, True)]), []
+        with contextlib.redirect_stdout(io.StringIO()):
+            own = fuzz.hook_round(hooks, 1, .01, failures)
+        self.assertEqual(failures, [])
+        self.assertEqual(own[0]["symbol"], "user_9600_flate_packPrice")
+        self.assertGreater(own[0]["calls"], 0)
+
+
+class Recorded(unittest.TestCase):
+    def test_parses_whole_calls_and_drops_one_that_was_cut_off(self):
+        plan = mock.Mock(params=[("a", "u8[]", False), ("n", "u64", False), ("t", "u32[]", True)])
+        call = b"record f\n3\n1 2 \n255 \n7\n2\n4294967295 5 \nrecorded\n"
+        found = recorded.parse(b"noise\n" + call + b"record f\n3\n1 2", {"f": plan}, random.Random(1))
+        self.assertEqual([[list(x) if not isinstance(x, int) else x for x in f] for f in found["f"]],
+                         [[[1, 2, 255], 7, [4294967295, 5]]])
+
+    def test_damage_stays_in_range_and_repeats_from_a_seed(self):
+        table = recorded.array("I", range(200))
+        for seed in range(3000):
+            one, two = (recorded.damage(random.Random(seed), table, [64, 200], False) for _ in range(2))
+            self.assertEqual(one, two)
+        self.assertEqual(list(table), list(range(200)))
+
+    def test_tables_often_lead_just_past_their_end(self):
+        """The marking kernel of regex.s looped forever on such a row."""
+        table, near = recorded.array("I", [0, 8, 16, 1 << 31] * 8), [65536, 512, 32]
+        made = [recorded.damage(random.Random(s), table, near, False) for s in range(400)]
+        past = [m for m in made if any(len(m) <= v < len(m) + 9 for v in m)]
+        self.assertGreater(len(past), 100)
+
+
+class Long(unittest.TestCase):
+    """Some kernels and search strategies begin only above 16 or 64 KiB."""
+    def test_scan_and_regex_also_get_long_texts(self):
+        rng = random.Random(2)
+        scan = [fuzz_drivers.Scan().job(rng) for _ in range(3000)]
+        self.assertGreater(sum(len(job[1]) >= 65535 for job in scan), 50)
+        found = [job for job in scan if job[0] == "f" and 60000 < job[4] < len(job[1])]
+        self.assertGreater(len(found), 5)  # A match that lies far in.
+        driver, texts = fuzz_drivers.Regex(), []
+        for _ in range(60):
+            source, data = driver.long(rng)
+            texts.append(data)
+            self.assertEqual(len(driver.ask(rng, source, data)), 5)
+        self.assertGreater(sum(len(t) > 16384 for t in texts), 20)
+        self.assertGreater(sum(max(map(len, t.split(b"\n"))) > 1024 for t in texts), 5)
 
 
 class Flate(unittest.TestCase):

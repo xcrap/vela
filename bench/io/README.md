@@ -15,6 +15,8 @@ python3.12 -B bench/io/hotspots.py bench/homepage/cli.vel sum FILE
 
 Everything they write goes under `.build`.
 
+The harness rewrites its report after every case, so a run that stops early leaves a readable file. Only the last step marks it `complete`, and `--audit` rejects a report without that mark. A finished report that was already there moves to `NAME.previous`. `fuzz.py` does the same with `.build/io-fuzz/report.json`.
+
 ## What a row measures
 
 - CPU time is what the kernel charges to the process and to every child it waited for, startup included. A program that leaves a child running fails, because that child's time would be missing.
@@ -48,10 +50,21 @@ Vela's own side is Vela code plus hand-written ARM64 kernels for some functions 
 
 ## Adding an area
 
-Create `cases/AREA.py` with `build(ctx)`, which compiles the programs, and `cases(ctx)`, which returns `Case` objects. The comments in `harness.py` describe both. Take inputs from `corpus.get(ctx, name)`, which generates them and compares them with pinned hashes. List output files in `fresh`, so that one from an earlier run cannot pass a check. Give the strongest rival you can find, and name it in `native` if it meets the definition above.
+Create `cases/AREA.py` with `build(ctx)`, which compiles the programs, and `cases(ctx)`, which returns `Case` objects. The comments in `harness.py` describe both. Take inputs from `corpus.get(ctx, name)`, which generates them and compares them with pinned hashes. Write any input that later runs reuse with `harness.store`, so that a stopped run cannot leave half of one behind. List output files in `fresh`, so that one from an earlier run cannot pass a check. Give the strongest rival you can find, and name it in `native` if it meets the definition above.
 
 ## Fuzzing
 
-`fuzz.py` has two parts. The first calls every function that a file in `tools/darwin/native` hooks, with lengths, offsets, tables and read-only views that do not fit. It compares a build with kernels to one without. Output, trap message and exit status must match. Functions whose answer only the kernel can know are tested for crashes alone. The report says how many calls each kernel answered itself. A kernel that answers none counts as uncovered, unless `TESTED_BY` in `hostile.py` names a guard-page test that reaches it. Random arguments rarely form the tables that compression and regex kernels need, so those tests stay necessary.
+`fuzz.py` has two parts. The first calls every function that a file in `tools/darwin/native` hooks, with lengths, offsets, tables and read-only views that do not fit. It compares a build with kernels to one without. Output, trap message and exit status must match. Functions whose answer only the kernel can know are tested for crashes alone. The report says how many calls each kernel answered itself, and a kernel that answers none counts as uncovered.
+
+Compression and regex kernels read tables that random values never form. `recorded.py` runs these modules on long, regular input in a copy that prints what each hooked function receives. It replays those calls as they were and with a few entries changed, mostly to values just past the end of a table. A new kernel that needs tables needs a workload there.
+
+Four tables in `hostile.py` name what a comparison leaves out, and every entry weakens the test for that kernel:
+
+- `SCRATCH`: parts of a workspace where the owner documents that a kernel may leave anything.
+- `ENDS`: output behind the position that the call reports.
+- `FINISH`: kernels that may stop anywhere. Vela code finishes the work in both builds before the results are compared. After an error only the status is.
+- `COPIES`: tables that a kernel has its own copy of. If a program forges the table in its workspace, the kernel and the body can answer differently. Most calls get the table back and are compared in full. Differences in the others appear as `OWN TABLE` in the report. They are not failures, but they are real differences from the body.
+
+A call that uses up its processor time in the kernel but not in the Vela body is a failure. Calls that do so in both are listed with their arguments. Owners should keep their guard-page tests, since this fuzzer cannot see a read just past a buffer.
 
 The second part compares the modules with Python's own answers. To add a module, write a `Driver` in `fuzz_drivers.py` and list the functions it needs. It starts once they exist. Each run prints its seed, and each failure prints the command that repeats it.

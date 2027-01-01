@@ -153,8 +153,12 @@ def replay(report):
     """Recompute everything a report claims. Returns the inconsistencies."""
     wrong = []
     seen = {}
-    if report.get("schema") not in (3, 4):
+    if report.get("schema") not in (3, 4, 5):
         return ["unknown report version"]
+    if report["schema"] > 4 and not report["complete"]:
+        wrong.append(f"the run stopped early, after {len(report['rows'])} of {report['planned'] or 'an unknown number of'} rows")
+    elif report["schema"] > 4 and len(report["rows"]) + sum("case" in f for f in report["failures"]) != report["planned"]:
+        wrong.append(f"{len(report['rows'])} rows do not add up to the {report['planned']} that were planned")
     if report["rule"] != RULE:
         wrong.append("the report used a different rule")
     if report["failures"]:
@@ -165,7 +169,7 @@ def replay(report):
         sizes = {len(v) for v in row["samples"].values()}
         rounds = list(range(len(row["order"])))
         # Version 3 took the lock once per round and did not number the rounds.
-        held = [i for h in row["holds"] for i in h["rounds"]] if report["schema"] == 4 else list(range(len(row["holds"])))
+        held = [i for h in row["holds"] for i in h["rounds"]] if report["schema"] > 3 else list(range(len(row["holds"])))
         if sizes != {len(rounds)} or held != rounds or len(rounds) < report["rounds"]:
             wrong.append(f"{name} is missing samples")
             continue
@@ -198,6 +202,10 @@ def audit(paths):
         wrong = replay(report)
         bad += bool(wrong)
         print(f"{path}: " + ("consistent" if not wrong else "; ".join(wrong)))
+        if report.get("schema") in (3, 4):
+            print("  this version does not record whether the run finished, so count its rows and passes")
+        for area in report.get("empty", []):
+            print(f"  {area} had no cases, so this report says nothing about it")
         for tree in report.get("checkouts", []):
             if tree["modified"]:
                 print(f"  measured with {len(tree['modified'])} uncommitted changes in {tree['path']}")

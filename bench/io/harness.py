@@ -540,11 +540,32 @@ def gather(area, contexts):
     return [c for c in (pair_up(old[c.name], c) for c in found[1] if c.name in old) if c]
 
 
-def write(path, report):
+def store(path, data):
+    """Write a file whole or not at all. Use it for every input that a later run
+    takes as it is when it exists, since a run can be stopped at any point."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_suffix(".partial")
-    partial.write_text(json.dumps(report, indent=1) + "\n")
+    partial = path.with_name(f".{path.name}.{os.getpid()}.partial")
+    partial.write_bytes(data)
     partial.replace(path)
+
+
+def write(path, report):
+    store(path, (json.dumps(report, indent=1) + "\n").encode())
+
+
+def begin(path, report):
+    """Put an unfinished report in place before any work, so that a run which
+    stops early cannot pass off an older file as its own. A finished report that
+    was there moves to NAME.previous."""
+    if path.exists():
+        try:
+            finished = json.loads(path.read_text()).get("complete", True)
+        except (ValueError, AttributeError):
+            finished = True  # not ours, so keep it
+        if finished:
+            path.replace(path.with_name(path.name + ".previous"))
+    write(path, report)
 
 
 def main():
@@ -566,17 +587,29 @@ def main():
         return verdict.audit(args.audit)
     if args.rounds < 1 or args.repeat < 1:
         parser.error("--rounds and --repeat must be positive")
+    if args.check and args.json:
+        parser.error("--check measures nothing to save")
     ctx = Context(args.work, args.scale, only_vela=bool(args.paired))
     contexts = [ctx]
     if args.paired:
         contexts.insert(0, Context(args.work, args.scale, args.paired, "bin-old", True))
-    report = {"schema": 4, "rule": verdict.RULE, "scale": args.scale, "rounds": args.rounds, "passes": args.repeat,
+    # complete turns true in the last write. Every earlier one is a partial report.
+    report = {"schema": 5, "complete": False, "planned": None, "family": 1, "rule": verdict.RULE, "scale": args.scale, "rounds": args.rounds, "passes": args.repeat,
               "paired": bool(args.paired), "checkouts": [checkout(c.root, c.env) for c in contexts],
-              "host": host(ctx), "rows": [], "failures": []}
+              "host": host(ctx), "rows": [], "failures": [], "empty": []}
+    saving = bool(args.json)
+    if saving:
+        begin(args.json, report)
+    # Unwind when told to stop, which also ends the program being timed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     picked = []
     for area in args.areas or sorted(p.stem for p in (HERE / "cases").glob("[a-z]*.py")):
         try:
-            picked += [(area, c) for c in gather(area, contexts) if not args.only or args.only in c.name]
+            found = gather(area, contexts)
+            picked += [(area, c) for c in found if not args.only or args.only in c.name]
+            if not found:  # It waits for a function that this checkout lacks.
+                print(f"no cases in {area} for this checkout", file=sys.stderr)
+                report["empty"].append(area)
         except Exception as error:
             traceback.print_exc()
             report["failures"].append({"area": area, "error": str(error)[-2000:]})
@@ -584,6 +617,9 @@ def main():
         parser.error("no case matches")
     if not args.check:
         report["family"] = sum(len(verdict.pairs(list(c.commands))) for _, c in picked) or 1
+        report["planned"] = len(picked) * args.repeat
+        if saving:
+            write(args.json, report)
     for turn in range(args.repeat):
         for area, group in itertools.groupby(picked, key=lambda p: p[0]):
             for case, row in measure(ctx, [c for _, c in group], 0 if args.check else args.rounds, args.timeout):
@@ -597,8 +633,11 @@ def main():
                     row.update(area=area, turn=turn)
                     report["rows"].append(verdict.judge(row, report["family"], report["host"]["cores"]))
                     verdict.show(row)
-                    if args.json:  # Keep finished cases if a later one fails.
+                    if saving:  # Keep finished cases if a later one fails.
                         write(args.json, report)
+    if saving:
+        report["complete"] = True
+        write(args.json, report)
     if report["rows"]:
         verdict.summary(report)
     if report["failures"]:
