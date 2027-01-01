@@ -1,0 +1,43 @@
+import flate
+
+// Vela's flate module. Usage: inflate raw|gzip|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
+// Decodes FILE REPEAT times into one buffer and prints the length and a sample of
+// the output. The checksums read FILE instead and print the running value.
+fn count(digits: string) -> u64 {
+    n = 0
+    for c in digits { n = n * 10 + c - '0' }
+    return n
+}
+
+fn sample(data: u8[], size: u64) -> u64 {
+    h = 0
+    at = 0
+    while at < size {
+        h = (h * 31 + data[at]) & 0xffffffff
+        at = at + 1021
+    }
+    return h
+}
+
+fn main() {
+    kind = arg(1)
+    input = readBlob(arg(2))?
+    size = count(arg(3))
+    repeat = count(arg(4))
+    if kind == "crc32" || kind == "adler32" {
+        sum = 0
+        if kind == "adler32" { sum = 1 }
+        for i in 0..repeat {
+            if kind == "crc32" { sum = flate.crc32(input, sum) } else { sum = flate.adler32(input, sum) }
+        }
+        print(text(input.len) + " " + text(sum))
+        return
+    }
+    out = heap(size)
+    n = 0
+    for i in 0..repeat {
+        if kind == "gzip" { n = flate.gunzipInto(input, mut out)? } else { n = flate.inflateInto(input, mut out)? }
+    }
+    print(text(n) + " " + text(sample(out, n)))
+    if arg(5) != "" { writeBlob(arg(5), freeze(out))? }
+}
