@@ -617,3 +617,48 @@ Lwrite_wait:
     ldp x21, x22, [sp, #16]
     ldp x19, x20, [sp], #48
     b Lwrite_shared
+
+// Add bytes for a loop whose whole range the optimizer has proven readable.
+// x0 = seed, x1 = count of at least 16, x2 = first address at any alignment.
+// Widen pairs of bytes to 16, 32 and then 64 bits. Four vectors reach at most
+// 2040 per 16-bit lane, so no lane can overflow. The 64-bit totals wrap like
+// the loop. The shared scalar loop adds the last 0 to 15 bytes from x1 and x2.
+Lsum_bytes:
+    movi v16.2d, #0
+    movi v17.2d, #0
+    subs x1, x1, #128
+    b.lo 2f
+1:  ldp q0, q1, [x2]
+    ldp q2, q3, [x2, #32]
+    ldp q4, q5, [x2, #64]
+    ldp q6, q7, [x2, #96]
+    add x2, x2, #128
+    uaddlp v0.8h, v0.16b
+    uaddlp v4.8h, v4.16b
+    uadalp v0.8h, v1.16b
+    uadalp v4.8h, v5.16b
+    uadalp v0.8h, v2.16b
+    uadalp v4.8h, v6.16b
+    uadalp v0.8h, v3.16b
+    uadalp v4.8h, v7.16b
+    uaddlp v0.4s, v0.8h
+    uaddlp v4.4s, v4.8h
+    uadalp v16.2d, v0.4s
+    uadalp v17.2d, v4.4s
+    subs x1, x1, #128
+    b.hs 1b
+2:  add x1, x1, #128
+    subs x1, x1, #16
+    b.lo 4f
+3:  ldr q0, [x2], #16
+    uaddlp v0.8h, v0.16b
+    uaddlp v0.4s, v0.8h
+    uadalp v16.2d, v0.4s
+    subs x1, x1, #16
+    b.hs 3b
+4:  add x1, x1, #16
+    add v16.2d, v16.2d, v17.2d
+    addp d0, v16.2d
+    fmov x3, d0
+    add x0, x0, x3
+    b .Ksum_bytes_tail

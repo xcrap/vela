@@ -75,6 +75,11 @@ fn fileCalls(source: string) -> string {
     return patch(reads, "vc_write_file:\n", "vc_write_file:\n    b Lwrite_file\nLwrite_shared:\n")
 }
 
+// services.s adds long runs of bytes with vector instructions.
+fn sumCalls(source: string) -> string {
+    return patch(source, ".Ksum_bytes:\n", ".Ksum_bytes:\n    cmp x1, #16\n    b.lo .Ksum_bytes_tail\n    b Lsum_bytes\n.Ksum_bytes_tail:\n")
+}
+
 fn services(source: string) -> string {
     start = find(source, 0, "    ldr x10, [x9]")
     end = find(source, start, ".Shome:")
@@ -205,7 +210,9 @@ fn render(root: string, profile: string, vectorMode: bool) {
     append(mut lines, load(core + "collections.s"), false)
     append(mut lines, load(core + "io.s"), false)
     append(mut lines, values(load(core + "values.s"), fast), false)
-    append(mut lines, load(core + "checks.s"), false)
+    checks = load(core + "checks.s")
+    if hosted { checks = sumCalls(checks) }
+    append(mut lines, checks, false)
     if fast { append(mut lines, load(darwin + "utf8.s"), false) }
     if hosted {
         append(mut lines, fileCalls(load(core + "files.s")), false)

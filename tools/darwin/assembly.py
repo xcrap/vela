@@ -104,6 +104,8 @@ VALUES_UTF8 = (("""    mov x2, x1
 # with fewer calls. A write to a pipe nobody reads yet comes back here.
 READ = ((".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n"),
         ("vc_write_file:\n", "vc_write_file:\n    b Lwrite_file\nLwrite_shared:\n"))
+# services.s adds long runs of bytes with vector instructions.
+SUM = ((".Ksum_bytes:\n", ".Ksum_bytes:\n    cmp x1, #16\n    b.lo .Ksum_bytes_tail\n    b Lsum_bytes\n.Ksum_bytes_tail:\n"),)
 # The loader reserves this name for scan.utf8. Its Vela body still handles
 # short and invalid ranges, as it does in the x86-64 linker.
 SCAN_UTF8 = "\nuser_9600_scan_utf8:\n"
@@ -151,7 +153,8 @@ def runtime(profile):
     for name in ("collections", "io"):
         yield (CORE / (name + ".s")).read_text()
     yield values
-    yield (CORE / "checks.s").read_text()
+    checks = (CORE / "checks.s").read_text()
+    yield replace(checks, SUM) if profile == "hosted" else checks
     if vector_utf8(profile):
         yield UTF8.read_text()
     if profile == "hosted":
