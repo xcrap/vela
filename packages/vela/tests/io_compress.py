@@ -307,8 +307,9 @@ class Compression(unittest.TestCase):
 
     def test_forged_state_cannot_keep_a_helper_running(self):
         # Each of these once ran forever, or would with a looser check.
-        lengths = "too many code lengths\n"
-        cases = {"greedy": (0, ""), "part": (0, ""), "lengths": (1, lengths), "fibonacci": (1, lengths)}
+        state, lengths = "invalid compression state\n", "too many code lengths\n"
+        cases = {"greedy": (0, ""), "part": (0, ""), "walk": (0, ""), "behind": (1, state), "stride": (1, state),
+                 "lengths": (1, lengths), "fibonacci": (1, lengths)}
         for module in ("flate", "plain"):
             for name, want in cases.items():
                 done = subprocess.run([self.work / "forged", module, name], capture_output=True, text=True, timeout=60)
@@ -331,7 +332,7 @@ class Compression(unittest.TestCase):
                 got.append((done.returncode, done.stdout, re.sub(r"[\w./]*(flate|plain)\.vel:\d+:\d+", "", done.stderr)))
             self.assertIn(got[1][0], (0, 1, 70), case)
             if got[1][0] == 1:
-                self.assertEqual(got[1][2], "too many code lengths\n", case)
+                self.assertIn(got[1][2], ("too many code lengths\n", "invalid compression state\n"), case)
             self.assertEqual(got[0], got[1], case)
             return name, got[0][0]
         with ThreadPoolExecutor(6) as pool:
@@ -358,9 +359,10 @@ import plain
 import scan
 
 fn same(a: u64[], b: u64[], level: u64) {
-    // Kernels may leave anything in packTree and in packScratch at the end.
+    // Kernels may leave anything in packTree, in packScratch at the end, and
+    // in the words at packCosts that packGreedy uses for the second half.
     for i in 80752..a.len { if a[i] != b[i] { fail("tables differ for level " + text(level)) } }
-    for i in 0..78688 { if (i < 3220 || i >= 4608) && a[i] != b[i] { fail("workspaces differ at " + text(i) + " for level " + text(level)) } }
+    for i in 0..78688 { if (i < 3220 || i >= 4608) && (i < 29200 || i >= 31936) && a[i] != b[i] { fail("workspaces differ at " + text(i) + " for level " + text(level)) } }
 }
 
 fn main() {
@@ -513,6 +515,7 @@ def hostile():
         "packIndexLong": "packIndexLong(data, mut work, a, b, c)",
         "packDeep": "packDeep(data, mut work, a, b)",
         "packGreedy": "packGreedy(data, mut work, a, b, c)",
+        "packWalk": "packWalk(data, mut work, a, b, c, d, e)",
         "packChoose": "packChoose(data, mut work, a, b, c)",
         "packEntropy": "packEntropy(work, a, b)",
         "packLiterals": "packLiterals(data, mut work, a, b)",
@@ -596,6 +599,8 @@ fn main() {
     for i in 0..9 { ignored = draw(mut seed) }
     size = 1 + draw(mut seed) % 70000
     if draw(mut seed) % 4 == 0 { size = draw(mut seed) % 40 }
+    // The greedy parser takes another path behind the first 32 KiB.
+    if (name == "packGreedy" || name == "packWalk") && draw(mut seed) & 1 == 0 { size = 65536 + draw(mut seed) % 40000 }
     buffer = heap(size)
     span = 1 + draw(mut seed) % 200
     noise = 0x700
@@ -616,10 +621,12 @@ fn main() {
     work = array(words)
     // Real state for one segment, with the codes and sequences of a block.
     a = 16384 * (draw(mut seed) % (size / 16384 + 1))
+    if size > 65535 && draw(mut seed) & 1 == 0 { a = 49152 }
     b = size - a
     if b > 16384 { b = 16384 }
     c = 1 << (draw(mut seed) % 3)
     d = 8 * (draw(mut seed) % 2)
+    e = 0
     if work.len == 98328 {
         plain.packReset(mut work)
         work[3] = a
@@ -631,7 +638,7 @@ fn main() {
         work[4] = draw(mut seed) % 20
         first = work[4]
         if b != 0 { plain.packParse(data, mut work, a, b, level) }
-        if name != "packGreedy" && name != "packChoose" {
+        if name != "packGreedy" && name != "packWalk" && name != "packChoose" {
             for i in 0..320 { work[336 + i] = work[16 + i] + draw(mut seed) % 2 }
             plain.packLengths(mut work, 336, 286, 14, 0)
             plain.packLengths(mut work, 336 + 288, 30, 14, 288)
@@ -639,11 +646,27 @@ fn main() {
         }
         last = work[4]
         if name == "packSearch" { plain.packIndex(data, mut work, a, b, c, d) }
-        if name == "packGreedy" || name == "packChoose" {
+        if name == "packGreedy" || name == "packWalk" || name == "packChoose" {
             work[3] = a
+            if name != "packChoose" && draw(mut seed) % 3 == 0 { work[3] = a + draw(mut seed) % 9000 }
             work[4] = draw(mut seed) % 20
             if draw(mut seed) % 4 == 0 { work[4] = 32760 }
+            if draw(mut seed) % 8 == 0 { work[4] = 27290 + draw(mut seed) % 12 }
         }
+        if (name == "packGreedy" || name == "packWalk") && draw(mut seed) % 6 == 0 { work[3] = draw(mut seed) % (a + 1) }
+        if name == "packWalk" {
+            e = c
+            c = a + b
+            d = size
+            b = a
+            if draw(mut seed) & 1 == 0 {
+                b = a + 4 * (draw(mut seed) % 2048)
+                c = b + 1 + draw(mut seed) % 8192
+            }
+            if draw(mut seed) & 1 == 0 { d = c }
+            if draw(mut seed) % 8 == 0 { b = 4 * (draw(mut seed) % (a / 4 + 1)) }
+        }
+        if name == "packGreedy" && draw(mut seed) % 6 == 0 { b = 16384 }
         if name == "packIndexLong" || name == "packDeep" {
             for i in 80752..97136 { work[i] = draw(mut seed) }
             c = 8
@@ -720,18 +743,19 @@ fn main() {
         }
     }
     if harm & 1 == 1 {
-        k = draw(mut seed) % 4
+        k = draw(mut seed) % 5
         x = nasty(mut seed)
         if draw(mut seed) & 1 == 0 { x = draw(mut seed) % 20 }
         if k == 0 { a = x }
         if k == 1 { b = x }
         if k == 2 { c = x }
         if k == 3 { d = x }
+        if k == 4 { e = x }
     }
     result = 0
 """ + body + """    // Everything a call may change, except output past the end it reports.
     hash = result
-    for i in 0..work.len { if work.len != 98328 || ((i < 78688 || i >= 80752) && (i < 3220 || i >= 4608)) { hash = (hash ^ work[i]) * 0x100000001b3 + (hash >> 29) } }
+    for i in 0..work.len { if work.len != 98328 || ((i < 78688 || i >= 80752) && (i < 3220 || i >= 4608) && (name != "packGreedy" || i < 29200 || i >= 31936)) { hash = (hash ^ work[i]) * 0x100000001b3 + (hash >> 29) } }
     n = 0
     if work.len != 0 { n = work[0] }
     if n > out.len { n = out.len }
@@ -759,6 +783,10 @@ fn main() {
         work[3] = ~0
         if name == "greedy" { flate.packGreedy(data, mut work, 0, 200, 4) }
         if name == "part" { flate.packPart(data, mut work, 0, 200, 3) }
+        if name == "walk" { flate.packWalk(data, mut work, 0, 0, 200, 200, 2) }
+        work[3] = 50
+        if name == "behind" { flate.packWalk(data, mut work, 100, 20, 200, 200, 2) }
+        if name == "stride" { flate.packWalk(data, mut work, 0, 20, 200, 200, ~3) }
         if name == "lengths" { flate.packLengths(mut work, 46000, 400, 40, 0) }
         if name == "fibonacci" {
             work[46001] = 2
@@ -771,6 +799,10 @@ fn main() {
         work[3] = ~0
         if name == "greedy" { plain.packGreedy(data, mut work, 0, 200, 4) }
         if name == "part" { plain.packPart(data, mut work, 0, 200, 3) }
+        if name == "walk" { plain.packWalk(data, mut work, 0, 0, 200, 200, 2) }
+        work[3] = 50
+        if name == "behind" { plain.packWalk(data, mut work, 100, 20, 200, 200, 2) }
+        if name == "stride" { plain.packWalk(data, mut work, 0, 20, 200, 200, ~3) }
         if name == "lengths" { plain.packLengths(mut work, 46000, 400, 40, 0) }
         if name == "fibonacci" {
             work[46001] = 2

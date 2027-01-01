@@ -12,6 +12,7 @@
 // hook user_9600_flate_packDeep .Ndeflate_deep
 // hook user_9600_flate_packEntropy .Ndeflate_entropy
 // hook user_9600_flate_packGreedy .Ndeflate_greedy
+// hook user_9600_flate_packWalk .Ndeflate_walk
 // hook user_9600_flate_packLiterals .Ndeflate_literals
 // hook user_9600_flate_packPrice .Ndeflate_price
 // hook user_9600_flate_packChoose .Ndeflate_choose
@@ -899,21 +900,25 @@
 64:
 .endm
 
-// packGreedy(data, work, from, count, stride)
+// packWalk(data, work, base, from, end, stop, stride)
 // Three searches run side by side without a branch, and only the best one
 // is measured past 16 bytes. All matches are found here by comparing input
 // at clamped positions, whatever the rows contain. A second copy of the loop
-// takes more care, for the first 32 KiB and the end of every segment. At a
+// takes more care, for the first 32 KiB and the last bytes before stop. At a
 // full list the cursor and the end of the list are all that the Vela body
 // needs to carry on.
 //
-// x0 data, x1 the score of no match, x2 first position of the three, x3 the
+// x0 input, x1 the score of no match, x2 first position of the three, x3 the
 // last one allowed, x4 rows, x5 shift to index them, x6 cursor, x7 next
 // sequence, x8 end of the list, x10 counts, x11 input length, x12 and x13
 // slot tables, x14 stride, x28 is 16. The best match so far has its length
 // << 16 minus its distance in x19, score x20, position x21 (as an address)
 // and bytes before it x22.
-.macro DTRY first, near
+//
+// On the stack: the arguments from 0, the end of the collected literals at
+// 56, callee-saved registers from 64, the last address that allows a search
+// at 144 and the address of stop at 152.
+.macro DTRY first, near, stride
     ldr d0, [x15], #8
     sub v0.4h, v0.4h, v1.4h
     add v1.4h, v1.4h, v27.4h
@@ -924,7 +929,7 @@
 .endif
     fmov x23, d0
 .if \near
-    ldr x24, [sp, #40]              // last address that allows a search
+    ldr x24, [sp, #144]             // last address that allows a search
     cmp x16, x24
     csel x16, x16, x24, ls
     csel x23, x23, xzr, ls
@@ -961,6 +966,10 @@
 .if \near
     cmp x25, #0                     // no candidates here
     csel x24, x24, xzr, ne
+    ldr x26, [sp, #152]
+    sub x26, x26, x16
+    cmp x24, x26
+    csel x24, x24, x26, lo          // not beyond stop
     sub x26, x16, x0
     add x26, x26, x25
     cmp x26, #16
@@ -1013,24 +1022,26 @@
     csel x21, x16, x21, gt
     csel x22, x27, x22, gt
 .endif
-    add x16, x16, x14
-    add x17, x17, x14
+    add x16, x16, \stride
+    add x17, x17, \stride
 .endm
 
-.macro DGREEDY near
+.macro DWALK near
 .p2align 4
 1:  add x2, x6, x14                 // round the cursor up to a search
     sub x2, x2, #1
     neg x9, x14
     and x2, x2, x9
 .if \near
-.Ndeflate_greedy_enter:
+.Ndeflate_walk_enter:
+.else
+.Ndeflate_walk_far:
 .endif
 2:  cmp x2, x3
 .if \near
-    b.hi .Ndeflate_greedy_tail
+    b.hi .Ndeflate_walk_tail
 .else
-    b.gt .Ndeflate_greedy_last
+    b.gt .Ndeflate_walk_last
 .endif
     lsl x15, x2, x5
     add x15, x4, x15
@@ -1044,13 +1055,13 @@
     csel x9, x9, x23, gt
     dup v26.4h, w9
 .endif
-    DTRY 1, \near
-    DTRY 0, \near
-    DTRY 0, \near
+    DTRY 1, \near, x14
+    DTRY 0, \near, x14
+    DTRY 0, \near, x14
     cmp x20, x1
     b.eq 8f
     cmp x7, x8
-    b.hs .Ndeflate_greedy_hand
+    b.hs .Ndeflate_walk_hand
     add x24, x19, #16, lsl #12
     lsr x24, x24, #16               // equal bytes
     sxth x25, w19                   // minus the distance
@@ -1068,11 +1079,11 @@
     // Collect the literals. Searches end 16 bytes before the input does.
     add x6, x0, x6
     ldr q7, [x6]
-    ldr x17, [sp, #128]
+    ldr x17, [sp, #56]
     str q7, [x17]
     cmp x21, #16
     add x21, x21, x17
-    str x21, [sp, #128]
+    str x21, [sp, #56]
     b.hi 7f
 4:  ldrb w17, [x12, x22]
     add x17, x17, #257
@@ -1083,11 +1094,12 @@
     DCOUNT x10, x23, x21
     add x6, x20, x22
     b 1b
-// Measure the rest of the match, up to 258 bytes or the end of the input.
-5:  add x9, x0, x11
+// Measure the rest of the match, up to 258 bytes or stop.
+5:  ldr x9, [sp, #152]
     add x23, x20, #258
     cmp x23, x9
     csel x23, x23, x9, lo
+    add x9, x0, x11
     sub x9, x9, #16
 6:  cmp x22, x9
     b.hi 9f
@@ -1125,67 +1137,344 @@
     b 2b
 .endm
 
+.Ndeflate_walk_leave:
+    b .Ndeflate_walk_body
+.p2align 4
+.Ndeflate_walk:
+    DWORK x1, x9, x10, .Ndeflate_walk_leave
+    DBYTES x0, x12, x11
+    sub x9, x6, #1
+    cmp x9, #3
+    b.hi .Ndeflate_walk_leave
+    cmp x6, #3
+    b.eq .Ndeflate_walk_leave
+    cmp x11, #16
+    b.lo .Ndeflate_walk_leave
+    tst x2, #3
+    b.ne .Ndeflate_walk_leave
+    sub x10, x3, x2
+    tst x10, x9                     // from lies on a search
+    b.ne .Ndeflate_walk_leave
+    // from < end <= stop <= length, and one segment at most. The walk starts
+    // at the cursor if from lies before it, so from may even precede base.
+    cmp x3, x4
+    b.hs .Ndeflate_walk_leave
+    cmp x4, x5
+    b.hi .Ndeflate_walk_leave
+    cmp x5, x11
+    b.hi .Ndeflate_walk_leave
+    sub x9, x4, x2
+    cmp x9, #4, lsl #12
+    b.hi .Ndeflate_walk_leave
+    ldp x10, x7, [x1, #PACK_CURSOR]
+    cmp x10, x2
+    b.lo .Ndeflate_walk_leave
+    cmp x10, x4
+    b.hi .Ndeflate_walk_leave
+    cmp x7, #8, lsl #12
+    b.hs .Ndeflate_walk_leave
+// The walk itself, for checked arguments: x12 and x11 are the address and
+// length of the input, x10 the cursor and x7 the sequences so far. from may
+// equal end. It reaches the Vela body only if the list is full.
+.Ndeflate_walk_core:
+    stp x0, x1, [sp, #-160]!
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    DAREA x15, x1, PACK_SCRATCH
+    stp x6, x15, [sp, #48]
+    stp x19, x20, [sp, #64]
+    stp x21, x22, [sp, #80]
+    stp x23, x24, [sp, #96]
+    stp x25, x26, [sp, #112]
+    stp x27, x28, [sp, #128]
+    mov x14, x6
+    mov x6, x10
+    mov x0, x12
+    sub x9, x4, #1                  // last position of the walk
+    sub x10, x11, #16
+    cmp x9, x10
+    csel x9, x9, x10, lo            // the last position with a search
+    add x10, x0, x9
+    add x15, x0, x5
+    stp x10, x15, [sp, #144]
+    mov x15, x3                     // where to start
+    sub x10, x5, #16
+    subs x10, x10, x14, lsl #1
+    mov x3, x9
+    mov w9, #3                      // 1, 2, 4 to a shift of 3, 2, 1
+    sub x5, x9, x14, lsr #1
+    DAREA x4, x1, PACK_FOUND
+    lsl x9, x2, x5
+    sub x4, x4, x9
+    DAREA x9, x1, PACK_LIST
+    add x7, x9, x7, lsl #3
+    add x8, x9, #(PACK_LIST_SIZE * 8 >> 12), lsl #12
+    mov x2, x15
+    cmp x2, x6
+    b.hs 1f
+    add x2, x6, x14                 // round the cursor up to a search
+    sub x2, x2, #1
+    neg x9, x14
+    and x2, x2, x9
+1:  mov w9, #(32768 + 16)           // 16 bytes before the farthest candidate
+    cmp x15, x9
+    add x9, x1, #PACK_TALLY
+    adrp x12, .Ndeflate_lengths
+    add x12, x12, :lo12:.Ndeflate_lengths
+    adrp x13, .Ndeflate_distances
+    add x13, x13, :lo12:.Ndeflate_distances
+    mov x1, #-65536
+    mov x28, #16
+    dup v27.4h, w14
+    movi v31.2d, #0xffffffffffffffff
+    movi v28.16b, #0x44
+    movi v29.16b, #0x22
+    movi v30.16b, #0x11
+    mov x15, x10
+    mov x10, x9
+    b.lo .Ndeflate_walk_enter
+    // Here all three searches must lie at least 16 bytes before stop, signed.
+    sub x3, x3, x14, lsl #1
+    cmp x3, x15
+    csel x3, x3, x15, lt
+    b .Ndeflate_walk_far
+    DWALK 0
+.Ndeflate_walk_last:
+    ldr x3, [sp, #144]
+    sub x3, x3, x0
+    b .Ndeflate_walk_enter
+    DWALK 1
+// Literals up to the end of the segment.
+.Ndeflate_walk_tail:
+    ldr x3, [sp, #32]               // end
+    mov x28, #0
+    subs x21, x3, x6
+    b.ls 2f
+    cmp x7, x8
+    b.hs .Ndeflate_walk_hand
+    lsl x17, x21, #32
+    str x17, [x7], #8
+    add x6, x0, x6
+1:  ldrb w17, [x6], #1
+    DCOUNT x10, x17, x23
+    subs x21, x21, #1
+    b.ne 1b
+    mov x6, x3
+    b 2f
+.Ndeflate_walk_hand:
+    mov x28, #1
+2:  ldr x1, [sp, #8]
+    DAREA x5, x1, PACK_LIST
+    sub x7, x7, x5
+    lsr x7, x7, #3
+    str x6, [x1, #PACK_CURSOR]
+    str x7, [x1, #PACK_SEQUENCES]
+    // Count the collected literals, in groups of four while they last.
+    DAREA x5, x1, PACK_SCRATCH
+    ldr x6, [sp, #56]
+    DLITERALS x5, x6
+    mov x7, x28
+    ldp x19, x20, [sp, #64]
+    ldp x21, x22, [sp, #80]
+    ldp x23, x24, [sp, #96]
+    ldp x25, x26, [sp, #112]
+    ldp x27, x28, [sp, #128]
+    ldp x2, x3, [sp, #16]
+    ldp x4, x5, [sp, #32]
+    ldr x6, [sp, #48]
+    ldp x0, x1, [sp], #160
+    cbnz x7, .Ndeflate_walk_leave
+    ret
+
+// packGreedy(data, work, from, count, stride)
+// Both halves of a segment at once. Each step waits for the match before it,
+// so two walks that know nothing of each other fill the time. Lane a is the
+// first half with the registers of packWalk, lane b the second, with its
+// position in x8, cursor in x11 and next sequence in x30. Its sequences go to
+// packCosts until the first half is complete. The steps stop together when
+// either lane comes near the end of its half, and packWalk's loop finishes one
+// half and then the other. Anything but a full segment behind the first
+// 32 KiB, with room in the list for every match, is left to the Vela body.
+//
+// On the stack: the arguments from 0, the ends of the collected literals at
+// 40 and 48, the input length at 56, callee-saved registers from 64, x30 at
+// 144, the address of each lane's stop at 152 and 160, and the last address
+// with 16 bytes of input at 168.
+.macro DLANE lane, at, wide, cursor, next, literals, stop
+.Ndeflate_pair_\lane:
+.ifc \lane, a
+    cmp \at, x3
+.else
+    sub x9, \at, #2, lsl #12
+    cmp x9, x3
+.endif
+    b.gt .Ndeflate_pair_done
+    lsl x15, \at, x5
+    add x15, x4, x15
+    add x16, x0, \at
+    sub x17, \at, \cursor
+    dup v1.4h, \wide
+    DTRY 1, 0, x14
+    DTRY 0, 0, x14
+    DTRY 0, 0, x14
+    cmp x20, x1
+    b.eq .Ndeflate_pair_none_\lane
+    add x24, x19, #16, lsl #12
+    lsr x24, x24, #16               // equal bytes
+    sxth x25, w19                   // minus the distance
+    sub x20, x21, x22               // address of the match
+    add x22, x21, x24               // and of its end
+    cmp x24, #16
+    b.eq .Ndeflate_pair_full_\lane
+.Ndeflate_pair_found_\lane:
+    sub x22, x22, x20               // length
+    sub x20, x20, x0                // position
+    sub x21, x20, \cursor           // literals
+    neg x24, x25
+    add x23, x24, x22, lsl #16
+    add x23, x23, x21, lsl #32
+    str x23, [\next], #8
+    add x19, x0, \cursor
+    ldr q7, [x19]
+    ldr x17, [sp, #\literals]
+    str q7, [x17]
+    cmp x21, #16
+    add x21, x21, x17
+    str x21, [sp, #\literals]
+    b.hi .Ndeflate_pair_many_\lane
+.Ndeflate_pair_count_\lane:
+    ldrb w17, [x12, x22]
+    add x17, x17, #257
+    DCOUNT x10, x17, x21
+    sub x25, x24, #1
+    DSLOT w23, x25, x13, x24
+    add x23, x23, #288
+    DCOUNT x10, x23, x21
+    add \cursor, x20, x22
+    add \at, \cursor, x14
+    sub \at, \at, #1
+    neg x9, x14
+    and \at, \at, x9
+.Ndeflate_pair_next_\lane:
+.endm
+
+// The rare paths of a lane, out of the way.
+.macro DLANE_REST lane, at, next, stop
+.Ndeflate_pair_none_\lane:
+    add \at, \at, x14, lsl #1
+    add \at, \at, x14
+    b .Ndeflate_pair_next_\lane
+.Ndeflate_pair_many_\lane:
+    ldr q7, [x19, #16]!
+    str q7, [x17, #16]!
+    add x23, x17, #16
+    cmp x23, x21
+    b.lo .Ndeflate_pair_many_\lane
+    b .Ndeflate_pair_count_\lane
+.Ndeflate_pair_full_\lane:
+    ldp x9, x24, [sp, #\stop]
+.ifc \lane, a
+    ldr x24, [sp, #168]
+.endif
+    add x23, x20, #258
+    cmp x23, x9
+    csel x23, x23, x9, lo
+6:  cmp x22, x24
+    b.hi 9f
+    ldr q4, [x22]
+    ldr q5, [x22, x25]
+    cmeq v4.16b, v4.16b, v5.16b
+    shrn v4.8b, v4.8h, #4
+    fmov x9, d4
+    mvn x9, x9
+    rbit x26, x9
+    clz x26, x26
+    add x22, x22, x26, lsr #2
+    cmp x22, x23
+    b.hs 10f
+    cbz x9, 6b
+    b .Ndeflate_pair_found_\lane
+9:  cmp x22, x23
+    b.hs 10f
+    ldrb w9, [x22]
+    ldrb w26, [x22, x25]
+    cmp w9, w26
+    b.ne .Ndeflate_pair_found_\lane
+    add x22, x22, #1
+    b 9b
+10: mov x22, x23
+    b .Ndeflate_pair_found_\lane
+.endm
+
 .Ndeflate_greedy_leave:
     b .Ndeflate_greedy_body
 .p2align 4
 .Ndeflate_greedy:
     DWORK x1, x9, x10, .Ndeflate_greedy_leave
-    DBYTES x0, x6, x11
+    DBYTES x0, x12, x11
+    cmp x3, #4, lsl #12
+    b.ne .Ndeflate_greedy_leave
     sub x9, x4, #1
     cmp x9, #3
     b.hi .Ndeflate_greedy_leave
     cmp x4, #3
     b.eq .Ndeflate_greedy_leave
-    cmp x11, #16
-    b.lo .Ndeflate_greedy_leave
     tst x2, #3
     b.ne .Ndeflate_greedy_leave
-    cbz x3, .Ndeflate_greedy_leave
-    cmp x3, #4, lsl #12
-    b.hi .Ndeflate_greedy_leave
+    mov w9, #(32768 + 16)           // 16 bytes before the farthest candidate
+    cmp x2, x9
+    b.lo .Ndeflate_greedy_leave
     cmp x2, x11
     b.hi .Ndeflate_greedy_leave
     sub x9, x11, x2
-    cmp x3, x9
-    b.hi .Ndeflate_greedy_leave
-    ldr x10, [x1, #PACK_CURSOR]
-    cmp x10, x2
+    cmp x9, #4, lsl #12
     b.lo .Ndeflate_greedy_leave
-    add x9, x2, x3
-    cmp x10, x9
+    // from <= cursor <= from + 8192, and room for 2 * 2732 sequences.
+    ldp x10, x7, [x1, #PACK_CURSOR]
+    sub x9, x10, x2
+    cmp x9, #2, lsl #12
     b.hi .Ndeflate_greedy_leave
-    ldr x7, [x1, #PACK_SEQUENCES]
-    cmp x7, #8, lsl #12
-    b.hs .Ndeflate_greedy_leave
-    // Original arguments for a hand-over, callee-saved registers and the end
-    // of the collected literals.
-    stp x0, x1, [sp, #-144]!
+    mov w9, #(PACK_LIST_SIZE - 2 * 2736)
+    cmp x7, x9
+    b.hi .Ndeflate_greedy_leave
+    stp x0, x1, [sp, #-176]!
     stp x2, x3, [sp, #16]
     str x4, [sp, #32]
-    stp x19, x20, [sp, #48]
-    stp x21, x22, [sp, #64]
-    stp x23, x24, [sp, #80]
-    stp x25, x26, [sp, #96]
-    stp x27, x28, [sp, #112]
     DAREA x15, x1, PACK_SCRATCH
-    str x15, [sp, #128]
-    mov x0, x6
-    mov x6, x10
+    add x16, x15, #2, lsl #12
+    add x16, x16, #16               // stores reach 16 bytes past the first
+    stp x15, x16, [sp, #40]
+    str x11, [sp, #56]
+    stp x19, x20, [sp, #64]
+    stp x21, x22, [sp, #80]
+    stp x23, x24, [sp, #96]
+    stp x25, x26, [sp, #112]
+    stp x27, x28, [sp, #128]
+    str x30, [sp, #144]
+    mov x0, x12
     mov x14, x4
-    sub x9, x9, #1                  // last position of the segment
-    sub x10, x11, #16
-    cmp x9, x10
-    csel x3, x9, x10, lo            // the last position with a search
-    add x9, x0, x3
-    str x9, [sp, #40]
-    mov w5, #3                      // 1, 2, 4 to a shift of 3, 2, 1
-    sub x5, x5, x14, lsr #1
+    mov x6, x10
+    add x8, x2, #2, lsl #12         // the second half starts at its cursor
+    add x9, x0, x8
+    str x9, [sp, #152]
+    add x9, x0, x11
+    sub x10, x9, #16
+    stp x9, x10, [sp, #160]
+    sub x3, x8, #16                 // the last position with three searches
+    sub x3, x3, x14, lsl #1
+    mov x11, x8
+    mov w9, #3                      // 1, 2, 4 to a shift of 3, 2, 1
+    sub x5, x9, x14, lsr #1
     DAREA x4, x1, PACK_FOUND
     lsl x9, x2, x5
     sub x4, x4, x9
-    DAREA x10, x1, PACK_LIST
-    add x7, x10, x7, lsl #3
-    add x8, x10, #(PACK_LIST_SIZE * 8 >> 12), lsl #12
+    DAREA x9, x1, PACK_LIST
+    add x7, x9, x7, lsl #3
+    DAREA x30, x1, PACK_COSTS
+    add x2, x6, x14                 // round the cursor up to a search
+    sub x2, x2, #1
+    neg x9, x14
+    and x2, x2, x9
     add x10, x1, #PACK_TALLY
     adrp x12, .Ndeflate_lengths
     add x12, x12, :lo12:.Ndeflate_lengths
@@ -1198,56 +1487,74 @@
     movi v28.16b, #0x44
     movi v29.16b, #0x22
     movi v30.16b, #0x11
-    mov w9, #(32768 + 16)           // 16 bytes before the farthest candidate
-    cmp x2, x9
-    b.lo .Ndeflate_greedy_near
-    sub x3, x3, x14, lsl #1         // signed: all three must fit
-    DGREEDY 0
-.Ndeflate_greedy_last:
-    add x3, x3, x14, lsl #1
-    b .Ndeflate_greedy_enter
-.Ndeflate_greedy_near:
-    DGREEDY 1
-// Literals up to the end of the segment.
-.Ndeflate_greedy_tail:
-    ldp x2, x3, [sp, #16]
-    add x3, x2, x3
-    mov x28, #0
-    subs x21, x3, x6
-    b.ls 2f
-    cmp x7, x8
-    b.hs .Ndeflate_greedy_hand
-    lsl x17, x21, #32
-    str x17, [x7], #8
-    add x6, x0, x6
-1:  ldrb w17, [x6], #1
-    DCOUNT x10, x17, x23
-    subs x21, x21, #1
-    b.ne 1b
-    mov x6, x3
-    b 2f
-.Ndeflate_greedy_hand:
-    mov x28, #1
-2:  ldr x1, [sp, #8]
-    DAREA x5, x1, PACK_LIST
-    sub x7, x7, x5
+.p2align 4
+    DLANE a, x2, w2, x6, x7, 40, 152
+    DLANE b, x8, w8, x11, x30, 48, 160
+    b .Ndeflate_pair_a
+    DLANE_REST a, x2, x7, 152
+    DLANE_REST b, x8, x30, 160
+.Ndeflate_pair_done:
+    // Count the literals of both lanes. x10 still points at the counts.
+    ldr x1, [sp, #8]
+    DAREA x19, x1, PACK_LIST
+    sub x7, x7, x19
     lsr x7, x7, #3
-    str x6, [x1, #PACK_CURSOR]
-    str x7, [x1, #PACK_SEQUENCES]
-    // Count the collected literals, in groups of four while they last.
-    DAREA x5, x1, PACK_SCRATCH
-    ldr x6, [sp, #128]
-    DLITERALS x5, x6
-    ldp x19, x20, [sp, #48]
-    ldp x21, x22, [sp, #64]
-    ldp x23, x24, [sp, #80]
-    ldp x25, x26, [sp, #96]
-    mov x5, x28
-    ldp x27, x28, [sp, #112]
-    ldp x2, x3, [sp, #16]
-    ldr x4, [sp, #32]
-    ldp x0, x1, [sp], #144
-    cbnz x5, .Ndeflate_greedy_leave
+    stp x6, x7, [x1, #PACK_CURSOR]
+    DAREA x19, x1, PACK_SCRATCH
+    ldp x20, x21, [sp, #40]
+    DLITERALS x19, x20
+    DAREA x19, x1, (PACK_SCRATCH + 8192 + 16)
+    DLITERALS x19, x21
+    // The rest of the first half, whose matches end before the second.
+    mov x19, x8
+    mov x20, x11
+    mov x21, x30
+    mov x3, x2
+    ldr x2, [sp, #16]
+    add x4, x2, #2, lsl #12
+    mov x5, x4
+    ldr x6, [sp, #32]
+    mov x12, x0
+    ldr x11, [sp, #56]
+    ldr x10, [x1, #PACK_CURSOR]
+    bl .Ndeflate_walk_core
+    // Put the sequences of the second half behind it.
+    ldp x0, x1, [sp]
+    ldr x7, [x1, #PACK_SEQUENCES]
+    DAREA x9, x1, PACK_LIST
+    add x9, x9, x7, lsl #3
+    DAREA x10, x1, PACK_COSTS
+    subs x12, x21, x10
+    add x7, x7, x12, lsr #3
+    b.eq 2f
+    tbz x12, #3, 1f
+    ldr x13, [x10], #8
+    str x13, [x9], #8
+    subs x12, x12, #8
+    b.eq 2f
+1:  ldr q0, [x10], #16
+    str q0, [x9], #16
+    subs x12, x12, #16
+    b.ne 1b
+2:  stp x20, x7, [x1, #PACK_CURSOR]
+    ldr x2, [sp, #16]
+    mov x3, x19
+    add x4, x2, #4, lsl #12
+    and x12, x0, #0x7fffffffffffffff
+    ldr x11, [sp, #56]
+    mov x5, x11
+    ldr x6, [sp, #32]
+    tbz x0, #63, 3f
+    ldr x12, [x12]
+3:  mov x10, x20
+    bl .Ndeflate_walk_core
+    ldp x19, x20, [sp, #64]
+    ldp x21, x22, [sp, #80]
+    ldp x23, x24, [sp, #96]
+    ldp x25, x26, [sp, #112]
+    ldp x27, x28, [sp, #128]
+    ldr x30, [sp, #144]
+    add sp, sp, #176
     ret
 
 // packLiterals(data, work, from, to)

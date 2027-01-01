@@ -342,9 +342,10 @@ fn packDeep(data: u8[], mut work: u64[], from: u64, count: u64) {
 }
 
 // The match at one indexed position, whose old row is at slot: distance, equal
-// bytes among the first 16 << 16, and the equal bytes before both << 32. Zero
-// if it is too short or has fewer than 16 bytes of input after it.
-fn packProbe(data: u8[], work: u64[], slot: u64, at: u64) -> u64 {
+// bytes among the first 16 << 16, and the equal bytes before both << 32. The
+// match ends before stop. Zero if it is too short, or if fewer than 16 bytes
+// of input are left.
+fn packProbe(data: u8[], work: u64[], slot: u64, at: u64, stop: u64) -> u64 {
     if at == 0 || at + 16 > data.len { return 0 }
     row = work[slot]
     reach = at
@@ -359,6 +360,7 @@ fn packProbe(data: u8[], work: u64[], slot: u64, at: u64) -> u64 {
             far = d
         }
     }
+    if best > stop - at { best = stop - at }
     if best < 3 || (best == 3 && far > 4096) { return 0 }
     back = 0
     if at >= far + 16 {
@@ -367,57 +369,68 @@ fn packProbe(data: u8[], work: u64[], slot: u64, at: u64) -> u64 {
     return far | (best << 16) | (back << 32)
 }
 
-// Walk forward over an indexed segment and take a match at a time. Compare the
-// matches at the next three searches, and prefer bytes covered over literals
-// and distance. Only the best of them is measured past its first 16 bytes.
-// Literals left at the end of the segment close it.
+// Walk forward over an indexed segment and take a match at a time. The halves
+// of a full segment are independent, so that a kernel can walk both at once.
+// It may leave anything in the first 2736 words at packCosts.
 fn packGreedy(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
-    searches = (count + stride - 1) / stride
-    k = 0
+    half = from + packSegment / 2
+    if count == packSegment && work[packCursor] <= half {
+        packWalk(data, mut work, from, from, half, half, stride)
+        packWalk(data, mut work, from, half, from + count, data.len, stride)
+        return
+    }
+    packWalk(data, mut work, from, from, from + count, data.len, stride)
+}
+
+// Walk over the input up to end, with the first row for the position base and
+// matches that end before stop. Compare the matches at the next three
+// searches, and prefer bytes covered over literals and distance. Only the best
+// of them is measured past its first 16 bytes. Literals left over close it.
+fn packWalk(data: u8[], mut work: u64[], base: u64, from: u64, end: u64, stop: u64, stride: u64) {
+    // With a longer stride or an earlier cursor the walk might never move on.
+    if stride > 4 || work[packCursor] < base { fail("invalid compression state") }
+    at = from
     while true {
         cursor = work[packCursor]
-        if cursor > from && k * stride < cursor - from {
-            // Without a sum that could wrap, and never back to an earlier search.
-            next = (cursor - from - 1) / stride + 1
-            if next > k { k = next }
-        }
-        if k >= searches || from + k * stride >= data.len { break }
+        if cursor >= end || cursor >= data.len { break }
+        if at < cursor { at = base + (cursor - base + stride - 1) / stride * stride }
+        if at >= end || at >= data.len { break }
         score = i64(0)
         start = 0
-        end = 0
+        past = 0
         far = 0
         full = false
-        for j in k..k + 3 {
+        for j in 0..3 {
+            p = at + j * stride
             found = 0
-            if j < searches { found = packProbe(data, work, packFound + j, from + j * stride) }
+            if p < end { found = packProbe(data, work, packFound + (p - base) / stride, p, stop) }
             if found != 0 {
-                at = from + j * stride
-                first = at - (found >> 32)
+                first = p - (found >> 32)
                 if first < cursor { first = cursor }
                 n = (found >> 16) & 31
                 // Three for each byte covered, and three off for each literal.
-                value = i64(3 * (at + n - first)) - i64(3 * (first - cursor)) - i64(packLog(found & 65535))
-                if end == 0 || value > score {
+                value = i64(3 * (p + n - first)) - i64(3 * (first - cursor)) - i64(packLog(found & 65535))
+                if past == 0 || value > score {
                     score = value
                     start = first
-                    end = at + n
+                    past = p + n
                     far = found & 65535
                     full = n == 16
                 }
             }
         }
-        if end == 0 {
-            k = k + 3
+        if past == 0 {
+            at = at + 3 * stride
             continue
         }
         if full {
             limit = start + 258
-            if limit > data.len { limit = data.len }
-            end = end + packSame(data, end - far, end, limit - end)
+            if limit > stop { limit = stop }
+            past = past + packSame(data, past - far, past, limit - past)
         }
-        packEmit(data, mut work, start, end - start, far)
+        packEmit(data, mut work, start, past - start, far)
     }
-    if work[packCursor] < from + count { packEmit(data, mut work, from + count, 0, 0) }
+    if work[packCursor] < end { packEmit(data, mut work, end, 0, 0) }
 }
 
 // 64 * log2 of the chance of every symbol, as a price in the bits above the

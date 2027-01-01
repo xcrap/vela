@@ -21,7 +21,7 @@ enum { COUNT = sizeof kernels / sizeof *kernels, WORDS = 98328, PAGE = 16384, MA
 // What a body label does here: report that the kernel declined.
 uint64_t handed_over(void) { return MARK; }
 
-// Calls f with six arguments. Returns a mask of callee-saved registers that
+// Calls f with eight arguments. Returns a mask of callee-saved registers that
 // it failed to keep, and its result through the last argument.
 uint64_t guarded(uint64_t (*f)(void), const uint64_t *args, uint64_t *result);
 __asm__(".text\n.p2align 2\n_guarded:\n"
@@ -31,7 +31,7 @@ __asm__(".text\n.p2align 2\n_guarded:\n"
     ".irp r, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28\n mov x\\r, #(1000 + \\r)\n .endr\n"
     ".irp r, 8, 9, 10, 11, 12, 13, 14, 15\n fmov d\\r, x\\r\n .endr\n"
     ".irp r, 8, 9, 10, 11, 12, 13, 14, 15\n mov x17, #(2000 + \\r)\n fmov d\\r, x17\n .endr\n"
-    "ldp x2, x3, [x1, #16]\n ldp x4, x5, [x1, #32]\n ldp x0, x1, [x1]\n blr x16\n"
+    "ldp x2, x3, [x1, #16]\n ldp x4, x5, [x1, #32]\n ldp x6, x7, [x1, #48]\n ldp x0, x1, [x1]\n blr x16\n"
     "mov x1, #0\n"
     ".irp r, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28\n cmp x\\r, #(1000 + \\r)\n cset x2, ne\n orr x1, x1, x2, lsl #(\\r - 19)\n .endr\n"
     ".irp r, 8, 9, 10, 11, 12, 13, 14, 15\n fmov x3, d\\r\n cmp x3, #(2000 + \\r)\n cset x2, ne\n orr x1, x1, x2, lsl #(\\r + 8)\n .endr\n"
@@ -82,8 +82,8 @@ static uint64_t call(int k, const uint64_t *args) {
 int main(void) {
     enum { SIZES = 40, ROOM = 70000 };
     uint64_t *work = (uint64_t *)fenced(8 * WORDS + 8) + 1;
-    size_t sizes[SIZES] = {0, 1, 15, 16, 17, 18, 19, 20, 31, 32, 33, 47, 48, 49, 300, 16383, 16384, 16385, 16399, 16400, 16403, 32768, 32784, 49152, 65536};
-    for (int i = 25; i < SIZES; i++) sizes[i] = draw() % ROOM;
+    size_t sizes[SIZES] = {0, 1, 15, 16, 17, 18, 19, 20, 31, 32, 33, 47, 48, 49, 300, 16383, 16384, 16385, 16399, 16400, 16403, 32768, 32784, 49152, 65536, 65537, 69999};
+    for (int i = 27; i < SIZES; i++) sizes[i] = draw() % ROOM;
     uint8_t *whole[SIZES], *bytes;
     uint64_t views[SIZES][4];
     for (int i = 0; i < SIZES; i++) {
@@ -102,30 +102,33 @@ int main(void) {
         views[i][0] = sizes[i]; views[i][1] = (uint64_t)bytes; views[i][2] = 0;
     }
     int further = which("packIndexLong"), deep = which("packDeep");
-    int index = which("packIndex"), search = which("packSearch"), greedy = which("packGreedy");
+    int index = which("packIndex"), search = which("packSearch"), greedy = which("packGreedy"), walk = which("packWalk");
     for (int round = 0; round < 400000; round++) {
         int i = draw() % SIZES;
         uint64_t data = draw() & 1 ? (uint64_t)whole[i] : (uint64_t)(views[i] + 1) | 1ull << 63;
         uint64_t size = sizes[i], from = 16384 * (draw() % (size / 16384 + 1)), stride = 1ull << draw() % 3;
         uint64_t count = size - from < 16384 ? size - from : 16384;
-        if (count > 200 && draw() % 8) count = draw() % 200;
+        int target = draw() % COUNT;
+        // The paired walk needs a full segment behind the first 32 KiB.
+        if (target == greedy && size >= 65536 && draw() & 1) { from = 49152; count = 16384; }
+        if (count > 200 && draw() % 8 && (target != greedy || draw() & 1)) count = draw() % 200;
         // Forged words are undone after each call, so the state stays real.
         uint64_t *forged[4], was[4];
-        int forgeries = 0, target = draw() % COUNT;
+        int forgeries = 0, tampered = 0;
         work[-1] = WORDS;
         uint64_t near = size - from >= 16 ? size - from - 15 : 0;
         if (near > count) near = count;
         if (near) {
-            call(index, (uint64_t[]){data, (uint64_t)work, from, near, stride, 8 * (draw() & 1)});
-            call(search, (uint64_t[]){data, (uint64_t)work, from, near, stride, 0});
+            call(index, (uint64_t[]){data, (uint64_t)work, from, near, stride, 8 * (draw() & 1), 0, 0});
+            call(search, (uint64_t[]){data, (uint64_t)work, from, near, stride, 0, 0, 0});
         }
         for (uint64_t k = (near + stride - 1) / stride; k < (count + stride - 1) / stride + 2; k++) work[12800 + k] = 0;
         uint64_t size_hashed = draw() & 1 ? 8 : 5;
-        if (near && target == deep) call(further, (uint64_t[]){data, (uint64_t)work, from, near, size_hashed, 0});
+        if (near && target == deep) call(further, (uint64_t[]){data, (uint64_t)work, from, near, size_hashed, 0, 0, 0});
         work[3] = from;
         work[4] = draw() % 20;
         uint64_t first = work[4];
-        if (strcmp(names[target], "packChoose") && target != greedy) call(greedy, (uint64_t[]){data, (uint64_t)work, from, count, stride, 0});
+        if (strcmp(names[target], "packChoose") && target != greedy && target != walk) call(walk, (uint64_t[]){data, (uint64_t)work, from, from, from + count, size, stride, 0});
         // Prices and codes that are valid but arbitrary.
         for (int k = 0; k < 256; k++) work[976 + k] = (48 + draw() % 800) << 25;
         for (int k = 0; k < 4; k++) work[1232 + k] = 1ull << 61;
@@ -143,8 +146,26 @@ int main(void) {
         work[0] = rooms[r] ? draw() % rooms[r] % 64 : 0;
         work[2] = draw() % 8;
         work[1] = draw() & ((1ull << work[2]) - 1);
-        if (target == greedy && draw() % 4 == 0) work[4] = 32768 - draw() % 6;
-        uint64_t args[6] = {data, (uint64_t)work, from, count, stride, 8 * (draw() & 1)};
+        if ((target == greedy || target == walk) && draw() % 4 == 0) work[4] = (draw() & 1 ? 32768 : 27300) - draw() % 6;
+        if ((target == greedy || target == walk) && draw() % 3 == 0) work[3] = from + draw() % 9000;
+        uint64_t args[8] = {data, (uint64_t)work, from, count, stride, 8 * (draw() & 1)};
+        if (target == walk) {
+            args[3] = draw() & 1 ? from : from + 4 * (draw() % 2048);
+            args[4] = draw() & 1 ? from + count : args[3] + 1 + draw() % 8192;
+            args[5] = draw() & 1 ? size : args[4];
+            args[6] = stride;
+        }
+        if (target == greedy || target == walk) {
+            // A cursor before the segment, a start beyond the input with a
+            // cursor to match, and a full segment where less is left.
+            if (draw() % 8 == 0) work[3] = draw() % (from + 1);
+            if (draw() % 8 == 0) work[3] = args[2] = size + 4 * (draw() % 9000);
+            if (target == walk && args[2] > size) { args[3] = args[2]; args[4] = args[2] + 1 + draw() % 16384; args[5] = draw() & 1 ? size : args[4]; }
+            if (target == greedy && draw() % 4 == 0) args[3] = 16384;
+            if (target == walk && draw() % 8 == 0) args[3] = args[2] - 4 * (draw() % (args[2] / 4 + 1));
+            if (target == walk && draw() % 8 == 0) { args[2] = 0; args[3] = 0; args[4] = args[5] = size; work[3] = 0; }
+            work[80752] = MARK;
+        }
         if (!strcmp(names[target], "packEntropy")) { args[0] = (uint64_t)work; args[1] = 16; args[2] = 336; }
         if (target == further || target == deep) { args[3] = near; args[4] = size_hashed; }
         if (!strcmp(names[target], "packLiterals")) args[3] = from + count;
@@ -154,7 +175,7 @@ int main(void) {
         }
         if (!strcmp(names[target], "packLengths")) {
             int few = draw() & 1;
-            uint64_t codes[] = {(uint64_t)work, few ? 29200 : 336, few ? 19 : 288, few ? 7 : 14, few ? 320 : 0, 0};
+            uint64_t codes[] = {(uint64_t)work, few ? 29200 : 336, few ? 19 : 288, few ? 7 : 14, few ? 320 : 0, 0, 0, 0};
             memcpy(args, codes, sizeof args);
             for (uint64_t k = 0; k < args[2]; k++) work[args[1] + k] = draw() % 4 ? draw() >> (20 + draw() % 39) : 0;
         }
@@ -185,13 +206,14 @@ int main(void) {
             for (int n = draw() % 4; n >= 0; n--) {
                 int k = draw() % 14;
                 uint64_t *word = work + starts[k] + draw() % spans[k];
+                if (word == work + 80752) tampered = 1;
                 forged[forgeries] = word;
                 was[forgeries++] = *word;
                 *word = draw() & 1 ? nasty() : *word ^ 1ull << draw() % 64;
             }
         }
         if (draw() % 3 == 0) {
-            int k = draw() % 6;
+            int k = draw() % 7;
             // Pointers stay genuine, as they do for any Vela program.
             if (args[k] != data && args[k] != (uint64_t)work && args[k] != (uint64_t)outs[r]) args[k] = draw() & 1 ? nasty() : draw() % 20;
         }
@@ -199,8 +221,9 @@ int main(void) {
         uint64_t before = work[0];
         uint64_t result = call(target, args), end = work[0];
         while (forgeries) { forgeries--; *forged[forgeries] = was[forgeries]; }
-        if (target == greedy) {
+        if (target == greedy || target == walk) {
             work[4] = 0;
+            if (work[80752] != MARK && !tampered) { printf("%s wrote past the literals\n", names[target]); return 1; }
             for (int k = 0; k < 320; k++) if (work[78368 + k]) { printf("greedy wrote past the list\n"); return 1; }
         }
         if (!strcmp(names[target], "packWrite") && result != MARK && end != before && end > rooms[r]) { printf("output position beyond the buffer\n"); return 1; }
