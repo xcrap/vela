@@ -924,7 +924,8 @@
 .endm
 
 // Classify the 64 bytes at addr. Bit i of each result describes byte i.
-// inside is the running parity of quote, before any carry. Leave the bytes
+// inside is the running parity of quote, before any carry. It can be left
+// out if the quotes need a correction first. Leave the bytes
 // deinterleaved in v0 to v3. Change v0 to v7 and v16 to v19.
 .macro njson_block_classify addr, quote, space, special, scalar, inside
     ld4 {v0.16b, v1.16b, v2.16b, v3.16b}, [\addr]
@@ -964,12 +965,16 @@
     mov v16.16b, v7.16b
     sri v16.16b, v6.16b, #4
     sli v6.16b, v7.16b, #4
+    .ifnb \inside
     pmull v17.1q, v16.1d, v29.1d
+    .endif
     fmov \quote, d16
     mov \space, v16.d[1]
     fmov \special, d6
     mov \scalar, v6.d[1]
+    .ifnb \inside
     fmov \inside, d17
+    .endif
 .endm
 
 // Take the two lowest positions from bits, which is bit reversed, and store

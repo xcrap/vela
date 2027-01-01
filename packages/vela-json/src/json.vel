@@ -1,6 +1,6 @@
 // Public: parse, get, getString, raw, at, quote, index, stringAt, object,
 //   project, next, events, rows, numericRows, appendString, appendValue,
-//   stream, hashSpans
+//   stream, streamBytes, hashSpans, hashSpansBytes
 
 // Recursive descent on UTF-8 bytes. A scan returns the first byte after
 // the token. Zero always means failure. Never examine a byte past the end.
@@ -327,4 +327,54 @@ fn numericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: 
 // than before returns 0, so a token longer than the window is an error.
 fn stream(doc: string, mut state: u64[], mut keys: u64[], mut strings: u64[], mut numbers: u64[]) -> u64 {
     return portableStream(doc, mut state, mut keys, mut strings, mut numbers)
+}
+
+// Read a document from bytes, whole or in windows that end anywhere, with
+// the results, columns and state words of stream. A window can end inside a
+// token or a character: the rest that stream asks for begins with that
+// token. data can be a view, and nothing keeps or changes it.
+//
+// Bytes are not text yet, so this function also checks that they are UTF-8.
+// It refuses an invalid character, and a zero byte, where it would refuse
+// any other control byte: at the start of the key or string around it, or
+// at the byte itself outside of strings.
+//
+// Start with a zeroed array(17). That is one word more than stream needs:
+// state[16] counts the bytes from state[0] on that were checked already, so
+// that a full column or a rest in the next window costs no second check.
+// The count follows the rest, so leave it alone. It is wrong for any other
+// bytes, so a window has to start with the unread rest, unchanged.
+fn streamBytes(data: u8[], mut state: u64[], mut keys: u64[], mut strings: u64[], mut numbers: u64[]) -> u64 {
+    if state.len < 17 || keys.len < 2 || strings.len < 2 || numbers.len == 0 { return 0 }
+    start = state[0]
+    more = state[14]
+    // The comparisons cannot wrap around, whatever the state holds.
+    if start > data.len || more > 1 || state[16] > data.len - start || (more == 1 && state[15] > data.len - start) {
+        state[1] = streamInvalid
+        return 0
+    }
+    from = start + state[16]
+    stop = data.len
+    if more == 1 { stop = stop - portableTail(data, from, stop) }
+    end = stop
+    // Look at one character first. Then a bad one that stopped the reader
+    // before costs nothing again, however often a column fills up.
+    if from < stop && (portableCharacter(data, from, stop) == 0 || !scan.utf8(data, from, stop)) {
+        end = portableTextEnd(data, from, stop)
+    }
+    result = 0
+    if end == stop { result = portableStreamBytes(data, mut state, mut keys, mut strings, mut numbers) } else {
+        // Read what comes before the bad byte as if the document ended there.
+        // JSON has no place for that byte, so this fails where it would.
+        state[14] = 0
+        result = portableStreamBytes(view(data, 0, end), mut state, mut keys, mut strings, mut numbers)
+        state[14] = more
+        if result == 1 {
+            state[1] = streamInvalid
+            result = 0
+        }
+    }
+    state[16] = 0
+    if state[0] < end { state[16] = end - state[0] }
+    return result
 }

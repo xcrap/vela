@@ -327,6 +327,12 @@ class DarwinDriver(unittest.TestCase):
     json.hashSpans(arg(1), mut a, 2, 1, 3, mut out)
     print(text(out[0]))
 """),
+            "bytes": ("json_hashSpansBytes", """    data = bytes(40)
+    a = array(2)
+    out = array(2)
+    json.hashSpansBytes(data, mut a, 2, 1, 3, mut out)
+    print(text(out[0]))
+"""),
             "rows": ("json_portableRepeats", """    fields = dict()
     fields["id"] = 0
     out = array(64)

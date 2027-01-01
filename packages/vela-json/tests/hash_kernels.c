@@ -19,6 +19,7 @@ typedef struct { u64 value, end; } Scanned;
 
 u64 changed;
 void checked_hashSpans(const u8 *, u64 *, u64, u64, u64, u64 *);
+void checked_hashSpansBytes(const void *, u64 *, u64, u64, u64, u64 *);
 Scanned checked_portableHashRun(const u8 *, u64, u64, u64);
 Scanned checked_portableHashSimple(const u8 *, u64, u64, u64, u64 *);
 
@@ -98,7 +99,7 @@ static u64 reference(const u8 *s, u64 n, int escaped, u64 h, u64 p, u64 *size) {
 
 // Stands in for the Vela body, including its checks. A failure leaves the
 // totals alone and ends the call.
-void body_hashSpans(const u8 *doc, u64 *spans, u64 used, u64 seed, u64 factor, u64 *out) {
+static void spans_body(const u8 *doc, u64 *spans, u64 used, u64 seed, u64 factor, u64 *out) {
     u64 hashes = 0, size = 0;
     ++delegated;
     if (used > length(spans) || used % 2 || length(out) < 2) longjmp(trap, 1);
@@ -109,6 +110,48 @@ void body_hashSpans(const u8 *doc, u64 *spans, u64 used, u64 seed, u64 factor, u
     }
     out[0] += hashes;
     out[1] += size;
+}
+
+// A view is the address of its descriptor with bit 63 set. The descriptor is
+// the address of the data and its owner, with the length in front. The owner
+// is no address here, so a kernel that follows it faults.
+static u64 descriptor[3];
+static const void *as_view(const u8 *data) {
+    descriptor[0] = length(data);
+    descriptor[1] = (u64)data;
+    descriptor[2] = 1;
+    return (const void *)((u64)(descriptor + 1) | 1ull << 63);
+}
+
+// The Vela body for bytes needs valid text around an escape. The kernel has
+// to leave that decision to it, so count the calls with such a string.
+static u64 unsure, byte_calls;
+// Each entry has to continue in its own body.
+static int in_bytes;
+void body_hashSpansBytes(const void *bytes, u64 *spans, u64 used, u64 seed, u64 factor, u64 *out) {
+    const u8 *data = bytes;
+    assert(in_bytes);
+    if ((u64)bytes >> 63) {
+        const u64 *at = (const u64 *)((u64)bytes << 1 >> 1);
+        assert(at == descriptor + 1);
+        data = (const u8 *)at[0];
+    }
+    if (used <= length(spans) && used % 2 == 0)
+        for (u64 i = 0; i < used; i += 2) {
+            u64 start = spans[i], n = spans[i + 1] >> 1;
+            if (!(spans[i + 1] & 1) || start > length(data) || n > length(data) - start) continue;
+            for (u64 j = 0; j < n; ++j)
+                if (!data[start + j] || data[start + j] > 127) {
+                    ++unsure;
+                    break;
+                }
+        }
+    spans_body(data, spans, used, seed, factor, out);
+}
+
+void body_hashSpans(const u8 *doc, u64 *spans, u64 used, u64 seed, u64 factor, u64 *out) {
+    assert(!in_bytes);
+    spans_body(doc, spans, used, seed, factor, out);
 }
 
 // Stands in for the Vela decoder, with its checks.
@@ -159,6 +202,16 @@ static void document(const u8 *bytes, u64 n, int low) {
 }
 
 static void check(const u64 *list, u64 count, u64 seed, u64 factor) {
+    static u64 turn;
+    u64 doubtful = 0, before = delegated;
+    for (u64 i = 0; i < 2 * count; i += 2) {
+        if (!(list[i + 1] & 1)) continue;
+        for (u64 j = 0; j < list[i + 1] >> 1; ++j)
+            if (!doc[list[i] + j] || doc[list[i] + j] > 127) {
+                ++doubtful;
+                break;
+            }
+    }
     u64 used = 2 * count, hashes = 0, size = 0;
     u64 *spans = value((u8 *)(spans_high - used), used), *out = value((u8 *)(out_high - 2), 2);
     memcpy(spans, list, 8 * used);
@@ -176,20 +229,45 @@ static void check(const u64 *list, u64 count, u64 seed, u64 factor) {
         exit(1);
     }
     assert(!memcmp(spans, list, 8 * used));
+
+    // The same through the entry for bytes, as a buffer or as a view. Only
+    // strings with escapes that may not be text cost extra calls of the body.
+    u64 calls = delegated - before;
+    delegated = unsure = 0;
+    out[0] = first;
+    out[1] = second;
+    if (setjmp(trap)) assert(!"valid spans of bytes were rejected");
+    in_bytes = 1;
+    checked_hashSpansBytes(++turn % 2 ? as_view(doc) : doc, spans, used, seed, factor, out);
+    in_bytes = 0;
+    damaged = changed;
+    if (damaged || out[0] - first != hashes || out[1] - second != size || unsure != doubtful) {
+        printf("bytes, turn %llu, count %llu seed %llx factor %llx: %llx %llu, expected %llx %llu, registers %llx, %llu of %llu strings checked\n",
+               turn, count, seed, factor, out[0] - first, out[1] - second, hashes, size, damaged, unsure, doubtful);
+        exit(1);
+    }
+    assert(!memcmp(spans, list, 8 * used));
+    byte_calls = delegated;
+    delegated = before + calls;
 }
 
 // A call that the Vela body rejects must fail the same way, with the
 // totals untouched.
 static void reject(u64 *spans, u64 used, u64 factor, u64 *out, int kind) {
     u64 words = length(out), before[2] = {words > 0 ? out[0] : 0, words > 1 ? out[1] : 0};
-    int got = setjmp(trap);
-    if (!got) {
-        checked_hashSpans(doc, spans, used, BASIS, factor, out);
-        assert(!"invalid call was accepted");
+    for (volatile int form = 0; form < 3; ++form) {
+        in_bytes = form > 0;
+        int got = setjmp(trap);
+        if (!got) {
+            if (form == 0) checked_hashSpans(doc, spans, used, BASIS, factor, out);
+            else checked_hashSpansBytes(form == 1 ? doc : as_view(doc), spans, used, BASIS, factor, out);
+            assert(!"invalid call was accepted");
+        }
+        in_bytes = 0;
+        assert(got == kind);
+        assert(words < 1 || out[0] == before[0]);
+        assert(words < 2 || out[1] == before[1]);
     }
-    assert(got == kind);
-    assert(words < 1 || out[0] == before[0]);
-    assert(words < 2 || out[1] == before[1]);
 }
 
 static u64 list[2 * SPANS];
@@ -376,6 +454,25 @@ int main(void) {
     }
     check(list, 2000, BASIS, PRIME);
 
+    // One string with an escape and one byte that may not be text, at every
+    // place, in strings of every length and up to the end of the document.
+    for (u64 n = 2; n <= 100; ++n)
+        for (u64 at = 2; at <= n; ++at) {
+            static const u8 odd[] = {0, 1, 127, 128, 255};
+            memset(bytes, 'a', 500);
+            for (u64 i = 0; i < 10; ++i) {
+                list[2 * i] = 30 * i;
+                list[2 * i + 1] = 2 * (rnd(30) + 1);
+            }
+            u64 start = 300 + rnd(20), shape = 2 * n + 1, slot = 2 * rnd(10);
+            memcpy(bytes + start, "\\n", 2);
+            if (at < n) bytes[start + at] = odd[rnd(5)];
+            document(bytes, start + n + (rnd(2) ? 0 : rnd(40)), (int)rnd(2));
+            list[slot] = start;
+            list[slot + 1] = shape;
+            check(list, 10, BASIS, PRIME);
+        }
+
     // Arguments outside the contract. None may touch memory or the totals.
     document(bytes, 5000, 0);
     for (u64 i = 0; i < 2 * SPANS; i += 2) {
@@ -417,7 +514,17 @@ int main(void) {
     }
     delegated = 0;
     check(list, 1000, BASIS, PRIME);
-    assert(delegated == 0);
+    assert(delegated == 0 && byte_calls == 0);
+    // Nor must escapes in ASCII text, which the byte entry copies.
+    for (u64 i = 0; i < 20000; ++i) bytes[i] = (u8)(i % 7 ? 'a' + i % 26 : '\\');
+    for (u64 i = 1; i < 20000; i += 7) bytes[i] = 'n';
+    document(bytes, 20000, 1);
+    for (u64 i = 0; i < 1000; ++i) {
+        list[2 * i] = 7 * rnd(2000);
+        list[2 * i + 1] = 14 * rnd(i % 9 ? 30 : 585) + 1;
+    }
+    check(list, 1000, BASIS, PRIME);
+    assert(delegated == 0 && byte_calls == 0);
     puts("ok");
     return 0;
 }

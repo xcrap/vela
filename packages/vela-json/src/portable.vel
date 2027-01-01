@@ -1179,6 +1179,37 @@ fn hashSpans(doc: string, mut spans: u64[], used: u64, seed: u64, factor: u64, m
     out[1] = out[1] + size
 }
 
+// hashSpans for bytes, which can be a view, with the spans of streamBytes
+// and the same sums. Escapes are decoded from text, so a string that has one
+// and is not valid text fails before out changes.
+fn hashSpansBytes(data: u8[], mut spans: u64[], used: u64, seed: u64, factor: u64, mut out: u64[]) {
+    if used > spans.len || used % 2 != 0 || out.len < 2 { fail("invalid string spans") }
+    hashes = 0
+    size = 0
+    slot = 0
+    while slot < used {
+        start = spans[slot]
+        shape = spans[slot + 1]
+        slot = slot + 2
+        length = shape >> 1
+        if start > data.len || length > data.len - start { fail("string span out of bounds") }
+        if shape & 1 == 0 {
+            h = seed
+            for i in start..start + length { h = (h ^ data[i]) * factor }
+            hashes = hashes + h
+            size = size + length
+        } else {
+            body = scan.asText(view(data, start, length))
+            if !body.ok { fail("invalid string spans") }
+            decoded = hashEscaped(body.value, 0, length, seed, factor)
+            hashes = hashes + decoded.value
+            size = size + decoded.end
+        }
+    }
+    out[0] = out[0] + hashes
+    out[1] = out[1] + size
+}
+
 // Round an unsigned decimal token to binary64, with ties to even. The
 // caller has validated the spelling through numberEnd. An overflow returns
 // the bits of infinity. Scale a large integer by powers of 10^9 and round
@@ -1713,6 +1744,135 @@ fn portableStream(doc: string, mut state: u64[], mut keys: u64[], mut strings: u
     state[2] = depth
     state[3] = kinds
     state[4] = outer
+    return result
+}
+
+// The size of the character at data[i], or zero unless data[i..stop] starts
+// with a complete and valid one. A zero byte is no character of a text.
+fn portableCharacter(data: u8[], i: u64, stop: u64) -> u64 {
+    c = data[i]
+    if c < 0x80 {
+        if c == 0 { return 0 }
+        return 1
+    }
+    if c < 0xc2 || c > 0xf4 { return 0 }
+    size = 2
+    if c >= 0xe0 { size = 3 }
+    if c >= 0xf0 { size = 4 }
+    if size > stop - i { return 0 }
+    // The second byte excludes overlong forms, surrogates and large values.
+    low = 0x80
+    high = 0xbf
+    if c == 0xe0 { low = 0xa0 }
+    if c == 0xed { high = 0x9f }
+    if c == 0xf0 { low = 0x90 }
+    if c == 0xf4 { high = 0x8f }
+    if data[i + 1] < low || data[i + 1] > high { return 0 }
+    for at in i + 2..i + size {
+        if data[at] & 0xc0 != 0x80 { return 0 }
+    }
+    return size
+}
+
+// The offset of the first character in data[start..stop] that is invalid,
+// incomplete or zero, or stop.
+fn portableTextEnd(data: u8[], start: u64, stop: u64) -> u64 {
+    i = start
+    while i < stop {
+        size = portableCharacter(data, i, stop)
+        if size == 0 { return i }
+        i = i + size
+    }
+    return stop
+}
+
+// The bytes of a character that data[start..stop] begins but does not end,
+// at most three. Whether they are valid shows only with the next ones.
+fn portableTail(data: u8[], start: u64, stop: u64) -> u64 {
+    size = 0
+    while size < 3 && size < stop - start {
+        size = size + 1
+        c = data[stop - size]
+        if c < 0x80 { return 0 }
+        if c >= 0xc0 {
+            if size == 1 || (size == 2 && c >= 0xe0) || (size == 3 && c >= 0xf0) { return size }
+            return 0
+        }
+    }
+    return 0
+}
+
+// The first block that portableStreamBytes copies, and the size up to which
+// it doubles while the text goes on.
+const streamBlock = 256
+const streamBlocks = 65536
+
+// The body of json.streamBytes. Copy the text in blocks and read each one
+// with json.stream, so there is a single grammar. A block that ends inside a
+// token is a window like any other. Only a token longer than the block
+// needs a larger one. The caller has checked the encoding, and the copy
+// checks it again, because that is how bytes become text.
+fn portableStreamBytes(data: u8[], mut state: u64[], mut keys: u64[], mut strings: u64[], mut numbers: u64[]) -> u64 {
+    if state.len < 17 || keys.len < 2 || strings.len < 2 || numbers.len == 0 { return 0 }
+    more = state[14]
+    if state[0] > data.len || more > 1 || (more == 1 && state[15] > data.len - state[0]) {
+        state[1] = streamInvalid
+        return 0
+    }
+    single = state[13]
+    size = streamBlock
+    result = 3
+    while result == 3 {
+        at = state[0]
+        rest = data.len - at
+        n = rest
+        if n > size { n = size }
+        last = n == rest
+        if !last || more == 1 { n = n - portableTail(data, at, at + n) }
+        block = scan.asText(view(data, at, n))
+        bad = !block.ok
+        if bad {
+            // See streamBytes. The caller leaves only zero bytes to this.
+            n = portableTextEnd(data, at, at + n) - at
+            block = scan.asText(view(data, at, n))
+            if !block.ok { fail("invalid text block") }
+        }
+        k = state[10]
+        s = state[11]
+        state[0] = 0
+        state[13] = single
+        state[14] = 1
+        if bad || (last && more == 0) { state[14] = 0 }
+        state[15] = 0
+        result = stream(block.value, mut state, mut keys, mut strings, mut numbers)
+        paused = state[15] != 0
+        moved = state[0]
+        state[0] = at + moved
+        state[14] = more
+        state[15] = 0
+        // Offsets count from the start of the window.
+        while k < state[10] {
+            keys[k] = keys[k] + at
+            k = k + 2
+        }
+        while s < state[11] {
+            strings[s] = strings[s] + at
+            s = s + 2
+        }
+        if bad && result == 1 {
+            state[1] = streamInvalid
+            return 0
+        }
+        if result == 3 {
+            // A single step for the tests ends without asking for text.
+            if !paused { return 3 }
+            if last {
+                state[15] = rest - moved + 1
+                return 3
+            }
+            if size < streamBlocks || moved == 0 { size = size * 2 }
+        }
+    }
     return result
 }
 

@@ -89,26 +89,28 @@ enum { AT_END, AT_START, INSIDE };
 // One Vela value: a length word followed by its payload. Up to 256 bytes on
 // either side hold text that would extend most tokens, so an overread that
 // stays in the page still changes the answer, and a stray write shows.
-typedef struct { u8 *p; size_t bytes, before, after; const u8 *tail; } Placed;
+typedef struct { u8 *p; size_t bytes, before, after, head; const u8 *tail; } Placed;
 static u8 tails[8][256];
 static void make_tails(void) {
     static const char *const unit[8] = {"0", "9", " ", "a", "\"", "\\", "", ",]}"};
     for (int i = 0; i < 8; i++) for (int j = 0; j < 256; j++) tails[i][j] = (u8)(i == 6 ? 0 : unit[i][(size_t)j % strlen(unit[i])]);
 }
-static Placed place(Region r, size_t bytes, u64 length, int mode, u64 salt) {
-    Placed v = {.bytes = bytes, .tail = tails[salt % 8]};
-    v.p = mode == AT_END ? r.end - bytes : mode == AT_START ? r.base + 8 : r.base + 4096 + salt / 8 % 64;
+// With head 0 nothing but the payload belongs to the value, as in a view.
+static Placed place_behind(size_t head, Region r, size_t bytes, u64 length, int mode, u64 salt) {
+    Placed v = {.bytes = bytes, .head = head, .tail = tails[salt % 8]};
+    v.p = mode == AT_END ? r.end - bytes : mode == AT_START ? r.base + head : r.base + 4096 + salt / 8 % 64;
     v.after = (size_t)(r.end - v.p) - bytes;
-    v.before = (size_t)(v.p - r.base) - 8;
+    v.before = (size_t)(v.p - r.base) - head;
     if (v.after > 256) v.after = 256;
     if (v.before > 256) v.before = 256;
     memcpy(v.p + bytes, v.tail, v.after);
-    memcpy(v.p - 8 - v.before, v.tail, v.before);
-    memcpy(v.p - 8, &length, 8);
+    memcpy(v.p - head - v.before, v.tail, v.before);
+    memcpy(v.p - head, &length, head);
     return v;
 }
+static Placed place(Region r, size_t bytes, u64 length, int mode, u64 salt) { return place_behind(8, r, bytes, length, mode, salt); }
 static int spilled(const Placed *v) {
-    return memcmp(v->p + v->bytes, v->tail, v->after) || memcmp(v->p - 8 - v->before, v->tail, v->before);
+    return memcmp(v->p + v->bytes, v->tail, v->after) || memcmp(v->p - v->head - v->before, v->tail, v->before);
 }
 
 // ---- Calls. A fault, trap, failure or endless loop becomes an outcome.
@@ -767,17 +769,28 @@ static char reason[600];
 static Answer last[2];
 #define BECAUSE(...) (snprintf(reason, sizeof reason, __VA_ARGS__), 1)
 
+static size_t textHead = 8; // 0 while the text is the data of a view
 static void put_text(const Case *c) {
     for (int f = 0; f < 2; f++) {
         // The reference keeps its bounds checks, so it always sits at the end.
-        placed[f] = place(text_[f], c->n, c->n, f ? AT_END : c->mode, f ? 0 : c->salt);
+        placed[f] = place_behind(textHead, text_[f], c->n, c->n, f ? AT_END : c->mode, f ? 0 : c->salt);
         memcpy(placed[f].p, c->text, c->n);
     }
+}
+// The text itself, or for L a view of it. That is the address of two words,
+// the address of the data and the array that owns it, behind the length. The
+// view has the top bit set.
+static u64 text_argument(const Case *c, int f) {
+    u64 data[2] = {(u64)placed[f].p, (u64)placed[f].p};
+    if (tok[c->entry][0][0] != 'L') return data[0];
+    headerAt[f][0] = place(header_[f][0], 16, c->n, f || c->salt >> 40 & 1 ? AT_END : AT_START, c->salt >> 33);
+    memcpy(headerAt[f][0].p, data, 16);
+    return (u64)headerAt[f][0].p | 1ull << 63;
 }
 static void put_arguments(const Case *c, int f, u64 *args) {
     for (int i = 0; i < toks[c->entry]; i++) {
         char kind = tok[c->entry][i][0];
-        if (kind == 'T' || kind == 'B') args[i] = (u64)placed[f].p;
+        if (kind == 'T' || kind == 'B' || kind == 'L') args[i] = text_argument(c, f);
         else if (kind == 'K' || kind == 'W') {
             keyAt[f] = place(key_[f], c->keyLen, c->keyLen, f ? AT_END : c->mode, c->salt);
             memcpy(keyAt[f].p, c->key, c->keyLen);
@@ -802,7 +815,11 @@ static void put_arguments(const Case *c, int f, u64 *args) {
 static int stray(const Case *c) {
     u64 n;
     if (spilled(&placed[0]) || memcmp(placed[0].p, c->text, c->n)) return BECAUSE("kernel wrote to its text or next to it");
-    memcpy(&n, placed[0].p - 8, 8);
+    if (tok[c->entry][0][0] == 'L') {
+        u64 data[2] = {(u64)placed[0].p, (u64)placed[0].p};
+        if (memcmp(headerAt[0][0].p, data, 16) || spilled(&headerAt[0][0])) return BECAUSE("kernel wrote to a view or next to it");
+    }
+    memcpy(&n, (textHead ? placed[0].p : headerAt[0][0].p) - 8, 8);
     if (n != c->n) return BECAUSE("kernel changed the length of its text");
     for (int i = 0; i < toks[c->entry]; i++) {
         const char *t = tok[c->entry][i];
@@ -821,7 +838,7 @@ static const char *nearest(const Case *c, const u8 *at) {
     unsigned long best = ~0ul;
     for (int i = 0; i < toks[c->entry]; i++) {
         char k = tok[c->entry][i][0];
-        const Placed *v = is_buffer(k) ? &bufferAt[0][i] : k == 'T' || k == 'B' ? &placed[0] : k == 'K' || k == 'W' ? &keyAt[0] : NULL;
+        const Placed *v = is_buffer(k) ? &bufferAt[0][i] : k == 'T' || k == 'B' || k == 'L' ? &placed[0] : k == 'K' || k == 'W' ? &keyAt[0] : NULL;
         if (!v) continue;
         long from = (long)(at - v->p), past = (long)(at - v->p) - (long)v->bytes;
         unsigned long distance = from < 0 ? 0ul - (unsigned long)from : (unsigned long)past;
@@ -984,7 +1001,7 @@ static int stream_steps(const Case *whole) {
         part.n = window_end(whole, start, mix(c->count[3])) - start;
         put_text(&part);
         for (int f = 0; f < 2; f++) {
-            args[f][0] = (u64)placed[f].p;
+            args[f][0] = text_argument(c, f);
             st[f][0] = 0;
             st[f][14] = start + part.n < whole->n;
         }
@@ -1047,7 +1064,7 @@ static int stream_steps(const Case *whole) {
             part.n = stuck ? old : window_end(whole, start + old, coin >> 3) - start;
             put_text(&part);
             for (int f = 0; f < 2; f++) {
-                args[f][0] = (u64)placed[f].p;
+                args[f][0] = text_argument(c, f);
                 st[f][0] = 0;
                 st[f][14] = start + part.n < whole->n;
             }
@@ -1056,8 +1073,11 @@ static int stream_steps(const Case *whole) {
 }
 static int stream_differs(const Case *c) {
     stream_windows = stream_stuck = 0;
+    int bare = tok[c->entry][0][0] == 'L';
+    if (bare) { textHead = 0; put_text(c); }
     int bad = stream_steps(c);
-    if (stream_windows) put_text(c);
+    textHead = 8;
+    if (stream_windows || bare) put_text(c);
     return bad;
 }
 // Compare a finished stream with the columns that the reader above implies.
@@ -1067,7 +1087,7 @@ static int stream_wrong(const Case *c) {
     for (int i = 1; i < 16; i++) if (contents[1][i]) return 0;
     if (begin > c->n || stream_stuck) return 0;
     int ok = document(c->text + begin, c->n - begin, &r) == 2;
-    if (c->value[1] < 16 || c->value[2] < 2 || c->value[3] < 2 || c->value[4] < 1 || last[0].outcome != RETURNED) return 0;
+    if (c->value[1] < (tok[c->entry][1][1] == 'b' ? 17 : 16) || c->value[2] < 2 || c->value[3] < 2 || c->value[4] < 1 || last[0].outcome != RETURNED) return 0;
     if (last[0].result[0] != (u64)ok) return BECAUSE("both forms ended with %" PRIu64 ", the grammar says %d", last[0].result[0], ok);
     if (!ok) return finalState[0] > c->n ? BECAUSE("error offset %" PRIu64 " lies past the text", finalState[0]) : 0;
     size_t at[3] = {0};
@@ -1589,7 +1609,7 @@ static void arguments(Case *c) {
             if (c->bent && spans) for (u64 k = 1 + below(3); k--;) contents[i][below(spans)] = chance(30) ? hostile(c->n) << 1 | below(2) : hostile(c->n);
             words = 0;
             break;
-        case 'X': v = c->bent && chance(15) ? below(18) : 16; words = 0; break;
+        case 'X': v = c->bent && chance(15) ? below(18) : t[i][1] == 'b' ? 17 : 16; words = 0; break;
         case 'V':
             v = c->count[i] = make_plan(s, c->n, p, contents[i]);
             if (c->bent && v) for (u64 k = 1 + below(3); k--;) contents[i][below(v)] = chance(50) ? hostile(c->n) : contents[i][below(v)] ^ 1ull << below(64);
@@ -1613,6 +1633,8 @@ static void arguments(Case *c) {
     }
     if (isStream[c->entry]) {
         make_state(c);
+        // The reader must neither use nor change the word of its caller.
+        if (c->value[1] > 16) contents[1][16] = c->salt;
         c->count[1] = chance(50) ? 0 : below(chance(50) ? 6 : 200);
         c->count[2] = below(3);
         c->count[3] = chance(40) ? rnd() >> 1 | 1 : 0;
@@ -1695,7 +1717,7 @@ static u64 preset[16], cut;
 static void stream_case(int entry, size_t n) {
     docLen = n;
     Case c = {.text = doc, .n = n, .mode = (int)(rnd() % 3), .salt = rnd(), .entry = entry};
-    c.value[1] = 16;
+    c.value[1] = tok[entry][1][1] == 'b' ? 17 : 16;
     c.value[2] = c.value[3] = 2 + below(40);
     c.value[4] = 1 + below(20);
     c.count[2] = below(2);

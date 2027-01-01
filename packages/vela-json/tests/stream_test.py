@@ -6,17 +6,22 @@ function with values from Python's own parser.
 """
 import json
 import math
+import os
 from pathlib import Path
 import random
 import re
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tools"))
 from native_case import NativeCase
+from differential import Probe, build
+
+ROOT = HERE.parents[2]
 
 # Print the counters and the three columns of a document, with offsets from
 # its start. Before that, read it again through small columns, single steps
@@ -314,7 +319,8 @@ class Stream(NativeCase):
 
     def test_edges(self):
         exe = self.program()
-        pad = b'"padding": "' + b"x" * 200 + b'"'
+        # Without more tokens behind them the kernel leaves these to the body.
+        pad = b'"padding": "' + b"x" * 200 + b'", "more": [' + b'1, "a", ' * 10 + b"2]"
         for doc in (b"", b" ", b"0", b"-", b"1 ", b'"a"', b'"', b"tru", b"true", b"[", b"[]", b" [ ] ", b"{}", b"{,}",
                     b"[1,]", b"[,1]", b'{"a"}', b'{"a":}', b'{"a":1,}', b"[1 2]", b"[]]", b"[}", b"1 1", b"\x01"):
             self.check(exe, doc)
@@ -430,6 +436,58 @@ class Stream(NativeCase):
                 doc = opening * count + inner + closing * count
                 depth = count * (2 if b"[{" in opening else 1) + (inner[:1] == b"[")
                 self.assertEqual(self.check(exe, doc), depth <= 128, (depth, doc[:20]))
+
+
+class Escapes(unittest.TestCase):
+    """The kernel finds backslashes and most control bytes with one mask. Such
+    a control byte acts like a backslash on what follows it, so the kernel has
+    to stop there and not later."""
+
+    @classmethod
+    def setUpClass(cls):
+        if sys.platform != "darwin" or os.uname().machine != "arm64":
+            raise unittest.SkipTest("the kernels need Apple Silicon")
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.probe = Probe(*build(ROOT, work.name))
+
+    def run_all(self, docs):
+        """docs holds pairs of a document and whether it is valid."""
+        requests = [self.probe.request("stream", doc, 16, 400, 400, 400, mode=at % 3, counts={1: 0, 2: 0, 3: 0})
+                    for at, (doc, _) in enumerate(docs)]
+        for (doc, good), (kernel, portable, reason) in zip(docs, self.probe.call(requests)):
+            self.assertEqual(events(doc) != "0", good, doc)
+            self.assertFalse(reason, (doc, reason))
+            for name, answer in (("kernel", kernel), ("portable", portable)):
+                self.assertEqual(answer[:2], ("returned", int(good)), (name, doc))
+
+    def test_control_bytes_beside_backslashes(self):
+        # The kernel only starts on a token with at least eight more behind it.
+        tail = b',{"n":1.5,"s":"t"},[7],null' * 12 + b"]"
+        controls = [bytes([c]) for c in range(1, 32)]
+        docs = []
+        for c in controls:
+            # Inside a string, before and after runs of backslashes. Without
+            # the control byte each of them is valid.
+            inside = [b"\\\\" * n + b"\\n" * odd for n in (0, 1, 2) for odd in (0, 1)] + [b'\\"', b"\\u0041", b'\\\\\\"']
+            bad = [c + text for text in inside] + [text + c for text in inside] + [c + b"\\n" + c, c + c + b'\\"']
+            # Directly behind a backslash, where a letter would be.
+            bad += [b"\\" + c, b"\\\\\\" + c, b"\\" + c + b"n", b"\\" + c + b'\\"', b"\\u00" + c + b"1", b"\\ud83d" + c + b"ude00"]
+            for shift in range(64):
+                head = b'["' + b"x" * shift
+                # Every place for some control bytes, a few for the others.
+                if c in b"\x01\x08\t\n\x0b\r\x1f" or shift % 16 == 15 - c[0] % 2:
+                    docs += [(head + text + b'"' + tail, False) for text in bad]
+                    # Between tokens, where a backslash would hide a quote.
+                    good = c in b"\t\n\r"
+                    docs += [(head + b'\\n"' + text + tail, good) for text in (
+                        c + b',"a"', b"," + c + b'"a\\n"', b',"\\n"' + c, b"," + c + b'["\\\\"' + c + b"]", b',{"\\n"' + c + b":" + c + b'"\\""}',
+                        b",1" + c, b"," + c + b"1", b",[1,2" + c + b"],[" + c + b'3,4],"\\n"')]
+                    if c == b"\x01":
+                        docs += [(head + text + b'"' + tail, True) for text in inside]
+        self.assertGreater(sum(good for _, good in docs), 1000)
+        for at in range(0, len(docs), 4000):
+            self.run_all(docs[at:at + 4000])
 
 
 if __name__ == "__main__":

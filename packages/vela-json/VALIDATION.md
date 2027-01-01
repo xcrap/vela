@@ -17,6 +17,7 @@ This note lists every rule that Vela's JSON readers enforce with the test that c
 | At most 128 open containers | `test_nesting` | `test_depth` |
 | Exact `true`, `false` and `null` | `test_edits_of_small_documents` | `test_literals` |
 | No raw control byte in a string | `test_escapes` | `test_control_bytes` |
+| No zero byte anywhere, for `json.streamBytes` | not possible in a string | `test_zero_bytes` |
 | Only the eight short escapes and `\u` | `test_escapes` | `test_escape_letters` |
 | Four hexadecimal digits after `\u` | `test_escapes` | `test_hex_digits` |
 | No `\u0000` | `test_escapes` | `test_escaped_nul` |
@@ -26,6 +27,17 @@ This note lists every rule that Vela's JSON readers enforce with the test that c
 
 Text is checked before JSON sees it. `readFile` and `scan.asText` accept only UTF-8 without NUL. [utf8_test.py](../../tools/darwin/utf8_test.py) covers the Apple Silicon validator and [utf8_reference.c](../vela/tests/utf8_reference.c) the portable one.
 
+`json.streamBytes` takes bytes, so it checks the text itself. Tests in this table belong to [stream_bytes_test.py](tests/stream_bytes_test.py).
+
+| Rule | Test |
+| --- | --- |
+| Invalid UTF-8 and a zero byte are refused where a control byte in the same place would be: at the opening quote of the string or key around it, or at the byte itself outside of strings | `test_invalid_text` |
+| The place is the same for every window size, and for a cut at any offset, also inside the invalid character | `test_invalid_text`, `test_one_cut_at_every_offset` |
+| A character that a window cuts is judged with the next window, and fails if there is none | `test_one_cut_at_every_offset` |
+| Every result, position, state word and column is the same as over the whole text | `test_documents_of_the_other_suites`, `test_blocks` |
+
+`readFile` and `scan.asText` refuse the same text, but they report no position. Each byte is checked in the window that first completes its character. `state[16]` carries this over full columns and into the next window. The Vela code then copies the text in blocks with `scan.asText`, which checks it again.
+
 ### State of json.stream
 
 A caller owns the state array and can write anything into it, so each call checks it first. Corrupt state gives 0, like invalid input, and a failed stream stays failed.
@@ -33,6 +45,7 @@ A caller owns the state array and can write anything into it, so each call check
 | Rule | Test |
 | --- | --- |
 | The state has 16 words, keys and strings have room for two and numbers for one | `test_short_arrays` |
+| The state of `json.streamBytes` has 17 words, and the count of checked bytes stays inside the window | `test_state` in [stream_bytes_test.py](tests/stream_bytes_test.py) |
 | The cursor lies inside the text | `test_state_cursor` |
 | The position in the grammar exists, and failure and success are final | `test_state_position` |
 | The position fits the innermost container | `test_state_position_against_container` |
@@ -144,5 +157,6 @@ To repeat this, build the programs with `bench/homepage/streams/build.py OUT` an
 ```sh
 python3.12 -B packages/vela-json/tests/acceptance.py OUT
 python3.12 -B packages/vela-json/tests/stream_rules.py
+python3.12 -B packages/vela-json/tests/stream_bytes_test.py
 python3.12 -B packages/vela-json/tests/differential.py
 ```
