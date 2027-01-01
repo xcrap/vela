@@ -20,6 +20,12 @@ class Dashboard(unittest.TestCase):
         full = (charts.CURRENT / "full.json").read_bytes()
         repeat = json.loads((charts.CURRENT / "repeat.json").read_bytes())
         board = charts.native_table(full, repeat)
+        for rival in ("rust", "blood"):
+            times = [case["median_ns"] for case in json.loads(full)["cases"].values()]
+            ahead = sum(ns["vela"] < ns[rival] for ns in times)
+            behind = sum(ns["vela"] > ns[rival] for ns in times)
+            self.assertIn(f"Ahead of {rival.title()}</span><b>{ahead} / 41</b>", board)
+            self.assertEqual(board.count(f" data-behind-{rival}"), behind)
         gaps = []
         for case in json.loads(full)["cases"].values():
             ns = case["median_ns"]
@@ -74,6 +80,14 @@ class Dashboard(unittest.TestCase):
                 missed = {**win, rival: time}
                 self.assertFalse(charts.led_twice(win, missed))
                 self.assertFalse(charts.led_twice(missed, win))
+
+    def test_score_excludes_ties(self):
+        cases = dict(tied=dict(median_ns=dict(vela=10, rust=10, blood=11)),
+                     split=dict(median_ns=dict(vela=10, rust=11, blood=9)))
+        board = charts.native_score(cases)
+        self.assertIn("Ahead of Rust</span><b>1 / 2</b>", board)
+        self.assertIn("Ahead of Blood</span><b>1 / 2</b>", board)
+        self.assertIn("Ahead of both</span><b>0 / 2</b>", board)
 
     def test_last_requires_two_outright_losses(self):
         last = dict(vela=12, blood=9, rust=10)

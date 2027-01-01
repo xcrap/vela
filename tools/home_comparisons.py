@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-codecs")
+CURRENT = REPORTS.with_name("v0.9-linux-probes")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -549,6 +549,19 @@ def trailed_twice(full, repeat):
     return all(ns["vela"] > max(ns["blood"], ns["rust"]) for ns in (full, repeat))
 
 
+def native_score(cases):
+    """Count strict ordering of elapsed medians. A tie earns neither side a lead."""
+    out = ['<ul class="native-score" aria-label="Workloads where Vela took less time">']
+    for label, rivals in (("Ahead of Blood", ("blood",)), ("Ahead of Rust", ("rust",)),
+                          ("Ahead of both", ("blood", "rust"))):
+        leads = sum(all(ns["vela"] < ns[rival] for rival in rivals)
+                    for ns in (case["median_ns"] for case in cases.values()))
+        out.append(f'<li><span>{label}</span><b>{leads} / {len(cases)}</b>'
+                   f'<i aria-hidden="true" style="--score:{leads / len(cases):.6%};'
+                   f'--tick:{1 / len(cases):.6%}"></i></li>')
+    return "".join(out) + "</ul>"
+
+
 def native_table(full, repeat):
     """Use only the three implementations timed in the same schedule."""
     report = json.loads(full)
@@ -580,6 +593,7 @@ def native_table(full, repeat):
         return f'<p><strong>{title} ({len(keys)})</strong><br>{items}</p>'
 
     return "\n".join([
+        native_score(report["cases"]),
         '<div class="rivals" id="speed">',
         elapsed_table(report["cases"], 1, "All 41 elapsed medians in milliseconds", leads, losses),
         '</div>',
@@ -619,7 +633,10 @@ def elapsed_table(cases, rotations, caption, repeated_leads=(), repeated_losses=
             confirmed = ' data-led-twice' if name in repeated_leads else ''
             if name in repeated_losses:
                 confirmed = ' data-trailed-twice'
-            row = f'<tr id="{anchor}" data-result="{result}"{confirmed}>'
+            ns = cases[name]["median_ns"]
+            slower = "".join(f" data-behind-{rival}" for rival in ("blood", "rust")
+                             if ns["vela"] > ns[rival])
+            row = f'<tr id="{anchor}" data-result="{result}"{slower}{confirmed}>'
             title = escape(name)
         else:
             row = '<tr>'

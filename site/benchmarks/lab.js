@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-codecs/public/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-probes/public/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -133,9 +133,11 @@ function prepareRivals() {
   const picker = document.getElementById('rival-picker');
   const rows = [...document.querySelectorAll('#speed [data-result]')];
   picker.className = 'switch';
-  const filters = [['all','All'],['behind','Trailing'],['ahead','Leading'],['twice','Led twice'],['last','Trailed twice']];
+  const filters = [['all','All'],['behind','Trailing'],['ahead','Leading'],
+                   ['blood','Behind Blood'],['rust','Behind Rust'],['twice','Led twice'],['last','Trailed twice']];
   if (rows.some(row => row.dataset.result === 'tied')) filters.push(['tied','Tied']);
   function matches(row,key) {
+    if (key === 'blood' || key === 'rust') return row.hasAttribute('data-behind-' + key);
     if (key === 'last') return row.hasAttribute('data-trailed-twice');
     if (key === 'twice') return row.hasAttribute('data-led-twice');
     return key === 'all' || row.dataset.result === key;
@@ -181,6 +183,6 @@ fetch('lab.json').then(response=>{
 }).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-codecs';
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-probes';
   revealRival();
 });
