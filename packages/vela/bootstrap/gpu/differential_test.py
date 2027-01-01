@@ -164,7 +164,7 @@ class Check:
                         stats["dispatches"] += 1
                     elif words[1] == "batch":
                         stats["batches"] += 1
-                    elif words[1] == "fallback" and "reason=library" in words:
+                    elif words[1] == "fallback" and {"reason=library", "reason=pipeline"} & set(words):
                         return f"GPU build: {line}", None, stats
                     elif words[1] == "fallback":
                         stats["fallback " + next((w for w in words if w.startswith("reason=")), "reason=?")] += 1
