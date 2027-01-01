@@ -62,8 +62,9 @@ fn values(source: string, vectorMode: bool) -> string {
 }
 
 // services.s reads files straight into their final storage.
-fn fileReader(source: string) -> string {
-    return patch(source, ".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n")
+fn fileCalls(source: string) -> string {
+    reads = patch(source, ".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n")
+    return patch(reads, "vc_write_file:\n", "vc_write_file:\n    b Lwrite_file\nLwrite_shared:\n")
 }
 
 fn services(source: string) -> string {
@@ -196,7 +197,7 @@ fn render(root: string, profile: string, vectorMode: bool) {
     append(mut lines, load(core + "checks.s"), false)
     if fast { append(mut lines, load(darwin + "utf8.s"), false) }
     if hosted {
-        append(mut lines, fileReader(load(core + "files.s")), false)
+        append(mut lines, fileCalls(load(core + "files.s")), false)
         append(mut lines, load(core + "linux.s"), true)
         append(mut lines, services(load(core + "services.s")), false)
         append(mut lines, load(core + "reactor.s"), false)

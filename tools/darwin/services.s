@@ -495,3 +495,112 @@ Lread_done:
     ldp x21, x22, [sp, #16]
     ldp x19, x20, [sp], #80
     ret
+
+// writeFile and writeBlob(x0 path, x1 contents) -> Result. One open empties a
+// regular file and has no effect on the contents of anything else, which is
+// then refused or, for a pipe, written to. A named pipe without a reader
+// refuses a nonblocking open, and the shared path in files.s waits for one.
+Lwrite_file:
+    stp x19, x20, [sp, #-48]!
+    stp x21, x22, [sp, #16]
+    stp x23, x30, [sp, #32]
+    mov x19, x0
+    mov x21, x1
+    ldur x2, [x19, #-8]
+    mov x0, #-36                    // ENAMETOOLONG
+    cmp x2, #4096
+    b.hs Lwrite_error
+    mov x0, #-22                    // EINVAL
+    cbz x2, Lwrite_error
+    sub sp, sp, #1, lsl #12
+    mov x9, #0
+1:  cmp x9, x2
+    b.eq 2f
+    ldrb w10, [x19, x9]
+    strb w10, [sp, x9]
+    add x9, x9, #1
+    cbnz w10, 1b
+    add sp, sp, #1, lsl #12
+    mov x0, #-22                    // EINVAL
+    b Lwrite_error
+2:  strb wzr, [sp, x9]
+3:  mov x0, sp
+    mov w1, #0x705                  // WRONLY | NONBLOCK | NOFOLLOW | CREAT | TRUNC
+    movk w1, #0x100, lsl #16        // CLOEXEC
+    mov x2, #384                    // 0600
+    hos_sys 5
+    b.cc 4f
+    cmp x0, #4                      // EINTR
+    b.eq 3b
+    add sp, sp, #1, lsl #12
+    cmp x0, #6                      // ENXIO: a pipe nobody reads yet
+    b.eq Lwrite_wait
+    bl Lhos_error
+    b Lwrite_error
+4:  add sp, sp, #1, lsl #12
+    mov x20, x0
+    sub sp, sp, #144
+    mov x1, sp
+    hos_sys 339                     // fstat64
+    ldrh w9, [sp, #4]               // st_mode
+    add sp, sp, #144
+    b.cs Lwrite_failed
+    and w9, w9, #0xf000
+    cmp w9, #0x8000                 // S_IFREG
+    b.eq Lwrite_start
+    // A pipe that already has a reader. Wait for room from here on.
+    cmp w9, #0x1000                 // S_IFIFO
+    mov x0, #22
+    b.ne Lwrite_failed
+    mov x0, x20
+    mov x1, #4                      // F_SETFL
+    mov x2, #0
+    hos_sys 92                      // fcntl
+    b.cs Lwrite_failed
+Lwrite_start:
+    mov x22, #0
+    ldur x23, [x21, #-8]
+Lwrite_more:
+    subs x2, x23, x22
+    b.eq Lwrite_end
+    mov x0, x20
+    add x1, x21, x22
+    hos_sys 4
+    b.cs 6f
+    add x22, x22, x0
+    cbnz x0, Lwrite_more
+    mov x0, #5                      // EIO
+    b Lwrite_failed
+6:  cmp x0, #4
+    b.eq Lwrite_more
+Lwrite_failed:
+    bl Lhos_error
+    mov x23, x0
+    mov x0, x20
+    hos_sys 6
+    mov x0, x23
+Lwrite_error:
+    mov x1, x0
+    mov x0, x19
+    bl .Freport
+Lwrite_done:
+    ldp x23, x30, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #48
+    ret
+Lwrite_end:
+    mov x0, x20
+    hos_sys 6
+    b.cs 7f
+    bl vc_empty
+    bl vc_success
+    b Lwrite_done
+7:  bl Lhos_error                   // a delayed write error
+    b Lwrite_error
+Lwrite_wait:
+    mov x0, x19
+    mov x1, x21
+    ldp x23, x30, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #48
+    b Lwrite_shared

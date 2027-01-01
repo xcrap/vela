@@ -69,8 +69,10 @@ VALUES_UTF8 = (("""    mov x2, x1
     mov x2, x1
     b .Vowned_ready
 """))
-# services.s reads files straight into their final storage.
-READ = ((".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n"),)
+# services.s reads files straight into their final storage and writes them
+# with fewer calls. A write to a pipe nobody reads yet comes back here.
+READ = ((".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n    mov x1, #0\n"),
+        ("vc_write_file:\n", "vc_write_file:\n    b Lwrite_file\nLwrite_shared:\n"))
 # The loader reserves this name for scan.utf8. Its Vela body still handles
 # short and invalid ranges, as it does in the x86-64 linker.
 SCAN_UTF8 = "\nuser_9600_scan_utf8:\n"
