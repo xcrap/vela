@@ -28,6 +28,8 @@ class Program:
         self.env = env or {}
         self.extra = tuple(extra)
         self.workload = workload  # replaces the name of the measured workload
+        # The same program with any number of threads, for workloads.json.
+        self.family = re.sub(r"^rust-[0-9]+", "rust", name)
 
     def arguments(self, workload, size, reps):
         return [self.workload or workload, str(size), str(reps), *map(str, self.extra)]

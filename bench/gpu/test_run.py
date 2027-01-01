@@ -18,8 +18,11 @@ import unittest
 from unittest import mock
 
 import build
+import compare
+import measure
 import protocol
 from protocol import Program, Rejected, parse
+import report
 import run
 
 DISPATCH = "vela-gpu: dispatch kernel=vela_k0 place=fill n=8 gpu_ns=40 wall_ns=90 zero_copy=1 copied_bytes=0"
@@ -103,10 +106,18 @@ class Workers(unittest.TestCase):
         return Program(name, [sys.executable, "-I", self.tmp / "fake.py", fault, wall, self.log], evidence, env)
 
     def options(self, **changes):
-        return types.SimpleNamespace(**{"check": False, "cold": 0, "rounds": 6, "reps": 3, **changes})
+        return types.SimpleNamespace(**{"cold": 0, "rounds": 6, "large_rounds": 6, "reps": None, **changes})
 
-    def measure(self, programs, sizes=(8,), **changes):
-        return run.measure(programs, "fill", sizes, self.options(**changes), self.tmp, run.Turn(self.lock))
+    def measure(self, programs, size=8, plan=None, **changes):
+        plan = {"sizes": [8], "reps": 3, **(plan or {})}
+        return measure.measure(programs, "fill", size, plan, self.options(**changes),
+                               measure.Turn(self.lock), self.tmp)
+
+    def report(self, *rows, workload="fill"):
+        return {"kind": "k", "format": 2, "machine": {"cpu": "M", "cores": 1, "os": "1"}, "rounds": 6, "large_rounds": 6,
+                "revision": {"commit": "c" * 40, "clean": True}, "load_before": [1.0], "load_after": [2.0],
+                "domains": {"matrix": {"missing": {}, "sha256": {"vela": "ab"}, "workloads": [
+                    {"workload": workload, "about": "", "reps": 3, "rows": list(rows)}]}}}
 
 
 class Protocol(unittest.TestCase):
@@ -162,127 +173,221 @@ class Protocol(unittest.TestCase):
                          (None, None, "1", "1"))
 
 
-class Variants(unittest.TestCase):
+def runs(**times):
+    """Raw runs of whole processes with the given milliseconds per round."""
+    return [{"program": name.replace("_", "-").replace("0by", ":by"), "round": number, "process_ns": value * 10 ** 6,
+             "samples": [{"wall_ns": 1, "gpu_ns": 0, "places": {}}]}
+            for name, values in times.items() for number, value in enumerate(values)]
+
+
+class Programs(unittest.TestCase):
     def test_programs_that_a_workload_adds(self):
-        found = [Program("rust-1", ["r"], extra=[1]), Program("rust-14", ["r"], extra=[14]),
-                 Program("metal", ["m"], "metal"), Program("vela", ["v"])]
-        self.assertEqual(build.variants(found, {}), [])
-        added = build.variants(found, {"metal_modes": ["batch"], "rust_reference": "byRows"})
-        self.assertEqual([(p.name, p.evidence, p.arguments("product", 8, 2)) for p in added],
-                         [("metal-batch", "metal", ["product", "8", "2", "batch"]),
-                          ("rust-1:byRows", None, ["byRows", "8", "2", "1"]),
-                          ("rust-14:byRows", None, ["byRows", "8", "2", "14"])])
+        plan = {"metal_modes": ["batch"], "cpu_reference": {"rust": "byRows", "vela": "byRows"}}
+        found = build.programs(Path("b"), {"vela-gpu", "vela", "rust", "metal"}, 14, plan)
+        self.assertEqual([(p.name, p.evidence, p.arguments("product", 8, 2)[:1] + p.arguments("product", 8, 2)[3:])
+                          for p in found],
+                         [("vela-gpu", "vela-gpu", ["product"]), ("vela-auto", "auto", ["product"]),
+                          ("vela", None, ["product"]), ("rust-1", None, ["product", "1"]),
+                          ("rust-14", None, ["product", "14"]), ("metal", "metal", ["product"]),
+                          ("metal-batch", "metal", ["product", "batch"]), ("vela:byRows", None, ["byRows"]),
+                          ("rust-1:byRows", None, ["byRows", "1"]), ("rust-14:byRows", None, ["byRows", "14"])])
+        # The better order never runs in the build with the flag.
+        self.assertEqual(Path(found[7].command[0]).name, "vela")
+
+    def test_a_program_left_out_at_a_size(self):
+        found = build.programs(Path("b"), {"vela", "rust"}, 14, {"cpu_reference": {"rust": "byRows"}})
+        kept, left = measure.chosen(found, {"rust": "slow"})
+        self.assertEqual([p.name for p in kept], ["vela", "rust-1:byRows", "rust-14:byRows"])
+        self.assertEqual(left, {"rust-1": "slow", "rust-14": "slow"})
 
 
 class Verdicts(unittest.TestCase):
     def test_compare(self):
-        self.assertEqual(run.compare([50] * 9, [100] * 9)["verdict"], "win")
-        self.assertEqual(run.compare([100] * 9, [50] * 9)["verdict"], "loss")
-        self.assertEqual(run.compare([99] * 9, [100] * 9)["verdict"], "inconclusive")
-        self.assertEqual(run.compare([50] * 7 + [200] * 2, [100] * 9)["verdict"], "inconclusive")
-        self.assertEqual(run.compare([50] * 8 + [200], [100] * 9)["verdict"], "win")
-        self.assertEqual(run.compare([100] * 9, [100] * 9)["verdict"], "inconclusive")
+        compared = lambda ours, theirs: report.compare(ours, theirs)["verdict"]
+        self.assertEqual(compared([50] * 9, [100] * 9), "win")
+        self.assertEqual(compared([100] * 9, [50] * 9), "loss")
+        self.assertEqual(compared([99] * 9, [100] * 9), "inconclusive")
+        self.assertEqual(compared([50] * 7 + [200] * 2, [100] * 9), "inconclusive")
+        self.assertEqual(compared([50] * 8 + [200], [100] * 9), "win")
+        self.assertEqual(compared([100] * 9, [100] * 9), "inconclusive")
 
     def test_crossover_needs_every_larger_size(self):
-        self.assertEqual(run.crossover({1: "loss", 2: "win", 4: "win"}), 2)
-        self.assertEqual(run.crossover({1: "win", 2: "loss", 4: "win"}), 4)
-        self.assertIsNone(run.crossover({1: "win", 2: "win", 4: "inconclusive"}))
-        self.assertIsNone(run.crossover({1: "win", 2: "rejected"}))
-        self.assertIsNone(run.crossover({}))
+        self.assertEqual(report.crossover({1: "loss", 2: "win", 4: "win"}), 2)
+        self.assertEqual(report.crossover({1: "win", 2: "loss", 4: "win"}), 4)
+        self.assertIsNone(report.crossover({1: "win", 2: "win", 4: "inconclusive"}))
+        self.assertIsNone(report.crossover({}))
 
-
-class Summary(unittest.TestCase):
     def test_cpu_repetitions_do_not_lower_the_device_time(self):
         samples = [{"gpu_ns": n} for n in (900, 0, 50, 70)]
-        self.assertEqual(run.device_times([{"program": "vela-auto", "samples": samples},
-                                           {"program": "vela", "samples": [{"gpu_ns": 0}] * 3}]),
+        self.assertEqual(report.device_times([{"program": "vela-auto", "samples": samples},
+                                              {"program": "vela", "samples": [{"gpu_ns": 0}] * 3}]),
                          {"vela-auto": {"median_ns": 60, "on_device": 2, "repetitions": 3}})
 
     def test_rivals(self):
         names = ["vela-gpu", "vela-auto", "vela", "metal", "metal-batch", "rust-1"]
-        self.assertEqual(run.rivals("vela-gpu", names), ["vela", "metal", "metal-batch", "rust-1"])
-        self.assertEqual(run.rivals("vela-auto", names), ["vela", "rust-1"])
-        self.assertEqual(run.rivals("metal", names), ["vela", "metal-batch", "rust-1"])
+        self.assertEqual(report.rivals("vela-gpu", names), ["vela", "metal", "metal-batch", "rust-1"])
+        self.assertEqual(report.rivals("vela-auto", names), ["vela", "rust-1"])
+        self.assertEqual(report.rivals("metal", names), ["vela", "metal-batch", "rust-1"])
+
+
+class Tables(Workers):
+    def setUp(self):
+        super().setUp()
+        self.rows = [{"size": size, "omitted": {}, "checksum": 1, "complete": runs(
+            vela_gpu=[20] * 6, rust_1=[rust] * 6, rust_10by=[10] * 6)} for size, rust in ((8, 10), (16, 40), (32, 60))]
+        self.rows[2]["omitted"] = {"blood": "takes an hour", "vela-auto": "no"}
+
+    def test_every_rival_has_a_ratio_and_a_verdict(self):
+        text = report.render(self.report(*self.rows))
+        self.assertIn("| matrix/fill |    8 |          20 |  0.5 L |       0.5 L |", text)
+        self.assertIn("| matrix/fill |   32 |          20 |    3 W |       0.5 L | not run |", text)
+        self.assertIn("- rust-1 best in matrix/fill is by", text)
+        self.assertIn("- blood in matrix/fill at 32 was not run: takes an hour", text)
+        self.assertIn(report.RULE, text)
+        self.assertRegex(text, r"\| matrix/fill \|\s+16 \|\s+never \|\n")
+
+    def test_a_rejected_size_ends_a_series_of_wins(self):
+        result = self.report(*self.rows[1:], {"size": 64, "rejected": "checksums differ"})
+        self.assertRegex(report.render(result), r"\| matrix/fill \|\s+never \|\s+never \|")
+        self.assertIn("matrix/fill at 64 REJECTED: checksums differ", report.render(result))
+        alone = self.report(self.rows[1])
+        self.assertIn("16 (only)", report.render(alone))
+
+    def test_parts_of_one_plan(self):
+        joined = report.combine([self.report(self.rows[2]), self.report(self.rows[0]),
+                                 self.report(self.rows[1], workload="other")])
+        found = joined["domains"]["matrix"]["workloads"]
+        self.assertEqual([(w["workload"], [r["size"] for r in w["rows"]]) for w in found],
+                         [("fill", [8, 32]), ("other", [16])])
+        with self.assertRaisesRegex(ValueError, "same size of matrix/fill"):
+            report.combine([self.report(self.rows[0]), self.report(self.rows[0])])
+        other = self.report(self.rows[1])
+        other["domains"]["matrix"]["sha256"] = {"vela": "cd"}
+        with self.assertRaisesRegex(ValueError, "different matrix programs"):
+            report.combine([self.report(self.rows[0]), other])
+        other["revision"] = {"commit": "d" * 40, "clean": True}
+        with self.assertRaisesRegex(ValueError, "differ in revision"):
+            report.combine([self.report(self.rows[0]), other])
+
+    def test_revisions(self):
+        samples = lambda gpu, wall: [{"gpu_ns": 1, "wall_ns": 1}] + [{"gpu_ns": gpu, "wall_ns": wall}] * 2
+        found = [{"program": name, "round": n, "load": 1.0, "samples": samples(gpu, wall)} for n in range(6)
+                 for name, gpu, wall in (("old a", 4000000, 9000000), ("new b", 1000000, 9000000))]
+        lines = compare.summary("matrix/fill at 8", found, "old a", "new b")
+        self.assertIn("device time: old 4 ms, new 1 ms, 4.00 times as fast, FASTER (6 of 6 rounds faster)", lines[1])
+        self.assertIn("1.00 times as fast, no clear change", lines[2])
 
 
 class Runs(Workers):
-    def test_losses_and_the_first_win(self):
-        programs = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 10)]
-        result = self.measure(programs, (8, 1024, 4096))
-        self.assertEqual(result["rejected"], [])
-        self.assertEqual([r["warm"]["versus"]["vela-gpu"]["vela"]["verdict"] for r in result["rows"]],
-                         ["loss", "win", "win"])
-        self.assertEqual(result["first_win"]["warm"]["vela-gpu"], {"vela": 1024})
-        self.assertEqual(result["rows"][0]["device"],
+    def test_each_program_runs_once_per_round(self):
+        row = self.measure([self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 10)])
+        for kind, reps in (("complete", 1), ("warm", 3)):
+            self.assertEqual({(r["round"], r["program"]) for r in row[kind]},
+                             {(n, p) for n in range(6) for p in ("vela-gpu", "vela")})
+            self.assertEqual([r["position"] for r in row[kind] if r["program"] == "vela"].count(0), 3)
+            self.assertTrue(all(len(r["samples"]) == reps and r["process_ns"] > 0 and "load" in r for r in row[kind]))
+        self.assertEqual(report.verdicts(row, "warm", "vela-gpu")["versus"]["vela"]["verdict"], "loss")
+        self.assertEqual(report.device_times(row["warm"]),
                          {"vela-gpu": {"median_ns": 40, "on_device": 12, "repetitions": 12}})
-        out = io.StringIO()
-        run.show("matrix", {**result, "workload": "fill"}, out)
-        self.assertIn("matrix/fill size 4096, vela-gpu ran on the device: fill n=8 (1x)", out.getvalue())
-        self.assertIn("vela-gpu consistently beats: vela from 1024 on", out.getvalue())
-        # Each program runs once per round, in an order that changes.
-        runs = result["rows"][0]["warm_runs"]
-        self.assertEqual(len(runs), 12)
-        self.assertEqual({(r["round"], r["program"]) for r in runs},
-                         {(n, p) for n in range(6) for p in ("vela-gpu", "vela")})
-        self.assertEqual({r["position"] for r in runs if r["program"] == "vela"}, {0, 1})
-        self.assertTrue(all(len(r["samples"]) == 3 and r["process_ns"] > 0 and "load" in r for r in runs))
+
+    def test_large_sizes_are_whole_processes_only(self):
+        row = self.measure([self.fake("vela")], 64, {"large": [64]}, large_rounds=7)
+        self.assertEqual((len(row["complete"]), "warm" in row), (7, False))
 
     def test_wrong_checksum(self):
-        result = self.measure([self.fake("vela"), self.fake("rust-1", "wrong")])
-        self.assertEqual(result["rows"], [])
-        self.assertRegex(result["rejected"][0]["reason"], "checksums differ: vela 11, rust-1 12")
+        row = self.measure([self.fake("vela"), self.fake("rust-1", "wrong")])
+        self.assertEqual(set(row), {"size", "rejected"})
+        self.assertRegex(row["rejected"], "checksums differ: .*(vela 11.*rust-1 12|rust-1 12.*vela 11)")
 
-    def test_wrong_checksum_in_a_timed_run(self):
-        result = self.measure([self.fake("vela"), self.fake("rust-1", "late")], (8, 16))
-        self.assertEqual([r["size"] for r in result["rejected"]], [8, 16])
-        self.assertRegex(result["rejected"][0]["reason"], "rust-1 returned checksum 12, expected 11")
+    def test_wrong_checksum_in_a_late_run(self):
+        self.assertRegex(self.measure([self.fake("vela"), self.fake("rust-1", "late")])["rejected"], "rust-1 12")
 
     def test_bad_evidence_rejects_the_size(self):
         for fault, reason in (("silent", "no trace line"), ("fallback", "fell back"), ("zero", "without device time"),
                               ("foreign", "expected vela-gpu"), ("crash", "exited with 70")):
             with self.subTest(fault):
-                result = self.measure([self.fake("vela-gpu", fault, 100, "vela-gpu"), self.fake("vela")], rounds=1)
-                self.assertEqual(result["rows"], [])
-                self.assertRegex(result["rejected"][0]["reason"], reason)
+                row = self.measure([self.fake("vela-gpu", fault, 100, "vela-gpu"), self.fake("vela")], rounds=1)
+                self.assertRegex(row["rejected"], reason)
 
-    def test_check_does_not_take_the_lock(self):
+    def test_a_check_does_not_take_the_lock(self):
         with open(self.lock, "a") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
-            result = self.measure([self.fake("vela"), self.fake("blood")], check=True)
-        self.assertEqual(result["rows"], [{"size": 8, "checksum": 11, "places": {}}])
+            row = measure.check([self.fake("vela"), self.fake("blood")], "fill", 8, {})
+        self.assertEqual((row["checksum"], [r["program"] for r in row["complete"]]), (11, ["vela", "blood"]))
+
+
+class Commands(Workers):
+    """run.py with fake programs in place of the builds."""
+
+    def setUp(self):
+        super().setUp()
+        for domain in run.DOMAINS:
+            (self.tmp / domain).mkdir()
+            (self.tmp / domain / "workloads.json").write_text("{}")
+        (self.tmp / "matrix/workloads.json").write_text(json.dumps(
+            {"fill": {"about": "a fake", "sizes": [64, 8], "large": [4096], "reps": 2}}))
+        fakes = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 1)]
+        built = {"missing": {"metal": "no source yet"}, "sha256": {"vela": "ab"}}
+        self.build = mock.Mock(side_effect=lambda *_: dict(built))
+        for patch in (mock.patch.object(build, "HERE", self.tmp), mock.patch.object(measure, "LOCK", self.lock),
+                      mock.patch.object(build, "programs", lambda *_: fakes), mock.patch.object(build, "digest", lambda _: "ab"),
+                      mock.patch.object(build, "build_domain", self.build)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_main(self, *arguments):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = run.main([str(a) for a in arguments])
+        return code, out.getvalue()
 
     def test_report(self):
-        (self.tmp / "matrix").mkdir()
-        (self.tmp / "matrix/workloads.json").write_text(
-            json.dumps({"fill": {"about": "a fake", "sizes": [64, 8], "reps": 2}}))
-        programs = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 1)]
         target = self.tmp / "out/report.json"
-        out = io.StringIO()
-        with mock.patch.object(build, "HERE", self.tmp), mock.patch.object(run, "LOCK", self.lock), \
-                mock.patch.object(build, "programs", lambda *_: (programs, {"metal": "no source yet"}, {"vela": "ab"})), \
-                contextlib.redirect_stdout(out):
-            arguments = ["--domain", "matrix", "--domain", "image", "--rounds", "6", "--cold", "0", "--json", str(target)]
-            self.assertEqual(run.main(arguments), 0)
-            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                run.main(arguments)
-        report = json.loads(target.read_text())
-        self.assertEqual(report["domains"]["image"], {"skipped": "no workloads.json"})
-        found = report["domains"]["matrix"]
-        self.assertEqual((found["missing"], found["sha256"]), ({"metal": "no source yet"}, {"vela": "ab"}))
-        self.assertEqual([r["size"] for r in found["workloads"][0]["rows"]], [8, 64])
+        # A missing implementation is not a complete success.
+        code, out = self.run_main("--rounds", 6, "--cold", 0, "--json", target)
+        self.assertEqual(code, 1)
+        found = json.loads(target.read_text())
         for key in ("machine", "toolchains", "revision", "load_before", "load_after"):
-            self.assertIn(key, report)
-        # Two sizes with two measurements each, and every turn was short.
-        self.assertEqual(report["lock_periods"], 4)
-        self.assertIn("vela-gpu consistently beats: vela never", out.getvalue())
+            self.assertIn(key, found)
+        self.assertEqual([r["size"] for r in found["domains"]["matrix"]["workloads"][0]["rows"]], [8, 64, 4096])
+        # Every turn was short, so each measurement is one period.
+        self.assertEqual(found["lock_periods"], 5)
+        self.assertIn("matrix: metal is missing, no source yet", out)
         self.assertNotIn(str(Path.home()), target.read_text())
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_main("--json", target)
+
+    def test_plan_and_parts(self):
+        binaries, plan, parts = self.tmp / "bin", self.tmp / "plan.json", self.tmp / "parts"
+        code, out = self.run_main("--binaries", binaries, "--plan", plan, "--part-seconds", 1, "--rounds", 6, "--cold", 0)
+        written = json.loads(plan.read_text())["parts"]
+        units = [unit for part in written for unit in part["units"]]
+        self.assertEqual(units, [["matrix", "fill", 8], ["matrix", "fill", 64], ["matrix", "fill", 4096]])
+        self.run_main("--binaries", binaries, "--parts", plan, "--part", 1, "--json", parts)
+        self.assertEqual([p.name for p in parts.iterdir()], ["part-01.json"])
+        kept = (parts / "part-01.json").read_bytes()
+        self.run_main("--binaries", binaries, "--parts", plan, "--json", parts)
+        self.assertEqual(len(list(parts.iterdir())), len(written))
+        self.assertEqual((parts / "part-01.json").read_bytes(), kept)
+        self.assertEqual(self.build.call_count, 3)  # once for each domain
+        joined = report.combine([json.loads(p.read_text()) for p in sorted(parts.iterdir())])
+        self.assertEqual([r["size"] for r in joined["domains"]["matrix"]["workloads"][0]["rows"]], [8, 64, 4096])
+        # Programs that changed after the plan must not be measured with it.
+        with mock.patch.object(build, "digest", lambda _: "cd"), contextlib.redirect_stderr(io.StringIO()) as problem:
+            self.assertEqual(self.run_main("--binaries", binaries, "--parts", plan, "--json", self.tmp / "new")[0], 1)
+        self.assertIn("changed since it was built", problem.getvalue())
+
+    def test_split(self):
+        costs = [("a", 50), ("b", 60), ("c", 300), ("d", 10)]
+        self.assertEqual([p["units"] for p in run.split([((n,), s) for n, s in costs], 120)],
+                         [[["a"], ["b"]], [["c"]], [["d"]]])
 
 
 class Locks(Workers):
     def test_no_timed_run_while_another_benchmark_holds_the_lock(self):
         done = []
-        job = threading.Thread(target=lambda: done.append(run.rounds(
-            [self.fake("vela")], "fill", 8, 2, 2, 11, run.Turn(self.lock), random.Random(1))))
+        job = threading.Thread(target=lambda: done.append(measure.rounds(
+            [self.fake("vela")], "fill", 8, 2, 2, measure.Agreement(), measure.Turn(self.lock), random.Random(1))))
         with open(self.lock, "a") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
             job.start()
@@ -295,19 +400,19 @@ class Locks(Workers):
     def test_a_lock_that_stays_busy(self):
         with open(self.lock, "a") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
-            with self.assertRaisesRegex(run.Busy, "held by another benchmark"):
-                with run.Turn(self.lock, timeout=0.1):
+            with self.assertRaisesRegex(measure.Busy, "held by another benchmark"):
+                with measure.Turn(self.lock, timeout=0.1):
                     self.fail("entered")
             fcntl.flock(other, fcntl.LOCK_UN)
         # The abandoned wait must not keep the lock for itself.
-        turn = run.Turn(self.lock, timeout=10)
+        turn = measure.Turn(self.lock, timeout=10)
         with turn:
             pass
         turn.close()
 
     def test_a_turn_ends_after_its_budget(self):
         held = []
-        turn = run.Turn(self.lock, held=held)
+        turn = measure.Turn(self.lock, held=held)
         for number in range(4):
             turn.BUDGET = 0 if number == 2 else 20
             with turn:
@@ -321,9 +426,9 @@ class Locks(Workers):
         self.assertEqual(len(held), 3)
 
     def test_two_runners_never_overlap(self):
-        script = ("import sys, random; sys.path.insert(0, sys.argv[1]); import run; from protocol import Program; "
-                  "run.rounds([Program('vela', [sys.executable, '-I', *sys.argv[3:]])], 'fill', 8, 1, 5, 11, "
-                  "run.Turn(sys.argv[2]), random.Random(1))")
+        script = ("import sys, random; sys.path.insert(0, sys.argv[1]); import measure; from protocol import Program; "
+                  "measure.rounds([Program('vela', [sys.executable, '-I', *sys.argv[3:]])], 'fill', 8, 1, 5, "
+                  "measure.Agreement(), measure.Turn(sys.argv[2]), random.Random(1))")
         command = [sys.executable, "-c", script, str(build.HERE), self.lock,
                    str(self.tmp / "fake.py"), "cpu", "100", str(self.log)]
         jobs = [subprocess.Popen(command, env={**os.environ, "FAKE_OWNER": owner, "FAKE_SLEEP": "0.02"})
@@ -347,7 +452,8 @@ class Cold(Workers):
     def test_every_cold_start_uses_new_kernel_names(self):
         before = self.worker.read_bytes()
         metal = Program("metal", [self.worker], "metal")
-        runs = run.cold_starts([metal, self.fake("vela")], "fill", 8, 2, 11, run.Turn(self.lock), random.Random(1), self.tmp)
+        runs = measure.cold_starts([metal, self.fake("vela")], "fill", 8, 2, measure.Agreement(),
+                                   measure.Turn(self.lock), random.Random(1), self.tmp)
         self.assertEqual([(r["program"], r["cache"]) for r in runs], [("metal", "cleared"), ("metal", "filled")] * 2)
         names = [r["trace_summary"] for r in runs]
         self.assertEqual((names[0], names[2]), (names[1], names[3]))

@@ -19,9 +19,12 @@ Each domain folder (`matrix`, `image`, `particles`) holds one program per langua
 {"blur": {"about": "3 by 3 box blur of packed pixels", "sizes": [1024, 65536, 1048576], "reps": 20}}
 ```
 
-The optional key `"metal_modes": ["batch"]` adds a second Metal run that passes the mode as a fourth argument. Use it when a different way to submit the same work could be faster, such as all steps in one command buffer.
+Optional keys:
 
-The optional key `"rust_reference": "NAME"` also runs the Rust workload `NAME`, which must give the same checksum. Use it when a CPU program can do the same work in a better order than the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too.
+- `"large": [4096]` lists sizes at which the work takes seconds on a CPU. They are measured only as complete processes, to answer whether the device can outweigh its start-up.
+- `"cpu_reference": {"rust": "NAME", "vela": "NAME"}` also runs the workload `NAME` of those programs, which must give the same checksum. Use it when a CPU program can do the same work in a better order than the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too. The tables call it `rust-1 best`.
+- `"metal_modes": ["batch"]` adds a second Metal run that passes the mode as a fourth argument, for a different way to submit the same work, such as all steps in one command buffer.
+- `"omit": {"2048": {"rust": "reason"}}` leaves a program out at one size. The tables say `not run` and print the reason. Use it only for a plain loop whose better order is measured at that size.
 
 ## Arguments
 
@@ -84,3 +87,32 @@ fn nanos() -> u64 {
 ```
 
 Use `CLOCK_UPTIME_RAW` or `mach_absolute_time` in Objective-C and `std::time::Instant` in Rust.
+
+## Measure
+
+```sh
+python3 -B bench/gpu/run.py --check
+python3 -B bench/gpu/run.py --domain matrix --workload product --json .build/product.json
+```
+
+`--check` compares checksums and times nothing. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock.
+
+The full comparison is split into parts that can run at different times. All parts use the same binaries. A part that already has a report is skipped, so the last command can be repeated after an interruption.
+
+```sh
+python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/gpu-plan.json
+python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/gpu-plan.json --json .build/gpu-parts
+python3 -B bench/gpu/report.py .build/gpu-parts/*.json
+```
+
+Every round runs each program once. Every second round reverses the order of the one before. A win or loss needs an exact sign test over the rounds with p <= 0.05 and medians that differ by at least 3%. Everything else is inconclusive.
+
+## Compare two revisions
+
+[compare.py](compare.py) shows whether a change made the generated kernels faster. It builds the same Vela worker with two revisions of the compiler, planner and bridge and alternates them. `.` is the current checkout with its local changes.
+
+```sh
+python3 -B bench/gpu/compare.py hub/main . matrix/product 512
+```
+
+It prints device time and elapsed time of the warm repetitions with a verdict by the same rule. Compare a revision with itself to see the noise. The first run of a revision builds its compiler in `.build/gpu-revisions`, which can be deleted with `git worktree remove`.

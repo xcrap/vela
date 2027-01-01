@@ -1,6 +1,7 @@
 """Build every implementation of a domain and describe the machine."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -84,42 +85,56 @@ def compile_one(name, domain, folder):
     return target, None
 
 
-def programs(domain, folder, cores):
-    """Build a domain. Return its programs and the reasons for missing ones."""
+def build_domain(domain, folder):
+    """Build every implementation. Return hashes and reasons for missing ones."""
     def vela():
         # Both builds can refresh the same compiler tools, so run one at a time.
         return [(name, *compile_one(name, domain, folder)) for name in ("vela", "vela-gpu")]
 
+    folder.mkdir(parents=True)
     with ThreadPoolExecutor(4) as pool:
         both = pool.submit(vela)
         rest = {name: pool.submit(compile_one, name, domain, folder) for name in ("rust", "blood", "metal")}
         built = both.result() + [(name, *job.result()) for name, job in rest.items()]
-    paths = {name: path for name, path, _ in built if path}
-    missing = {name: reason for name, path, reason in built if not path}
-    found = []
-    if "vela-gpu" in paths:
-        trace = {"VELA_GPU_TRACE": "1"}
-        found.append(Program("vela-gpu", [paths["vela-gpu"]], "vela-gpu", {**trace, "VELA_GPU": "require"}))
-        found.append(Program("vela-auto", [paths["vela-gpu"]], "auto", trace))
-    if "vela" in paths:
-        found.append(Program("vela", [paths["vela"]]))
-    if "rust" in paths:
-        found.append(Program("rust-1", [paths["rust"]], extra=[1]))
-        found.append(Program(f"rust-{cores}", [paths["rust"]], extra=[cores]))
-    if "blood" in paths:
-        found.append(Program("blood", [paths["blood"]]))
-    if "metal" in paths:
-        found.append(Program("metal", [paths["metal"]], "metal"))
-    return found, missing, {name: digest(path) for name, path in paths.items()}
+    return {"sha256": {name: digest(path) for name, path, _ in built if path},
+            "missing": {name: reason for name, path, reason in built if not path}}
 
 
-def variants(found, plan):
-    """Further programs that a workload asks for in workloads.json."""
-    modes = [Program(f"metal-{mode}", p.command, p.evidence, p.env, [mode])
-             for p in found if p.name == "metal" for mode in plan.get("metal_modes", [])]
-    other = plan.get("rust_reference")
-    return modes + [Program(f"{p.name}:{other}", p.command, p.evidence, p.env, p.extra, other)
-                    for p in found if p.name.startswith("rust-") and other]
+def prepare(folder, domains):
+    """Build the domains, or reuse what an earlier part of the plan built."""
+    record = folder / "builds.json"
+    if record.exists():
+        known = json.loads(record.read_text())
+        for domain in domains:
+            for name, sha in known["domains"].get(domain, {}).get("sha256", {}).items():
+                if digest(folder / domain / name) != sha:
+                    raise Rejected(f"{folder / domain / name} changed since it was built")
+        absent = [d for d in domains if d not in known["domains"]]
+        if absent:
+            raise Rejected(f"{folder} holds no {', '.join(absent)} programs, use a fresh folder")
+        return known
+    found = {"revision": revision(), "toolchains": toolchains(),
+             "domains": {domain: build_domain(domain, folder / domain) for domain in domains}}
+    record.write_text(json.dumps(found, indent=1) + "\n")
+    return found
+
+
+def programs(folder, available, cores, plan):
+    """The programs to run for one workload."""
+    trace = {"VELA_GPU_TRACE": "1"}
+    every = [Program("vela-gpu", [folder / "vela-gpu"], "vela-gpu", {**trace, "VELA_GPU": "require"}),
+             Program("vela-auto", [folder / "vela-gpu"], "auto", trace),
+             Program("vela", [folder / "vela"]),
+             Program("rust-1", [folder / "rust"], extra=[1]),
+             Program(f"rust-{cores}", [folder / "rust"], extra=[cores]),
+             Program("blood", [folder / "blood"]),
+             Program("metal", [folder / "metal"], "metal")]
+    every += [Program(f"metal-{mode}", [folder / "metal"], "metal", extra=[mode])
+              for mode in plan.get("metal_modes", [])]
+    better = plan.get("cpu_reference", {})
+    every += [Program(f"{p.name}:{better[p.family]}", p.command, extra=p.extra, workload=better[p.family])
+              for p in every if p.evidence is None and p.family in better]
+    return [p for p in every if Path(p.command[0]).name in available]
 
 
 def salted(source, target, pattern):
