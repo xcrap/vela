@@ -226,7 +226,7 @@ def candidates(program, case):
                 yield rebuilt(smaller)
         for path in list(expressions(body)):
             e = at(body, path)
-            if e[0] in ("const", "var", "len"):
+            if e[0] in ("const", "var", "len", "size", "text"):
                 continue
             for part in e[2:]:
                 if isinstance(part, list) and part[1] == e[1]:

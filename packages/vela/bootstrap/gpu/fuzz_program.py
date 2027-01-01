@@ -11,6 +11,7 @@ line on purpose: two iterations store to one element, an iteration reads what
 another one wrote, or a local carries a value from one iteration to the next.
 """
 import random
+import re
 import struct
 
 TYPES = ("u64", "i64", "u32", "f32")
@@ -35,7 +36,9 @@ SPECIAL = (0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x7FA12345, 0xFFC0
 # widths, p is a multiplier that can make indices collide, h and v are the
 # sides of a grid.
 SCALARS = (("n", "u64"), ("w", "u64"), ("m", "u64"), ("p", "u64"), ("h", "u64"), ("v", "u64"),
-           ("q", "u32"), ("x", "f32"), ("y", "f32"), ("z", "i64"), ("b", "bool"))
+           ("q", "u32"), ("x", "f32"), ("y", "f32"), ("z", "i64"), ("b", "bool"), ("word", "string"))
+# Only their lengths in bytes matter. The last one is longer than it looks.
+WORDS = ("", "", "x", "P6", "abc", "seven b", "sixteen letters.", "gr\u00fc\u00dfe", "a longer name, 32 bytes in total", "\u65e5\u672c\u8a9e")
 # The same kernels also receive a record. In C its fields are plain scalars.
 FIELDS = (("r.gain", "f32"), ("r.bias", "u32"), ("r.step", "u64"))
 # Array lengths in terms of the scalars.
@@ -107,7 +110,7 @@ class Generator:
                 sides = r.choice(self.big[1])
             cases.append([n, r.choice((0, 1, 2, 3) if self.big else (0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
                           r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.15), self.float_bits(0.08),
-                          r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5,
+                          r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5, r.choice(WORDS),
                           self.float_bits(0.03), r.getrandbits(32), r.choice((0, 1, 3, 4, 2**32 + 1)), r.getrandbits(32), r.choice((0, 1, 1, 2, 3, 4, 5, 5))])
         return {"helpers": self.helpers, "kernels": kernels, "cases": cases}
 
@@ -881,7 +884,46 @@ class Generator:
         if same and self.chance(0.5):
             a, b = r.choice(same)
             b["alias"] = a["name"]
+        if self.chance(0.25):
+            body = self.measured(body)
         return {"name": f"kernel{number}", "arrays": self.arrays, "body": body, "cost": self.cost * (2 if self.grid else 1)}
+
+    def measured(self, body):
+        """Let the length of a string take the place of another scalar: in
+        values, offsets, strides, the limits of loops and the sides of a grid."""
+        r = self.random
+        old = r.choice(("v", "v", "w") if self.grid else ("w", "w", "m"))
+        for array in self.arrays:
+            array["measured"] = old
+        calls = any(part[0] == "do" for part in every_statement(body))
+        pick = 0 if calls else r.random()
+        if pick < 0.4:
+            # Functions receive the string and measure it themselves.
+            return exchange(body, var("u64", old), ["size", "u64", "word"])
+        if pick < 0.65:
+            size = self.name("size")
+            return [["let", size, ["size", "u64", "word"]], *exchange(body, var("u64", old), var("u64", size))]
+        # A local string that changes between two loops or two steps.
+        label = self.name("label")
+        body = exchange(body, var("u64", old), ["size", "u64", label])
+        lists = [body] + [part[4] for part in body if part[0] == "for" and part[1].startswith("turn")]
+        for _ in range(r.randint(1, 2)):
+            change = ["set", label, r.choice((["text", "string", r.choice(WORDS)], var("string", "word")))]
+            into = r.choice(lists)
+            turns = [part[1] for part in body if part[0] == "for" and part[4] is into]
+            if turns and self.chance(0.5):
+                change = ["if", ["cmp", "bool", "==", var("u64", turns[0]), const("u64", r.randint(0, 3))], [change], []]
+            into.insert(r.randint(0, len(into)), change)
+        if self.chance(0.15):
+            # The planner refuses a loop that changes, makes or reads a string.
+            loops = [part for part in body if part[0] == "for"]
+            if loops:
+                index = var("u64", loops[0][1])
+                loops[0][4].insert(0, r.choice((
+                    ["set", label, ["text", "string", r.choice(WORDS)]],
+                    ["let", self.name("part"), ["text", "string", r.choice(WORDS)]],
+                    ["let", self.name("t"), ["byte", "u64", "word", binary("&", index, const("u64", 1))]])))
+        return [["let", label, var("string", "word")], *body]
 
     def helper(self):
         r = self.random
@@ -910,6 +952,20 @@ class Generator:
                 ["for", j, const("u64", 0), const("u64", self.random.randint(1, 6)),
                  [["set", total, binary("+", binary("*", var("f32", total), const("f32", 0x3F400000)), self.value("f32", 1))]]]]
         return made
+
+
+def every_statement(body):
+    for part in body:
+        yield part
+        for inner in part:
+            if isinstance(inner, list) and inner and isinstance(inner[0], list):
+                yield from every_statement(inner)
+
+
+def length_of(array, size):
+    """The length of an array as an expression of the source or of C."""
+    text = LENGTHS[array["length"]]
+    return re.sub(rf"\b{array['measured']}\b", size, text) if array.get("measured") else text
 
 
 def fix_length(tree, name):
@@ -949,6 +1005,8 @@ def exchange(tree, old, new):
 # Vela source.
 
 def vela_const(t, value):
+    if t == "string":
+        return f'"{value}"'
     if t == "bool":
         return "true" if value else "false"
     if t == "f32":
@@ -979,8 +1037,12 @@ def vela_expr(e):
         return f"({dict(neg='-', inv='~')[kind] if kind != 'not' else '!'}{vela_expr(e[2])})"
     if kind == "load":
         return f"{e[2]}[{vela_expr(e[3])}]"
-    if kind == "len":
+    if kind in ("len", "size"):
         return f"{e[2]}.len"
+    if kind == "text":
+        return vela_const("string", e[2])
+    if kind == "byte":
+        return f"u64({e[2]}[{vela_expr(e[3])}])"
     if kind == "call":
         return f"{e[2]}({', '.join(map(vela_expr, e[3:]))})"
     if kind in ("sqrt", "popcount"):
@@ -1169,9 +1231,9 @@ def vela(program):
                 actual.append(actual[k["arrays"].index(source)])
                 continue
             pad = " + 5" if a["view"] else ""
-            out.append(f"    {a['name']} = {MAKE[a['element']]}({LENGTHS[a['length']]}{pad})")
+            out.append(f"    {a['name']} = {MAKE[a['element']]}({length_of(a, 'word.len')}{pad})")
             out.append(f"    fill_{a['element']}(mut {a['name']}, seed + {i}, mode)")
-            actual.append(f"mut {a['name']}" if a["mutable"] else f"view({a['name']}, 2, {LENGTHS[a['length']]})" if a["view"] else a["name"])
+            actual.append(f"mut {a['name']}" if a["mutable"] else f"view({a['name']}, 2, {length_of(a, 'word.len')})" if a["view"] else a["name"])
         out.append(f"    {k['name']}({', '.join(actual)}, {', '.join(n for n, _ in SCALARS)}, r)")
         for a in k["arrays"]:
             if not a.get("alias"):
@@ -1190,7 +1252,7 @@ def vela(program):
 
 # C source. Each operation gets its own statement, which fixes the order.
 
-C_TYPE = {"u64": "uint64_t", "i64": "int64_t", "u32": "uint32_t", "f32": "float", "bool": "int"}
+C_TYPE = {"u64": "uint64_t", "i64": "int64_t", "u32": "uint32_t", "f32": "float", "bool": "int", "string": "const char *"}
 C_ELEMENT = {"u8": "uint8_t", "u32": "uint32_t", "f32": "float", "u64": "uint64_t"}
 C_RUNTIME = """
 #include <inttypes.h>
@@ -1270,6 +1332,8 @@ class C:
             return f"unbits({value}u)"
         if t == "i64":
             return f"(int64_t){value % 2**64}u"
+        if t == "string":
+            return f'"{value}"'
         return str(int(value)) + ("u" if t != "bool" else "")
 
     def expr(self, e):
@@ -1314,6 +1378,14 @@ class C:
             return self.temp(t, f"{e[2]}[{i}]")
         if kind == "len":
             return self.temp(t, f"{e[2]}_n")
+        if kind == "size":
+            return self.temp(t, f"strlen({e[2]})")
+        if kind == "text":
+            return self.temp(t, f'"{e[2]}"')
+        if kind == "byte":
+            i = self.expr(e[3])
+            self.line(f"check({i}, strlen({e[2]}));")
+            return self.temp(t, f"(uint8_t){e[2]}[{i}]")
         if kind == "call":
             return self.temp(t, f"{e[2]}({', '.join([self.expr(a) for a in e[3:]])})")
         if kind == "sqrt":
@@ -1427,7 +1499,7 @@ def c(program):
             if a.get("alias"):
                 actual[a["name"]] = actual[a["alias"]]
                 continue
-            length, pad = LENGTHS[a["length"]], 5 if a["view"] else 0
+            length, pad = length_of(a, "strlen(word)"), 5 if a["view"] else 0
             made.line(f"uint64_t {a['name']}_n = {length}; {C_ELEMENT[a['element']]} *{a['name']} = fill_{a['element']}({a['name']}_n + {pad}, seed + {i}, mode);")
             actual[a["name"]] = f"{a['name']} + {2 if a['view'] else 0}, {a['name']}_n"
             sums.append(f"sum_{a['element']}({a['name']}, {a['name']}_n + {pad}); free({a['name']});")
