@@ -353,6 +353,7 @@ HOSTILE = {
     "late": (0, {"late": 0}),
     "later": (70, {"late": 0}),
     "fade": (0, {"fade": 8}),
+    "banner": (0, {"banner": 10}),
 }
 
 
