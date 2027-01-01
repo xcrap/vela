@@ -1,31 +1,31 @@
-// The Metal device, queue, library and one pipeline per kernel. Everything is
-// created on a serial queue, on demand, and then kept for the process.
+// The Metal device, queue, library and one pipeline per kernel. They are
+// created once, on other threads, and then kept for the process.
 #import "bridge.h"
 #import "memory.h"
-#include <stdatomic.h>
+#include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
 
-enum { UNASKED, COMPILING, READY, FAILED };
-
-// The worker writes the other fields before it publishes the status.
 struct entry {
-    _Atomic int status;
+    bool settled; // the pipeline or the refusal is final
+    bool asked;   // by the program, for the test of a failed pipeline
     id<MTLComputePipelineState> pipeline;
     struct vela_gpu_refusal refusal;
 };
 
+// Everything below is written under the lock, or before the setup threads
+// exist. A settled entry no longer changes, except in vela_gpu_retire.
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static struct entry *entries;
-static dispatch_queue_t worker;
 static id<MTLCommandQueue> queue;
-static id<MTLLibrary> library;
-static struct vela_gpu_refusal broken; // why no kernel can ever run
-static bool opened;
 static char device_name[64] = "none";
-static _Atomic uint64_t setup_ns;
-static _Atomic bool named;
+static uint64_t setup_ns;
+static bool finished;
 
-static struct vela_gpu_refusal refusal(enum vela_gpu_reason reason, NSError *error, NSString *detail) {
-    return (struct vela_gpu_refusal){ reason, (uint64_t)error.code, error ? error.localizedDescription : detail };
+static struct vela_gpu_refusal refuse(enum vela_gpu_reason reason, NSError *error, const char *detail) {
+    if (error) detail = strdup(error.localizedDescription.UTF8String ?: "unknown");
+    return (struct vela_gpu_refusal){ reason, (uint64_t)error.code, detail };
 }
 
 // Safe mode still allows a * b + c to fuse, which rounds once where Vela
@@ -37,90 +37,134 @@ static NSString *source(void) {
     return body ? [@"#pragma METAL fp contract(off)\n#line 1\n" stringByAppendingString:body] : nil;
 }
 
-static struct vela_gpu_refusal open_device(void) {
+// Exact results were only established for Apple silicon, whose Macs have one
+// GPU. Asking for the system default device also asks the window server which
+// one drives the display, which takes longer than all other steps together.
+static id<MTLDevice> find_device(void) {
+    for (id<MTLDevice> device in MTLCopyAllDevices())
+        if ([device supportsFamily:MTLGPUFamilyApple7]) return device;
+    return nil;
+}
+
+static struct vela_gpu_refusal open_library(id<MTLLibrary> __strong *library) {
     if (@available(macOS 15.0, *)) {
-        // A session without a display has no default device but may have a GPU.
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice() ?: MTLCopyAllDevices().firstObject;
-        if (!device || vela_gpu_fails("device")) return refusal(VELA_GPU_DEVICE, nil, @"no Metal device");
-        // Exact results were only established for Apple silicon.
-        if (![device supportsFamily:MTLGPUFamilyApple7])
-            return refusal(VELA_GPU_DEVICE, nil, @"not an Apple silicon GPU");
-        queue = [device newCommandQueue];
-        if (!queue || vela_gpu_fails("queue")) return refusal(VELA_GPU_DEVICE, nil, @"no command queue");
-        NSString *name = [device.name stringByReplacingOccurrencesOfString:@" " withString:@"_"];
-        strlcpy(device_name, name.UTF8String, sizeof device_name);
-        atomic_store(&named, true);
+        id<MTLDevice> device = find_device();
+        if (!device || vela_gpu_fails("device"))
+            return refuse(VELA_GPU_DEVICE, nil, "no Apple silicon GPU");
+        id<MTLCommandQueue> created = [device newCommandQueue];
+        if (!created || vela_gpu_fails("queue")) return refuse(VELA_GPU_DEVICE, nil, "no command queue");
+        pthread_mutex_lock(&lock);
+        queue = created;
+        strlcpy(device_name, device.name.UTF8String, sizeof device_name);
+        for (char *c = device_name; *c; c++) if (*c == ' ') *c = '_';
+        pthread_mutex_unlock(&lock);
 
         MTLCompileOptions *options = [MTLCompileOptions new];
         options.mathMode = MTLMathModeSafe;
         options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
         NSString *text = source();
-        if (!text) return refusal(VELA_GPU_LIBRARY, nil, @"the source is not UTF-8");
+        if (!text) return refuse(VELA_GPU_LIBRARY, nil, "the source is not UTF-8");
         NSError *error = nil;
-        library = [device newLibraryWithSource:text options:options error:&error];
-        if (!library) return refusal(VELA_GPU_LIBRARY, error, nil);
+        *library = [device newLibraryWithSource:text options:options error:&error];
+        if (!*library) return refuse(VELA_GPU_LIBRARY, error, NULL);
         vela_gpu_memory_open(device);
-        return refusal(VELA_GPU_ACCEPTED, nil, nil);
+        return refuse(VELA_GPU_ACCEPTED, nil, NULL);
     }
-    return refusal(VELA_GPU_DEVICE, nil, @"macOS 15 or later is required");
+    return refuse(VELA_GPU_DEVICE, nil, "macOS 15 or later is required");
 }
 
-static struct vela_gpu_refusal compile(uint64_t index, struct entry *entry) {
-    if (!opened) {
-        broken = open_device();
-        opened = true;
-    }
-    if (broken.reason) return broken;
+static struct entry compile(id<MTLLibrary> library, uint64_t index) {
+    struct entry entry = { .settled = true };
     id<MTLFunction> function = [library newFunctionWithName:@(vela_gpu_kernels[index].name)];
-    if (!function || vela_gpu_fails("pipeline")) return refusal(VELA_GPU_PIPELINE, nil, @"the function is missing");
     NSError *error = nil;
-    entry->pipeline = [library.device newComputePipelineStateWithFunction:function error:&error];
-    return refusal(entry->pipeline ? VELA_GPU_ACCEPTED : VELA_GPU_PIPELINE,
-                   entry->pipeline ? nil : error, nil);
+    if (function)
+        entry.pipeline = [library.device newComputePipelineStateWithFunction:function error:&error];
+    if (!entry.pipeline)
+        entry.refusal = refuse(VELA_GPU_PIPELINE, error, function ? "no pipeline" : "the function is missing");
+    return entry;
 }
 
-// Runs only on the worker queue.
-static void prepare(uint64_t index) {
-    struct entry *entry = &entries[index];
-    if (atomic_load(&entry->status) >= READY) return;
-    @autoreleasepool {
-        uint64_t began = vela_gpu_clock();
-        entry->refusal = compile(index, entry);
-        atomic_fetch_add(&setup_ns, vela_gpu_clock() - began);
-    }
-    atomic_store(&entry->status, entry->refusal.reason ? FAILED : READY);
+static void settle(uint64_t index, struct entry entry) {
+    pthread_mutex_lock(&lock);
+    entries[index] = entry;
+    pthread_cond_broadcast(&changed);
+    pthread_mutex_unlock(&lock);
 }
 
-id<MTLComputePipelineState> vela_gpu_pipeline(uint64_t index, bool wait,
-                                              struct vela_gpu_refusal *why) {
-    if (!worker) {
-        worker = dispatch_queue_create("vela.gpu", dispatch_queue_attr_make_with_qos_class(
-            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
-        entries = calloc(vela_gpu_kernel_count, sizeof *entries);
-        if (!entries) vela_gpu_stop("out of memory");
+// Compile every kernel at once. macOS compiles them in parallel, so all take
+// little longer than one, and a program tends to need the others soon.
+static void prepare(void) {
+    uint64_t began = vela_gpu_clock();
+    id<MTLLibrary> library = nil;
+    struct vela_gpu_refusal broken = open_library(&library);
+    dispatch_apply(vela_gpu_kernel_count, DISPATCH_APPLY_AUTO, ^(size_t index) {
+        @autoreleasepool {
+            settle(index, broken.reason ? (struct entry){ .settled = true, .refusal = broken }
+                                        : compile(library, index));
+        }
+    });
+    pthread_mutex_lock(&lock);
+    setup_ns = vela_gpu_clock() - began;
+    pthread_mutex_unlock(&lock);
+}
+
+void vela_gpu_begin_setup(void) {
+    if (entries) return;
+    entries = calloc(vela_gpu_kernel_count, sizeof *entries);
+    if (!entries) vela_gpu_stop("out of memory");
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool { prepare(); }
+        pthread_mutex_lock(&lock);
+        finished = true;
+        pthread_cond_broadcast(&changed);
+        pthread_mutex_unlock(&lock);
+    });
+}
+
+void vela_gpu_finish_setup(void) {
+    pthread_mutex_lock(&lock);
+    while (entries && !finished) pthread_cond_wait(&changed, &lock);
+    pthread_mutex_unlock(&lock);
+}
+
+id<MTLComputePipelineState> vela_gpu_pipeline(uint64_t index, uint64_t patience_ns,
+                                              struct vela_gpu_refusal *refusal) {
+    vela_gpu_begin_setup();
+    uint64_t began = vela_gpu_clock();
+    pthread_mutex_lock(&lock);
+    while (!entries[index].settled) {
+        uint64_t waited = vela_gpu_clock() - began;
+        if (waited >= patience_ns) break;
+        uint64_t left = MIN(patience_ns - waited, NSEC_PER_SEC);
+        struct timespec limit = { (time_t)(left / NSEC_PER_SEC), (long)(left % NSEC_PER_SEC) };
+        pthread_cond_timedwait_relative_np(&changed, &lock, &limit);
     }
-    struct entry *entry = &entries[index];
-    int status = atomic_load(&entry->status);
-    if (status < READY && wait) {
-        dispatch_sync(worker, ^{ prepare(index); });
-        status = atomic_load(&entry->status);
-    } else if (status == UNASKED) {
-        // The worker may finish first, so never overwrite what it stored.
-        int expected = UNASKED;
-        atomic_compare_exchange_strong(&entry->status, &expected, COMPILING);
-        dispatch_async(worker, ^{ prepare(index); });
-        status = COMPILING;
+    struct entry *known = &entries[index];
+    if (known->settled && !known->asked) {
+        // Count kernels in the order of their use. They compile in any order.
+        known->asked = true;
+        if (vela_gpu_fails("pipeline")) {
+            known->pipeline = nil;
+            known->refusal = refuse(VELA_GPU_PIPELINE, nil, "no pipeline");
+        }
     }
-    if (status == READY) return entry->pipeline;
-    *why = status == FAILED ? entry->refusal : refusal(VELA_GPU_COMPILING, nil, nil);
-    return nil;
+    struct entry entry = *known;
+    pthread_mutex_unlock(&lock);
+    *refusal = entry.settled ? entry.refusal : refuse(VELA_GPU_COMPILING, nil, NULL);
+    return entry.pipeline;
 }
 
 void vela_gpu_retire(uint64_t index, struct vela_gpu_refusal refusal) {
-    entries[index].refusal = refusal;
-    atomic_store(&entries[index].status, FAILED);
+    settle(index, (struct entry){ .settled = true, .refusal = refusal });
 }
 
 id<MTLCommandQueue> vela_gpu_queue(void) { return queue; }
-const char *vela_gpu_device_name(void) { return atomic_load(&named) ? device_name : "none"; }
-uint64_t vela_gpu_setup_ns(void) { return atomic_load(&setup_ns); }
+
+// Setup may still run when the process exits.
+uint64_t vela_gpu_setup(char *name, size_t size) {
+    pthread_mutex_lock(&lock);
+    strlcpy(name, device_name, size);
+    uint64_t elapsed = setup_ns;
+    pthread_mutex_unlock(&lock);
+    return elapsed;
+}

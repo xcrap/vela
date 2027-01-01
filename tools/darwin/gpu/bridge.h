@@ -23,12 +23,13 @@ enum vela_gpu_reason {
     VELA_GPU_MEMORY,       // an array could not be shared with the device
     VELA_GPU_COMMAND,      // the command buffer failed
     VELA_GPU_FAULTED,      // the shader met a case only the CPU may decide
+    VELA_GPU_BACKOFF,      // it did so before, code says how many loops to skip
 };
 
 struct vela_gpu_refusal {
     enum vela_gpu_reason reason;
     uint64_t code;    // fault code or Metal error code
-    NSString *detail; // Metal's own message, or nil
+    const char *detail; // Metal's own message or NULL, never freed
 };
 
 struct vela_gpu_times {
@@ -57,13 +58,18 @@ static inline bool vela_gpu_fails(const char *point) { (void)point; return false
 #endif
 
 // device.m
-// The compiled kernel, or nil with the reason. Without wait, a kernel that is
-// not ready is prepared on another thread and refused for now.
-id<MTLComputePipelineState> vela_gpu_pipeline(uint64_t index, bool wait,
+// Create the device and compile every kernel on other threads. Returns at
+// once, and only the first call does anything.
+void vela_gpu_begin_setup(void);
+// Wait until no other thread is setting up. Fine when none ever did.
+void vela_gpu_finish_setup(void);
+// The compiled kernel, or nil with the reason. Waits for a kernel that is not
+// ready yet, but no longer than the patience of the caller.
+id<MTLComputePipelineState> vela_gpu_pipeline(uint64_t index, uint64_t patience_ns,
                                               struct vela_gpu_refusal *refusal);
 // Never offer this kernel to the device again.
 void vela_gpu_retire(uint64_t index, struct vela_gpu_refusal refusal);
 id<MTLCommandQueue> vela_gpu_queue(void);
-const char *vela_gpu_device_name(void); // without spaces, "none" before setup
-uint64_t vela_gpu_setup_ns(void);
+// The device name without spaces, or "none", and how long setup took.
+uint64_t vela_gpu_setup(char *name, size_t size);
 #endif

@@ -228,12 +228,29 @@ int main(int argc, char **argv) {
         // Enough work for a warm device and too little to wait for a cold one.
         for (int i = 0; i < 400; i++) { run_scale(1025, 0, 5000000); usleep(10000); }
     } else if (!strcmp(what, "trap")) run_trap(1025, UINT64_MAX, 1);
+    else if (!strcmp(what, "subnormal")) {
+        // Forty loops that fault, then forty that do not.
+        for (int i = 0; i < 80; i++) run_trap(1025, i < 40 ? 1 : UINT64_MAX, 4);
+    }
     else if (!strcmp(what, "absent")) {
         uint64_t data[3] = { 1, 7, 7 };
         for (int i = 0; i < 3; i++)
             if (OFFER(ABSENT, HUGE_WORK, 0, 1, 1, ADDRESS(data + 1), ADDRESS(data + 2))) return 1;
     } else if (!strcmp(what, "repeat")) repeat(value);
     else if (!strcmp(what, "fork")) spawn(value ? value : HUGE_WORK);
+    else if (!strcmp(what, "storm")) {
+        // Workers that start before, during and after setup, and right after
+        // a dispatch, as a server would start them.
+        for (uint64_t i = 0; i < 12; i++) {
+            if (i == value) run_scale(1025, 0, 5000000);
+            pid_t child = fork();
+            if (!child) { run_trap(1025, 7, 2); vela_gpu_exit(); _exit(3); }
+            int status = 0;
+            waitpid(child, &status, 0);
+            if (!WIFEXITED(status) || WEXITSTATUS(status) != 3) return printf("worker %llu ended with %x\n", i, status), 1;
+            if (i > value) run_scale(1025, 0, HUGE_WORK);
+        }
+    }
     else return fputs("unknown case\n", stderr), 2;
     puts("done");
     return 0;

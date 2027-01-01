@@ -1,6 +1,9 @@
-// The runtime controls of a flagged build and everything it prints.
+// The runtime controls of a flagged build and everything it prints. This file
+// also runs in forked workers, where Objective-C may not be used.
 #import "bridge.h"
 #import "memory.h"
+#include <ctype.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +30,7 @@ static const char *const names[] = {
     [VELA_GPU_MEMORY] = "memory",
     [VELA_GPU_COMMAND] = "command",
     [VELA_GPU_FAULTED] = "fault",
+    [VELA_GPU_BACKOFF] = "backoff",
 };
 
 uint64_t vela_gpu_clock(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
@@ -52,6 +56,17 @@ static void child(void) {
     summarized = false;
     dispatches = fallbacks = 0;
     if (reported) memset(reported, 0, vela_gpu_kernel_count * sizeof *reported);
+}
+
+// The linker prefers this to the fork in libSystem. A child dies at once if
+// another thread was initializing a system library, as Metal setup does, so
+// let setup finish first. A pthread_atfork handler cannot wait for it: setup
+// registers handlers of its own, and fork holds their lock by then.
+pid_t fork(void) {
+    static pid_t (*real)(void);
+    if (!real) real = (pid_t (*)(void))dlsym(RTLD_NEXT, "fork");
+    vela_gpu_finish_setup();
+    return real();
 }
 
 __attribute__((constructor)) static void start(void) {
@@ -83,8 +98,11 @@ void vela_gpu_dispatched(uint64_t index, uint64_t n, struct vela_gpu_times times
 }
 
 // A loop can be refused a million times for the same lasting reason. Print
-// that once per kernel. Each fault is a separate event.
-static bool repeats(uint64_t index, enum vela_gpu_reason reason) {
+// that once per kernel. Each fault is a separate event, and so is the start of
+// each pause after one, which has a code.
+static bool repeats(uint64_t index, struct vela_gpu_refusal refusal) {
+    enum vela_gpu_reason reason = refusal.reason;
+    if (reason == VELA_GPU_BACKOFF) return !refusal.code;
     if (reason == VELA_GPU_FAULTED || !reported) return false;
     uint32_t bit = 1u << reason;
     bool seen = reported[index] & bit;
@@ -95,28 +113,27 @@ static bool repeats(uint64_t index, enum vela_gpu_reason reason) {
 static void explain(uint64_t index, struct vela_gpu_refusal refusal) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
     const char *reason = names[refusal.reason];
-    if (tracing && !repeats(index, refusal.reason)) {
+    if (tracing && !repeats(index, refusal)) {
         // The values of a trace line contain no spaces.
-        NSArray *words = [refusal.detail componentsSeparatedByCharactersInSet:
-                          NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        NSString *detail = words ? [words componentsJoinedByString:@"_"] : @"";
-        say("vela-gpu: fallback kernel=%s place=%s reason=%s code=%llu%s%.300s",
+        char detail[300] = "";
+        if (refusal.detail) strlcpy(detail, refusal.detail, sizeof detail);
+        for (char *c = detail; *c; c++) if (isspace((unsigned char)*c)) *c = '_';
+        say("vela-gpu: fallback kernel=%s place=%s reason=%s code=%llu%s%s",
             kernel->name, kernel->place, reason, refusal.code,
-            words ? " detail=" : "", detail.UTF8String);
+            *detail ? " detail=" : "", detail);
     }
     if (vela_gpu_mode != VELA_GPU_REQUIRE) return;
     char message[700];
     snprintf(message, sizeof message,
              "VELA_GPU=require, but the loop in %s (%s) did not complete on the device: %s %llu%s%.400s",
              kernel->place, kernel->name, reason, refusal.code,
-             refusal.detail ? ", " : "", refusal.detail ? refusal.detail.UTF8String : "");
+             refusal.detail ? ", " : "", refusal.detail ? refusal.detail : "");
     vela_gpu_stop(message);
 }
 
 void vela_gpu_refuse(uint64_t index, struct vela_gpu_refusal refusal) {
     fallbacks++;
-    if (!tracing && vela_gpu_mode != VELA_GPU_REQUIRE) return;
-    @autoreleasepool { explain(index, refusal); }
+    if (tracing || vela_gpu_mode == VELA_GPU_REQUIRE) explain(index, refusal);
 }
 
 #ifdef VELA_GPU_TEST
@@ -142,7 +159,8 @@ void vela_gpu_exit(void) {
     summarized = true;
     // A worker that was never offered a loop has nothing to report.
     if (vela_gpu_forked && !fallbacks) return;
+    char device[64] = "none";
+    uint64_t setup = vela_gpu_forked ? 0 : vela_gpu_setup(device, sizeof device);
     say("vela-gpu: summary device=%s dispatches=%llu fallbacks=%llu setup_ns=%llu",
-        vela_gpu_forked ? "none" : vela_gpu_device_name(), dispatches, fallbacks,
-        vela_gpu_forked ? 0 : vela_gpu_setup_ns());
+        device, dispatches, fallbacks, setup);
 }

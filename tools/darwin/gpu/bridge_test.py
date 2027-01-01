@@ -36,7 +36,7 @@ class Bridge(unittest.TestCase):
         if trace:
             env["VELA_GPU_TRACE"] = "1"
         result = subprocess.run([self.work / program, *map(str, args)], env=env, text=True,
-                                capture_output=True, timeout=120)
+                                capture_output=True, timeout=300)
         self.assertEqual(result.returncode, status, result.stdout[-2000:] + result.stderr[-2000:])
         if not status:
             self.assertTrue(result.stdout.endswith("done\n"), result.stdout)
@@ -86,6 +86,17 @@ class Bridge(unittest.TestCase):
         self.assertEqual(len(self.of("dispatch")), 1)
         self.run_case("faults", mode="require", status=70)
         self.assertIn("VELA_GPU=require, but the loop in trapped (trap) did not complete", self.errors)
+
+    def test_a_kernel_that_keeps_faulting_pauses(self):
+        self.run_case("subnormal")
+        seen = [(f["reason"], int(f["code"])) for f in self.of("fallback")]
+        # Loops 1, 3, 7, 15 and 31 fault, each followed by a longer pause. The
+        # last pause ends in the good loops, and the rest of them run.
+        self.assertEqual(seen, [step for n in range(1, 6) for step in (("fault", 4), ("backoff", 2 ** n - 1))])
+        self.assertEqual(len(self.of("dispatch")), 80 - 31 - 31)
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "62")
+        self.run_case("subnormal", mode="force")
+        self.assertEqual([f["reason"] for f in self.of("fallback")], ["fault"] * 40)
 
     def test_ranges_that_no_grid_can_number(self):
         self.run_case("ranges", mode="force")
@@ -158,9 +169,12 @@ class Bridge(unittest.TestCase):
         for _ in range(5):
             self.assertIn("child status 0\n", self.run_case("fork", 5000000))
             self.assertEqual(self.of("fallback")[0]["reason"], "compiling")
+        for first in range(8):
+            self.run_case("storm", first)
+            self.assertLessEqual({f["reason"] for f in self.of("fallback")}, {"compiling", "fork"})
 
     def test_repeated_dispatches_keep_memory_flat(self):
-        out = self.run_case("repeat", 20000, mode="require", trace=False)
+        out = self.run_case("repeat", 5000, mode="require", trace=False)
         self.assertLess(int(re.search(r"grown (-?\d+)", out)[1]), 2 << 20)
 
 

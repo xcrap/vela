@@ -1,18 +1,43 @@
 // Runs one offered loop on the GPU, or declines it with every array intact.
 #import "bridge.h"
 #import "memory.h"
+#include <stdlib.h>
+#include <string.h>
 
 // Metal takes at most 4 KiB of inline constants.
 enum { WORDS = 512 };
 
 static bool dispatched; // memory.m may hold buffers from here on
 
-// Is a loop with this many scalar operations worth a dispatch? A ready
-// pipeline costs about 0.3 ms. A cold one costs over 100 ms, and the program
-// only waits for it when the loop itself is expected to take longer.
-// Provisional, to be tuned with measurements.
-static bool worth(uint64_t work, bool ready) {
-    return work >= (ready ? 4000000 : 1000000000) && work < UINT64_C(1) << 63;
+// Is a loop with this many scalar operations worth a dispatch of about
+// 0.3 ms? Provisional, to be tuned with measurements.
+static bool worth(uint64_t work) { return work >= 4000000 && work < UINT64_C(1) << 63; }
+
+// How long a loop may wait for its kernel, in nanoseconds. One operation took
+// the CPU between 0.1 and 3 ns in the examples. Waiting for a fraction of the
+// expected time limits the loss when the kernel is still not ready then.
+static uint64_t patience(uint64_t work) { return work / 4; }
+
+// A loop that faults costs a dispatch, a rollback and the CPU loop, and data
+// with subnormal numbers in it tends to stay that way. After each fault in a
+// row skip twice as many offers as before. One success forgets them all.
+struct pause { uint32_t faults, skip; };
+static struct pause *pauses;
+
+static void learn(uint64_t index, bool fault) {
+    if (!pauses && (!fault || !(pauses = calloc(vela_gpu_kernel_count, sizeof *pauses)))) return;
+    struct pause *pause = &pauses[index];
+    pause->faults = fault ? MIN(pause->faults + 1, 10) : 0;
+    pause->skip = (1u << pause->faults) - 1;
+}
+
+// Skip this offer? The first one of a pause names its length.
+static bool paused(uint64_t index, uint64_t *length) {
+    if (!pauses || !pauses[index].skip) return false;
+    struct pause *pause = &pauses[index];
+    *length = pause->skip == (1u << pause->faults) - 1 ? pause->skip : 0;
+    pause->skip--;
+    return true;
 }
 
 // The number of iterations. Vela compares u64 and i64 ranges differently and
@@ -114,7 +139,8 @@ static struct vela_gpu_refusal execute(uint64_t index, const uint64_t *args, MTL
         return (struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = *fault };
     // A command that failed once may have hung the device for seconds.
     NSError *error = commands.error;
-    struct vela_gpu_refusal refusal = { VELA_GPU_COMMAND, (uint64_t)error.code, error.localizedDescription };
+    const char *detail = error ? strdup(error.localizedDescription.UTF8String) : NULL;
+    struct vela_gpu_refusal refusal = { VELA_GPU_COMMAND, (uint64_t)error.code, detail };
     vela_gpu_retire(index, refusal);
     return refusal;
 }
@@ -125,11 +151,12 @@ static struct vela_gpu_refusal offer(uint64_t index, const uint64_t *args, MTLSi
     if (vela_gpu_mode == VELA_GPU_OFF) refusal.reason = VELA_GPU_SWITCHED_OFF;
     else if (vela_gpu_forked) refusal.reason = VELA_GPU_FORKED;
     else if (grid.width > UINT32_MAX || grid.height > UINT32_MAX) refusal.reason = VELA_GPU_EXTENT;
-    else if (!eager && !worth(args[0], true)) refusal.reason = VELA_GPU_COST;
+    else if (!eager && !worth(args[0])) refusal.reason = VELA_GPU_COST;
+    else if (!eager && paused(index, &refusal.code)) refusal.reason = VELA_GPU_BACKOFF;
     if (refusal.reason) return refusal;
     @autoreleasepool {
         id<MTLComputePipelineState> pipeline =
-            vela_gpu_pipeline(index, eager || worth(args[0], false), &refusal);
+            vela_gpu_pipeline(index, eager ? UINT64_MAX : patience(args[0]), &refusal);
         return pipeline ? execute(index, args, grid, pipeline) : refusal;
     }
 }
@@ -144,6 +171,7 @@ uint64_t vela_gpu_run(uint64_t index, const uint64_t *args) {
     // a fallback, and the caller's own loop ends at once.
     if (!grid.width || !grid.height) return 0;
     struct vela_gpu_refusal refusal = offer(index, args, grid);
+    if (!refusal.reason || refusal.reason == VELA_GPU_FAULTED) learn(index, refusal.reason);
     if (!refusal.reason) return 1;
     vela_gpu_refuse(index, refusal);
     return 0;
