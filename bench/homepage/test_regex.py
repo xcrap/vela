@@ -46,6 +46,12 @@ class RegexTest(unittest.TestCase):
         self.verify(b"x" * (n - 6) + b"\nsvc-15ms=876\n" + b"x" * n + b"svc-00ms=888\n")
         self.verify(b"x" * (n - 1) + "π\nsvc-01ms=809".encode())
 
+    def test_split_lines_and_unterminated_tail(self):
+        n = 1 << 18
+        for pad in (n - 2, n - 1, n):
+            self.verify(b"a" * pad + b"\nxy\nx" + b"a" * (2 * n) + b"y", "x.*y")
+        self.verify(b"x" + b"a" * (n - 1) + b"\ny\nx\ny", "x.*y")
+
     def test_overlap_cached_suffixes_and_choices(self):
         self.verify(b"a\na\naz\naaz\nzz\nza\nzaaz\nz\nza", "a.*z")
         self.verify(b"aaa\naaaa\naaaaa\nabaaba\n", "aa.*aa")

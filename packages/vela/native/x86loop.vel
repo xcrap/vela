@@ -372,12 +372,14 @@ fn shift(reg: u64, group: u64, bits: u64, mut out: u8[], at: u64) -> u64 {
     return x86.put(mut out, p, 1, bits)
 }
 
-// Follow only copies, shifts and immediate arithmetic until the register is
-// replaced. Stop on any read, branch or possible fault.
+// Follow copies, shifts and immediate arithmetic to a replacement.
+// A fixed frame read into the register also discards its old value.
+// Stop on any read of the value, branch or unchecked memory access.
 fn replaced(src: u8[], start: u64, last: u64, reg: u64) -> bool {
     for i in start..last {
         w = x86row.word(src, i)
         if x86row.moveZero(w) { return (w & 31) == reg }
+        if x86indexed.frame(w) && (w & 0x400000) != 0 { return (w & 31) == reg }
         if x86row.copy(w) {
             if ((w >> 16) & 31) == reg { return false }
         } else if (w & 0xbf800000) == 0x91000000 || x86row.rightShift(w) {
@@ -691,9 +693,46 @@ fn forwardFrame(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out:
     from = (next >> 16) & 31
     if from == 1 || entered(src, first, last, i+1) || entered(src, first, last, i+2) { return 0 }
     p = x86indexed.memory(store, homes[33] == 5, mut out, at)
+    // A commutative use can consume the stored X0 directly when
+    // the next expression overwrites X1 before any read.
+    if i+4 < last && !entered(src, first, i, i+3) && replaced(src, i+4, last, 1) {
+        use = x86row.word(src, i+3)
+        op = x86row.binary(use)
+        if (use & 0x001f03ff) == 0x00010000 &&
+           (op == 1 || op == 0x21 || op == 9 || op == 0x31 || op == 0x0faf) {
+            use = (use & ~0x001f0000) | (from << 16)
+            return ((i+4) << 32) | arithmetic(use, homes, mut out, p)
+        }
+    }
     p = copyReg(3, 6, mut out, p)
     p = copyReg(homes[from]-1, 3, mut out, p)
     return ((i+3) << 32) | p
+}
+
+// Cache an invariant operand of a binary expression in unused R9.
+// A single straight-line iteration must reach this frame read. Only
+// other fixed frame slots can be written, never an indirect address.
+fn frameOperand(src: u8[], first: u64, last: u64, homes: u64[]) -> u64 {
+    if homes[19] != 0 || homes[29] != 0 || homes[33] == 5 { return 0 }
+    load = 0
+    for i in first..last {
+        w = x86row.word(src, i)
+        if jump(w) || zero(w) || x86row.condition(w) { return 0 }
+        if x86indexed.frame(w) {
+            if (w & 0x400001) == 0x400001 {
+                use = x86row.word(src, i+1)
+                if (use & 0x001f03ff) == 0x00010000 && x86row.binary(use) != 0 { load = w }
+            }
+        } else if x86indexed.operands(w) != 0 && w != 0xf9400000 && w != 0x39400000 &&
+                  w != 0xf85f8002 { return 0 }
+    }
+    if load == 0 { return 0 }
+    // Either X0 or X1 could write this same eight-byte slot.
+    for i in first..last {
+        w = x86row.word(src, i)
+        if (w | 0x400001) == load && (w & 0x400000) == 0 { return 0 }
+    }
+    return load
 }
 
 // Preserve each guest register at both exits. An external jump
@@ -715,7 +754,15 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         p = leave(homes, true, offsets[homes[32]], mut out, fault)
         x86control.rel(mut out, over, p)
     } else if homes[31] < 5 { cycle = x86period.plan(src, first, last, homes) }
+    cached = 0
     if cycle != 0 { p = x86period.begin(cycle, mut out, p) }
+    else if fault == 0 {
+        cached = frameOperand(src, first, last, homes)
+        if cached != 0 {
+            p = x86.op(mut out, p, 0x41514c8b8d) // push r9 / mov r9,[rbp+disp32]
+            p = x86.put(mut out, p, 4, ((cached >> 10) & 4095) * 8)
+        }
+    }
     loc = array(last - first + 2)
     skip = 0
     neg = 0
@@ -724,6 +771,10 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         loc[i - first] = p
         w = x86row.word(src, i)
         if i <= skip || x86row.insert(w) { continue }
+        if cached != 0 && w == cached {
+            p = copyReg(9, 6, mut out, p)
+            continue
+        }
         if w == 0x8b010c00 || (w & 0xffe0ffff) == 0xaa0003e0 {
             read = wordRead(src, first, i, last, homes, mut out, p)
             if read != 0 {
@@ -752,10 +803,11 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         if (w & 0xffc003ff) == 0xf90003a0 {
             choice = forwardFrame(src, first, i, last, homes, mut out, p)
         } else if x86row.copy(w) {
-            if x86row.stagedShift(src, i, last) && !entered(src, first, i, i+1) &&
-               !entered(src, first, i, i+2) && !entered(src, first, i, i+3) {
-                p = x86row.shiftOperand(x86row.word(src, i+1), mut out, p)
-                skip = i+3
+            pos = x86row.stagedShift(src, i, last)
+            if pos != 0 && !entered(src, first, i, i+1) && !entered(src, first, i, i+2) &&
+               !entered(src, first, i, i+3) && !entered(src, first, i, pos+2) {
+                p = x86row.shiftOperand(src, i, pos, homes, mut out, p)
+                skip = pos+2
                 continue
             }
             choice = update(src, first, i, last, homes, mut out, p)
@@ -836,6 +888,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         }
     }
     if cycle != 0 { p = x86period.finish(cycle, loc[0], mut out, p) }
+    if cached != 0 { p = x86.op(mut out, p, 0x4159) } // pop r9 without changing flags
     return leave(homes, x86row.condition(x86row.word(src, last)), offsets[last+1], mut out, p)
 }
 

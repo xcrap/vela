@@ -116,6 +116,23 @@ int main(void) {
         memcpy(b - 8, &m, 8);
         memset(b, 'a', m);
         b[m / 2] = 'b';
+        // A borrowed subrange has no inline length header. Border it
+        // with an inaccessible page, including empty and too-short views.
+        for (uint64_t n = 0; n < m + 68; n++) {
+            uint8_t *p = start + page - n;
+            uint64_t header[] = {n, (uintptr_t)p};
+            uint8_t *view = (uint8_t *)((uintptr_t)&header[1] | (UINT64_C(1) << 63));
+            memset(p, 'a', n);
+            assert(find_bytes(view, 0, b) == n);
+            if (n >= m) {
+                memcpy(p + n - m, b, m);
+                assert(find_bytes(view, 0, b) == n - m);
+                assert(find_bytes(view, n - m + 1, b) == n);
+                assert(find_bytes(view, UINT64_MAX, b) == n);
+                header[0] = n - 1;
+                assert(find_bytes(view, 0, b) == n - 1);
+            }
+        }
         for (uint64_t n = m; n < m + 132; n++) {
             uint8_t *a = start + page - n;
             memcpy(a - 8, &n, 8);
@@ -658,6 +675,8 @@ fn main() {
                             "-x", "c", "-", "-o", host], input=GUARD, text=True, timeout=30, check=True)
             code = host.read_bytes()
             self.assertIn(bytes.fromhex("62 d2 75 48 8d c9"), code)
+            # Resolve the view before the vector scan, after the fallback checks.
+            self.assertIn(bytes.fromhex("48 0f ba f3 3f 4c 8b 43 f8 73 03 48 8b 1b"), code)
             subprocess.run([host], timeout=10, check=True)
             for limited in self.fallbacks(folder, code, UTF8_MASKS):
                 subprocess.run([limited], timeout=10, check=True)

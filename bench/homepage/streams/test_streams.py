@@ -77,6 +77,14 @@ class Checks(unittest.TestCase):
                 check('{"' + name + '": "", "' + name + '" : [0.12345678,'
                       '-1.0000000000000001, {"":"'+ name + '"}, [], true]}', ["vela"])
             check('[' + ', '.join('[-0,' + str(n) + '.0123456789012]' for n in range(100)) + ']', ["vela"])
+            # Exercise partial rows, exact and overfull batches, and
+            # fallback to the ordinary reader between two complete rows.
+            for length in (1, 255, 256, 257, 513):
+                row = "[" + ",".join(["-0.12345678901234567"] * length) + "]"
+                check("[" + row + ",[1,2.50],[3.1e2]," + row + ",[],[true]]", ["vela"])
+            for token in ("-0", "16.000000000000009", "1.0000000000000003",
+                          "0.49999999999999999", "9223372036854775808", "1.2e-322"):
+                check("[[1],[" + token + "],[-0.0,12.34]]", ["vela"])
             for width in range(1, 20):
                 for suffix in ('', 'e2', 'E-3'):
                     check('1.' + ('1234567890' * 2)[:width] + suffix, ["vela"])
@@ -148,6 +156,9 @@ class Checks(unittest.TestCase):
                          b'{"k":}', b'{"x":1]', b"{true:1}", b"null false", b"[,]", b"[1, ]",
                          b'["\\uDC00"]', b'["\\uD800\\u1234"]', b'["\\uFFFF\\"]',
                          b'{"k":[' * 64 + b"{}" + b"]}" * 64]
+            for tail in (b"[1,]", b"[--1]", b"[1.]", b"[01]", b"[1e9999]", b"[1", b"[]]", b"[2] [3]"):
+                malformed.append(b"[[0,-2.5]," + tail + b"]")
+            malformed.extend([b'{"k":[1],[2]}', b"[1],[2]", b"[[1],[2],]"])
             for width in range(1, 17):
                 prefix = b"[7." + b"3" * width
                 for exponent in (b"e", b"E+", b"e-"):

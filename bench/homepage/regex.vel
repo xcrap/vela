@@ -5,15 +5,7 @@ import scan
 
 // For fixed-width parts, the earliest left hit leaves the most room
 // for a right hit on this line. Both search cursors only move forward.
-fn regex(data: u8[], expr: string) -> Result {
-    bytes = scan.asBytes(expr)?
-    split = scan.find(bytes, 0, ".*")
-    if split == expr.len { return failure("expected .* between two expressions") }
-    first = array(64 * 256)
-    last = array(64 * 256)
-    left = pattern.compile(slice(expr, 0, split)?, mut first)?
-    right = pattern.compile(slice(expr, split + 2, expr.len)?, mut last)?
-    lines = stringVector()
+fn block(data: u8[], left: pattern.Part, first: u64[], right: pattern.Part, last: u64[], mut lines: stringVector) -> Result {
     at = pattern.find(data, 0, left, first)
     tail = 0
     while at < data.len {
@@ -32,7 +24,6 @@ fn regex(data: u8[], expr: string) -> Result {
         }
         at = pattern.find(data, end + 1, left, first)
     }
-    output.flush(mut lines)
     return success("")
 }
 
@@ -41,15 +32,44 @@ fn regex(data: u8[], expr: string) -> Result {
 fn logSearch(file: string, expr: string) -> Result {
     length = http.assetSize(file)?
     if length > 67108864 { return failure("log exceeds 64 MiB") }
-    data = heap(length)
-    chunk = heap(1048576)
+    bytes = scan.asBytes(expr)?
+    split = scan.find(bytes, 0, ".*")
+    if split == expr.len { return failure("expected .* between two expressions") }
+    first = array(64 * 256)
+    last = array(64 * 256)
+    left = pattern.compile(slice(expr, 0, split)?, mut first)?
+    right = pattern.compile(slice(expr, split + 2, expr.len)?, mut last)?
+    lines = stringVector()
+    chunk = heap(262144)
+    // Process complete lines in the read buffer. A line may cross any
+    // number of reads, so reserve space for it up to the file limit.
+    pending = heap(length)
+    used = 0
     at = 0
     while at < length {
         count = http.readAssetInto(file, at, mut chunk)?
-        if count == 0 || !copyBytes(mut data, at, chunk, 0, count) { return failure("short read") }
+        if count == 0 || count > length - at { return failure("short read") }
         at = at + count
+        begin = 0
+        if used != 0 {
+            begin = scan.find(view(chunk, 0, count), 0, "\n")
+            if begin < count { begin = begin + 1 }
+            if !copyBytes(mut pending, used, chunk, 0, begin) { return failure("short read") }
+            used = used + begin
+            if at < length && chunk[begin - 1] != '\n' { continue }
+            block(view(pending, 0, used), left, first, right, last, mut lines)?
+            used = 0
+        }
+        stop = count
+        if at < length {
+            while stop > begin && chunk[stop - 1] != '\n' { stop = stop - 1 }
+        }
+        if stop > begin { block(view(chunk, begin, stop - begin), left, first, right, last, mut lines)? }
+        used = count - stop
+        if used != 0 && !copyBytes(mut pending, 0, chunk, stop, used) { return failure("short read") }
     }
-    return regex(data, expr)
+    output.flush(mut lines)
+    return success("")
 }
 
 fn main() {

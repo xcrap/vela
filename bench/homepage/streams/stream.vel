@@ -2,16 +2,18 @@ import json
 import scan
 import decimal
 
-// Fold plain runs directly in the walker. Only escapes require decoding
-// and scratch space. Resume hashing at each escape with the previous hash.
+// Fold ordinary spans and single-byte escapes directly. Resume after
+// a Unicode escape with the hash of its decoded UTF-8 bytes.
 const prime = 1099511628211
 
 // Keep just one closing delimiter per open container. An empty container
 // may close immediately after its opener, but never after a comma.
-fn walk(s: string, data: Blob, powers: u64[], mut stats: u64[]) {
+fn walk(s: string, data: Blob, mut stats: u64[]) {
     frames = bytes(128)
     // Reuse a single scalar buffer for every escaped field in the document.
     buf = bytes(4)
+    removed = array(1)
+    values = array(257)
     depth = 0
     close = 0
     key = false
@@ -20,44 +22,32 @@ fn walk(s: string, data: Blob, powers: u64[], mut stats: u64[]) {
         tag = s[i]
         if tag == '"' {
             start = i + 1
-            run = json.portableHashRun(data, start, 14695981039346656037, prime)
+            removed[0] = 0
+            run = json.portableHashSimple(data, start, 14695981039346656037, prime, mut removed)
             h = run.value
             i = run.end
             if i >= s.len { fail("incomplete string") }
-            removed = 0
             while s[i] != '"' {
                 if s[i] != '\\' { fail("control byte in string") }
                 if i + 1 >= s.len { fail("incomplete string") }
-                code = s[i + 1]
-                end = i + 2
-                if code == 'n' { code = 10 }
-                else if code == 'r' { code = 13 }
-                else if code == 't' { code = 9 }
-                else if code == 'b' { code = 8 }
-                else if code == 'f' { code = 12 }
-                else if code == 'u' {
-                    end = json.escapedEnd(s, i + 1)
-                    if end == 0 { fail("invalid escape") }
-                    code = json.portableEscapeCode(s, i + 1)
-                } else if code != '"' && code != '\\' && code != '/' { fail("invalid escape") }
+                if s[i + 1] != 'u' { fail("invalid escape") }
+                end = json.escapedEnd(s, i + 1)
+                if end == 0 { fail("invalid escape") }
+                code = json.portableEscapeCode(s, i + 1)
                 if code < 128 {
                     h = (h ^ code) * prime
-                    removed = removed + (end - i - 1)
+                    removed[0] = removed[0] + (end - i - 1)
                 } else {
                     n = json.portableScalar(mut buf, 0, code)
                     for j in 0..n { h = (buf[j] ^ h) * prime }
-                    removed = removed + (end - i - n)
+                    removed[0] = removed[0] + (end - i - n)
                 }
-                // Consecutive escapes have no intervening bytes to fold.
-                i = end
-                if i < s.len && s[i] != '\\' && s[i] != '"' {
-                    next = json.portableHashRun(data, i, h, prime)
-                    h = next.value
-                    i = next.end
-                }
+                next = json.portableHashSimple(data, end, h, prime, mut removed)
+                h = next.value
+                i = next.end
                 if i >= s.len { fail("incomplete string") }
             }
-            size = i - start - removed
+            size = i - start - removed[0]
             i = i + 1
             if key {
                 stats[2] = stats[2] + 1
@@ -76,18 +66,35 @@ fn walk(s: string, data: Blob, powers: u64[], mut stats: u64[]) {
             fail("expected string")
         } else if tag == '[' || tag == '{' {
             if depth == frames.len { fail("too deeply nested") }
-            if tag == '[' { stats[1] = stats[1] + 1 }
-            else { stats[0] = stats[0] + 1 }
-            i = json.skip(s, i + 1)
-            if i >= s.len { break }
-            if s[i] != tag + 2 {
-                frames[depth] = close
-                depth = depth + 1
-                close = tag + 2
-                key = tag == '{'
-                continue
+            // A compact run of numeric rows fits a bounded scratch
+            // buffer. Require an enclosing array for sibling rows.
+            consumed = false
+            if tag == '[' && close == ']' {
+                rows = json.portableNumberRows(s, i, mut values)
+                if rows.end != 0 {
+                    total = 0
+                    for j in 1..rows.value+1 { total = total + values[j] }
+                    stats[1] = stats[1] + values[0]
+                    stats[4] = stats[4] + rows.value
+                    stats[12] = stats[12] + total
+                    i = rows.end
+                    consumed = true
+                }
             }
-            i = i + 1
+            if !consumed {
+                if tag == '[' { stats[1] = stats[1] + 1 }
+                else { stats[0] = stats[0] + 1 }
+                i = json.skip(s, i + 1)
+                if i >= s.len { break }
+                if s[i] != tag + 2 {
+                    frames[depth] = close
+                    depth = depth + 1
+                    close = tag + 2
+                    key = tag == '{'
+                    continue
+                }
+                i = i + 1
+            }
         } else if tag <= '9' {
             // Keep the sign and start already known at dispatch. The
             // full reader handles exponents, long numbers and bad input.
@@ -97,17 +104,14 @@ fn walk(s: string, data: Blob, powers: u64[], mut stats: u64[]) {
                 start = i + 1
                 sign = 1 << 63
             }
-            fixed = json.portableFixed(s, start)
-            bits = 0
-            if fixed.shape == 0 {
+            number = json.portableBinary(s, start)
+            bits = number.value
+            if number.end == 0 {
                 i = json.numberEnd(s, i)
                 if i <= start { fail("expected number") }
                 bits = decimal.bitsRange(s, start, i)
             } else {
-                i = start + (fixed.shape >> 8)
-                places = fixed.shape & 255
-                if places == 0 { bits = floatBits(f64(fixed.coefficient)) }
-                else { bits = decimal.ratioBits(fixed.coefficient, places, powers[places]) }
+                i = number.end
             }
             if bits >= 0x7ff0000000000000 { fail("non-finite number") }
             stats[4] = stats[4] + 1
@@ -156,14 +160,9 @@ fn main() {
     count = scan.integer(times, 0)
     if count.end != times.len || count.value <= 0 { fail("invalid count") }
     data = scan.asBytes(doc)?
-    // A coefficient has at most 19 digits. Share the exact denominators
-    // across all numbers without caching input-dependent work.
-    powers = array(20)
-    powers[0] = 1
-    for j in 1..20 { powers[j] = powers[j - 1] * 10 }
     stats = array(13)
     for i in 0..u64(count.value) {
-        walk(doc, data, powers, mut stats)
+        walk(doc, data, mut stats)
     }
     print("iters=" + times + " objs=" + text(stats[0]) + " arrs=" + text(stats[1]) +
         " keys=" + text(stats[2]) + " strs=" + text(stats[3]) + " nums=" + text(stats[4]) +

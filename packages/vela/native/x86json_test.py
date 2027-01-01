@@ -266,6 +266,23 @@ fn main() {
                 doc = '{"items":[' + row + ',' + row + ']}'
                 self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout,
                                  self.run_cmd(self.base / "slow", doc).stdout, doc)
+        # Literal fields can be ignored or retained as offsets. Exact
+        # layouts must stay in the native loop even with a short tail.
+        for value in ("true", "false", "null"):
+            row = '{"description":' + value + ',"flag":' + value + ',"amount":12345678}'
+            doc = '{"items":[' + row + ',' + row + ']}'
+            self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout,
+                             self.run_cmd(self.base / "slow", doc).stdout, doc)
+            for bad in (value[:-1], value[:-1] + "X", value + "0"):
+                compare(row, row.replace(value, bad, 1))
+                compare(row, row.replace('"flag":' + value, '"flag":' + bad))
+        # Special bytes on both sides of vector boundaries. Verify the
+        # offset of the next field even after fallback from a later block.
+        for n in (0, 1, 15, 16, 17, 31, 32, 33, 63, 64):
+            row = '{"description":"' + 'x'*n + '","amount":9876543210123456789}'
+            for ending in ('"', r'\n"', r'\q"', '\x1f"', '🌊"'):
+                compare(row, row.replace('","amount"', ending + ',"amount"'))
+
         row = '{"amount":2,"description":"hello","other":5.67}'
         for value in ("0", "01", "124", "1.1", "1e2", "7" * 19, str(1 << 64), "true"):
             compare(row, row.replace(":2,", ":" + value + ","))
@@ -334,10 +351,74 @@ fn main() {
             for label in ("fast", "unmarked"):
                 self.assertEqual(self.run_cmd(self.base / label, path).stdout, want, (label, doc[:40]))
 
+    def test_stream_blocks(self):
+        # The portable body and the native body must publish the same
+        # prefix even if a later row fails after writing scratch words.
+        src = self.base / "probe.vel"
+        src.write_text("""
+import json
+
+fn probe(doc: string, raw: Blob, at: u64) {
+    number = json.portableBinary(doc, at)
+    print(number.value)
+    print(number.end)
+    removed = array(1)
+    removed[0] = ~0
+    run = json.portableHashSimple(raw, at, at + 17, ~at, mut removed)
+    print(run.value)
+    print(run.end)
+    print(removed[0])
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    raw = readBlob(arg(1))?
+    for i in 0..doc.len+2 { probe(doc, raw, i) }
+    probe(doc, raw, ~0)
+    for n in 0..12 {
+        values = array(n)
+        for j in 0..n { values[j] = ~j }
+        rows = json.portableNumberRows(doc, 0, mut values)
+        print(rows.value)
+        print(rows.end)
+        for v in values { print(v) }
+    }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        for label, listing in (("fast", asm), ("slow", asm.replace("user_9600_json_", "user_9600_slow_"))):
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / label
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            for marker in ("49 ff 00 48 83 c6 02", "f2 43 0f 5e 04 c3", "48 09 eb 4b 89 1c cc"):
+                self.assertEqual(bytes.fromhex(marker) in exe.read_bytes(), label == "fast", marker)
+            if label == "fast":
+                baseline = self.base / "sse2"
+                baseline.write_bytes(exe.read_bytes().replace(bytes.fromhex("41 0f b6 87 18 02 00 00"),
+                                                              bytes.fromhex("b8 01 00 00 00 90 90 90")))
+                baseline.chmod(0o700)
+        row = "[1,-0,12.345678901234567],[-2,3.141592653589793,4],[5]"
+        docs = [row[:n] for n in range(len(row)+1)]
+        docs += ["[1],[" + value + "]" for value in ("", "01", "1.", "-", "1e2", "1.0,", "null",
+                 "9007199254740993", "9223372036854775807", "9223372036854775808", "99999999999999999999")]
+        docs += [("q" * k + r'\n\r\t\b\f\"\/\\' + "京🌊" + suffix)
+                 for k in (0, 1, 15, 16, 17, 63, 64) for suffix in ('"', "\\", r"\q", r"\u00e9", "\x1f")]
+        path = self.base / "input"
+        for doc in docs:
+            path.write_text(doc)
+            want = self.run_cmd(self.base / "slow", path).stdout
+            for label in ("fast", "sse2"):
+                self.assertEqual(self.run_cmd(self.base / label, path).stdout, want, (label, doc))
+
     def test_reserved_identifiers(self):
         src = self.base / "probe.vel"
         for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits", "portableFixed",
-                     "portableQuoted", "stringEnd", "numberEnd", "portableAtom", "portableRepeat", "portableEvents"):
+                     "portableQuoted", "stringEnd", "numberEnd", "portableAtom", "portableRepeat", "portableEvents",
+                     "portableBinary", "portableNumberRows", "portableHashSimple"):
             src.write_text(f"fn json_{name}() -> u64 {{ return 1 }}\nfn main() {{ print(42) }}\n")
             error = self.run_cmd(VELA, "check", src, "--self-hosted", status=1).stderr
             self.assertIn("reserved identifier", error)

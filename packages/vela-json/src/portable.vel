@@ -409,6 +409,31 @@ fn portableHashRun(data: Blob, start: u64, seed: u64, factor: u64) -> Scanned {
     return Scanned(h, stop)
 }
 
+// Fold ordinary runs and the eight single-byte escapes. The caller
+// handles Unicode escapes and rejects any other backslash. Add the
+// number of removed backslashes to the caller's decoded-length counter.
+fn portableHashSimple(data: Blob, start: u64, seed: u64, factor: u64, mut removed: u64[]) -> Scanned {
+    i = start
+    h = seed
+    while i < data.len {
+        run = portableHashRun(data, i, h, factor)
+        i = run.end
+        h = run.value
+        if i + 1 >= data.len || data[i] != '\\' { break }
+        code = data[i + 1]
+        if code == 'n' { code = 10 }
+        else if code == 'r' { code = 13 }
+        else if code == 't' { code = 9 }
+        else if code == 'b' { code = 8 }
+        else if code == 'f' { code = 12 }
+        else if code != '"' && code != '\\' && code != '/' { break }
+        h = (h ^ code) * factor
+        removed[0] = removed[0] + 1
+        i = i + 2
+    }
+    return Scanned(h, i)
+}
+
 // Append every consecutive decimal digit, wrapping modulo 2^64. Callers
 // check leading zeroes, sign and overflow according to the surrounding
 // grammar. A coefficient with at most 19 digits always fits.
@@ -461,6 +486,68 @@ fn portableFixed(s: string, start: u64) -> Fixed {
     }
     if i < s.len && (s[i] | 32) == 'e' { return Fixed(0, 0) }
     return Fixed(n, ((i - start) << 8) | places)
+}
+
+// Read an unsigned fixed-point magnitude, returning the binary64 bits
+// and the first unconsumed byte. Zero end delegates to the exact reader.
+// The scanner accepts at most 19 digits plus an optional decimal point.
+// Powers of ten through 10^18 have at most 42 significant binary digits.
+fn portableBinary(s: string, start: u64) -> Scanned {
+    fixed = portableFixed(s, start)
+    n = fixed.coefficient
+    if fixed.shape == 0 || n >= (1 << 63) { return Scanned(0, 0) }
+    end = start + (fixed.shape >> 8)
+    places = fixed.shape & 255
+    if places == 0 { return Scanned(floatBits(f64(n)), end) }
+    d = 1
+    for j in 0..places { d = d * 5 }
+    candidate = floatBits(f64(n) / f64(d << places))
+    if n <= (1 << 53) { return Scanned(candidate, end) }
+    // Same rounding test as decimal.ratioBits. For a left shift, twice
+    // the residual cannot tie the odd denominator. The upper halves
+    // cancel modulo 2^64. Delegate changes of spacing and right shifts.
+    shift = 1075 - (candidate >> 52) - places
+    fraction = candidate & 0xfffffffffffff
+    if shift >= 64 || fraction <= 1 { return Scanned(0, 0) }
+    twice = ((n << shift) - ((1 << 52) | fraction) * d) << 1
+    return Scanned(candidate + ((d - twice) >> 63) - ((d + twice) >> 63), end)
+}
+
+// Read a run of nonempty comma-separated numeric arrays. Store the
+// number of rows in values[0] and flatten their binary64 values into
+// values[1..count+1]. The caller owns the surrounding array. Stop before
+// any row requiring ordinary parsing. An uncommitted suffix is scratch.
+fn portableNumberRows(s: string, start: u64, mut values: u64[]) -> Scanned {
+    done = Scanned(0, 0)
+    if values.len == 0 { return done }
+    values[0] = 0
+    count = 0
+    i = start
+    while i < s.len && s[i] == '[' {
+        while true {
+            i = i + 1
+            count = count + 1
+            if count >= values.len || i >= s.len { return done }
+            sign = 0
+            if s[i] == '-' {
+                sign = 1 << 63
+                i = i + 1
+            }
+            number = portableBinary(s, i)
+            if number.end == 0 { return done }
+            values[count] = number.value | sign
+            i = number.end
+            if i >= s.len { return done }
+            if s[i] != ',' { break }
+        }
+        if s[i] != ']' { break }
+        values[0] = values[0] + 1
+        i = i + 1
+        done = Scanned(count, i)
+        if i >= s.len || s[i] != ',' { break }
+        i = i + 1
+    }
+    return done
 }
 
 fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {

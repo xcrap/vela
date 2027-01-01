@@ -15,15 +15,19 @@ const numberEnd = 127
 const atom = 128
 const repeated = 129
 const events = 133
+const simple = 134
+const binary = 135
+const rows = 136
 
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
-    tape = symbols["user_9600_json_portableEvents"]
-    if tape >= 320 && (tape & 3) == 0 && tape / 4 < scans.len - 1 {
-        scans[tape / 4] = events
-    }
-    for kind in ordinary..repeated+1 {
+    for kind in ordinary..rows+1 {
+        if kind > repeated && kind < events { continue }
         name = "portableStringStop"
+        if kind == events { name = "portableEvents" }
+        if kind == simple { name = "portableHashSimple" }
+        if kind == binary { name = "portableBinary" }
+        if kind == rows { name = "portableNumberRows" }
         if kind == hashed { name = "portableHashRun" }
         if kind == digits { name = "portableDigits" }
         if kind == space { name = "skip" }
@@ -94,7 +98,7 @@ fn hashGroup(mut out: u8[], at: u64, n: u64) -> u64 {
 // block, leaving at most 15 bytes. A digit run may have any length.
 fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = at
-    if kind == hashed {
+    if kind == hashed || kind == simple {
         p = x86.op(mut out, p, 0x4889f24c29d2)     // rdx = rsi - r10
         // At most fifteen ordinary bytes remain. Test each bit of the
         // length once and advance only across bytes actually folded.
@@ -116,6 +120,7 @@ fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = x86.put(mut out, p, 1, loop - p - 1)
         out[empty] = p - empty - 1
     }
+    if kind == simple { return p }
     return x86.op(mut out, p, 0x4889fb)            // value in x0, end already in x1
 }
 
@@ -197,12 +202,66 @@ fn packedFraction(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A batch calls the same checked conversion body as portableBinary,
+// with a local return address on the native stack.
+fn numberReturn(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == rows { return x86.op(mut out, at, 0xc3) }
+    return x86.op(mut out, at, 0x41ffa7f0000000)
+}
+
+// R13 = document, R12 = destination, R9 = provisional count, RBP = sign.
+// Only publish full rows. Keep the last complete count on the stack
+// and its end in R14, including on failure part way through a later row.
+fn numberRows(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4889d84809f8)
+    tagged = x86.op(mut out, p, 0x0f88)
+    empty = x86.op(mut out, tagged+4, 0x48837ff8000f84)
+    p = x86.op(mut out, empty+4, 0x55415141544155) // preserve guest locals
+    p = x86.op(mut out, p, 0x41564989dd4989fc)
+    p = x86.op(mut out, p, 0x4531c94531f6)
+    p = x86.op(mut out, p, 0x4c890f4151) // zero rows and saved count
+    exits = vector()
+    row = p
+    p = fallback(mut out, p, 0x493b75f80f83, mut exits)
+    p = fallback(mut out, p, 0x41807c35005b0f85, mut exits)
+    value = p
+    p = x86.op(mut out, p, 0x48ffc649ffc1)
+    p = fallback(mut out, p, 0x4d3b4c24f80f83, mut exits)
+    p = fallback(mut out, p, 0x493b75f80f83, mut exits)
+    p = x86.op(mut out, p, 0x31ed)
+    p = x86.op(mut out, p, 0x41807c35002d7508)
+    p = x86.op(mut out, p, 0x480fbaed3f48ffc6) // set sign and skip minus
+    read = x86.op(mut out, p, 0x4c89ebe8)
+    p = fallback(mut out, read+4, 0x4885f60f84, mut exits)
+    p = x86.op(mut out, p, 0x4809eb4b891ccc) // store signed bits
+    p = fallback(mut out, p, 0x493b75f80f83, mut exits)
+    p = x86.op(mut out, p, 0x418a4435003c2c)
+    p = x86.op(mut out, p, 0x0f84)
+    p = x86control.rel(mut out, p, value)
+    p = fallback(mut out, p, 0x3c5d0f85, mut exits)
+    p = x86.op(mut out, p, 0x48ffc649ff0424)
+    p = x86.op(mut out, p, 0x4989f64c890c24) // commit end and count
+    p = fallback(mut out, p, 0x493b75f80f83, mut exits)
+    p = fallback(mut out, p, 0x41807c35002c0f85, mut exits)
+    p = x86.op(mut out, p, 0x48ffc6e9)
+    p = x86control.rel(mut out, p, row)
+    for exit in exits { x86control.rel(mut out, exit, p) }
+    p = x86.op(mut out, p, 0x5b4c89f6415e415d)
+    p = x86.op(mut out, p, 0x415c41595d)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, read, p)
+    p = magnitude(rows, mut out, p)
+    x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, tagged, p)
+    return p
+}
+
 // Read one unsigned fixed-point magnitude in a leaf call. Bound the
 // input to 20 bytes plus one lookahead byte, enough for a decimal point
 // and 19 digits. Reject longer/exponent forms without publishing a prefix.
 // RBX/RSI are the input base and offset. R10 walks to RDX, R11 is the
 // first fractional position or zero. RDI accumulates the coefficient.
-fn magnitude(mut out: u8[], at: u64) -> u64 {
+fn magnitude(kind: u64, mut out: u8[], at: u64) -> u64 {
     tagged = x86.op(mut out, at, 0x4885db0f88)
     p = x86.op(mut out, tagged + 4, 0x488b53f8)
     outside = x86.op(mut out, p, 0x4839d60f83)
@@ -265,9 +324,17 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
     out[integer] = ready - integer
     longWhole = x86.op(mut out, ready + 1, 0x4883f81377)
     out[ready] = longWhole - ready
-    p = x86.op(mut out, longWhole + 1, 0x48c1e0084809c6) // width << 8 | places
-    p = x86.op(mut out, p, 0x4889fb)
-    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    p = longWhole + 1
+    convert = 0
+    if kind != fixed {
+        convert = x86.op(mut out, p, 0xeb)
+        p = convert + 1
+    } else {
+        p = x86.op(mut out, p, 0x48c1e0084809c6) // width << 8 | places
+        p = x86.op(mut out, p, 0x4889fb)
+        p = numberReturn(kind, mut out, p)
+    }
+    invalid = p
     x86control.rel(mut out, first, p)
     x86control.rel(mut out, outside, p)
     x86control.rel(mut out, leading, p)
@@ -276,9 +343,60 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
     out[longFraction] = p - longFraction - 1
     out[longWhole] = p - longWhole - 1
     p = x86.op(mut out, p, 0x31db31f6)            // delegate
-    p = x86.op(mut out, p, 0x41ffa7f0000000)
-    x86control.rel(mut out, tagged, p)
+    p = numberReturn(kind, mut out, p)
+    if kind != fixed {
+        out[convert] = p-convert-1
+        p = binaryRatio(kind, mut out, p, invalid)
+    }
+    // The local call always receives the checked outer document.
+    if kind == rows { x86control.rel(mut out, tagged, invalid) }
+    else { x86control.rel(mut out, tagged, p) }
     return p
+}
+
+// RDI = unsigned coefficient, RSI = fractional digits, R10 = end.
+// Use exact binary powers of ten for small coefficients. For larger
+// ones, apply the portable reader's residual correction in registers.
+fn binaryRatio(kind: u64, mut out: u8[], at: u64, invalid: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4885ff0f88)
+    p = x86control.rel(mut out, p, invalid)
+    p = x86.op(mut out, p, 0x660fefc0)
+    p = x86.op(mut out, p, 0xf2480f2ac7) // cvtsi2sd xmm0,rdi
+    p = x86.op(mut out, p, 0x4989f04c89d6) // r8 = places, rsi = end
+    integer = x86.op(mut out, p, 0x4d85c00f84)
+    table = x86.op(mut out, integer+4, 0x4c8d1d)
+    p = x86.op(mut out, table+4, 0xf2430f5e04c3) // divide by 10^places
+    p = x86.op(mut out, p, 0x66480f7ec348b8)
+    p = x86.put(mut out, p, 8, 1 << 53)
+    exact = x86.op(mut out, p, 0x4839c776)
+    p = x86.op(mut out, exact+1, 0x4889d848c1e834)
+    p = x86.op(mut out, p, 0xb93304000029c1)
+    p = x86.op(mut out, p, 0x4429c183f9400f83) // shift in 0..63
+    p = x86control.rel(mut out, p, invalid)
+    p = x86.op(mut out, p, 0x4889d848c1e00c)
+    p = x86.op(mut out, p, 0x483d001000000f86) // fraction > 1
+    p = x86control.rel(mut out, p, invalid)
+    p = x86.op(mut out, p, 0x48c1e80c)
+    p = x86.op(mut out, p, 0x480fbae83448d3e7) // mantissa / n << shift
+    p = x86.op(mut out, p, 0x4b8b94c3a0000000) // d = 5^places
+    p = x86.op(mut out, p, 0x480fafc24829c7)
+    p = x86.op(mut out, p, 0x4801ff4889d0) // twice the residual
+    p = x86.op(mut out, p, 0x4829f84801fa)
+    p = x86.op(mut out, p, 0x48c1e83f48c1ea3f)
+    p = x86.op(mut out, p, 0x4801c34829d3)
+    out[exact] = p-exact-1
+    p = numberReturn(kind, mut out, p)
+    x86control.rel(mut out, integer, p)
+    p = x86.op(mut out, p, 0x66480f7ec3)
+    p = numberReturn(kind, mut out, p)
+    x86control.rel(mut out, table, p)
+    d = 1
+    for places in 0..20 {
+        x86.put(mut out, p+places*8, 8, floatBits(f64(d << places)))
+        x86.put(mut out, p+160+places*8, 8, d)
+        d = d*5
+    }
+    return p+320
 }
 
 // A portableAtom caller supplies an explicit tag in RDI. Check the
@@ -401,7 +519,7 @@ fn fieldPrefix(mut out: u8[], at: u64, mut misses: vector) -> u64 {
     return p
 }
 
-// Consume nonnegative decimal values and plain quoted strings. A selected
+// Consume nonnegative decimals, plain strings and JSON literals. A selected
 // integer must have at most 19 digits. Other columns store the original
 // byte position, so arbitrary fractional precision can be skipped.
 fn fieldValue(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
@@ -444,18 +562,64 @@ fn fieldValue(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
     p = x86control.rel(mut out, p, loop)
     x86control.rel(mut out, other, p)
     p = fallback(mut out, p, 0x4d39e80f82, mut misses) // required integer
-    p = fallback(mut out, p, 0x803c33220f85, mut misses) // opening quote
     p = x86.op(mut out, p, 0x4d3b42f87304)
-    quotedStart = x86.op(mut out, p, 0x4b8934c2)
-    p = x86.op(mut out, quotedStart, 0x48ffc6)
+    p = x86.op(mut out, p, 0x4b8934c2) // row[column] = start
+    // fieldPrefix checked eight readable bytes after the prefix.
+    // The following prefix or closing brace checks the delimiter.
+    quoted = x86.op(mut out, p, 0x803c332274)
+    p = x86.op(mut out, quoted+1, 0x8b0433)
+    yes = x86.op(mut out, p, 0x3d7472756574)        // true
+    none = x86.op(mut out, yes+1, 0x3d6e756c6c74)  // null
+    p = fallback(mut out, none+1, 0x3d66616c730f85, mut misses)
+    p = fallback(mut out, p, 0x807c3304650f85, mut misses) // false
+    p = x86.op(mut out, p, 0x48ffc6)
+    out[yes] = p-yes-1
+    out[none] = p-none-1
+    p = x86.op(mut out, p, 0x4883c604e9)
+    quotedStart = x86control.rel(mut out, p, loop)
+    out[quoted] = quotedStart-quoted-1
+    return fieldString(mut out, quotedStart, loop, mut misses)
+}
+
+// RSI points at the opening quote. Each checked block marks quotes,
+// escapes and controls. Only a quote at the first mark ends a plain
+// string. Delegate escapes and errors to the portable row parser.
+fn fieldString(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
+    block = x86.op(mut out, at, 0x48ffc6)
+    p = x86.op(mut out, block, 0x488d4610) // offset + 16
+    tail = x86.op(mut out, p, 0x4c39d877)
+    p = blockMask(ordinary, mut out, tail+1)
+    found = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, found+1, 0x4883c610eb)
+    p = x86.put(mut out, p, 1, block-p-1)
+    out[found] = p-found-1
+    p = x86.op(mut out, p, 0x0fbcc04801c6) // offset += first special byte
+    p = fallback(mut out, p, 0x803c33220f85, mut misses) // escapes and controls
+    done = x86.op(mut out, p, 0x48ffc6e9)
+    p = x86control.rel(mut out, done, loop)
+    // Keep a scalar tail for a final string beside the document boundary.
+    next = p
+    p = x86.op(mut out, p, 0x48ffc6)
+    out[tail] = p-tail-1
     p = fallback(mut out, p, 0x4c39de0f83, mut misses)
     p = x86.op(mut out, p, 0x8a0433)
-    p = fallback(mut out, p, 0x3c5c0f84, mut misses) // escape
-    p = fallback(mut out, p, 0x3c200f82, mut misses) // control
+    p = fallback(mut out, p, 0x3c5c0f84, mut misses)
+    p = fallback(mut out, p, 0x3c200f82, mut misses)
     p = x86.op(mut out, p, 0x3c2275)
-    p = x86.put(mut out, p, 1, quotedStart-p-1)
+    p = x86.put(mut out, p, 1, next-p-1)
     p = x86.op(mut out, p, 0x48ffc6e9)
     return x86control.rel(mut out, p, loop)
+}
+
+// XMM2..4 held arguments before the string masks. Restore them on
+// both exits, including fallback partway through an escaped string.
+fn restoreRow(mut out: u8[], at: u64) -> u64 {
+    p = at
+    for i in 0..3 {
+        p = x86.op(mut out, p, 0x58)
+        p = x86.store(mut out, p, 0, 5-i)
+    }
+    return x86.op(mut out, p, 0x415d415c41585f5e)
 }
 
 // portableRepeat reads only the length of its private mutable row.
@@ -472,6 +636,13 @@ fn repeatRow(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, outside+4, 0x5657415041544155) // save arguments and locals
     p = x86.op(mut out, p, 0x4889fe4989c5) // rsi = offset, r13 = count
     p = x86.op(mut out, p, 0x498b7b104d8b23) // plan data, word count
+    for guest in 3..6 {
+        p = x86.load(mut out, p, 0, guest)
+        p = x86.op(mut out, p, 0x50)
+    }
+    p = repeatByte(mut out, p, 2, 32)
+    p = repeatByte(mut out, p, 3, 2)
+    p = repeatByte(mut out, p, 4, 92)
     loop = x86.op(mut out, p, 0x4e8d24e74c8b5bf8) // r12 = plan end, r11 = length
     misses = vector()
     end = x86.op(mut out, loop, 0x4c39e70f83)
@@ -481,28 +652,67 @@ fn repeatRow(mut out: u8[], at: u64) -> u64 {
     p = fallback(mut out, p, 0x4c39de0f83, mut misses)
     p = fallback(mut out, p, 0x803c337d0f85, mut misses) // closing brace
     p = x86.op(mut out, p, 0x488d5e01)
-    p = x86.op(mut out, p, 0x415d415c41585f5e)
+    p = restoreRow(mut out, p)
     p = x86.op(mut out, p, 0x41ffa7f0000000)
     for miss in misses { x86control.rel(mut out, miss, p) }
-    p = x86.op(mut out, p, 0x415d415c41585f5e)
+    p = restoreRow(mut out, p)
     x86control.rel(mut out, outside, p)
     x86control.rel(mut out, small, p)
     x86control.rel(mut out, separate, p)
     return p
 }
 
+// R8 points to a nonempty counter. Leave Unicode and invalid escapes
+// unconsumed for the caller. A zero table byte is never a valid escape.
+fn escapedByte(mut out: u8[], at: u64, block: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488b53f8488d4602) // reload length after reduce
+    short = x86.op(mut out, p, 0x4839d077)
+    other = x86.op(mut out, short+1, 0x803c335c75)
+    p = x86.op(mut out, other+1, 0x0fb64c3301)
+    table = x86.op(mut out, p, 0x488d05)
+    unknown = x86.op(mut out, table+4, 0x0fb6040885c074)
+    p = x86.op(mut out, unknown+1, 0x4831c7490faffb)
+    p = x86.op(mut out, p, 0x49ff004883c602e9) // removed[0]++, i += 2
+    p = x86control.rel(mut out, p, block)
+    out[short] = p-short-1
+    out[other] = p-other-1
+    out[unknown] = p-unknown-1
+    p = x86.op(mut out, p, 0x4889fb)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, table, p)
+    for i in 0..256 { out[p+i] = 0 }
+    out[p+'n'] = 10
+    out[p+'r'] = 13
+    out[p+'b'] = 8
+    out[p+'f'] = 12
+    out[p+'t'] = 9
+    out[p+'"'] = '"'
+    out[p+'/'] = '/'
+    out[p+'\\'] = '\\'
+    return p+256
+}
+
 // RBX = input, RSI = offset, RDI = optional seed, XMM2 = optional factor.
 // Preserve all arguments on fallback. Only full unaligned 16-byte loads
 // are allowed. The scalar tail also handles the last byte of a page.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == rows { return numberRows(mut out, at) }
     if kind == events { return eventTape(mut out, at) }
     if kind == repeated { return repeatRow(mut out, at) }
-    if kind == fixed { return magnitude(mut out, at) }
+    if kind == fixed || kind == binary { return magnitude(kind, mut out, at) }
     if kind == atom || kind == numberEnd { return scalar(kind, mut out, at) }
     tagged = x86.op(mut out, at, 0x4885db0f88)
     p = x86.op(mut out, tagged + 4, 0x488b53f8)     // length
     outside = x86.op(mut out, p, 0x4839d60f83)       // start >= length
     p = outside + 4
+    emptyCounter = 0
+    taggedCounter = 0
+    if kind == simple {
+        p = x86.load(mut out, p, 8, 4)
+        taggedCounter = x86.op(mut out, p, 0x4d85c00f88)
+        emptyCounter = x86.op(mut out, taggedCounter+4, 0x498378f8000f84)
+        p = emptyCounter+4
+    }
     token = kind == quoted || kind == stringEnd
     notQuote = 0
     if token {
@@ -530,7 +740,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = single + 4
     }
     if kind == digits { p = x86.op(mut out, p, 0x4989f2) }
-    if kind == hashed { p = x86.load(mut out, p, 11, 3) }
+    if kind == hashed || kind == simple { p = x86.load(mut out, p, 11, 3) }
     if kind == digits {
         p = repeatByte(mut out, p, 2, '0')
         p = repeatByte(mut out, p, 3, 9)
@@ -560,7 +770,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = repeatByte(mut out, p, 4, '\\')
     }
     block = p
-    if kind == hashed { p = x86.op(mut out, p, 0x4989f2) } // r10 = checked block start
+    if kind == hashed || kind == simple { p = x86.op(mut out, p, 0x4989f2) } // r10 = checked block start
     p = x86.op(mut out, p, 0x4889d04829f0)          // remaining length
     short = x86.op(mut out, p, 0x4883f8100f82)
     p = blockMask(kind, mut out, short + 4)
@@ -568,7 +778,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = hit + 4
     // Fold each ordinary block before advancing the scan. A mixed block
     // goes directly to the prefix reducer without touching its stop byte.
-    if kind == hashed { p = hashGroup(mut out, p, 16) }
+    if kind == hashed || kind == simple { p = hashGroup(mut out, p, 16) }
     p = x86.op(mut out, p, 0x4883c610e9)
     p = x86control.rel(mut out, p, block)
     x86control.rel(mut out, hit, p)
@@ -621,6 +831,15 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         out[other] = p - other - 1
         p = x86.op(mut out, p, 0x4c89d6)             // rsi = original start
         x86control.rel(mut out, notQuote, p)
+        x86control.rel(mut out, tagged, p)
+        x86control.rel(mut out, outside, p)
+        return p
+    }
+    if kind == simple {
+        p = reduce(kind, mut out, p)
+        p = escapedByte(mut out, p, block)
+        x86control.rel(mut out, taggedCounter, p)
+        x86control.rel(mut out, emptyCounter, p)
         x86control.rel(mut out, tagged, p)
         x86control.rel(mut out, outside, p)
         return p

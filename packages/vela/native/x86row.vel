@@ -49,18 +49,26 @@ fn binary(w: u64) -> u64 {
 
 fn rightShift(w: u64) -> bool { return (w & 0xbfc0fc00) == 0x9340fc00 }
 
-// A binary expression often saves X0 in X12, shifts X0, copies the
-// shifted operand to X1 and restores X0. Shift a separate copy in X1
-// so both copies can start together. Keep the saved X12 observable.
-fn stagedShift(src: u8[], i: u64, end: u64) -> bool {
-    if i+4 > end || word(src, i) != 0xaa0003ec { return false }
-    op = word(src, i+1)
-    return rightShift(op) && (op & 1023) == 0 &&
-           word(src, i+2) == 0xaa0003e1 && word(src, i+3) == 0xaa0c03e0
+// Stage a shifted operand in X1 while preserving the original X0 in
+// X12. A reload into X0 may select another local. Read its value after
+// saving X12, even when the reload itself names X12.
+fn stagedShift(src: u8[], i: u64, end: u64) -> u64 {
+    if i+4 > end || word(src, i) != 0xaa0003ec { return 0 }
+    j = i+1
+    if (word(src, j) & 0xffe0ffff) == 0xaa0003e0 { j = j+1 }
+    if j+3 > end { return 0 }
+    op = word(src, j)
+    if !rightShift(op) || (op & 1023) != 0 || word(src, j+1) != 0xaa0003e1 ||
+       word(src, j+2) != 0xaa0c03e0 { return 0 }
+    return j
 }
 
-fn shiftOperand(w: u64, mut out: u8[], at: u64) -> u64 {
-    p = x86.op(mut out, at, 0x4989d84889de) // mov r8,rbx / mov rsi,rbx
+fn shiftOperand(src: u8[], i: u64, j: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4989d8) // mov r8,rbx
+    source = 3
+    if j == i+2 { source = homes[(word(src, i+1) >> 16) & 31]-1 }
+    if source != 6 { p = x86.registers(mut out, p, 0x89, source, 6) }
+    w = word(src, j)
     p = x86.registers(mut out, p, 0xc1, 7 - ((w >> 29) & 2), 6)
     return x86.put(mut out, p, 1, (w >> 16) & 63)
 }
@@ -376,9 +384,10 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
             // The optional arithmetic uses its destination in place.
             w = (w & ~31) | (word(src, drop) & 31)
         } else if copy(w) && i + 1 < end && joins[i + 1 - first] == 0 {
-            if stagedShift(src, i, end) && joins[i+2-first] == 0 && joins[i+3-first] == 0 {
-                p = shiftOperand(word(src, i+1), mut out, p)
-                skip = i+3
+            pos = stagedShift(src, i, end)
+            if pos != 0 && joins[i+2-first] == 0 && joins[i+3-first] == 0 && joins[pos+2-first] == 0 {
+                p = shiftOperand(src, i, pos, homes, mut out, p)
+                skip = pos+2
                 continue
             }
             if fastEdge == 0 {

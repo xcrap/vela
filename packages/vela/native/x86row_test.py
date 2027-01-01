@@ -150,6 +150,30 @@ class Rows(unittest.TestCase):
         self.assertIn(BACKEDGE, image)
         self.assertIn(bytes.fromhex("49 0f af db"), image)  # imul rbx,r11
 
+    def test_reloaded_shift_preserves_source_and_internal_entries(self):
+        for source, edge, rhs in ((19, "", 17), (1, "", 5), (12, "", 3),
+                                  (19, "tbz x0, #63, .restore", 10)):
+            image = self.loop(f"""
+    eor x0, x0, x20
+    {edge}
+    mov x12, x0
+    mov x0, x{source}
+    lsr x0, x0, #1
+    mov x1, x0
+.restore:
+    mov x0, x12
+    eor x0, x0, x1
+""", before="mov x20, #0\nmov x19, #34\nmov x1, #10\nmov x12, #51", after=f"""
+    cmp x12, #{51 if edge else 7}
+    b.ne vc_trap
+    cmp x1, #{rhs}
+    b.ne vc_trap
+""", expected=(51 if edge else 7) ^ rhs)
+            self.assertIn(BACKEDGE, image)
+            # Read the local directly into RSI only for an uninterrupted shift.
+            direct = bytes.fromhex("49 89 d8 4c 89 ce 48 c1 ee 01")
+            self.assertEqual(direct in image, source == 19 and not edge)
+
     def test_shift_join_and_live_multiplier(self):
         image = self.loop("""
     tbz x0, #63, .operand

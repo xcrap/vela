@@ -324,6 +324,80 @@ class ScalarLoops(unittest.TestCase):
 """, count=1)
             self.assertEqual(bytes.fromhex("49 8b 5c f5 00") in image, not edge)
 
+    def test_commutative_frame_operand_keeps_store_and_entries(self):
+        for op, edge, live, expected in (("eor", False, False, 6), ("sub", False, False, 2),
+                                         ("eor", False, True, 6), ("eor", True, False, 4)):
+            image = self.counted(f"""
+    {"cbz x7, .use" if edge else ""}
+    str x0, [x29, #8]
+    mov x0, x20
+    ldr x1, [x29, #8]
+.use:
+    {op} x0, x0, x1
+    {"mov x21, x1" if live else ""}
+    ldr x1, [x29, #0]
+""", """
+    sub sp, sp, #16
+    mov x29, sp
+    mov x20, #5
+    mov x21, #0
+    mov x0, #3
+    mov x1, #7
+    str x1, [x29, #0]
+    str x1, [x29, #8]
+""", f"""
+    cmp x0, #{expected}
+    b.ne vc_trap
+    cmp x1, #7
+    b.ne vc_trap
+    cmp x21, #{3 if live else 0}
+    b.ne vc_trap
+    ldr x0, [x29, #8]
+    cmp x0, #{7 if edge else 3}
+    b.ne vc_trap
+    add sp, sp, #16
+""", count=1)
+            direct = bytes.fromhex("48 89 5d 08 4c 31 e3")  # store RBX then XOR RBX,R12
+            self.assertEqual(direct in image, not (edge or live) and op == "eor")
+
+    def test_invariant_frame_operand_rejects_aliases_and_side_entries(self):
+        for extra, expected, cached in (
+            ("str x0, [x29, #16]", 75, True),
+            ("str x0, [x29, #8]", 225, False),
+            ("mov x1, x20\nstr x0, [x1]", 225, False),
+            ("mov x21, x19", 75, False),
+            ("add x29, x20, #8", 105, False),
+            ("skip", 15, False),
+        ):
+            image = self.counted(f"""
+    {"cbnz x7, .finish" if extra == "skip" else ""}
+    ldr x1, [x29, #8]
+    mul x0, x0, x1
+    {extra if extra != "skip" else ""}
+.finish:
+    mov x1, #1
+""", """
+    sub sp, sp, #32
+    mov x29, sp
+    add x20, sp, #8
+    mov x19, #61
+    mov x0, #3
+    mov x1, #5
+    str x1, [x29, #8]
+    mov x1, #7
+    str x1, [x29, #24]
+""", f"""
+    cmp x0, #{expected}
+    b.ne vc_trap
+    cmp x19, #61
+    b.ne vc_trap
+    cmp x1, #1
+    b.ne vc_trap
+    add sp, sp, #32
+""", count=2)
+            # Push R9 and load it once from the invariant frame slot.
+            self.assertEqual(bytes.fromhex("41 51 4c 8b 8d 08 00 00 00") in image, cached)
+
     def test_frame_store_forwarding(self):
         image = self.counted("""
     str x0, [x29, #8]

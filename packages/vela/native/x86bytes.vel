@@ -3,7 +3,7 @@
 // For lengths 1..32, select the earliest lane matching both endpoints,
 // then verify the entire needle. A failed candidate advances one byte,
 // preserving overlapping matches. Larger needles use the linear KMP path.
-// Search and equality defer tagged views to their managed versions.
+// Search resolves borrowed views inline. Equality defers them to the managed version.
 import x86
 import x86control
 
@@ -612,21 +612,21 @@ fn blockFind(mut out: u8[], at: u64) -> u64 {
 
 
 fn search(mut out: u8[], at: u64) -> u64 {
-    pos = x86.op(mut out, at, 0x4885db0f88) // test rbx,rbx / js fallback
-    tagged = pos
-    pos = pos + 4
-    pos = x86.op(mut out, pos, 0x488b4ff8)                   // mov rcx, [rdi-8]
+    pos = x86.op(mut out, at, 0x488b4ff8)                    // mov rcx, [rdi-8]
     pos = x86.op(mut out, pos, 0x4883f920)                   // cmp rcx, 32
     toFallback1 = x86.op(mut out, pos, 0x0f87)               // ja fallback
     pos = toFallback1 + 4
     pos = x86.op(mut out, pos, 0x4885c9)                     // test rcx,rcx
     toFallback2 = x86.op(mut out, pos, 0x0f84)               // jz fallback
     pos = toFallback2 + 4
-    pos = x86.op(mut out, pos, 0x4c8b43f8)                   // mov r8,[rbx-8]
-    pos = x86.op(mut out, pos, 0x4929c8)                     // sub r8,rcx
+    // Resolve the haystack only after all fallbacks. For a borrowed
+    // slice the header records its logical length and points at byte zero.
+    pos = x86.op(mut out, pos, 0x480fbaf33f)                 // btr rbx,63
+    pos = x86.op(mut out, pos, 0x4c8b43f87303)               // mov r8,[rbx-8] / jnc owned
+    pos = x86.op(mut out, pos, 0x488b1b)                     // mov rbx,[rbx]
+    pos = x86.op(mut out, pos, 0x4929c849ffc0)               // r8 = length - rcx + 1, inc preserves borrow
     toMiss3 = x86.op(mut out, pos, 0x0f82)                   // jb miss
     pos = toMiss3 + 4
-    pos = x86.op(mut out, pos, 0x49ffc0)                     // inc r8
     pos = x86.op(mut out, pos, 0x4c39c6)                     // cmp rsi,r8
     toMiss4 = x86.op(mut out, pos, 0x0f83)                   // jae miss
     pos = blockFind(mut out, toMiss4 + 4)
@@ -683,9 +683,9 @@ fn search(mut out: u8[], at: u64) -> u64 {
     toVerify11 = x86.op(mut out, pos, 0x75)                  // jnz verify
     pos = toVerify11 + 1
     miss = pos
-    pos = x86.op(mut out, pos, 0x488b5bf8)                   // mov rbx,[rbx-8]
+    // Recover the logical byte length even after a short input underflow.
+    pos = x86.op(mut out, pos, 0x498d5c08ff)                 // lea rbx,[r8+rcx-1]
     pos = x86.op(mut out, pos, 0x41ffa7f0000000)             // jmp [r15+240]
-    x86.put(mut out, tagged, 4, pos - tagged - 4)
     x86.put(mut out, toFallback1, 4, pos - toFallback1 - 4)
     x86.put(mut out, toFallback2, 4, pos - toFallback2 - 4)
     x86.put(mut out, toMiss3, 4, miss - toMiss3 - 4)
