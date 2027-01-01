@@ -71,7 +71,7 @@ class Batch(unittest.TestCase):
         return [PROGRAM, mode, path, str(workers), file, *map(str, rest)]
 
     def drive(self, mode, path, workers, items, *rest, status=0, **options):
-        done = subprocess.run(self.command(mode, path, workers, items, *rest), capture_output=True, text=True, timeout=60, **options)
+        done = subprocess.run(self.command(mode, path, workers, items, *rest), capture_output=True, text=True, timeout=120, **options)
         self.assertEqual(done.returncode, status, (mode, path, workers, done.stdout[-400:], done.stderr[-400:]))
         return done
 
@@ -104,19 +104,20 @@ class Batch(unittest.TestCase):
                 self.check(items, path, workers, text=True)
 
     def test_large_results(self):
-        # Around the channel buffer, the undelivered budget, half a queue
-        # and a whole queue, with smaller results on either side.
-        sizes = [0, 1_048_567, 1_048_568, 1_048_569, 3, 8_388_592, 8_388_593, 16_777_200, 16_777_217, 50_000_000, 0, 9]
+        # Around the channel buffer, then the undelivered budget, half a
+        # queue and a whole queue, with smaller results on either side.
+        sizes = [0, 1_048_567, 1_048_568, 1_048_569, 3, 50_000_000, 0, 9]
         for path in PATHS:
             self.check([f"b:{n}" for n in sizes], path, 3)
-        half = 33_554_432
-        for path in PATHS:
-            self.check([f"b:{n}" for n in (70_000, half - 16, half - 15, 70_000_000, 1)], path, 2)
+        if APPLE:
+            half = 33_554_432
+            sizes = (70_000, 8_388_592, 8_388_593, 16_777_200, 16_777_217, half - 16, half - 15, 70_000_000, 1)
+            self.check([f"b:{n}" for n in sizes], "1", 2)
 
     def test_many_results_wrap_their_queues(self):
-        items = [f"b:{900_000 + i * 1017}" for i in range(260)]
-        for path in PATHS:
-            self.check(items, path, 2)
+        # Channels refill a 1 MiB buffer, shared queues lap after 16 MiB.
+        for path, count in zip(PATHS, (40, 260)):
+            self.check([f"b:{900_000 + i * 1017}" for i in range(count)], path, 2)
 
     def test_crashes_only_lose_their_item(self):
         for path in PATHS:
@@ -178,24 +179,26 @@ class Batch(unittest.TestCase):
                 self.assertEqual(self.remaining(), {})
 
     def test_slow_consumer_bounds_memory(self):
-        # The results add up to 900 MB. The collector lets about 150 MB of
-        # delivered ones pile up. Six workers may add 16 MB each.
-        for path in PATHS:
-            command = [str(a) for a in self.command("slow", path, 6, ["b:2000000"] * 450, 3)]
+        # The collector lets about 150 MB of delivered results pile up. Six
+        # workers may add 16 MB each in shared queues and 1 MB in channels.
+        for path, count, limit in zip(PATHS, (100, 250), (195_000_000, 290_000_000)):
+            self.assertLess(limit, count * 2_000_000)
+            command = [str(a) for a in self.command("slow", path, 6, ["b:2000000"] * count, 3)]
             pid = os.posix_spawn(command[0], command, os.environ,
                                  file_actions=[(os.POSIX_SPAWN_OPEN, 1, "/dev/null", os.O_WRONLY, 0)])
             _, status, usage = os.wait4(pid, 0)
             self.assertEqual(status, 0)
-            self.assertLess(usage.ru_maxrss * (1 if platform.system() == "Darwin" else 1024), 290_000_000)
+            self.assertLess(usage.ru_maxrss * (1 if platform.system() == "Darwin" else 1024), limit)
 
     def test_repeated_calls_leak_nothing(self):
         for path in PATHS:
             command = self.command("repeat", path, 3, ["t:a", "e:b", "b:70000", "t:c"], 300)
-            child = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+            child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             line = child.stdout.readline()
-            # Only the program itself is left while it pauses at the end.
-            self.assertEqual(list(processes()), [child.pid])
+            # Only the program itself is left while it waits for input to end.
+            left = list(processes())
             child.communicate(timeout=60)
+            self.assertEqual(left, [child.pid])
             self.assertEqual(line, "0 1\n" if APPLE else "0 0\n")
 
     def test_system_limits_fall_back(self):

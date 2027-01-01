@@ -252,6 +252,8 @@ fn main() {
         after = linuxsys.osSocket(2, 1, 0)
         window = batch.windowOpen(1)
         print(text(after - before) + " " + text(window))
-        pause(200)
+        // Stay until the test has looked at the process list.
+        last = bytes(1)
+        ended = linuxsys.osRead(0, mut last, 0, 1)
     }
 }

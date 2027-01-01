@@ -28,3 +28,7 @@ inflate.mutate|python3.12 -B packages/vela/tests/io_inflate.py Decompression.tes
 inflate.fixed|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_fixed_codes
 inflate.header|python3.12 -B packages/vela/tests/io_inflate.py Decompression.test_random_headers Decompression.test_large_buffers
 batch|python3.12 -B packages/vela/tests/io_batch.py
+batch.results|python3.12 -B packages/vela/tests/io_batch.py Batch.test_counts_and_workers Batch.test_ten_thousand_items Batch.test_text Batch.test_public_calls Batch.test_nested
+batch.large|python3.12 -B packages/vela/tests/io_batch.py Batch.test_large_results Batch.test_many_results_wrap_their_queues Batch.test_slow_consumer_bounds_memory
+batch.crash|python3.12 -B packages/vela/tests/io_batch.py Batch.test_crashes_only_lose_their_item Batch.test_killed_workers Batch.test_parent_death Batch.test_consumer_failures_leave_no_worker
+batch.hostile|python3.12 -B packages/vela/tests/io_batch.py Batch.test_hostile_workers Batch.test_hostile_arguments Batch.test_repeated_calls_leak_nothing Batch.test_system_limits_fall_back
