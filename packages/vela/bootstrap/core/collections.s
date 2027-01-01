@@ -81,7 +81,11 @@ vc_push:
 // bucket array with one extra word for the last successful read.
 // The hint holds an entry from this table, never the temporary key.
 // Rehash and reset replace the table and discard the hint together.
-// Entries are key, value, hash, next and index. Header lengths 4 (dict)
+// A 32-byte entry stores the key, value, 32-bit hash, 32-bit index
+// and next pointer. The hash uses W registers, and the index fits
+// because even the ordered table is bounded by vc_array at 2^23
+// words. Values and both pointers keep all 64 bits.
+// Header lengths 4 (dict)
 // and 5 (wordMap) select the representation without reserving any
 // key or value as a sentinel.
 vc_dict:
@@ -187,7 +191,7 @@ vc_index_range:
     mov x24, #0
     mov x25, #0
 .Krange_batch:
-    mov x0, #5120
+    mov x0, #4096
     bl vc_array
     ldp x1, x2, [x20, #16]
     ldr x3, [x20, #8]
@@ -195,7 +199,7 @@ vc_index_range:
     add x4, x24, #1024
     cmp x4, x21
     csel x4, x4, x21, lo
-    bl .Krange_batch_v1
+    bl .Krange_batch_v2
     str x24, [x20]
     cmp x24, x21
     b.lo .Krange_batch
@@ -211,21 +215,22 @@ vc_index_range:
     mov x0, #0
     ret
 
-.Krange_batch_v1:
+.Krange_batch_v2:
 .Krange_insert:
     ldr x9, [x19], #8
     ldr x10, [x9]
-    ldr x11, [x9, #16]
+    ldr w11, [x9, #16]
     and x12, x11, x3
     ldr x13, [x2, x12, lsl #3]
     cmp x22, #0
     csel x14, x23, xzr, eq
     stp x10, x14, [x0]
-    stp x11, x13, [x0, #16]
-    str x24, [x0, #32]
+    str w11, [x0, #16]
+    str w24, [x0, #20]
+    str x13, [x0, #24]
     str x0, [x1, x24, lsl #3]
     str x0, [x2, x12, lsl #3]
-    add x0, x0, #40
+    add x0, x0, #32
     add x25, x25, x24
     add x24, x24, #1
     add x23, x23, #1
@@ -286,7 +291,7 @@ vc_has:
     ldr x19, [x19, x9, lsl #3]
 .Kprobe:
     cbz x19, .Kfound
-    ldr x9, [x19, #16]
+    ldr w9, [x19, #16]
     cmp x9, x21
     b.ne .Knext
     // keyAt returns the stored immutable key itself. Other equal
@@ -320,7 +325,7 @@ vc_set:
     ldur x12, [x0, #-8]
     tbnz x12, #0, .Kword_set
     mov x12, #0
-    b .Kupdate_string
+    b .Kupdate_string_v2
 // A caller-owned temporary is valid through this call. Only a new
 // entry retains the key, so copy its bytes on the insertion path.
 vc_set_local:
@@ -328,7 +333,7 @@ vc_set_local:
 // A read followed by a write often uses the same key. Check identity
 // against the owned key, or compare all bytes for short temporaries.
 // The two loads can overlap but neither extends beyond the string.
-.Kupdate_string:
+.Kupdate_string_v2:
     ldr x9, [x0, #24]
     cbz x9, .Kset_string
     ldr x10, [x0, #8]
@@ -384,7 +389,7 @@ vc_set_local:
     cmp w13, w14
     b.eq .Kupdate_hit
 // Native short-key insertion shares these flags and the batch layout.
-.Kentry_batches_v2:
+.Kentry_batches_v3:
 .Kset_string:
     stp x19, x20, [sp, #-48]!
     stp x21, x22, [sp, #16]
@@ -399,7 +404,7 @@ vc_set_local:
     str x21, [x0, #8]
     b .Kdone
 .Kindex:
-    ldr x0, [x0, #32]
+    ldr w0, [x0, #20]
     b .Kdone
 .Kinsert:
     mov x22, x1
@@ -422,7 +427,7 @@ vc_set_local:
     and x14, x9, x13
     cbz x14, .Kentry_batch
     ldr x0, [x11, x13, lsl #3]
-    add x0, x0, #40
+    add x0, x0, #32
     b .Kappend_entry
 .Kentry_batch:
     mov x0, #1024
@@ -431,14 +436,14 @@ vc_set_local:
     cbnz x0, .Kbatch_size
     mov x0, #1
 .Kbatch_size:
-    add x0, x0, x0, lsl #2
+    lsl x0, x0, #2
     bl vc_array
     ldp x9, x10, [x19]
     ldp x11, x12, [x19, #16]
 .Kappend_entry:
-    str x9, [x0, #32]
+    str w9, [x0, #20]
     stp x20, x21, [x0]
-    str x22, [x0, #16]
+    str w22, [x0, #16]
     cmp x9, x10
     b.hs .Kgrow_dict
     str x0, [x11, x9, lsl #3]
@@ -467,7 +472,7 @@ vc_set_local:
     ldr x12, [x19, #16]
 .Kchain:
     ldr x13, [x12, x9, lsl #3]
-    ldr x14, [x13, #16]
+    ldr w14, [x13, #16]
     and x14, x14, x11
     ldr x15, [x0, x14, lsl #3]
     str x15, [x13, #24]

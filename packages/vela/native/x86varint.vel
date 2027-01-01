@@ -21,6 +21,7 @@ fn index(symbols: dict, mut scans: u64[]) {
 
 // Byte 537 in the zeroed register bank follows scanWidth. Cache 1 for
 // scalar, 2 for BMI1+2 and 3 for BMI1+2 plus AVX512F/BW/VL and OS state.
+// Level 4 also has VBMI2 for compressing terminator positions.
 // CPUID changes RBX, the first argument. Preserve it even on failure.
 fn probe(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, at, 0x5341ba01000000) // push rbx / r10d = 1
@@ -32,13 +33,15 @@ fn probe(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, bmi1+1, 0x41ffc2) // BMI1 and BMI2
     p = x86.op(mut out, p, 0x81e3000001c0)
     narrow = x86.op(mut out, p, 0x81fb000001c075)
-    p = x86.op(mut out, narrow+1, 0xb8010000000fa2)
+    p = x86.op(mut out, narrow+1, 0x81e140000000) // CPUID.7.0 ECX bit 6
+    p = x86.op(mut out, p, 0x4189cb41c1eb06)
+    p = x86.op(mut out, p, 0xb8010000000fa2)
     p = x86.op(mut out, p, 0xf7d1f7c100000018)
     os = x86.op(mut out, p, 0x75) // AVX and OSXSAVE
     p = x86.op(mut out, os+1, 0x31c90f01d0) // XGETBV
     p = x86.op(mut out, p, 0x25e6000000)
     state = x86.op(mut out, p, 0x3de600000075)
-    p = x86.op(mut out, state+1, 0x41ffc2)
+    p = x86.op(mut out, state+1, 0x41ffc24501da)
     out[leaf] = p-leaf-1
     out[bmi] = p-bmi-1
     out[bmi1] = p-bmi1-1
@@ -157,27 +160,33 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
 // Match a direct call followed by saving its value in a local and
 // branching on a nonzero next offset. All suffixes remain independent
 // entries. A miss runs the original call and the original checks.
-fn checked(src: u8[], i: u64, kind: u64, scans: u64[]) -> bool {
-    if kind != 138 && kind != 139 { return false }
+fn successBranch(src: u8[], i: u64, kind: u64, limit: u64) -> u64 {
+    if kind != 138 && kind != 139 { return 0 }
     j = i+1
-    if i+9 >= scans.len-1 { return false }
+    if i+9 >= limit { return 0 }
     if kind == 138 {
-        if x86row.word(src,j) != 0xa9bf07e0 || x86row.word(src,j+1) != 0x910003e0 { return false }
+        if x86row.word(src,j) != 0xa9bf07e0 || x86row.word(src,j+1) != 0x910003e0 { return 0 }
         j = j+2
     }
     local = x86row.word(src,j) & 31
     if local < 19 || local > 28 || x86row.word(src,j) != (0xaa0003e0 | local) ||
-       x86row.word(src,j+1) != (0xaa0003e0 | (local << 16)) { return false }
+       x86row.word(src,j+1) != (0xaa0003e0 | (local << 16)) { return 0 }
     j = j+2
     if kind == 138 {
-        if x86row.word(src,j) != 0xf9400400 { return false } // load pair.end
+        if x86row.word(src,j) != 0xf9400400 { return 0 } // load pair.end
         j = j+1
     }
     if (x86row.word(src,j) & 0xff00001f) != 0xb5000000 {
         if x86row.word(src,j) != 0xf100001f || x86row.word(src,j+1) != 0x9a9f17e0 ||
-           (x86row.word(src,j+2) & 0xff00001f) != 0xb4000000 { return false }
+           (x86row.word(src,j+2) & 0xff00001f) != 0xb4000000 { return 0 }
         j = j+2
     }
+    return j
+}
+
+fn checked(src: u8[], i: u64, kind: u64, scans: u64[]) -> bool {
+    j = successBranch(src, i, kind, scans.len-1)
+    if j == 0 { return false }
     for k in i+1..j+1 { if scans[k] != 0 { return false } }
     return true
 }
@@ -266,9 +275,121 @@ fn unpacks(src: u8[], i: u64, pair: u64, limit: u64) -> bool {
     return true
 }
 
+// Four successive checked reads that pass each end to the next call.
+// Every BL must resolve to the same scan, use the same buffer and stop,
+// and leave both input locals untouched. Keep alternate entries intact.
+fn four(src: u8[], i: u64, limit: u64, mut pairs: u64[]) -> u64 {
+    target = i+x86control.signedBits(x86row.word(src,i), 26)
+    call = i
+    seen = 0
+    compare = x86row.word(src,i+6) == 0xf100001f
+    for slot in 0..4 {
+        branch = successBranch(src, call, 138, limit)
+        if branch == 0 || (branch == call+8) != compare { return 0 }
+        if call+x86control.signedBits(x86row.word(src,call), 26) != target { return 0 }
+        pair = x86row.word(src,call+3) & 31
+        seen = seen | (1 << pair)
+        pairs[slot] = pair
+        dest = branch+x86control.signedBits(x86row.word(src,branch) >> 5, 19)
+        if slot == 3 {
+            pairs[6] = call
+            return dest
+        }
+        if !forwards(src, dest, pair, limit) { return 0 }
+        input = (x86row.word(src,dest) >> 16) & 31
+        stop = (x86row.word(src,dest+5) >> 16) & 31
+        if (seen & ((1 << input) | (1 << stop))) != 0 { return 0 }
+        if slot > 0 && (pairs[4] != input || pairs[5] != stop) { return 0 }
+        pairs[4] = input
+        pairs[5] = stop
+        call = dest+9
+    }
+    return 0
+}
+
+fn guard(mut out: u8[], at: u64, test: u64, mut bail: vector) -> u64 {
+    rel = x86.op(mut out, at, test)
+    push(mut bail, rel)
+    return rel+4
+}
+
+// VBMI2 compresses the one-based indexes of all terminating bytes.
+// Subtract adjacent ends and one to get four packed last-byte offsets.
+// A missing end produces a negative byte at its first occurrence, and
+// widths above eight set a high bit. Either resumes the original calls.
+fn group(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    pairs = array(7)
+    dest = four(src, i, offsets.len-1, mut pairs)
+    if dest == 0 { return at }
+    bail = vector()
+    p = x86.op(mut out, at, 0x4180bf1902000004)
+    p = guard(mut out, p, 0x0f82, mut bail) // VBMI2 and OS state
+    p = x86.load(mut out, p, 0, pairs[4])
+    p = guard(mut out, p, 0x4839d80f85, mut bail) // same input
+    p = x86.load(mut out, p, 0, pairs[5])
+    p = guard(mut out, p, 0x4839f80f85, mut bail) // same stop
+    p = guard(mut out, p, 0x4885db0f88, mut bail) // tagged descriptor
+    p = guard(mut out, p, 0x483b7bf80f87, mut bail) // stop > len
+    p = guard(mut out, p, 0x4889f84829f00f82, mut bail) // start > stop
+    p = guard(mut out, p, 0x4883f8200f82, mut bail) // short tail
+    // Reject overlap between input (including its length header) and
+    // the four result pairs plus the last argument spill below SP.
+    p = x86.op(mut out, p, 0x4989da4983ea08)
+    p = x86.op(mut out, p, 0x4d39f27311)
+    p = x86.op(mut out, p, 0x4d8d56b04c8d1c3b)
+    p = x86.op(mut out, p, 0x4d39d30f87)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x62f17f286f0433) // 32 input bytes
+    p = x86.op(mut out, p, 0x62f27e2829c8) // vpmovb2m k1,ymm0
+    p = x86.op(mut out, p, 0xc4e1f944c9) // knotd k1,k1
+    table = x86.op(mut out, p, 0x62f17f286f0d)
+    p = x86.op(mut out, table+4, 0x62f27da963c9) // vpcompressb ymm1{k1}{z},ymm1
+    p = x86.op(mut out, p, 0xc5f97ecac5f877) // vmovd edx,xmm1 / vzeroupper
+    p = x86.op(mut out, p, 0x89d1c1e10889d0)
+    p = x86.op(mut out, p, 0x29c82d01010101)
+    p = x86.op(mut out, p, 0xa9f8f8f8f80f85)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4c8d143349bb)
+    p = x86.put(mut out, p, 8, 0x7f7f7f7f7f7f7f7f)
+    p = x86.op(mut out, p, 0x31c9)
+    // EAX holds widths minus one, EDX the relative ends. Each start
+    // is at most 24, so all four loads fit the checked 32-byte block.
+    // The pair stores overwrite every argument spill except the third
+    // end, which the final call leaves one slot below its own result.
+    for slot in 0..4 {
+        p = x86.op(mut out, p, 0x498b1c0a0fb6c8) // word from previous end, last byte
+        p = x86.op(mut out, p, 0x8d0ccd08000000) // bit count = width * 8
+        p = x86.op(mut out, p, 0xc4c2f0f5cb) // bzhi rcx,r11,rcx
+        p = x86.op(mut out, p, 0xc4e2e2f5d9) // pext rbx,rbx,rcx
+        p = x86.op(mut out, p, 0x49895ef00fb6ca)
+        p = x86.op(mut out, p, 0x488d1c0e49895ef8)
+        p = x86.op(mut out, p, 0x4d8d76f0)
+        p = x86.store(mut out, p, 14, pairs[slot])
+        if slot == 2 { p = x86.op(mut out, p, 0x49895ee0) }
+        if slot != 3 { p = x86.op(mut out, p, 0xc1e808c1ea08) }
+    }
+    p = x86.op(mut out, p, 0x4889de)
+    if x86row.word(src,i+6) == 0xf100001f {
+        p = x86.op(mut out, p, 0x49c78700020000)
+        p = x86.put(mut out, p, 4, 1)
+        p = x86.op(mut out, p, 0x31db)
+    }
+    p = x86.op(mut out, p, 0x488d05)
+    p = x86control.rel(mut out, p, offsets[pairs[6]+1])
+    p = x86.store(mut out, p, 0, 30)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, x86control.target(dest, offsets))
+    x86control.rel(mut out, table, p)
+    for k in 0..32 { out[p+k] = k+1 }
+    for miss in bail { x86control.rel(mut out, miss, p+32) }
+    return p+32
+}
+
 fn direct(src: u8[], i: u64, kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     bail = vector()
-    p = fast(kind, mut out, at, mut bail)
+    start = at
+    if kind == 138 { start = group(src, i, offsets, mut out, start) }
+    p = fast(kind, mut out, start, mut bail)
     branch = i+3
     local = x86row.word(src,i+1) & 31
     if kind == 138 {

@@ -114,15 +114,16 @@ fn hashmap(n: u64) -> u64 {
     // Each slot stores the one-based index of its latest key. The
     // immutable input supplies the full key on collisions, so the hash
     // and probing order stay unchanged without duplicating the keys.
+    // A right shift by 44 already limits the initial slot to 20 bits.
+    // Only the step to the next slot needs a wrapping mask.
     entries = array(1048576)
-    mask = entries.len - 1
     for i in 0..inputs.len {
         k = inputs[i]
-        j = ((k * 11400714819323198485) >> 44) & mask
+        j = (k * 11400714819323198485) >> 44
         candidate = entries[j]
         while candidate != 0 {
             if inputs[candidate - 1] == k { break }
-            j = (j + 1) & mask
+            j = (j + 1) & 1048575
             candidate = entries[j]
         }
         entries[j] = i + 1
@@ -141,18 +142,18 @@ fn hashmap(n: u64) -> u64 {
         b = inputs[pos] ^ 2
         pos = pos + stride
         if pos >= n { pos = pos - n }
-        j = ((a * 11400714819323198485) >> 44) & mask
-        k = ((b * 11400714819323198485) >> 44) & mask
+        j = (a * 11400714819323198485) >> 44
+        k = (b * 11400714819323198485) >> 44
         left = entries[j]
         right = entries[k]
         while left != 0 {
             if inputs[left - 1] == a { break }
-            j = (j + 1) & mask
+            j = (j + 1) & 1048575
             left = entries[j]
         }
         while right != 0 {
             if inputs[right - 1] == b { break }
-            k = (k + 1) & mask
+            k = (k + 1) & 1048575
             right = entries[k]
         }
         h = common.fold(h, left)

@@ -637,6 +637,71 @@ fn main() {
             "49 89 7e d0",  # third copy argument stored below SP
         ), (("bmi2", "81 e3 00 00 01 c0", 3), ("scalar", "f7 c3 00 01 00 00", 3)))
 
+    def test_varint_group_boundaries(self):
+        # The four lengths are independent. Compare every value and end
+        # against a scalar encoder, including padding and 9/10-byte inputs.
+        corpus = bytearray()
+        rng = random.Random(193)
+        for widths in ([1] * 4, [8] * 4, [9, 8, 3, 10], [10, 10, 10, 10],
+                       *([rng.randint(1, 8) for _ in range(4)] for _ in range(384))):
+            fields = bytearray()
+            for width in widths:
+                value = rng.getrandbits(min(64, width * 7))
+                corpus.extend(value.to_bytes(8, "little"))
+                for j in range(width):
+                    fields.append(((value >> (j * 7)) & 127) | (128 if j + 1 < width else 0))
+                corpus.append(len(fields))
+            corpus.extend(fields.ljust(40, b"\x80"))
+        self.compare("""
+import scan
+fn check(data: u8[], start: u64, stop: u64, values: u64[], ends: u64[]) -> u64 {
+    a = scan.varint(data, start, stop)
+    if a.end == 0 { return 1 }
+    b = scan.varint(data, a.end, stop)
+    if b.end == 0 { return 2 }
+    c = scan.varint(data, b.end, stop)
+    if c.end == 0 { return 3 }
+    d = scan.varint(data, c.end, stop)
+    if d.end == 0 { return 4 }
+    if a.value != values[0] || a.end != ends[0] || b.value != values[1] || b.end != ends[1] ||
+       c.value != values[2] || c.end != ends[2] || d.value != values[3] || d.end != ends[3] {
+        fail("wrong varint or cursor")
+    }
+    return 0
+}
+fn main() {
+    input = readBlob(arg(1))?
+    data = thaw(input)
+    values = array(4)
+    ends = array(4)
+    for i in 0..data.len/76 {
+        start = i*76 + 36
+        for j in 0..4 {
+            pos = i*76 + j*9
+            value = 0
+            for b in 0..8 { value = value | (data[pos+b] << (b*8)) }
+            values[j] = value
+            ends[j] = start + data[pos+8]
+        }
+        if check(data, start, start+40, values, ends) != 0 { fail("full") }
+        if check(data, start, ends[3], values, ends) != 0 { fail("short tail") }
+        if check(data, start, data.len+1, values, ends) != 1 { fail("invalid stop") }
+        for j in 0..4 {
+            if check(data, start, ends[j]-1, values, ends) != j+1 { fail("truncated") }
+        }
+        for j in 0..4 {
+            pos = start
+            if j != 0 { pos = ends[j-1] }
+            for k in pos..start+40 { data[k] = 128 }
+            if check(data, start, start+40, values, ends) != j+1 { fail("no terminator") }
+            for k in pos..start+40 { data[k] = input[k] }
+        }
+    }
+    print(data.len)
+}
+""", corpus, ("62 f2 7d a9 63 c9",), (("no-vbmi2", "81 e1 40 00 00 00", 2),
+                                       ("scalar", "f7 c3 00 01 00 00", 2)))
+
     def test_varint_invalid_source_index(self):
         # Both stack pushes must be in place when falling back from
         # either indexed load to the ordinary bounds diagnostic.

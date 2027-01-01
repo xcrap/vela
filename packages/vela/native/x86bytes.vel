@@ -8,7 +8,7 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    insertion = symbols[".Kentry_batches_v2"]
+    insertion = symbols[".Kentry_batches_v3"]
     for k in 0..20 {
         if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
@@ -20,7 +20,7 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 6 { label = ".Kcompare" }
         if k == 7 { label = ".Vcompare" }
         if k == 8 { label = "vc_contains" }
-        if k == 9 && !hasKey(symbols, ".Kupdate_string") { break }
+        if k == 9 && !hasKey(symbols, ".Kupdate_string_v2") { break }
         if k == 9 { label = "vc_get" }
         if k == 10 { label = "vc_set_local" }
         if k == 11 { label = "vc_set" }
@@ -29,11 +29,11 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 13 { label = ".Kword_set" }
         if k == 14 { label = ".Kword_has" }
         if k == 15 { label = ".Kword_intern" }
-        if k == 16 { label = ".Kentry_batches_v2" }
-        if k == 17 && !hasKey(symbols, ".Kentry_batches_v2") { break }
+        if k == 16 { label = ".Kentry_batches_v3" }
+        if k == 17 && !hasKey(symbols, ".Kentry_batches_v3") { break }
         if k == 17 { label = "vc_key_at" }
         if k == 18 { label = "vc_value_at" }
-        if k == 19 { label = ".Krange_batch_v1" }
+        if k == 19 { label = ".Krange_batch_v2" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -215,9 +215,9 @@ fn appendEntry(mut out: u8[], at: u64) -> u64 {
 fn storeEntry(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, at, 0x4c8b5b10)   // ordered entries
     p = x86.op(mut out, p, 0x4d8b54cbf8)        // r10 = entries[count-1]
-    p = x86.op(mut out, p, 0x4983c2284d8914cb) // entries[count] = r10 + 40
+    p = x86.op(mut out, p, 0x4983c2204d8914cb) // entries[count] = r10 + 32
     p = x86.op(mut out, p, 0x49893249897a08)   // key, value
-    p = x86.op(mut out, p, 0x4989421049894a20) // hash, insertion index
+    p = x86.op(mut out, p, 0x4189421041894a14) // hash, insertion index
     p = x86.op(mut out, p, 0x4c8b5b18488b5308) // buckets and capacity
     p = x86.op(mut out, p, 0x48ffca4821c2)     // bucket = hash & (capacity-1)
     p = x86.op(mut out, p, 0x498b04d349894218) // entry.next = buckets[bucket]
@@ -246,14 +246,14 @@ fn rangeBatch(mut out: u8[], at: u64) -> u64 {
         if mode == 1 { out[intern] = p-intern-1 }
         loop = p
         p = x86.op(mut out, p, 0x498b114983c108) // rdx = *source++
-        p = x86.op(mut out, p, 0x488b4210488b12) // immutable hash and key
-        p = x86.op(mut out, p, 0x488943104c21d8) // store hash, mask bucket
+        p = x86.op(mut out, p, 0x8b4210488b12) // immutable hash and key
+        p = x86.op(mut out, p, 0x8943104c21d8) // store hash, mask bucket
         p = x86.op(mut out, p, 0x4c8b24c7488913) // old bucket head, store key
         if mode == 0 { p = x86.op(mut out, p, 0x4c895308) }
         else { p = x86.op(mut out, p, 0x48c7430800000000) }
-        p = x86.op(mut out, p, 0x4c8963184c894320) // next and index
+        p = x86.op(mut out, p, 0x4c89631844894314) // next and index
         p = x86.op(mut out, p, 0x4a891cc648891cc7) // ordered entry and bucket
-        p = x86.op(mut out, p, 0x4883c3284d01c5)   // advance entry and sum
+        p = x86.op(mut out, p, 0x4883c3204d01c5)   // advance entry and sum
         p = x86.op(mut out, p, 0x49ffc049ffc2)     // both indices
         p = x86.op(mut out, p, 0x4939c872)
         p = x86.put(mut out, p, 1, loop-p-1)
@@ -282,18 +282,18 @@ fn indexedKey(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, target+4, 0x4c8b5f18)    // r11 = target buckets
     noTable = x86.op(mut out, p, 0x4d85db0f84)
     p = x86.op(mut out, noTable+4, 0x488b5310488b14f2) // source entry
-    p = x86.op(mut out, p, 0x488b4210488b12)    // hash, immutable key
+    p = x86.op(mut out, p, 0x8b4210488b12)    // hash, immutable key
     p = x86.op(mut out, p, 0x488b4f0848ffc9)
     probe = x86.op(mut out, p, 0x4821c14d8b14cb) // bucket = hash & mask
     miss = x86.op(mut out, probe, 0x4d85d274)
     hit = x86.op(mut out, miss+1, 0x49391274)   // stored key pointer
-    compare = x86.op(mut out, hit+1, 0x493942100f84)
+    compare = x86.op(mut out, hit+1, 0x413942100f84)
     p = x86.op(mut out, compare+4, 0x4d8b5218eb)
     p = x86.put(mut out, p, 1, probe-p-1)
     out[hit] = p-hit-1
     p = x86.op(mut out, p, 0x4889d6)           // x1 = original key
     if kind == 141 {
-        p = x86.op(mut out, p, 0x498b5a20)     // intern preserves the value
+        p = x86.op(mut out, p, 0x418b5a14)     // intern preserves the value
     } else {
         p = x86.load(mut out, p, 0, 3)
         if kind == 143 {
@@ -360,7 +360,7 @@ fn shortKeys(kind: u64, direct: bool, target: u64, mut out: u8[], at: u64) -> u6
     p = noEntry+4
     differentHash = 0
     if !hint {
-        differentHash = x86.op(mut out, p, 0x4939421075)
+        differentHash = x86.op(mut out, p, 0x4139421075)
         p = differentHash+1
     }
     p = x86.op(mut out, p, 0x498b12)             // rdx = stored key
@@ -378,7 +378,7 @@ fn shortKeys(kind: u64, direct: bool, target: u64, mut out: u8[], at: u64) -> u6
     out[same] = p-same-1
     if insert {
         replace = x86.op(mut out, p, 0x41f6c00274) // x12 bit 1 preserves the value
-        p = x86.op(mut out, replace+1, 0x498b5a20) // return insertion index
+        p = x86.op(mut out, replace+1, 0x418b5a14) // return insertion index
         p = x86.op(mut out, p, 0x41ffa7f0000000)
         out[replace] = p-replace-1
     }

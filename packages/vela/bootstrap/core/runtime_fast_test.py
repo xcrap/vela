@@ -170,9 +170,49 @@ class RuntimeFast(unittest.TestCase):
         runtime = arena_test.kernel(4096)
         guarded = runtime.replace(".Kfind:\n", ".Kfind:\n    cbnz x25, vc_trap\n")
         # A stale hint must branch directly to the full native probe.
-        guarded = guarded.replace(".Kupdate_string:\n", ".Kupdate_string:\n    cbnz x25, vc_trap\n")
+        guarded = guarded.replace(".Kupdate_string_v2:\n", ".Kupdate_string_v2:\n    cbnz x25, vc_trap\n")
         with patch.object(arena_test, "kernel", return_value=guarded):
             self.probe("\n".join(data + code))
+
+    def test_dictionary_hash_and_index_share_one_word(self):
+        # Check both halves of a compact entry and the stride between
+        # two keys in one batch. Retain all bits in the separate value.
+        for marker in (".Lmanaged_pair_scans:", ""):
+            self.probe(f"""
+{marker}
+    bl vc_dict
+    mov x19, x0
+    mov x20, #0
+.compact:
+    mov x0, x20
+    bl vc_number
+    mov x21, x0
+    mov x0, x19
+    mov x1, x21
+    mov x2, #-1
+    bl vc_set
+    mov x0, x19
+    mov x1, x21
+    bl .Kfind
+    cbz x0, vc_trap
+    ldr w9, [x0, #16]
+    cmp x9, x1
+    b.ne vc_trap
+    ldr w9, [x0, #20]
+    cmp x9, x20
+    b.ne vc_trap
+    ldr x9, [x0, #8]
+    add x9, x9, #1
+    cbnz x9, vc_trap
+    add x20, x20, #1
+    cmp x20, #4
+    b.lo .compact
+    ldr x9, [x19, #16]
+    ldp x10, x11, [x9, #16]
+    sub x11, x11, x10
+    cmp x11, #32
+    b.ne vc_trap
+""")
 
     def test_dictionary_range_collection(self):
         # Force collection between batches. The destination must keep
@@ -411,8 +451,8 @@ class RuntimeFast(unittest.TestCase):
             # miss skips the second hint check. Remove the version marker
             # separately to exercise the old, ordinary miss path as well.
             runtime = arena_test.kernel(32768)
-            guarded = runtime.replace(".Kupdate_string:\n", ".Kupdate_string:\n    b vc_trap\n")
-            for code in (guarded, runtime.replace(".Kentry_batches_v2:", "")):
+            guarded = runtime.replace(".Kupdate_string_v2:\n", ".Kupdate_string_v2:\n    b vc_trap\n")
+            for code in (guarded, runtime.replace(".Kentry_batches_v3:", "")):
                 with patch.object(arena_test, "kernel", return_value=code):
                     self.probe(".Lmanaged_pair_scans:\n" + body, capacity=32768)
 

@@ -1533,6 +1533,98 @@ class Comparisons(unittest.TestCase):
     b.ne vc_trap
 """)
 
+    def test_register_splits_need_flags_only_if_a_path_uses_them(self):
+        # The split reads a register, never the incoming carry. Both
+        # outgoing paths must replace the flags before any observer.
+        direct = bytes.fromhex("48 83 fb 2a 0f 82")
+        for split in ("cbz x4", "cbnz x4", "tbz x4, #1", "tbnz x4, #1"):
+            for value in (0, 2):
+                body = f"""
+    mov x0, #43
+    mov x4, #{value}
+    cmp xzr, x0
+    cmp x0, #42
+    b.lo vc_trap
+    {split}, .taken
+    {{fall}}
+    cmp x0, #43
+    b.ne vc_trap
+    ret
+.taken:
+    {{taken}}
+    cmp x0, #43
+    b.ne vc_trap
+"""
+                image = self.execute(body.format(fall="", taken=""))
+                self.assertIn(direct, image, split)
+                read = "adc x3, xzr, xzr\n    cbz x3, vc_trap"
+                for fall, taken in ((read, ""), ("", read)):
+                    image = self.execute(body.format(fall=fall, taken=taken))
+                    self.assertNotIn(direct, image, split)
+
+    def test_register_split_cycle_is_conservative(self):
+        image = self.execute("""
+    mov x0, #43
+    mov x4, #1
+    cmp x0, #42
+    b.lo vc_trap
+.again:
+    cbz x4, .again
+    cmp x0, #43
+    b.ne vc_trap
+""")
+        self.assertNotIn(bytes.fromhex("48 83 fb 2a 0f 82"), image)
+
+    def test_branch_only_boolean_can_skip_plain_jumps(self):
+        direct = bytes.fromhex("48 83 fb 2a 0f 85")
+        for value in (41, 42):
+            body = f"""
+    mov x0, #{value}
+    cmp x0, #42
+    cset x0, eq
+    cbz x0, .false
+    b .yes
+    nop
+.false:
+    {{zero}}
+    mov x0, #0
+    b .done
+.yes:
+    {{one}}
+    mov x0, #1
+.done:
+    cmp x0, #{int(value == 42)}
+    b.ne vc_trap
+"""
+            self.assertIn(direct, self.execute(body.format(zero="", one="")))
+            for zero, one in (("cbnz x0, vc_trap", ""), ("", "cbz x0, vc_trap")):
+                self.assertNotIn(direct, self.execute(body.format(zero=zero, one=one)))
+
+    def test_boolean_jump_keeps_independent_jump_entry(self):
+        for op, branch in (("cbz", "84"), ("cbnz", "85")):
+            for value in (41, 42):
+                for entry in ("", "b .jump"):
+                    yes = bool(entry) or ((op == "cbz") == (value == 42))
+                    body = f"""
+    mov x0, #{value}
+    {entry}
+    cmp x0, #42
+    cset x0, eq
+    {op} x0, .fall
+.jump:
+    b .yes
+.fall:
+    mov x0, #0
+    b .done
+.yes:
+    mov x0, #1
+.done:
+    cmp x0, #{int(yes)}
+    b.ne vc_trap
+"""
+                    image = self.execute(body)
+                    self.assertIn(bytes.fromhex(f"48 83 fb 2a 0f {branch}"), image)
+
     def test_hot_branch_and_set(self):
         image = self.execute("""
     mov x0, #43

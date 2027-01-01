@@ -135,7 +135,7 @@ fn main() {
         for native in (True, False):
             if not native:
                 kernel = self.runtime.read_text()
-                self.runtime.write_text(kernel.replace(".Kentry_batches_v2:", ""))
+                self.runtime.write_text(kernel.replace(".Kentry_batches_v3:", ""))
             _, asm, output = self.verify(program)
             self.assertEqual(output, "0\n3\n1\n4\n")
             for op in ("add", "intern", "set"):
@@ -198,7 +198,7 @@ fn main() {
         for native in (True, False):
             if not native:
                 kernel = self.runtime.read_text()
-                self.runtime.write_text(kernel.replace(".Kentry_batches_v2:", ""))
+                self.runtime.write_text(kernel.replace(".Kentry_batches_v3:", ""))
             _, asm, output = self.verify(program)
             self.assertEqual(asm.count("bl vc_index_range\n"), 2)
             self.assertEqual(output, expected + "2049\n2049\n2049\n")
@@ -385,6 +385,77 @@ fn run(d: u64) {{ print(7 % ({expr})) }}
 fn main() {{ run(~0) }}
 """, failure=True)
             self.assertIn("bl vc_nonzero1", asm)
+
+    def test_checked_vector_updates(self):
+        _, asm, output = self.verify("""
+fn update(mut row: vector, value: u64) { row[0] = row[0] + value }
+fn second(mut row: vector, value: u64) { row[1] = row[1] - value }
+fn index(mut row: vector, offset: u64, value: u64) { row[offset] = row[offset] ^ value }
+fn different(mut row: vector, value: u64) { row[1] = row[0] + value }
+fn main() {
+    items = vector()
+    push(mut items, ~0)
+    push(mut items, 42)
+    update(mut items, 14)
+    second(mut items, 1)
+    index(mut items, 0, 3)
+    print(items[0])
+    print(items[1])
+    different(mut items, 4)
+    print(items[1])
+}
+""")
+        self.assertEqual(output, "14\n41\n18\n")
+        for name in ("update", "second", "index", "different"):
+            body = asm.split(f"user_9600_{name}:")[1].split("ret")[0]
+            self.assertEqual(body.count("bl vc_vector_slot"), 3 if name == "different" else 1)
+        self.verify("""
+fn update(mut row: vector, value: u64) { row[0] = row[0] + value }
+fn main() {
+    data = vector(8)
+    update(mut data, 3)
+}
+""", failure=True)
+
+    def test_forward_append_wrappers(self):
+        _, asm, output = self.verify("""
+fn append(mut row: vector, value: u64) { push(mut row, value) }
+fn put(mut data: byteVector, value: u64) { push(mut data, value) }
+fn pair(mut row: vector, value: u64) {
+    push(mut row, value)
+    push(mut row, value+1)
+}
+fn head(row: vector) -> u64 { return row[0] }
+fn main() {
+    table = vectors(2)
+    bytesOut = byteVector()
+    for i in 0..127 {
+        append(mut table[i & 1], i)
+        put(mut bytesOut, i)
+    }
+    pair(mut table[0], 7)
+    print(head(table[1]))
+    values = vector()
+    swapRow(mut table[0], mut values)
+    print(values.len)
+    print(values[65])
+    print(bytesOut[126])
+}
+""")
+        self.assertEqual(output, "1\n66\n8\n126\n")
+        main = asm.split("vc_main:")[-1]
+        self.assertNotIn("bl user_9600_append", main)
+        self.assertNotIn("bl user_9600_put", main)
+        self.assertIn("bl user_9600_pair", main)
+        self.assertRegex(main, r"mov x1, x[0-9]+\nbl vc_push\n")
+        self.assertIn("bl vc_push_byte", main)
+        self.verify("""
+fn put(mut data: byteVector, value: u64) { push(mut data, value) }
+fn main() {
+    data = byteVector()
+    put(mut data, 256)
+}
+""", failure=True)
 
     def test_promoted_three_argument_call(self):
         _, asm, output = self.verify("""

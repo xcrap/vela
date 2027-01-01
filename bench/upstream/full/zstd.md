@@ -8,6 +8,8 @@ The Apple Silicon and Linux x86-64 builds use the Zstandard 1.6.0 C library in `
 
 On native Linux x86-64 the digest also covers the upstream Huffman assembly. GCC builds the unmodified decoder and that assembly with `-O3 -march=native -fPIC`, debug assertions and legacy formats disabled. For the block decoder we align loops to 32 bytes and select Zstandard’s prefetch path with `ZSTD_FORCE_DECOMPRESS_SEQUENCES_LONG`. It decodes sequences ahead of the copy loop and prefetches their match locations. This option applies to every block and may cost extra work for short streams. This uses the same source revision as the Rust worker. The previous Linux snapshot used system libzstd 1.5.7. Comparing those snapshots therefore includes a library change.
 
+On Linux the native adapter requests transparent huge pages for a declared first frame of at least 2 MiB that fits the destination. It rounds inward to full pages and leaves any unused capacity outside the hint. Unknown frame sizes and smaller frames skip the hint. The kernel can decline it. Allocation, header inspection, decoding and the checksum all remain inside the timer. The Linux tests intercept and reject the hint to check its bounds and the fallback.
+
 On Apple Silicon the build uses Apple Clang with the suite's native optimization flags, disables debug assertions, legacy formats and optional assembly, and uses the Zstandard namespace for xxHash symbols. It requests 32-byte loop alignment in the block decoder and links the decoder objects directly. All edits happen in a temporary private source copy. Rust uses its own unchanged Cargo build. Blood uses its standard library. The chosen Vela provider appears in the report's `environment.zstd`.
 
 ## ARM64 changes

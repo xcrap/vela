@@ -73,9 +73,12 @@ fn symbols(mut keys: dict, n: u64) {
     }
 }
 
-fn add(mut row: vector, value: u64, update: bool) {
+fn append(mut row: vector, value: u64) {
     push(mut row, value)
-    if update { row[0] = row[0] + value }
+}
+
+fn update(mut row: vector, value: u64) {
+    row[0] = row[0] + value
 }
 
 fn signature(mut row: vector) -> u64 {
@@ -91,12 +94,26 @@ fn signature(mut row: vector) -> u64 {
 fn nested(keys: dict, ops: u64) -> u64 {
     nkeys = keys.len
     rows = vectors(nkeys)
-    groups = dict(nkeys)
+    // Dense workloads can reserve a row per input key. Bound the
+    // estimate and let skewed or sparse groups grow normally.
+    if nkeys != 0 && ops >= 16 * nkeys {
+        average = ops / nkeys
+        hint = average + average / 4
+        if hint > 256 { hint = 256 }
+        for i in 0..nkeys {
+            fresh = vector(hint)
+            swapRow(mut rows[i], mut fresh)
+        }
+    }
+    capacity = nkeys
+    if nkeys < 1048576 { capacity = nkeys * 4 }
+    groups = dict(capacity)
     for i in 0..ops {
         name = keyAt(keys, common.mix(i) % nkeys)
         slot = internKey(mut groups, name)
         value = common.mix(i + 0x9e3779b9)
-        add(mut rows[slot], value, (i & 7) == 0)
+        append(mut rows[slot], value)
+        if (i & 7) == 0 { update(mut rows[slot], value) }
     }
     h = 0xcbf29ce484222325
     for i in 0..nkeys {

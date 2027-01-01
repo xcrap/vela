@@ -12,6 +12,10 @@
 #include <cstring>
 #include <blake3.h>
 #include <zstd.h>
+#ifdef __linux__
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 using word = uint64_t;
 extern "C" {
@@ -40,6 +44,23 @@ word vx_ext_loadFrame(uint8_t *dst, size_t cap) {
 }
 word vx_ext_decompress(const uint8_t *src, size_t cap, size_t n, uint8_t *dst, size_t limit) {
     if (n > cap) abort();
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+    // Only hint at complete pages inside a known, dense first frame.
+    // Unknown sizes, malformed headers and extra capacity in a borrowed
+    // destination must not extend the advised range.
+    const auto decoded = ZSTD_getFrameContentSize(src, n);
+    if (decoded != ZSTD_CONTENTSIZE_UNKNOWN && decoded != ZSTD_CONTENTSIZE_ERROR &&
+        decoded >= (2U << 20) && decoded <= limit) {
+        const long page = sysconf(_SC_PAGESIZE);
+        if (page > 0) {
+            const size_t skip = (page - reinterpret_cast<uintptr_t>(dst) % page) % page;
+            if (skip < decoded) {
+                const size_t length = (decoded - skip) / page * page;
+                if (length) (void)madvise(dst + skip, length, MADV_HUGEPAGE);
+            }
+        }
+    }
+#endif
     size_t result = ZSTD_decompress(dst, limit, src, n);
     if (ZSTD_isError(result)) abort();
     return result;

@@ -61,13 +61,17 @@ fn comparesOnEntry(src: u8[], pc: u64, limit: u64) -> bool {
     return (w & 0xff80001f) == 0xf100001f || (w & 0xffe0fc1f) == 0xeb00001f
 }
 
-// Follow straight-line code and plain jumps for a bounded distance.
-// The only success cases overwrite NZCV without reading it, or trap.
-// Stop at other calls, returns, further splits and every flag reader
-// supported by the linker. The budget also bounds cycles and long jumps.
+// A register branch leaves NZCV intact. Prove that both successors
+// overwrite it before any reader. Limit the path length and number of
+// splits so even branch cycles need only four short traces.
 fn overwritten(src: u8[], start: u64, limit: u64) -> bool {
+    return overwritePath(src, start, limit, 48, 2)
+}
+
+fn overwritePath(src: u8[], start: u64, limit: u64, budget: u64, forks: u64) -> bool {
     pc = start
-    for step in 0..48 {
+    splits = forks
+    for step in 0..budget {
         if pc < 80 || pc >= limit { return false }
         w = instruction(src, pc)
         if w == 0xd4200000 { return true }
@@ -81,8 +85,16 @@ fn overwritten(src: u8[], start: u64, limit: u64) -> bool {
         if (w & 0xfc000000) == 0x94000000 {
             return comparesOnEntry(src, pc+x86control.signedBits(w, 26), limit)
         }
-        // B.cond, CBZ/TBZ, indirect control flow, ADC/SBC and selects.
-        if (w & 0xff000010) == 0x54000000 || (w & 0x7c000000) == 0x34000000 ||
+        if (w & 0x7c000000) == 0x34000000 {
+            if splits == 0 { return false }
+            splits = splits - 1
+            bits = 19
+            if (w & 0x02000000) != 0 { bits = 14 }
+            dest = pc + x86control.signedBits(w >> 5, bits)
+            if !overwritePath(src, dest, limit, budget - step - 1, splits) { return false }
+        }
+        // B.cond, indirect control flow, ADC/SBC and selects.
+        if (w & 0xff000010) == 0x54000000 ||
            (w & 0xfe000000) == 0xd6000000 ||
            (w & 0x1fe0fc00) == 0x1a000000 || (w & 0x3fe00800) == 0x1a800000 { return false }
         pc = pc + 1
@@ -109,19 +121,28 @@ fn compareFlags(word: u64, saveFlags: bool, mut out: u8[], at: u64) -> u64 {
     return pos
 }
 
-// A following local load, MOVZ or address materialization replaces X0.
-// Require both successors to do so before dropping a boolean result.
-fn replacesZero(src: u8[], pc: u64, limit: u64) -> bool {
-    if pc < 80 || pc >= limit { return false }
-    w = instruction(src, pc)
-    return (w & 0xff80001f) == 0xd2800000 || (w & 0x1f00001f) == 0x10000000 ||
-           x86append.localSource(src, pc)
+// A local load, MOVZ or address materialization replaces X0. Both
+// successors must do so before dropping a boolean result. A break or
+// continue may first jump directly to the next load.
+fn replacesZero(src: u8[], start: u64, limit: u64) -> bool {
+    pc = start
+    for step in 0..3 {
+        if pc < 80 || pc >= limit { return false }
+        w = instruction(src, pc)
+        if (w & 0xfc000000) == 0x14000000 {
+            pc = pc + x86control.signedBits(w, 26)
+            continue
+        }
+        return (w & 0xff80001f) == 0xd2800000 || (w & 0x1f00001f) == 0x10000000 ||
+               x86append.localSource(src, pc)
+    }
+    return false
 }
 
 // CMP / CSET X0 / CBZ or CBNZ X0. Keep conditional branches on the
 // host comparison flags. SETcc and MOVZX leave those flags untouched.
 // Each successor may independently observe the saved guest flags.
-fn booleanBranch(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+fn booleanBranch(src: u8[], i: u64, invert: bool, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     test = instruction(src, i+2)
     dest = i+2+x86control.signedBits(test >> 5, 19)
     limit = offsets.len-1
@@ -134,6 +155,10 @@ fn booleanBranch(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u
         p = x86.op(mut out, p, 0x0fb6db)
     }
     if (test & 0x1000000) == 0 { cc = cc ^ 1 }
+    if invert {
+        dest = i+3+x86control.signedBits(instruction(src, i+3), 26)
+        cc = cc ^ 1
+    }
     p = x86.op(mut out, p, 0x0f80 | cc)
     return x86control.rel(mut out, p, x86control.target(dest, offsets))
 }
@@ -1178,7 +1203,7 @@ fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
     if tag >> 32 == 62 { return x86reuse.smallJoin(symbols, bss, offsets[i+1], mut out, at) }
     if tag >> 32 == 71 { return x86loop.foldPrefix(src, i, tag & 255, mut out, at) }
     if tag >> 32 == 58 { return x86loop.bytePrefix(src, i, tag & 0xffffffff, mut out, at) }
-    if tag >> 32 == 57 { return booleanBranch(src, i, offsets, mut out, at) }
+    if tag >> 32 == 57 { return booleanBranch(src, i, (tag & 255) == 4, offsets, mut out, at) }
     if tag >> 32 == 56 { return x86loop.stridePrefix(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 55 {
         return x86hex.decodeBuffer(tag & 31, offsets[i+1], offsets[symbols[".Aoverwrite_bytes_v1"]/4], mut out, at)
@@ -1364,6 +1389,12 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
            (instruction(src, i+1) & 0xffff0fff) == 0x9a9f07e0 &&
            (instruction(src, i+2) & 0xfe00001f) == 0xb4000000 && paired(src, i, scans) {
             span = 3
+            // A branch over one plain jump can branch directly to the
+            // jump destination on the opposite condition. Retain all
+            // three independent suffix entries, including the jump.
+            if i+4 < scans.len-1 && scans[i+3] == 0 &&
+               ((instruction(src, i+2) >> 5) & 0x7ffff) == 2 &&
+               (instruction(src, i+3) & 0xfc000000) == 0x14000000 { span = 4 }
             scans[i] = (57 << 32) | span
         }
         prefix = 0

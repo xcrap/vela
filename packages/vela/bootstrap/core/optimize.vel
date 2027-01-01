@@ -1588,6 +1588,39 @@ fn byteUpdate(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
     return i + 19
 }
 
+// A wrapping word-vector update can keep the first checked address.
+// Both indexing expressions must use the same local or literal. No
+// arbitrary call or growth may intervene before the final store.
+fn vectorUpdate(lines: stringVector, i: u64, mut dst: stringVector) -> bool {
+    if i+21 >= lines.len || lines[i+3] != "bl vc_vector_slot" ||
+       lines[i+2] != "str x1, [sp, #-16]!" || lines[i+4] != "ldr x1, [sp], #16" ||
+       lines[i+5] != "mov x0, x1" || lines[i+6] != "str x0, [sp, #-16]!" ||
+       lines[i+12] != "ldr x0, [x0]" || lines[i+15] != lines[i+4] ||
+       lines[i+16] != lines[i+6] || lines[i+17] != lines[i+1] ||
+       lines[i+18] != lines[i+3] || lines[i+19] != "mov x1, x0" ||
+       lines[i+20] != "ldr x0, [sp], #16" || lines[i+21] != "str x0, [x1]" { return false }
+    for j in i..i+5 {
+        if lines[j] != lines[j+7] { return false }
+    }
+    if !at(lines[i], 0, "movz x1, #") {
+        index = promotedSource(lines[i], "mov x1, x")
+        if index < 19 || index > 28 { return false }
+    }
+    base = promotedSource(lines[i+1], "mov x0, x")
+    operand = promotedSource(lines[i+13], "mov x1, x")
+    if base < 19 || base > 28 || operand < 19 || operand > 28 { return false }
+    op = lines[i+14]
+    if op != "add x0, x0, x1" && op != "sub x0, x0, x1" && op != "eor x0, x0, x1" { return false }
+    push(mut dst, lines[i])
+    push(mut dst, lines[i+1])
+    push(mut dst, "bl vc_vector_slot")
+    push(mut dst, "mov x1, x0")
+    push(mut dst, "ldr x0, [x1]")
+    push(mut dst, part(op, 0, op.len - 1) + text(operand))
+    push(mut dst, "str x0, [x1]")
+    return true
+}
+
 // The first argument is already in x0. Place subsequent promoted reads
 // directly in the argument registers, provided no read needs an earlier
 // destination. Require the complete pop sequence and a direct call.
@@ -1600,7 +1633,8 @@ fn stageArguments(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
         count = count + 1
         j = j + 2
     }
-    if count < 3 || j + count >= lines.len || !at(lines[j+count], 0, "bl ") { return 0 }
+    if count < 2 || j + count >= lines.len || !at(lines[j+count], 0, "bl ") { return 0 }
+    if count == 2 && !appendCall(lines[j+count]) { return 0 }
     for arg in 0..count {
         if lines[j+arg] != "ldr x" + text(count-1-arg) + ", [sp], #16" { return 0 }
     }
@@ -1784,6 +1818,10 @@ fn emit(lines: stringVector) {
             continue
         }
         s = lines[i]
+        if i+3 < lines.len && lines[i+3] == "bl vc_vector_slot" && vectorUpdate(lines, i, mut dst) {
+            skip = i+22
+            continue
+        }
         if at(s, 0, "b .Lcore") && i + 1 < lines.len && backEdge(mut dst, lines, i) { continue }
         if at(s, 0, "mov x1, x") {
             skip = byteUpdate(lines, i, mut dst)
@@ -2059,6 +2097,21 @@ fn inlineArithmetic(mut src: stringVector, code: stringVector, start: u64, count
     return true
 }
 
+fn appendCall(line: string) -> bool {
+    return line == "bl vc_push" || line == "bl vc_push_byte" || line == "bl vc_push_text"
+}
+
+// A two-argument wrapper that only appends has the exact argument ABI
+// of the checked helper. Forward the call without moving any evaluation,
+// including a checked table row borrow. Keep the helper's growth checks.
+fn appendWrapper(src: stringVector) -> bool {
+    return src.len == 13 && src[1] == "stp x29, x30, [sp, #-16]!" &&
+           src[2] == "sub sp, sp, #1280" && src[3] == "mov x29, sp" &&
+           src[4] == "str x0, [x29, #0]" && src[5] == "str x1, [x29, #8]" &&
+           src[6] == "ldr x0, [x29, #8]" && src[7] == "mov x1, x0" &&
+           src[8] == "ldr x0, [x29, #0]" && appendCall(src[9]) && leafReturn(src, 10)
+}
+
 // Keep just the first 48 lines per candidate while indexing forward
 // references. The original definitions remain for indirect callers.
 fn leaves(input: string, mut index: dict, mut arity: dict, mut code: stringVector) {
@@ -2078,7 +2131,10 @@ fn leaves(input: string, mut index: dict, mut arity: dict, mut code: stringVecto
             begin = end + 1
         }
         count = 1
-        if !leaf(src, mut body) {
+        if appendWrapper(src) {
+            count = 2
+            push(mut body, src[9])
+        } else if !leaf(src, mut body) {
             clear(mut body)
             count = arithmeticLeaf(src, mut body)
         }
@@ -2115,6 +2171,11 @@ fn main() {
         if budget != 0 && src.len >= 2 && at(line, 0, "bl user_") {
             start = index[line]
             count = arity[line]
+            if count == 2 && appendCall(code[start - 1]) {
+                push(mut src, code[start - 1])
+                budget = budget - 1
+                continue
+            }
             if count > 1 && inlineArithmetic(mut src, code, start - 1, count) {
                 budget = budget - 1
                 continue

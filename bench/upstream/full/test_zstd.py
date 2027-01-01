@@ -89,10 +89,29 @@ class Provider(unittest.TestCase):
             obj = folder / (source.stem + ".o")
             subprocess.run([cc, *build.CPU, "-fPIC", "-c", source, "-o", obj], check=True)
             objects.append(obj)
+        if build.LINUX_X86:
+            # Capture the exact advised range and emulate a host refusing the hint.
+            wrap = folder / "pages.cpp"
+            wrap.write_text("""
+#include <sys/mman.h>
+#include <stddef.h>
+extern "C" {
+    void *advised = nullptr;
+    size_t extent = 0;
+    int __wrap_madvise(void *address, size_t size, int advice) {
+        if (advice == MADV_HUGEPAGE) { advised = address; extent = size; }
+        return -1;
+    }
+}
+""")
+            extra = [*extra, wrap, "-Wl,--wrap=madvise"]
         subprocess.run([*linker, *build.CPU, "-std=c++20", "-I", b3,
                         "-I", folder / "zstd-provider", native / "binary.cpp", asm,
                         *objects, folder / "test.dylib", *extra, "-o", library], check=True)
-        unpack = getattr(c.CDLL(str(library)), "vx_user.unpack" if build.LINUX_X86 else "unpack")
+        adapter = c.CDLL(str(library))
+        if build.LINUX_X86:
+            self.check_pages(adapter)
+        unpack = getattr(adapter, "vx_user.unpack" if build.LINUX_X86 else "unpack")
         unpack.argtypes = [PTR, SIZE, SIZE, SIZE]
         unpack.restype = c.c_uint64
         rng = random.Random(463)
@@ -108,6 +127,32 @@ class Provider(unittest.TestCase):
                 h = ((h ^ byte) * 0x100000001b3) & mask
             for cap in (size, size + 27):
                 self.assertEqual(unpack(frame, len(frame), len(frame), cap), h, (size, cap))
+
+    def check_pages(self, adapter):
+        import mmap
+        page = mmap.PAGESIZE
+        decode = adapter.vx_ext_decompress
+        decode.argtypes = [PTR, SIZE, SIZE, PTR, SIZE]
+        decode.restype = SIZE
+        advised = PTR.in_dll(adapter, "advised")
+        extent = SIZE.in_dll(adapter, "extent")
+        for size in (4097, (2 << 20) - 1, (2 << 20) + 7, (4 << 20) + 11):
+            raw = b"q" * size
+            frame = self.frame(raw, 3)
+            room = size + page * 2
+            buf = c.create_string_buffer(b"!" * (room + 6), room + 6)
+            start = c.addressof(buf) + 3
+            advised.value, extent.value = None, 0
+            self.assertEqual(decode(frame, len(frame), len(frame), start, room), size)
+            # Zstd may use spare output capacity as temporary literal storage.
+            self.assertEqual(buf.raw[3:3+size], raw)
+            self.assertEqual(buf.raw[:3] + buf.raw[-3:], b"!!!!!!")
+            if size < 2 << 20:
+                self.assertIsNone(advised.value)
+            else:
+                first = start + (-start % page)
+                self.assertEqual(advised.value, first)
+                self.assertEqual(extent.value, (start + size) // page * page - first)
 
     def frame(self, data, level):
         dst = c.create_string_buffer(self.reference.ZSTD_compressBound(len(data)))
