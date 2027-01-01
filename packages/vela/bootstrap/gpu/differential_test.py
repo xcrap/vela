@@ -151,7 +151,7 @@ def expressions(tree, path=()):
     for i, part in enumerate(tree):
         if not isinstance(part, list) or not part:
             continue
-        if isinstance(part[0], str) and len(part) > 1 and part[1] in ("u64", "i64", "u32", "f32", "bool") and part[0] not in ("let", "set", "store", "for"):
+        if isinstance(part[0], str) and len(part) > 1 and part[1] in ("u64", "i64", "u32", "f32", "bool") and part[0] not in ("let", "set", "store", "for", "each"):
             yield path + (i,)
         yield from expressions(part, path + (i,))
 

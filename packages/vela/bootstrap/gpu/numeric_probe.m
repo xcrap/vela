@@ -43,6 +43,8 @@ static uint64_t sdiv(uint64_t a, uint64_t b) { uint64_t r; __asm__("sdiv %x0, %x
 #define X ONE "bad |= vela_odd(x); "
 #define XY TWO "bad |= vela_odd(x) | vela_odd(y); "
 #define XYZW FOUR "bad |= vela_odd(x) | vela_odd(y) | vela_odd(z) | vela_odd(w); "
+// Flags only subnormal operands. What a NaN does is left to the device.
+#define THIN TWO "bad |= uint((as_type<uint>(x) << 1) - 1u < 0x00ffffffu) | uint((as_type<uint>(y) << 1) - 1u < 0x00ffffffu); "
 #define GIVE(v) "float q = " v "; bad |= uint(q != q); r = as_type<uint>(q);"
 #define RAW(v) "r = as_type<uint>(" v ");"
 #define SIX "r = ulong(x < y) | ulong(x <= y) << 1 | ulong(x == y) << 2 | ulong(x != y) << 3 | ulong(x > y) << 4 | ulong(x >= y) << 5;"
@@ -75,6 +77,9 @@ static uint64_t sdiv(uint64_t a, uint64_t b) { uint64_t r; __asm__("sdiv %x0, %x
     OP(mul_plain, binary, Plain, TWO RAW("x * y"), bits(x * y)) \
     OP(div_plain, binary, Plain, TWO RAW("x / y"), bits(x / y)) \
     OP(compare, binary, Exact, XY SIX, compared(x, y)) \
+    OP(compare_nan, binary, Exact, THIN SIX, compared(x, y)) \
+    OP(nan_from_nan, binary, Exact, THIN "float p = x + y, q = x - y, t = x * y, v = x / y, u = precise::sqrt(x); r = uint(p != p) | uint(q != q) << 1 | uint(t != t) << 2 | uint(v != v) << 3 | uint(u != u) << 4;", \
+        (uint64_t)(isnan(x + y) | isnan(x - y) << 1 | isnan(x * y) << 2 | isnan(x / y) << 3 | isnan(sqrtf(x)) << 4)) \
     OP(compare_plain, binary, Plain, TWO SIX, compared(x, y)) \
     \
     OP(product_plus, shape, Exact, XYZW "float p = vela_mul(x, y, bad); " GIVE("vela_add(p, z, bad)"), ({ float p = x * y; bits(p + z); })) \
