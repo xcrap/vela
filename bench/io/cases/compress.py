@@ -19,6 +19,7 @@ MIB = 1 << 20
 LEVELS = (1, 6, 9)
 FILES = ("source", "log", "table", "events", "macho", "random", "mixed")
 MESSAGES = (200, 1000, 4096)
+TIMED = 4 * MIB  # of each file. A round of all programs then stays short, at level 9 too
 DEFLATE = Path("/opt/homebrew/opt/libdeflate")
 
 
@@ -89,6 +90,17 @@ def messages(ctx):
     parts = corpus(ctx)
     path.write_bytes(b"".join(parts[name].read_bytes()[-MIB // 2:] for name in ("source", "log", "table", "events")))
     return path
+
+
+def starts(ctx):
+    """The part of each corpus file that is timed. Sizes come from whole files."""
+    found = {}
+    for name, path in corpus(ctx).items():
+        found[name] = ctx.data / f"start-{name}.bin"
+        body = path.read_bytes()[:TIMED]
+        if not found[name].exists() or found[name].read_bytes() != body:
+            found[name].write_bytes(body)
+    return found
 
 
 def decode(stream, size):
@@ -178,9 +190,9 @@ def answer(out):
 
 def cases(ctx):
     from harness import Case
-    return [Case(f"compress-{level}-{name}", {tool: [program, level, path] for tool, program in PROGRAMS.items()},
+    return [Case(f"compress-{level}-{name}-4m", {tool: [program, level, path] for tool, program in PROGRAMS.items()},
                  answer, path.stat().st_size, native=("vela", "rust-miniz", "rust-zlibrs", "blood"))
-            for level in LEVELS for name, path in corpus(ctx).items()] + [
+            for level in LEVELS for name, path in starts(ctx).items()] + [
         Case(f"compress-short-{level}-{size}", {tool: [program, level, path, "-", size] for tool, program in PROGRAMS.items()},
              answer, path.stat().st_size, native=("vela", "rust-miniz", "rust-zlibrs", "blood"))
         for path in [messages(ctx)] for level in LEVELS for size in MESSAGES]
