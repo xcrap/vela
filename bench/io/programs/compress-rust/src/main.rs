@@ -8,8 +8,14 @@ fn main() {
     let input = std::fs::read(&args[2]).unwrap();
     let mut output = Vec::with_capacity(input.len() + input.len() / 1000 + 1024);
     let mut encoder = Compress::new(Compression::new(level), true);
-    let status = encoder.compress_vec(&input, &mut output, FlushCompress::Finish).unwrap();
-    assert!(matches!(status, Status::StreamEnd));
+    // A full output vector ends a call early. Add room and continue.
+    loop {
+        let done = encoder.total_in() as usize;
+        match encoder.compress_vec(&input[done..], &mut output, FlushCompress::Finish).unwrap() {
+            Status::StreamEnd => break,
+            _ => output.reserve(1 << 20),
+        }
+    }
     println!("{} {}", output.len(), crc32fast::hash(&output));
     if let Some(path) = args.get(3) {
         std::fs::write(path, &output).unwrap();

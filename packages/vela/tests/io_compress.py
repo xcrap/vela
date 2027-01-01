@@ -320,7 +320,8 @@ import plain
 import scan
 
 fn same(a: u64[], b: u64[], level: u64) {
-    for i in 0..a.len { if a[i] != b[i] { fail("workspaces differ at " + text(i) + " for level " + text(level)) } }
+    // Kernels may leave anything in packTree and in packScratch at the end.
+    for i in 0..78688 { if (i < 3220 || i >= 4608) && a[i] != b[i] { fail("workspaces differ at " + text(i) + " for level " + text(level)) } }
 }
 
 fn main() {
@@ -435,6 +436,7 @@ def hostile():
         "packGreedy": "packGreedy(data, mut work, a, b, c)",
         "packChoose": "packChoose(data, mut work, a, b, c)",
         "packEntropy": "packEntropy(work, a, b)",
+        "packLengths": "packLengths(mut work, a, b, c, d)",
         "packWrite": "packWrite(data, mut out, mut work, a, b, c)",
     }
     body = ""
@@ -513,7 +515,7 @@ fn main() {
     room = flate.bound(size)
     if draw(mut seed) % 3 == 0 { room = draw(mut seed) % 400 }
     out = heap(room)
-    words = 78688
+    words = 80752
     if draw(mut seed) % 30 == 0 { words = draw(mut seed) % words }
     work = array(words)
     // Real state for one segment, with the codes and sequences of a block.
@@ -522,7 +524,7 @@ fn main() {
     if b > 16384 { b = 16384 }
     c = 1 << (draw(mut seed) % 3)
     d = 8 * (draw(mut seed) % 2)
-    if work.len == 78688 {
+    if work.len == 80752 {
         plain.packReset(mut work)
         work[3] = a
         level = 1
@@ -551,10 +553,34 @@ fn main() {
             c = last }
         if name == "packEntropy" { a = 16
             b = 336 }
+        if name == "packLengths" {
+            a = 336
+            b = 288
+            c = 14
+            d = 0
+            if draw(mut seed) % 3 == 0 {
+                a = 29200
+                b = 19
+                c = 7
+                d = 320
+                for i in 0..19 { work[a + i] = draw(mut seed) % 30 * (draw(mut seed) % 3) }
+            }
+            // Fibonacci counts need longer codes than the limit.
+            if draw(mut seed) % 4 == 0 {
+                x = 1
+                y = 1
+                for i in 0..b {
+                    work[a + i] = x
+                    z = (x + y) % 1000000007
+                    x = y
+                    y = z
+                }
+            }
+        }
     }
     // Damage: a few words where this helper reads, or an argument.
     harm = draw(mut seed) % 8
-    if harm > 1 && work.len == 78688 {
+    if harm > 1 && work.len == 80752 {
         for i in 0..1 + draw(mut seed) % 3 {
             k = draw(mut seed) % 8
             at = area(mut seed, k)
@@ -573,7 +599,7 @@ fn main() {
     result = 0
 """ + body + """    // Everything a call may change, except output past the end it reports.
     hash = result
-    for word in work { hash = (hash ^ word) * 0x100000001b3 + (hash >> 29) }
+    for i in 0..work.len { if work.len != 80752 || (i < 78688 && (name != "packLengths" || i < 3220 || i >= 4608)) { hash = (hash ^ work[i]) * 0x100000001b3 + (hash >> 29) } }
     n = 0
     if work.len != 0 { n = work[0] }
     if n > out.len { n = out.len }

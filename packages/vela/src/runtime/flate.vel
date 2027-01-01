@@ -29,14 +29,15 @@ const packCodes = 1536     // 256 literals, 259 lengths, 32 distances
 const packLengthSlot = 2096
 const packDistanceSlot = 2368
 const packSizes = 2880     // code lengths, 288, 32 and 19
-const packTree = 3220
+const packTree = 3220      // for building codes, where kernels may leave anything
 const packRows = 4608      // 8192 rows, four 16-bit positions each
 const packFound = 12800    // old rows, then one match for each search
 const packCosts = 29200    // one for each position, or the runs of a block header
 const packList = 45600     // sequences of the current block
 const packListSize = 32768
 const packNone = 78368     // 320 zero counts
-const packWords = 78688
+const packScratch = 78688  // 16 KiB and a little, where kernels may leave anything
+const packWords = 80752
 const packKinds = 150
 
 // The largest possible output of any function and level. A block never costs
@@ -226,9 +227,6 @@ fn packSearch(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
         slot = slot + 1
         i = i + stride
     }
-    // Two empty entries let packGreedy look ahead.
-    work[slot] = 0
-    work[slot + 1] = 0
 }
 
 // ---------------------------------------------------------------------------
@@ -251,38 +249,77 @@ fn packEmit(data: u8[], mut work: u64[], start: u64, length: u64, far: u64) {
     }
 }
 
-// Walk forward over the matches of a segment. Compare the next match with
-// the two searches after it, and prefer bytes covered over literals and
-// distance. Literals left at the end of the segment close it.
+// The match at one indexed position, whose old row is at slot: distance, equal
+// bytes among the first 16 << 16, and the equal bytes before both << 32. Zero
+// if it is too short or has fewer than 16 bytes of input after it.
+fn packProbe(data: u8[], work: u64[], slot: u64, at: u64) -> u64 {
+    if at == 0 || at + 16 > data.len { return 0 }
+    row = work[slot]
+    reach = at
+    if reach > packWindow { reach = packWindow }
+    best = 0
+    far = 0
+    for way in 0..4 {
+        d = packDistance(at, (row >> (16 * way)) & 65535, reach)
+        n = packSame(data, at - d, at, 16)
+        if n > best {
+            best = n
+            far = d
+        }
+    }
+    if best < 3 || (best == 3 && far > 4096) { return 0 }
+    back = 0
+    if at >= far + 16 {
+        while back < 16 && data[at - 1 - back] == data[at - 1 - back - far] { back = back + 1 }
+    }
+    return far | (best << 16) | (back << 32)
+}
+
+// Walk forward over an indexed segment and take a match at a time. Compare the
+// matches at the next three searches, and prefer bytes covered over literals
+// and distance. Only the best of them is measured past its first 16 bytes.
+// Literals left at the end of the segment close it.
 fn packGreedy(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
     searches = (count + stride - 1) / stride
     k = 0
     while true {
         cursor = work[packCursor]
         if cursor > from && k * stride < cursor - from { k = (cursor - from + stride - 1) / stride }
-        while k < searches && work[packFound + k] == 0 { k = k + 1 }
-        if k >= searches { break }
+        if k >= searches || from + k * stride >= data.len { break }
         score = i64(0)
         start = 0
-        length = 0
+        end = 0
         far = 0
+        full = false
         for j in k..k + 3 {
-            found = work[packFound + j]
+            found = 0
+            if j < searches { found = packProbe(data, work, packFound + j, from + j * stride) }
             if found != 0 {
                 at = from + j * stride
                 first = at - (found >> 32)
                 if first < cursor { first = cursor }
-                n = at + ((found >> 16) & 511) - first
-                value = i64(4 * n) - i64(2 * (first - cursor)) - i64(packLog(found & 65535))
-                if length == 0 || value > score {
+                n = (found >> 16) & 31
+                // Three for each byte covered, and three off for each literal.
+                value = i64(3 * (at + n - first)) - i64(3 * (first - cursor)) - i64(packLog(found & 65535))
+                if end == 0 || value > score {
                     score = value
                     start = first
-                    length = n
+                    end = at + n
                     far = found & 65535
+                    full = n == 16
                 }
             }
         }
-        packEmit(data, mut work, start, length, far)
+        if end == 0 {
+            k = k + 3
+            continue
+        }
+        if full {
+            limit = start + 258
+            if limit > data.len { limit = data.len }
+            end = end + packSame(data, end - far, end, limit - end)
+        }
+        packEmit(data, mut work, start, end - start, far)
     }
     if work[packCursor] < from + count { packEmit(data, mut work, from + count, 0, 0) }
 }
@@ -318,8 +355,9 @@ fn packCharge(total: u64, count: u64, extra: u64) -> u64 {
 // Find the cheapest way through a segment, backwards from its end. A word of
 // packCosts is the price from there to the end, then the match length and
 // distance to take, or zero for a literal. Each position considers a literal,
-// its own match, and the match reaching furthest of those that started at a
-// later search and extend back over it, in full or one byte shorter.
+// its own match, and the match held from a later search that extends back over
+// it, in full or one byte shorter. A match at least as long takes its place.
+// With a stride of one, the short matches at odd positions are never held.
 fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
     choice = (1 << 25) - 1
     work[packCosts + count] = 0
@@ -348,7 +386,7 @@ fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
                 cost = work[packCosts + p + n] & ~choice
                 own = cost + work[packPrices + 257 + n] + price + (d | (n << 16))
                 if own < best { best = own }
-                if n > held {
+                if n >= held && (stride > 1 || p % 2 == 0) {
                     held = n
                     start = 0
                     if p > found >> 32 { start = p - (found >> 32) }
@@ -491,12 +529,11 @@ fn packLengths(mut work: u64[], from: u64, n: u64, limit: u64, to: u64) {
 // Huffman codes start at their most significant bit, the stream at the least.
 fn packReverse(code: u64, size: u64) -> u64 {
     x = code
-    result = 0
-    for i in 0..size {
-        result = (result << 1) | (x & 1)
-        x = x >> 1
-    }
-    return result
+    x = ((x & 0x5555) << 1) | ((x >> 1) & 0x5555)
+    x = ((x & 0x3333) << 2) | ((x >> 2) & 0x3333)
+    x = ((x & 0x0f0f) << 4) | ((x >> 4) & 0x0f0f)
+    x = ((x & 0x00ff) << 8) | ((x >> 8) & 0x00ff)
+    return x >> (16 - size)
 }
 
 // Canonical codes for the n lengths at packSizes + from (RFC 1951 section
@@ -766,8 +803,6 @@ fn packParse(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
     if data.len - from >= 16 { searched = data.len - from - 15 }
     if searched > count { searched = count }
     packIndex(data, mut work, from, searched, stride, work[packShift])
-    packSearch(data, mut work, from, searched, stride)
-    for k in (searched + stride - 1) / stride..(count + stride - 1) / stride + 2 { work[packFound + k] = 0 }
     for i in packTally..packBlock { work[i] = 0 }
     if level < 5 {
         packGreedy(data, mut work, from, count, stride)
@@ -783,6 +818,8 @@ fn packParse(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
         work[packCursor] = from
         work[packSequences] = 0
     }
+    packSearch(data, mut work, from, searched, stride)
+    for k in (searched + stride - 1) / stride..(count + stride - 1) / stride { work[packFound + k] = 0 }
     packPrice(mut work)
     packChoose(data, mut work, from, count, stride)
     for i in 0..320 { work[packModel + i] = work[packModel + i] / 2 + work[packTally + i] }

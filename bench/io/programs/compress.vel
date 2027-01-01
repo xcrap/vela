@@ -2,23 +2,11 @@ import flate
 
 // A zlib stream from Vela's flate module. Usage: compress LEVEL FILE [OUTPUT].
 // Prints the stream's length and CRC-32.
-fn crc(data: u8[]) -> u64 {
-    table = array(256)
-    for i in 0..256 {
-        x = i
-        for k in 0..8 { x = (x >> 1) ^ ((x & 1) * 0xedb88320) }
-        table[i] = x
-    }
-    c = 0xffffffff
-    for b in data { c = (c >> 8) ^ table[(c ^ b) & 255] }
-    return c ^ 0xffffffff
-}
-
 fn main() {
     level = arg(1)
     if level.len != 1 { fail("expected LEVEL FILE [OUTPUT]") }
     input = readBlob(arg(2))?
     output = flate.zlib(input, level[0] - '0')?
-    print(text(output.len) + " " + text(crc(output)))
+    print(text(output.len) + " " + text(flate.crc32(output, 0)))
     if arg(3) != "" { writeBlob(arg(3), output)? }
 }

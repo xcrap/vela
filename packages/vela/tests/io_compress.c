@@ -16,7 +16,7 @@ static uint64_t (*const kernels[])(void) = {KERNELS};
 #undef K
 #define K(name) #name,
 static const char *const names[] = {KERNELS};
-enum { COUNT = sizeof kernels / sizeof *kernels, WORDS = 78688, PAGE = 16384, MARK = 0x5ca1ab1e };
+enum { COUNT = sizeof kernels / sizeof *kernels, WORDS = 80752, PAGE = 16384, MARK = 0x5ca1ab1e };
 
 // What a body label does here: report that the kernel declined.
 uint64_t handed_over(void) { return MARK; }
@@ -61,7 +61,7 @@ static uint64_t nasty(void) {
     case 5: return draw() % 40;
     case 6: return draw() % 70000;
     case 7: return ~(draw() % 70000);
-    case 8: return 16384 * (draw() % 6);
+    case 8: return draw() & 1 ? 16384 * (draw() % 6) : WORDS - draw() % 300;
     case 9: return draw() | draw() << 32;
     case 10: return (draw() % 300) << 16;  // a length without a distance
     default: return (draw() % 300) << 16 | draw() % 40000 | (draw() % 20) << 32;
@@ -82,7 +82,6 @@ static uint64_t call(int k, const uint64_t *args) {
 int main(void) {
     enum { SIZES = 40, ROOM = 70000 };
     uint64_t *work = (uint64_t *)fenced(8 * WORDS + 8) + 1;
-    static uint64_t saved[WORDS];
     size_t sizes[SIZES] = {0, 1, 15, 16, 17, 18, 19, 20, 31, 32, 33, 47, 48, 49, 300, 16383, 16384, 16385, 16399, 16400, 16403, 32768, 32784, 49152, 65536};
     for (int i = 25; i < SIZES; i++) sizes[i] = draw() % ROOM;
     uint8_t *whole[SIZES], *bytes;
@@ -102,14 +101,15 @@ int main(void) {
         views[i][0] = sizes[i]; views[i][1] = (uint64_t)bytes; views[i][2] = 0;
     }
     int index = which("packIndex"), search = which("packSearch"), greedy = which("packGreedy");
-    for (int round = 0; round < 24000; round++) {
+    for (int round = 0; round < 400000; round++) {
         int i = draw() % SIZES;
         uint64_t data = draw() & 1 ? (uint64_t)whole[i] : (uint64_t)(views[i] + 1) | 1ull << 63;
         uint64_t size = sizes[i], from = 16384 * (draw() % (size / 16384 + 1)), stride = 1ull << draw() % 3;
         uint64_t count = size - from < 16384 ? size - from : 16384;
         if (count > 200 && draw() % 8) count = draw() % 200;
-        if (round % 50 == 0) memset(saved, 0, sizeof saved);
-        memcpy(work, saved, 8 * WORDS);
+        // Forged words are undone after each call, so the state stays real.
+        uint64_t *forged[4], was[4];
+        int forgeries = 0;
         work[-1] = WORDS;
         uint64_t near = size - from >= 16 ? size - from - 15 : 0;
         if (near > count) near = count;
@@ -123,7 +123,6 @@ int main(void) {
         uint64_t first = work[4];
         int target = draw() % COUNT;
         if (strcmp(names[target], "packChoose") && target != greedy) call(greedy, (uint64_t[]){data, (uint64_t)work, from, count, stride, 0});
-        memcpy(saved, work, 8 * WORDS);
         // Prices and codes that are valid but arbitrary.
         for (int k = 0; k < 256; k++) work[976 + k] = (48 + draw() % 800) << 25;
         for (int k = 0; k < 4; k++) work[1232 + k] = 1ull << 61;
@@ -141,8 +140,15 @@ int main(void) {
         work[0] = rooms[r] ? draw() % rooms[r] % 64 : 0;
         work[2] = draw() % 8;
         work[1] = draw() & ((1ull << work[2]) - 1);
+        if (target == greedy && draw() % 4 == 0) work[4] = 32768 - draw() % 6;
         uint64_t args[6] = {data, (uint64_t)work, from, count, stride, 8 * (draw() & 1)};
         if (!strcmp(names[target], "packEntropy")) { args[0] = (uint64_t)work; args[1] = 16; args[2] = 336; }
+        if (!strcmp(names[target], "packLengths")) {
+            int few = draw() & 1;
+            uint64_t codes[] = {(uint64_t)work, few ? 29200 : 336, few ? 19 : 288, few ? 7 : 14, few ? 320 : 0, 0};
+            memcpy(args, codes, sizeof args);
+            for (uint64_t k = 0; k < args[2]; k++) work[args[1] + k] = draw() % 4 ? draw() >> (20 + draw() % 39) : 0;
+        }
         if (!strcmp(names[target], "packWrite")) { args[1] = (uint64_t)outs[r]; args[2] = (uint64_t)work; args[3] = from; args[4] = first; args[5] = work[4]; }
         // Forge words anywhere a kernel reads, its length, or an argument.
         if (draw() % 4) {
@@ -150,6 +156,8 @@ int main(void) {
             for (int n = draw() % 4; n >= 0; n--) {
                 int k = draw() % 11;
                 uint64_t *word = work + starts[k] + draw() % spans[k];
+                forged[forgeries] = word;
+                was[forgeries++] = *word;
                 *word = draw() & 1 ? nasty() : *word ^ 1ull << draw() % 64;
             }
         }
@@ -160,8 +168,13 @@ int main(void) {
         }
         if (draw() % 40 == 0) work[-1] = draw() % WORDS;
         uint64_t before = work[0];
-        uint64_t result = call(target, args);
-        if (!strcmp(names[target], "packWrite") && result != MARK && work[0] != before && work[0] > rooms[r]) { printf("output position beyond the buffer\n"); return 1; }
+        uint64_t result = call(target, args), end = work[0];
+        while (forgeries) { forgeries--; *forged[forgeries] = was[forgeries]; }
+        if (target == greedy) {
+            work[4] = 0;
+            for (int k = 0; k < 320; k++) if (work[78368 + k]) { printf("greedy wrote past the list\n"); return 1; }
+        }
+        if (!strcmp(names[target], "packWrite") && result != MARK && end != before && end > rooms[r]) { printf("output position beyond the buffer\n"); return 1; }
     }
     uint64_t total = 0;
     for (int i = 0; i < COUNT; i++) {
