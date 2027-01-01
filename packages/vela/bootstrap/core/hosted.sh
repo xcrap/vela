@@ -376,15 +376,19 @@ report_failure() {
     fi
     if [ "$json" = yes ]; then cat "$stage/primary"; else cat "$stage/error" >&2; fi
 }
+# Only loops in the user's own modules may run on the GPU. The planner stops
+# if it cannot read the names and selects nothing if there are none.
 plan_loops() {
-    run_tool "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report"
+    run_tool "$stage/vela-bundle" --names "$root" "$entry" >"$stage/names" || exit 1
+    run_tool "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report" \
+        "$stage/names" || exit 1
 }
 # Name each loop of the plan by its place in the user's modules.
 describe_loops() {
     LC_ALL=C sort -n "$stage/gpu.report" >"$stage/loops" &&
         cut -d ' ' -f 1 "$stage/loops" >"$stage/offsets" &&
         run_tool "$stage/vela-bundle" --places "$stage/offsets" "$root" "$entry" >"$stage/places" &&
-        run_tool "$stage/vela-gpu" --explain "$1" "$stage/loops" "$stage/places" "$input" "$entry"
+        run_tool "$stage/vela-gpu" --explain "$1" "$stage/loops" "$stage/places" "$stage/names" "$input" "$entry"
 }
 if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd" = check ]; }; then
     # Keep compiler output private until a complete check succeeds. On

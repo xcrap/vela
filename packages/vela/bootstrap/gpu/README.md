@@ -3,7 +3,7 @@
 `vela-gpu` runs only for `--with-gpu`. It reads a program that the ordinary compiler has already accepted, finds counted loops whose iterations are independent and wraps each one in a call to the [Metal bridge](../../../../tools/darwin/gpu/vela_gpu.h). Ordinary builds never start this tool and never link Metal.
 
 ```text
-vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report
+vela-gpu PROGRAM.vel OUT.vel OUT.s OUT.report [NAMES]
 ```
 
 `PROGRAM.vel` is the flattened source from the package loader. `OUT.vel` is the same program with every selected loop rewritten as follows. The original loop stays in place, so the CPU can always run it.
@@ -13,6 +13,8 @@ if !vx_gpu_0(work, start, end, k, a, mut out) { for i in start..end { ... } }
 ```
 
 A matching declaration `extern fn vx_gpu_0(...) -> bool` is appended. `OUT.s` holds the Metal source and the kernel table declared in `vela_gpu.h`. `OUT.report` has one line per counted loop in the form `BYTE DECISION KERNEL FUNCTION:LINE TEXT`. `BYTE` is the offset of the loop in the flattened source, which the launcher translates back to the original file.
+
+Only loops written in the user's own modules can run on the GPU, including local packages, while loops of standard modules and the bundled HTTP package always stay on the CPU. The launcher passes `NAMES`, one line for each declaration that the package loader read from the project, with the flattened name first. Loops in functions outside the list are neither selected nor reported. An empty list selects nothing and an unreadable one stops the tool. Without the argument, as in the planner tests, every function counts.
 
 ## Files
 
@@ -24,6 +26,7 @@ A matching declaration `extern fn vx_gpu_0(...) -> bool` is appended. `OUT.s` ho
 | `indices.vel` | Proofs about index values inside one loop |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
 | `cost.vel` | The work estimate as a Vela expression |
+| `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
 | `rewrite.vel` | The wrapped source and extern declarations |
 | `shader.vel` | Metal functions for a plan |

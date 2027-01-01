@@ -24,6 +24,7 @@ on:
       - 'packages/vela-sqlite'
       - 'packages/vela-ui'
       - 'packages/vela/bootstrap/explain/**'
+      - 'packages/vela/bootstrap/gpu/**'
       - 'tools/darwin/**'
       - 'bench/darwin/**'
       - 'apps/bench.py'
@@ -69,7 +70,7 @@ permissions:
 jobs:
   apple-silicon:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,6 +122,14 @@ jobs:
             SQLite.test_result_json_bytes SQLite.test_bad_rows_discard_previous_output \
             SQLite.test_result_growth SQLite.test_plain_fields_and_escape_boundaries
           python3 -B bench/darwin/apps_test.py Builds Reports Native.test_sqlite_fixtures
+      - name: Test --with-gpu, and list each device test that this virtual Mac cannot run
+        env:
+          VELA_DRIVER: self-hosted
+        run: |
+          python3 -B packages/vela/bootstrap/gpu/flag_test.py -v
+          python3 -B packages/vela/bootstrap/gpu/library_test.py -v
+          python3 -B packages/vela/bootstrap/gpu/worker_test.py -v
+          python3 -B packages/vela/bootstrap/gpu/plan_test.py -v
       - name: Test the standalone archive on Apple Silicon
         run: |
           python3 -B tools/test_standalone.py

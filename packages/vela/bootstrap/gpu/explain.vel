@@ -1,6 +1,5 @@
 // Describe the planner's report with the names and places of the user's
-// modules. The loader finds the places, one line for each loop in the report,
-// followed by the names that the flattened program spells differently.
+// modules. The loader supplies both, one place for each loop in the report.
 import diagnostic
 
 fn until(s: string, start: u64, stop: u64, c: u64) -> u64 {
@@ -56,79 +55,63 @@ fn shown(path: string, entry: string, input: string) -> string {
     return diagnostic.part(input, 0, folder(input)) + diagnostic.part(path, n, path.len)
 }
 
-fn plural(n: u64, noun: string) -> string {
-    if n == 1 { return "1 " + noun }
-    return text(n) + " " + noun + "s"
-}
-
-// vela-gpu --explain --text|--json|--warning REPORT PLACES INPUT ENTRY
+// vela-gpu --explain --text|--json|--warning REPORT PLACES NAMES INPUT ENTRY
 fn loops() {
     format = arg(2)
     report = readFile(arg(3))?
     places = readFile(arg(4))?
-    input = arg(5)
-    total = 0
-    for c in report { if c == 10 { total = total + 1 } }
+    names = readFile(arg(5))?
+    input = arg(6)
     renamed = dict()
     sources = stringVector()
-    line = 0
     i = 0
-    while i < places.len {
-        end = until(places, i, places.len, 10)
-        if line >= total {
-            renamed[word(places, i, end, 0)] = sources.len
-            push(mut sources, word(places, i, end, 1))
-        }
-        line = line + 1
+    while i < names.len {
+        end = until(names, i, names.len, 10)
+        renamed[word(names, i, end, 0)] = sources.len
+        push(mut sources, word(names, i, end, 1))
         i = end + 1
     }
-    if line < total { fail("missing loop positions") }
 
     lines = stringVector()
     accepted = 0
     refused = 0
-    omitted = 0
     i = 0
     j = 0
     while i < report.len {
         stop = until(report, i, report.len, 10)
         end = until(places, j, places.len, 10)
-        if end == j { omitted = omitted + 1 }
-        else {
-            decision = word(report, i, stop, 1)
-            kernel = word(report, i, stop, 2)
-            reason = spelled(diagnostic.part(report, field(report, i, stop, 4), stop), renamed, sources)
-            row = word(places, j, end, 0)
-            column = word(places, j, end, 1)
-            owner = word(places, j, end, 2)
-            path = diagnostic.part(places, field(places, j, end, 3), end)
-            if decision == "accepted" { accepted = accepted + 1 }
-            if decision == "refused" { refused = refused + 1 }
-            if format == "--json" {
-                named = "null"
-                if kernel != "-" { named = diagnostic.quote(kernel) }
-                push(mut lines, "{\"file\":" + diagnostic.quote(path) + ",\"line\":" + row + ",\"column\":" + column +
-                    ",\"function\":" + diagnostic.quote(owner) + ",\"decision\":" + diagnostic.quote(decision) +
-                    ",\"kernel\":" + named + ",\"reason\":" + diagnostic.quote(reason) + "}")
+        decision = word(report, i, stop, 1)
+        kernel = word(report, i, stop, 2)
+        reason = spelled(diagnostic.part(report, field(report, i, stop, 4), stop), renamed, sources)
+        row = word(places, j, end, 0)
+        column = word(places, j, end, 1)
+        owner = word(places, j, end, 2)
+        path = diagnostic.part(places, field(places, j, end, 3), end)
+        if decision == "accepted" { accepted = accepted + 1 }
+        if decision == "refused" { refused = refused + 1 }
+        if format == "--json" {
+            named = "null"
+            if kernel != "-" { named = diagnostic.quote(kernel) }
+            push(mut lines, "{\"file\":" + diagnostic.quote(path) + ",\"line\":" + row + ",\"column\":" + column +
+                ",\"function\":" + diagnostic.quote(owner) + ",\"decision\":" + diagnostic.quote(decision) +
+                ",\"kernel\":" + named + ",\"reason\":" + diagnostic.quote(reason) + "}")
+        } else {
+            place = shown(path, arg(7), input) + ":" + row + ":" + column + "  "
+            if format == "--warning" {
+                if refused <= 3 && decision == "refused" { push(mut lines, "  " + place + owner + ": " + reason) }
             } else {
-                place = shown(path, arg(6), input) + ":" + row + ":" + column + "  "
-                if format == "--warning" {
-                    if refused <= 3 && decision == "refused" { push(mut lines, "  " + place + owner + ": " + reason) }
-                } else {
-                    if kernel != "-" { reason = kernel + ", " + reason }
-                    push(mut lines, place + "[" + decision + "] " + owner + ": " + reason)
-                }
+                if kernel != "-" { reason = kernel + ", " + reason }
+                push(mut lines, place + "[" + decision + "] " + owner + ": " + reason)
             }
         }
         i = stop + 1
         j = end + 1
     }
 
-    notice = "Static information from the GPU planner, not a profile. An accepted loop still runs on the CPU when it is too small or a check fails. Set VELA_GPU_TRACE=1 when running the program to see each decision."
+    notice = "Static information from the GPU planner, not a profile. Loops of library modules always run on the CPU. An accepted loop still runs on the CPU when it is too small or a check fails. Set VELA_GPU_TRACE=1 when running the program to see each decision."
     if format == "--json" {
         print("{\"ok\":true,\"file\":" + diagnostic.quote(input) + ",\"static\":true,\"notice\":" + diagnostic.quote(notice) +
-            ",\"accepted\":" + text(accepted) + ",\"refused\":" + text(refused) + ",\"omitted\":" + text(omitted) +
-            ",\"loops\":[" + joinText(lines, ",") + "]}")
+            ",\"accepted\":" + text(accepted) + ",\"refused\":" + text(refused) + ",\"loops\":[" + joinText(lines, ",") + "]}")
         return
     }
     if format == "--warning" {
@@ -141,8 +124,8 @@ fn loops() {
         return
     }
     if lines.len != 0 { print(joinText(lines, "\n")) }
-    summary = plural(accepted, "loop") + " accepted and " + text(refused) + " refused."
-    if omitted != 0 { summary = summary + " " + plural(omitted, "library loop") + " not shown." }
-    print(summary)
+    noun = " loops"
+    if accepted == 1 { noun = " loop" }
+    print(text(accepted) + noun + " accepted and " + text(refused) + " refused.")
     print(notice)
 }

@@ -458,10 +458,9 @@ fn main() {
         self.assertIn("tile.vel:8:5  [refused] mark: calls note, which calls print\n", done.stdout)
 
     def test_library_loops(self):
-        file = ROOT / "examples/async/race.vel"
-        report = json.loads(self.vela("explain", file, "--with-gpu", "--json").stdout)
-        self.assertEqual(report["loops"], [])
-        self.assertGreater(report["omitted"], 0)
+        # Loops outside the user's modules never run on the GPU.
+        report = json.loads(self.vela("explain", ROOT / "examples/async/race.vel", "--with-gpu", "--json").stdout)
+        self.assertEqual((report["accepted"], report["refused"], report["loops"]), (0, 0, []))
 
     def test_errors(self):
         file = self.write("bad.vel", "fn main() {\n    for i in 0..3 { x = y }\n}\n")

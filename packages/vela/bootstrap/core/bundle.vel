@@ -204,6 +204,8 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module == "ui" {
         push(mut files, root + "/packages/vela-ui/src/ui.vel")
     } else if module != "hex" && module != "sqlite" {
+        // Every other branch names a file of this distribution.
+        index["!project:" + module] = 1
         if hasKey(index, "/" + module) { push(mut files, arg(index["/" + module])) }
         else {
             // Look beside the entry even when a package imports a sibling.
@@ -998,8 +1000,20 @@ fn sourceName(id: u64, inputs: stringVector, modules: stringVector, meta: u64[])
     return module + "." + name
 }
 
+// Print every declaration that was read from the project, as its name in the
+// flattened program and its name in the source. Judge by the file's origin.
+// A name alone cannot tell http_get of the library from one in the entry.
+fn projectNames(inputs: stringVector, modules: stringVector, names: stringVector, meta: u64[], index: dict) {
+    for i in 1..names.len {
+        id = i * 10
+        if meta[id+3] != 'b' && hasKey(index, "!project:" + modules[meta[id+4]]) {
+            print(names[i] + " " + sourceName(id, inputs, modules, meta))
+        }
+    }
+}
+
 // Print the source position of every wanted offset in one declaration as
-// LINE COLUMN NAME FILE. Declarations of the library give an empty line.
+// LINE COLUMN NAME FILE.
 fn places(id: u64, wanted: vector, origins: stringVector, inputs: stringVector, modules: stringVector,
           names: stringVector, mut meta: u64[], edits: u64[]) {
     start = meta[3]
@@ -1012,12 +1026,9 @@ fn places(id: u64, wanted: vector, origins: stringVector, inputs: stringVector, 
         emit(id, source, names, mut meta, edits, "")
         if meta[4] == 0 { return }
         meta[9] = meta[9] + 1
-        if !userModule(modules[meta[id+4]]) { print("") }
-        else {
-            at = diagnostic.place(source, meta[5])
-            print(text(at >> 32) + " " + text(at & 0xffffffff) + " " +
-                sourceName(id, inputs, modules, meta) + " " + origins[meta[id]])
-        }
+        at = diagnostic.place(source, meta[5])
+        print(text(at >> 32) + " " + text(at & 0xffffffff) + " " +
+            sourceName(id, inputs, modules, meta) + " " + origins[meta[id]])
     }
 }
 
@@ -1058,7 +1069,8 @@ fn main() {
     }
     mapping = mode == "--map" || mode == "--symbol" || mode == "--text" ||
         mode == "--text-symbol" || mode == "--brief" || mode == "--brief-json"
-    checking = mode == "--inspect-json" || mode == "--diagnose" || mode == "--check" || mode == "--places"
+    checking = mode == "--inspect-json" || mode == "--diagnose" || mode == "--check" ||
+        mode == "--places" || mode == "--names"
     inspect = mode == "--inspect" || checking || mapping
     hosted = mode == "--hosted" || mode == "--gpu" || mode == "--native" || mode == "--sqlite" || inspect
     entryArg = 2
@@ -1166,6 +1178,10 @@ fn main() {
     for i in entryArg+1..argn {
         if !hasKey(index, "+" + moduleName(arg(i))) { fail("unreferenced module " + arg(i)) }
     }
+    if mode == "--names" {
+        projectNames(inputs, modules, names, meta, index)
+        return
+    }
     entry = index[".main"]
     // Let the checker point to the declaration of an external main.
     nativeEntry = meta[8] == 1 && entry != 0 && meta[entry+3] == 'x'
@@ -1231,14 +1247,6 @@ fn main() {
     }
     if mode == "--places" {
         if meta[9] != wanted.len { fail("offset outside every function") }
-        // Names that the program spells differently, as FLAT SOURCE.
-        for i in 1..names.len {
-            id = i * 10
-            if meta[id+5] != 0 && meta[id+3] != 'b' && userModule(modules[meta[id+4]]) {
-                name = sourceName(id, inputs, modules, meta)
-                if name != names[i] { print(names[i] + " " + name) }
-            }
-        }
     }
     if mode == "--diagnose" {
         if meta[4] == 0 { diagnostic.report(arg(entryArg), "", 0, problem) }
