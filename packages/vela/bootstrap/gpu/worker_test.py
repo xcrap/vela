@@ -187,7 +187,8 @@ class Workers(Case):
             reasons = [line.split("reason=")[1].split()[0] for line in lines if "reason=" in line]
             if mode == "force" and not skipped:
                 # Each worker says once for each kernel that it used the CPU.
-                self.assertEqual(reasons, ["fork"] * workers, done.stderr)
+                self.assertIn(len(reasons), workers, done.stderr)
+                self.assertEqual(set(reasons), {"fork"}, done.stderr)
                 self.assertTrue(any("vela-gpu: dispatch " in line for line in lines), done.stderr)
         if skipped:
             self.skipTest("compared on the CPU only, " + skipped)
@@ -197,19 +198,21 @@ class Workers(Case):
         self.assertIn("did not complete on the device: fork", done.stderr)
 
     def test_spawn(self):
-        self.compare(SPAWN, workers=3)
+        self.compare(SPAWN, workers=[3])
 
     def test_first_dispatch_beside_a_worker(self):
-        self.compare(SPAWN, "late", workers=3)
+        self.compare(SPAWN, "late", workers=[3])
 
     def test_worker_during_setup(self):
-        self.compare(EARLY, workers=2, repeat=12)
+        self.compare(EARLY, workers=[2], repeat=12)
 
     def test_pool(self):
-        self.compare(POOL, workers=3)
+        self.compare(POOL, workers=[3])
 
     def test_group(self):
-        self.compare(GROUP, workers=6)
+        # The failing job cancels the three beside it, and a worker stopped
+        # before its first loop has nothing to report.
+        self.compare(GROUP, workers=range(3, 7))
 
 
 if __name__ == "__main__":
