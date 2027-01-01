@@ -55,7 +55,7 @@ def grid_cases():
                 for start in ([0, 1 + i % 7] if name not in ("mandelbrot", "testCard") else [0]):
                     out.append(case(name, w, h, start, 3 + i, *extra))
     out += [case("blurRows", 20, 3, 0, 5, 0, 128), case("blurColumns", 3, 20, 0, 5, 1, 8),
-            case("blurRows", 9, 9, 2, 5, 0, 0)]
+            case("blurRows", 9, 9, 2, 5, 0, 0), case("mandelbrot", 700, 500, 0, 0, 300)]
     return out
 
 
