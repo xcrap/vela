@@ -2,6 +2,8 @@
 
 The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimized Vela, Blood and Rust on Apple Silicon macOS. C and PHP provide additional context. Keep [Linux](../docs/linux.md) results separate from the Mac archives.
 
+The [UI benchmarks](ui/README.md) compare retained layout and single-line text across Vela UI, BloodUI, GPUI and Rune. The report also includes the independent framework suites.
+
 The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
 
 Linux x86-64 comparisons use the standalone Vela compiler by default. Use `VELA_DRIVER=reference` for the Vela reference stages. The historical Rust-hosted compiler and the Apple Silicon comparison harness use `VELA_DRIVER=legacy`. Keep reports from different compiler paths separate. A failed standalone build stops the comparison.
