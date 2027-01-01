@@ -632,6 +632,10 @@ c = u32s(400)
 for step in 0..n { nested(mut out, mut c, step) }
 add(c, mut out)""", [Run(n=5, device=True)]),
     "guard that fails in a later step": ("for step in 0..n { spread(mut out, 4 - step) }", [Run(n=4, device=True), Run(n=5)]),
+    "guard that fails in every step": ("""
+for step in 0..k {
+    for i in 0..n { out[i * u64(q)] = out[i * u64(q)] * u32(3) + u32(i) }
+}""", [Run(n=90, q=0), Run(n=90, q=4, device=True), Run(n=0, q=0)]),
     "guard that fails in the first step": ("for step in 0..n { spread(mut out, step) }", [Run(n=5)]),
     "reads an element between its loops": ("""
 for step in 0..n {
