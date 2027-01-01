@@ -38,7 +38,7 @@ fn main() {
                 for copy in 0..repeat { writeBlob(arg(4), body)? }
                 sum = sum + sample(readBlob(arg(4))?)
             } else if mode == "held" {
-                // The local keeps the previous file until this one is complete.
+                // The local must not keep the previous file alive.
                 data = readBlob(path)?
                 sum = sum + sample(data)
             } else {
