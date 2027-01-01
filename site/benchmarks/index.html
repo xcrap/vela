@@ -47,7 +47,7 @@
   <div>
    <div class="label">41 workloads &nbsp; / &nbsp; Linux x86-64</div>
    <h2 id="builds-title">Vela vs Blood and Rust.</h2>
-   <p>Each row shows median elapsed time in milliseconds. Yellow marks the lowest time. The gap shows how much more (+) or less (−) time Vela took than the faster of Blood and Rust. The largest deficits come first. “Led twice” shows where Vela beat both rivals here and in the one-CPU repeat. <a href="#repeat">Check eleven workloads on one CPU ↓</a></p>
+   <p>Each row shows median elapsed time in milliseconds. Yellow marks the lowest time. The gap shows how much more (+) or less (−) time Vela took than the faster of Blood and Rust. The largest deficits come first. “Led twice” shows where Vela beat both rivals here and in the one-CPU repeat. <a href="#repeat">Check 23 workloads on one CPU ↓</a></p>
   </div>
   <div id="rival-picker" role="group" aria-label="Filter by Vela’s median"></div>
  </div>
@@ -56,277 +56,337 @@
 <div class="rival-scroll" tabindex="0" role="region" aria-label="All 41 elapsed medians in milliseconds">
 <table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th><th scope="col">Vela gap</th></tr></thead><tbody>
 <tr id="interner_100k" data-result="behind"><th scope="row">interner_100k</th>
-<td><span style="--extent:100.00%">25.3524</span></td>
-<td><strong style="--extent:9.39%">2.3811</strong></td>
-<td><span style="--extent:85.27%">21.6170</span></td>
-<td>+964.7%</td></tr>
-<tr id="wire_varint_codec" data-result="behind"><th scope="row">wire_varint_codec</th>
-<td><span style="--extent:100.00%">103.4869</span></td>
-<td><strong style="--extent:16.24%">16.8034</strong></td>
-<td><span style="--extent:19.30%">19.9693</span></td>
-<td>+515.9%</td></tr>
+<td><span style="--extent:57.00%">29.3355</span></td>
+<td><strong style="--extent:9.85%">5.0705</strong></td>
+<td><span style="--extent:100.00%">51.4634</span></td>
+<td>+478.6%</td></tr>
 <tr id="map_str_insert" data-result="behind"><th scope="row">map_str_insert</th>
-<td><span style="--extent:100.00%">34.7538</span></td>
-<td><strong style="--extent:16.90%">5.8742</strong></td>
-<td><span style="--extent:73.41%">25.5143</span></td>
-<td>+491.6%</td></tr>
-<tr id="vec_sort_u64" data-result="behind"><th scope="row">vec_sort_u64</th>
-<td><span style="--extent:100.00%">6.4582</span></td>
-<td><strong style="--extent:23.48%">1.5166</strong></td>
-<td><span style="--extent:67.42%">4.3539</span></td>
-<td>+325.8%</td></tr>
-<tr id="vec_sort_str" data-result="behind"><th scope="row">vec_sort_str</th>
-<td><span style="--extent:100.00%">19.8721</span></td>
-<td><strong style="--extent:24.71%">4.9100</strong></td>
-<td><span style="--extent:31.60%">6.2800</span></td>
-<td>+304.7%</td></tr>
-<tr id="ast_enum_fold" data-result="behind"><th scope="row">ast_enum_fold</th>
-<td><span style="--extent:100.00%">18.8462</span></td>
-<td><strong style="--extent:34.36%">6.4751</strong></td>
-<td><span style="--extent:36.60%">6.8985</span></td>
-<td>+191.1%</td></tr>
-<tr id="fails_propagate" data-result="behind"><th scope="row">fails_propagate</th>
-<td><span style="--extent:100.00%">25.6679</span></td>
-<td><strong style="--extent:35.04%">8.9951</strong></td>
-<td><span style="--extent:47.67%">12.2367</span></td>
-<td>+185.4%</td></tr>
-<tr id="map_count_words" data-result="behind"><th scope="row">map_count_words</th>
-<td><span style="--extent:100.00%">53.3900</span></td>
-<td><span style="--extent:38.34%">20.4686</span></td>
-<td><strong style="--extent:36.78%">19.6364</strong></td>
-<td>+171.9%</td></tr>
+<td><span style="--extent:100.00%">36.6315</span></td>
+<td><strong style="--extent:21.03%">7.7045</strong></td>
+<td><span style="--extent:89.31%">32.7160</span></td>
+<td>+375.5%</td></tr>
 <tr id="nested_map_vec_mut" data-result="behind"><th scope="row">nested_map_vec_mut</th>
-<td><span style="--extent:100.00%">39.9880</span></td>
-<td><strong style="--extent:39.87%">15.9438</strong></td>
-<td><span style="--extent:41.89%">16.7511</span></td>
-<td>+150.8%</td></tr>
-<tr id="vec_push_pop" data-result="behind"><th scope="row">vec_push_pop</th>
-<td><span style="--extent:41.95%">11.2311</span></td>
-<td><strong style="--extent:25.25%">6.7595</strong></td>
-<td><span style="--extent:100.00%">26.7715</span></td>
-<td>+66.2%</td></tr>
-<tr id="hex_encode" data-result="behind"><th scope="row">hex_encode</th>
-<td><span style="--extent:63.31%">0.2488</span></td>
-<td><strong style="--extent:38.57%">0.1516</strong></td>
-<td><span style="--extent:100.00%">0.3930</span></td>
-<td>+64.2%</td></tr>
+<td><span style="--extent:100.00%">46.6861</span></td>
+<td><strong style="--extent:34.00%">15.8733</strong></td>
+<td><span style="--extent:36.34%">16.9657</span></td>
+<td>+194.1%</td></tr>
+<tr id="wire_varint_codec" data-result="behind"><th scope="row">wire_varint_codec</th>
+<td><span style="--extent:100.00%">40.6468</span></td>
+<td><strong style="--extent:49.98%">20.3147</strong></td>
+<td><span style="--extent:56.69%">23.0443</span></td>
+<td>+100.1%</td></tr>
+<tr id="fails_propagate" data-result="behind"><th scope="row">fails_propagate</th>
+<td><span style="--extent:100.00%">16.5300</span></td>
+<td><strong style="--extent:51.18%">8.4606</strong></td>
+<td><span style="--extent:52.72%">8.7139</span></td>
+<td>+95.4%</td></tr>
+<tr id="ast_enum_fold" data-result="behind"><th scope="row">ast_enum_fold</th>
+<td><span style="--extent:100.00%">20.3224</span></td>
+<td><span style="--extent:62.05%">12.6100</span></td>
+<td><strong style="--extent:53.98%">10.9693</strong></td>
+<td>+85.3%</td></tr>
 <tr id="hashmap" data-result="behind"><th scope="row">hashmap</th>
-<td><span style="--extent:100.00%">62.9279</span></td>
-<td><span style="--extent:69.59%">43.7899</span></td>
-<td><strong style="--extent:66.42%">41.7956</strong></td>
-<td>+50.6%</td></tr>
-<tr id="diff_10k" data-result="behind"><th scope="row">diff_10k</th>
-<td><span style="--extent:100.00%">12.0243</span></td>
-<td><strong style="--extent:69.03%">8.3008</strong></td>
-<td><span style="--extent:72.00%">8.6571</span></td>
-<td>+44.9%</td></tr>
-<tr id="zstd_decompress" data-result="behind"><th scope="row">zstd_decompress</th>
-<td><span style="--extent:100.00%">11.6447</span></td>
-<td><strong style="--extent:73.83%">8.5976</strong></td>
-<td><span style="--extent:96.32%">11.2163</span></td>
-<td>+35.4%</td></tr>
+<td><span style="--extent:100.00%">74.1035</span></td>
+<td><strong style="--extent:57.38%">42.5169</strong></td>
+<td><span style="--extent:59.80%">44.3121</span></td>
+<td>+74.3%</td></tr>
 <tr id="parsing" data-result="behind"><th scope="row">f64_parse_and_fmt</th>
-<td><span style="--extent:100.00%">12.2241</span></td>
-<td><strong style="--extent:85.51%">10.4526</strong></td>
-<td><span style="--extent:97.06%">11.8647</span></td>
-<td>+16.9%</td></tr>
+<td><span style="--extent:100.00%">13.3624</span></td>
+<td><strong style="--extent:61.39%">8.2038</strong></td>
+<td><span style="--extent:88.00%">11.7594</span></td>
+<td>+62.9%</td></tr>
+<tr id="vec_sort_u64" data-result="behind"><th scope="row">vec_sort_u64</th>
+<td><span style="--extent:66.48%">3.1197</span></td>
+<td><strong style="--extent:40.88%">1.9186</strong></td>
+<td><span style="--extent:100.00%">4.6928</span></td>
+<td>+62.6%</td></tr>
+<tr id="zstd_decompress" data-result="behind"><th scope="row">zstd_decompress</th>
+<td><span style="--extent:100.00%">16.8309</span></td>
+<td><strong style="--extent:68.18%">11.4753</strong></td>
+<td><span style="--extent:81.07%">13.6446</span></td>
+<td>+46.7%</td></tr>
 <tr id="heapsort" data-result="behind"><th scope="row">heapsort</th>
-<td><span style="--extent:55.53%">338.3515</span></td>
-<td><strong style="--extent:49.32%">300.5072</strong></td>
-<td><span style="--extent:100.00%">609.2904</span></td>
-<td>+12.6%</td></tr>
-<tr id="vec_push" data-result="behind"><th scope="row">vec_push</th>
-<td><span style="--extent:17.28%">3.9513</span></td>
-<td><strong style="--extent:15.54%">3.5534</strong></td>
-<td><span style="--extent:100.00%">22.8657</span></td>
-<td>+11.2%</td></tr>
-<tr id="array-reuse" data-result="behind"><th scope="row">arena_alloc_20k</th>
-<td><span style="--extent:90.12%">0.5261</span></td>
-<td><strong style="--extent:81.46%">0.4755</strong></td>
-<td><span style="--extent:100.00%">0.5838</span></td>
-<td>+10.6%</td></tr>
-<tr id="map_insert_u64" data-result="behind"><th scope="row">map_insert_u64</th>
-<td><span style="--extent:37.09%">60.4485</span></td>
-<td><strong style="--extent:34.93%">56.9344</strong></td>
-<td><span style="--extent:100.00%">162.9846</span></td>
-<td>+6.2%</td></tr>
+<td><span style="--extent:61.10%">423.3586</span></td>
+<td><strong style="--extent:47.97%">332.3944</strong></td>
+<td><span style="--extent:100.00%">692.8700</span></td>
+<td>+27.4%</td></tr>
+<tr id="utf8_validate_16mb" data-result="behind"><th scope="row">utf8_validate_16mb</th>
+<td><span style="--extent:100.00%">1.8288</span></td>
+<td><span style="--extent:85.97%">1.5722</span></td>
+<td><strong style="--extent:81.80%">1.4959</strong></td>
+<td>+22.3%</td></tr>
 <tr id="bytes_eq" data-result="behind"><th scope="row">bytes_eq</th>
-<td><span style="--extent:65.90%">1.1682</span></td>
-<td><span style="--extent:100.00%">1.7729</span></td>
-<td><strong style="--extent:63.24%">1.1212</strong></td>
-<td>+4.2%</td></tr>
-<tr id="vec_sum_i64" data-result="behind"><th scope="row">vec_sum_i64</th>
-<td><span style="--extent:82.49%">3.2589</span></td>
-<td><span style="--extent:100.00%">3.9509</span></td>
-<td><strong style="--extent:80.06%">3.1631</strong></td>
-<td>+3.0%</td></tr>
-<tr id="blake3_16mb" data-result="ahead"><th scope="row">blake3_16mb</th>
-<td><strong style="--extent:77.36%">6.7105</strong></td>
-<td><span style="--extent:100.00%">8.6742</span></td>
-<td><span style="--extent:78.71%">6.8275</span></td>
-<td>−1.7%</td></tr>
+<td><span style="--extent:92.97%">1.1421</span></td>
+<td><strong style="--extent:78.18%">0.9604</strong></td>
+<td><span style="--extent:100.00%">1.2285</span></td>
+<td>+18.9%</td></tr>
+<tr id="sha256_16mb" data-result="behind"><th scope="row">sha256_16mb</th>
+<td><span style="--extent:97.22%">15.0952</span></td>
+<td><span style="--extent:100.00%">15.5264</span></td>
+<td><strong style="--extent:84.65%">13.1439</strong></td>
+<td>+14.8%</td></tr>
+<tr id="hex_encode" data-result="behind"><th scope="row">hex_encode</th>
+<td><span style="--extent:78.41%">0.2099</span></td>
+<td><strong style="--extent:71.09%">0.1903</strong></td>
+<td><span style="--extent:100.00%">0.2676</span></td>
+<td>+10.3%</td></tr>
+<tr id="service_dispatch" data-result="behind"><th scope="row">service_dispatch</th>
+<td><span style="--extent:91.13%">11.9650</span></td>
+<td><span style="--extent:100.00%">13.1299</span></td>
+<td><strong style="--extent:83.35%">10.9436</strong></td>
+<td>+9.3%</td></tr>
+<tr id="map_insert_u64" data-result="behind"><th scope="row">map_insert_u64</th>
+<td><span style="--extent:26.53%">54.5789</span></td>
+<td><strong style="--extent:25.73%">52.9157</strong></td>
+<td><span style="--extent:100.00%">205.6970</span></td>
+<td>+3.1%</td></tr>
+<tr id="blake3_16mb" data-result="behind"><th scope="row">blake3_16mb</th>
+<td><span style="--extent:66.03%">7.4721</span></td>
+<td><span style="--extent:100.00%">11.3170</span></td>
+<td><strong style="--extent:64.60%">7.3112</strong></td>
+<td>+2.2%</td></tr>
 <tr id="u64_to_str" data-result="ahead"><th scope="row">u64_to_str</th>
-<td><strong style="--extent:92.75%">65.3540</strong></td>
-<td><span style="--extent:94.50%">66.5816</span></td>
-<td><span style="--extent:100.00%">70.4589</span></td>
-<td>−1.8%</td></tr>
-<tr id="sha256_16mb" data-result="ahead"><th scope="row">sha256_16mb</th>
-<td><strong style="--extent:96.48%">15.6513</strong></td>
-<td><span style="--extent:99.08%">16.0729</span></td>
-<td><span style="--extent:100.00%">16.2230</span></td>
+<td><strong style="--extent:94.10%">66.2520</strong></td>
+<td><span style="--extent:96.61%">68.0144</span></td>
+<td><span style="--extent:100.00%">70.4026</span></td>
 <td>−2.6%</td></tr>
-<tr id="service_dispatch" data-result="ahead"><th scope="row">service_dispatch</th>
-<td><strong style="--extent:91.78%">12.5963</strong></td>
-<td><span style="--extent:100.00%">13.7247</span></td>
-<td><span style="--extent:94.85%">13.0178</span></td>
-<td>−3.2%</td></tr>
-<tr id="str_split_lines" data-result="ahead"><th scope="row">str_split_lines</th>
-<td><strong style="--extent:85.13%">1.3970</strong></td>
-<td><span style="--extent:100.00%">1.6410</span></td>
-<td><span style="--extent:93.72%">1.5379</span></td>
-<td>−9.2%</td></tr>
-<tr id="str_join" data-result="ahead" data-led-twice><th scope="row">str_join</th>
-<td><strong style="--extent:75.81%">24.6414</strong></td>
-<td><span style="--extent:100.00%">32.5041</span></td>
-<td><span style="--extent:85.02%">27.6341</span></td>
-<td>−10.8%</td></tr>
-<tr id="str_to_u64" data-result="ahead"><th scope="row">str_to_u64</th>
-<td><strong style="--extent:44.09%">2.0415</strong></td>
-<td><span style="--extent:50.04%">2.3169</span></td>
-<td><span style="--extent:100.00%">4.6300</span></td>
-<td>−11.9%</td></tr>
 <tr id="search" data-result="ahead"><th scope="row">bytes_find_any</th>
-<td><strong style="--extent:73.46%">15.8340</strong></td>
-<td><span style="--extent:83.40%">17.9771</span></td>
-<td><span style="--extent:100.00%">21.5552</span></td>
-<td>−11.9%</td></tr>
+<td><strong style="--extent:69.48%">16.3238</strong></td>
+<td><span style="--extent:71.93%">16.8989</span></td>
+<td><span style="--extent:100.00%">23.4944</span></td>
+<td>−3.4%</td></tr>
+<tr id="str_join" data-result="ahead" data-led-twice><th scope="row">str_join</th>
+<td><strong style="--extent:90.79%">30.7915</strong></td>
+<td><span style="--extent:97.23%">32.9758</span></td>
+<td><span style="--extent:100.00%">33.9168</span></td>
+<td>−6.6%</td></tr>
 <tr id="particles" data-result="ahead"><th scope="row">particles</th>
-<td><strong style="--extent:17.41%">124.6697</strong></td>
-<td><span style="--extent:20.16%">144.3810</span></td>
-<td><span style="--extent:100.00%">716.2704</span></td>
-<td>−13.7%</td></tr>
-<tr id="memory" data-result="ahead" data-led-twice><th scope="row">alloc_churn_mixed</th>
-<td><strong style="--extent:77.84%">37.5658</strong></td>
-<td><span style="--extent:95.39%">46.0348</span></td>
-<td><span style="--extent:100.00%">48.2619</span></td>
-<td>−18.4%</td></tr>
-<tr id="utf8_validate_16mb" data-result="ahead"><th scope="row">utf8_validate_16mb</th>
-<td><strong style="--extent:67.34%">1.1849</strong></td>
-<td><span style="--extent:100.00%">1.7596</span></td>
-<td><span style="--extent:87.02%">1.5311</span></td>
-<td>−22.6%</td></tr>
-<tr id="hex_decode" data-result="ahead" data-led-twice><th scope="row">hex_decode</th>
-<td><strong style="--extent:51.47%">0.2490</strong></td>
-<td><span style="--extent:68.24%">0.3302</span></td>
-<td><span style="--extent:100.00%">0.4838</span></td>
-<td>−24.6%</td></tr>
-<tr id="nbody" data-result="ahead" data-led-twice><th scope="row">nbody</th>
-<td><strong style="--extent:52.28%">91.6102</strong></td>
-<td><span style="--extent:78.13%">136.9178</span></td>
-<td><span style="--extent:100.00%">175.2392</span></td>
-<td>−33.1%</td></tr>
+<td><strong style="--extent:18.96%">137.3383</strong></td>
+<td><span style="--extent:20.73%">150.2019</span></td>
+<td><span style="--extent:100.00%">724.4404</span></td>
+<td>−8.6%</td></tr>
+<tr id="vec_push" data-result="ahead" data-led-twice><th scope="row">vec_push</th>
+<td><strong style="--extent:21.00%">3.8385</strong></td>
+<td><span style="--extent:23.55%">4.3048</span></td>
+<td><span style="--extent:100.00%">18.2794</span></td>
+<td>−10.8%</td></tr>
+<tr id="vec_push_pop" data-result="ahead" data-led-twice><th scope="row">vec_push_pop</th>
+<td><strong style="--extent:21.73%">6.2030</strong></td>
+<td><span style="--extent:25.56%">7.2960</span></td>
+<td><span style="--extent:100.00%">28.5499</span></td>
+<td>−15.0%</td></tr>
+<tr id="vec_sort_str" data-result="ahead" data-led-twice><th scope="row">vec_sort_str</th>
+<td><strong style="--extent:61.33%">4.2969</strong></td>
+<td><span style="--extent:75.03%">5.2566</span></td>
+<td><span style="--extent:100.00%">7.0061</span></td>
+<td>−18.3%</td></tr>
+<tr id="map_count_words" data-result="ahead" data-led-twice><th scope="row">map_count_words</th>
+<td><strong style="--extent:51.72%">14.5158</strong></td>
+<td><span style="--extent:100.00%">28.0640</span></td>
+<td><span style="--extent:67.50%">18.9440</span></td>
+<td>−23.4%</td></tr>
 <tr id="map_u64_lookup" data-result="ahead"><th scope="row">map_u64_lookup</th>
-<td><strong style="--extent:36.22%">0.6824</strong></td>
-<td><span style="--extent:56.29%">1.0606</span></td>
-<td><span style="--extent:100.00%">1.8842</span></td>
-<td>−35.7%</td></tr>
-<tr id="bitset_and" data-result="ahead"><th scope="row">bitset_and</th>
-<td><strong style="--extent:47.11%">0.0486</strong></td>
-<td><span style="--extent:76.34%">0.0788</span></td>
-<td><span style="--extent:100.00%">0.1032</span></td>
-<td>−38.3%</td></tr>
+<td><strong style="--extent:16.19%">0.9204</strong></td>
+<td><span style="--extent:21.42%">1.2181</span></td>
+<td><span style="--extent:100.00%">5.6855</span></td>
+<td>−24.4%</td></tr>
+<tr id="hex_decode" data-result="ahead" data-led-twice><th scope="row">hex_decode</th>
+<td><strong style="--extent:49.67%">0.2980</strong></td>
+<td><span style="--extent:66.17%">0.3971</span></td>
+<td><span style="--extent:100.00%">0.6001</span></td>
+<td>−24.9%</td></tr>
 <tr id="bytes_push" data-result="ahead" data-led-twice><th scope="row">bytes_push</th>
-<td><strong style="--extent:40.63%">2.0145</strong></td>
-<td><span style="--extent:72.47%">3.5937</span></td>
-<td><span style="--extent:100.00%">4.9587</span></td>
-<td>−43.9%</td></tr>
+<td><strong style="--extent:43.43%">2.0679</strong></td>
+<td><span style="--extent:60.32%">2.8720</span></td>
+<td><span style="--extent:100.00%">4.7615</span></td>
+<td>−28.0%</td></tr>
+<tr id="str_split_lines" data-result="ahead"><th scope="row">str_split_lines</th>
+<td><strong style="--extent:62.63%">1.0655</strong></td>
+<td><span style="--extent:88.94%">1.5131</span></td>
+<td><span style="--extent:100.00%">1.7012</span></td>
+<td>−29.6%</td></tr>
+<tr id="memory" data-result="ahead" data-led-twice><th scope="row">alloc_churn_mixed</th>
+<td><strong style="--extent:54.45%">26.0151</strong></td>
+<td><span style="--extent:100.00%">47.7767</span></td>
+<td><span style="--extent:80.93%">38.6649</span></td>
+<td>−32.7%</td></tr>
+<tr id="str_to_u64" data-result="ahead"><th scope="row">str_to_u64</th>
+<td><strong style="--extent:34.30%">1.9597</strong></td>
+<td><span style="--extent:51.13%">2.9212</span></td>
+<td><span style="--extent:100.00%">5.7138</span></td>
+<td>−32.9%</td></tr>
+<tr id="array-reuse" data-result="ahead"><th scope="row">arena_alloc_20k</th>
+<td><strong style="--extent:61.63%">0.6797</strong></td>
+<td><span style="--extent:92.79%">1.0233</span></td>
+<td><span style="--extent:100.00%">1.1028</span></td>
+<td>−33.6%</td></tr>
+<tr id="nbody" data-result="ahead" data-led-twice><th scope="row">nbody</th>
+<td><strong style="--extent:50.13%">84.2375</strong></td>
+<td><span style="--extent:79.74%">133.9975</span></td>
+<td><span style="--extent:100.00%">168.0516</span></td>
+<td>−37.1%</td></tr>
+<tr id="vec_sum_i64" data-result="ahead"><th scope="row">vec_sum_i64</th>
+<td><strong style="--extent:60.78%">2.4685</strong></td>
+<td><span style="--extent:98.47%">3.9991</span></td>
+<td><span style="--extent:100.00%">4.0612</span></td>
+<td>−38.3%</td></tr>
+<tr id="bitset_and" data-result="ahead"><th scope="row">bitset_and</th>
+<td><strong style="--extent:41.32%">0.0948</strong></td>
+<td><span style="--extent:98.00%">0.2249</span></td>
+<td><span style="--extent:100.00%">0.2295</span></td>
+<td>−57.8%</td></tr>
+<tr id="diff_10k" data-result="ahead" data-led-twice><th scope="row">diff_10k</th>
+<td><strong style="--extent:30.14%">4.8137</strong></td>
+<td><span style="--extent:71.70%">11.4526</span></td>
+<td><span style="--extent:100.00%">15.9730</span></td>
+<td>−58.0%</td></tr>
 <tr id="closure_hof_chain" data-result="ahead"><th scope="row">closure_hof_chain</th>
-<td><strong style="--extent:38.42%">0.9614</strong></td>
-<td><span style="--extent:88.79%">2.2219</span></td>
-<td><span style="--extent:100.00%">2.5025</span></td>
-<td>−56.7%</td></tr>
+<td><strong style="--extent:32.65%">0.7225</strong></td>
+<td><span style="--extent:90.61%">2.0050</span></td>
+<td><span style="--extent:100.00%">2.2129</span></td>
+<td>−64.0%</td></tr>
 <tr id="json_parse" data-result="ahead" data-led-twice><th scope="row">json_parse</th>
-<td><strong style="--extent:6.37%">2.4483</strong></td>
-<td><span style="--extent:19.71%">7.5799</span></td>
-<td><span style="--extent:100.00%">38.4629</span></td>
-<td>−67.7%</td></tr>
+<td><strong style="--extent:5.99%">3.5916</strong></td>
+<td><span style="--extent:23.39%">14.0254</span></td>
+<td><span style="--extent:100.00%">59.9576</span></td>
+<td>−74.4%</td></tr>
 <tr id="str_push" data-result="ahead" data-led-twice><th scope="row">str_push</th>
-<td><strong style="--extent:17.32%">0.1976</strong></td>
-<td><span style="--extent:100.00%">1.1409</span></td>
-<td><span style="--extent:77.95%">0.8893</span></td>
-<td>−77.8%</td></tr>
+<td><strong style="--extent:11.88%">0.1626</strong></td>
+<td><span style="--extent:100.00%">1.3682</span></td>
+<td><span style="--extent:59.24%">0.8106</span></td>
+<td>−79.9%</td></tr>
 <tr id="vec_index_write" data-result="ahead"><th scope="row">vec_index_write</th>
-<td><strong style="--extent:15.41%">0.3452</strong></td>
-<td><span style="--extent:100.00%">2.2399</span></td>
-<td><span style="--extent:90.31%">2.0230</span></td>
-<td>−82.9%</td></tr>
+<td><strong style="--extent:9.67%">0.1696</strong></td>
+<td><span style="--extent:100.00%">1.7533</span></td>
+<td><span style="--extent:94.09%">1.6497</span></td>
+<td>−89.7%</td></tr>
 </tbody></table></div>
 </div>
-<details class="rivals" id="repeat"><summary>Repeat on one CPU · Vela led both runs on 7 of 11 workloads</summary>
+<details class="rivals" id="repeat"><summary>Repeat on one CPU · Vela led both runs on 12 of 23 workloads</summary>
 <p>We ran the same three programs in each order twice on one logical CPU. A workload counts above only if Vela had a lower median than both Blood and Rust in the full run and in this repeat.</p>
-<p><code>hex_decode</code> · <code>str_push</code> · <code>str_join</code> · <code>bytes_push</code> · <code>alloc_churn_mixed</code> · <code>nbody</code> · <code>json_parse</code></p>
+<p><code>map_count_words</code> · <code>vec_sort_str</code> · <code>diff_10k</code> · <code>alloc_churn_mixed</code> · <code>nbody</code> · <code>hex_decode</code> · <code>str_push</code> · <code>str_join</code> · <code>bytes_push</code> · <code>vec_push</code> · <code>vec_push_pop</code> · <code>json_parse</code></p>
 <p>The gap compares Vela with the faster rival in the repeat. Select a workload to see its time in the full run.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="One CPU elapsed medians in milliseconds">
 <table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th><th scope="col">Vela gap</th></tr></thead><tbody>
-<tr><th scope="row"><a href="#array-reuse">arena_alloc_20k</a></th>
-<td><span style="--extent:95.53%">0.5750</span></td>
-<td><span style="--extent:100.00%">0.6019</span></td>
-<td><strong style="--extent:88.35%">0.5318</strong></td>
-<td>+8.1%</td></tr>
-<tr><th scope="row"><a href="#vec_push_pop">vec_push_pop</a></th>
-<td><strong style="--extent:24.53%">5.9155</strong></td>
-<td><span style="--extent:27.18%">6.5541</span></td>
-<td><span style="--extent:100.00%">24.1159</span></td>
-<td>−9.7%</td></tr>
-<tr><th scope="row"><a href="#str_join">str_join</a></th>
-<td><strong style="--extent:79.22%">21.0572</strong></td>
-<td><span style="--extent:100.00%">26.5815</span></td>
-<td><span style="--extent:90.38%">24.0242</span></td>
-<td>−12.3%</td></tr>
-<tr><th scope="row"><a href="#hex_decode">hex_decode</a></th>
-<td><strong style="--extent:36.73%">0.3275</strong></td>
-<td><span style="--extent:45.99%">0.4100</span></td>
-<td><span style="--extent:100.00%">0.8916</span></td>
-<td>−20.1%</td></tr>
-<tr><th scope="row"><a href="#memory">alloc_churn_mixed</a></th>
-<td><strong style="--extent:62.71%">29.0873</strong></td>
-<td><span style="--extent:100.00%">46.3833</span></td>
-<td><span style="--extent:80.72%">37.4416</span></td>
-<td>−22.3%</td></tr>
+<tr><th scope="row"><a href="#interner_100k">interner_100k</a></th>
+<td><span style="--extent:53.69%">15.8025</span></td>
+<td><strong style="--extent:9.33%">2.7472</strong></td>
+<td><span style="--extent:100.00%">29.4330</span></td>
+<td>+475.2%</td></tr>
+<tr><th scope="row"><a href="#map_str_insert">map_str_insert</a></th>
+<td><span style="--extent:68.75%">26.6746</span></td>
+<td><strong style="--extent:21.43%">8.3126</strong></td>
+<td><span style="--extent:100.00%">38.7983</span></td>
+<td>+220.9%</td></tr>
+<tr><th scope="row"><a href="#ast_enum_fold">ast_enum_fold</a></th>
+<td><span style="--extent:100.00%">12.5045</span></td>
+<td><strong style="--extent:41.62%">5.2049</strong></td>
+<td><span style="--extent:41.74%">5.2194</span></td>
+<td>+140.2%</td></tr>
+<tr><th scope="row"><a href="#fails_propagate">fails_propagate</a></th>
+<td><span style="--extent:100.00%">14.1480</span></td>
+<td><span style="--extent:47.99%">6.7897</span></td>
+<td><strong style="--extent:46.43%">6.5691</strong></td>
+<td>+115.4%</td></tr>
+<tr><th scope="row"><a href="#nested_map_vec_mut">nested_map_vec_mut</a></th>
+<td><span style="--extent:100.00%">32.8623</span></td>
+<td><strong style="--extent:55.70%">18.3039</strong></td>
+<td><span style="--extent:63.59%">20.8973</span></td>
+<td>+79.5%</td></tr>
+<tr><th scope="row"><a href="#vec_sort_u64">vec_sort_u64</a></th>
+<td><span style="--extent:72.00%">2.7890</span></td>
+<td><strong style="--extent:43.32%">1.6781</strong></td>
+<td><span style="--extent:100.00%">3.8738</span></td>
+<td>+66.2%</td></tr>
+<tr><th scope="row"><a href="#hashmap">hashmap</a></th>
+<td><span style="--extent:100.00%">68.0391</span></td>
+<td><span style="--extent:72.50%">49.3275</span></td>
+<td><strong style="--extent:65.03%">44.2437</strong></td>
+<td>+53.8%</td></tr>
+<tr><th scope="row"><a href="#wire_varint_codec">wire_varint_codec</a></th>
+<td><span style="--extent:100.00%">22.8499</span></td>
+<td><strong style="--extent:73.75%">16.8515</strong></td>
+<td><span style="--extent:84.83%">19.3824</span></td>
+<td>+35.6%</td></tr>
 <tr><th scope="row"><a href="#hex_encode">hex_encode</a></th>
-<td><strong style="--extent:26.09%">0.1490</strong></td>
-<td><span style="--extent:34.02%">0.1943</span></td>
-<td><span style="--extent:100.00%">0.5713</span></td>
-<td>−23.3%</td></tr>
-<tr><th scope="row"><a href="#nbody">nbody</a></th>
-<td><strong style="--extent:46.72%">82.7583</strong></td>
-<td><span style="--extent:68.79%">121.8436</span></td>
-<td><span style="--extent:100.00%">177.1356</span></td>
-<td>−32.1%</td></tr>
+<td><span style="--extent:47.51%">0.1703</span></td>
+<td><strong style="--extent:41.42%">0.1484</strong></td>
+<td><span style="--extent:100.00%">0.3584</span></td>
+<td>+14.7%</td></tr>
+<tr><th scope="row"><a href="#map_insert_u64">map_insert_u64</a></th>
+<td><span style="--extent:31.67%">58.6408</span></td>
+<td><strong style="--extent:28.85%">53.4126</strong></td>
+<td><span style="--extent:100.00%">185.1693</span></td>
+<td>+9.8%</td></tr>
+<tr><th scope="row"><a href="#array-reuse">arena_alloc_20k</a></th>
+<td><span style="--extent:100.00%">0.5313</span></td>
+<td><strong style="--extent:92.45%">0.4911</strong></td>
+<td><span style="--extent:96.67%">0.5136</span></td>
+<td>+8.2%</td></tr>
+<tr><th scope="row"><a href="#str_join">str_join</a></th>
+<td><strong style="--extent:77.72%">23.1771</strong></td>
+<td><span style="--extent:100.00%">29.8223</span></td>
+<td><span style="--extent:83.70%">24.9624</span></td>
+<td>−7.2%</td></tr>
+<tr><th scope="row"><a href="#vec_push_pop">vec_push_pop</a></th>
+<td><strong style="--extent:23.98%">5.6407</strong></td>
+<td><span style="--extent:26.49%">6.2303</span></td>
+<td><span style="--extent:100.00%">23.5180</span></td>
+<td>−9.5%</td></tr>
+<tr><th scope="row"><a href="#map_count_words">map_count_words</a></th>
+<td><strong style="--extent:77.66%">17.5256</strong></td>
+<td><span style="--extent:100.00%">22.5662</span></td>
+<td><span style="--extent:87.87%">19.8300</span></td>
+<td>−11.6%</td></tr>
+<tr><th scope="row"><a href="#memory">alloc_churn_mixed</a></th>
+<td><strong style="--extent:63.87%">27.2644</strong></td>
+<td><span style="--extent:100.00%">42.6882</span></td>
+<td><span style="--extent:76.88%">32.8184</span></td>
+<td>−16.9%</td></tr>
 <tr><th scope="row"><a href="#vec_push">vec_push</a></th>
-<td><strong style="--extent:12.43%">2.4586</strong></td>
-<td><span style="--extent:20.16%">3.9874</span></td>
-<td><span style="--extent:100.00%">19.7833</span></td>
-<td>−38.3%</td></tr>
+<td><strong style="--extent:15.57%">3.7528</strong></td>
+<td><span style="--extent:19.37%">4.6698</span></td>
+<td><span style="--extent:100.00%">24.1033</span></td>
+<td>−19.6%</td></tr>
+<tr><th scope="row"><a href="#nbody">nbody</a></th>
+<td><strong style="--extent:50.54%">85.3455</strong></td>
+<td><span style="--extent:71.98%">121.5599</span></td>
+<td><span style="--extent:100.00%">168.8740</span></td>
+<td>−29.8%</td></tr>
+<tr><th scope="row"><a href="#hex_decode">hex_decode</a></th>
+<td><strong style="--extent:40.70%">0.2571</strong></td>
+<td><span style="--extent:60.74%">0.3837</span></td>
+<td><span style="--extent:100.00%">0.6317</span></td>
+<td>−33.0%</td></tr>
+<tr><th scope="row"><a href="#vec_sort_str">vec_sort_str</a></th>
+<td><strong style="--extent:43.58%">1.8381</strong></td>
+<td><span style="--extent:77.26%">3.2582</span></td>
+<td><span style="--extent:100.00%">4.2173</span></td>
+<td>−43.6%</td></tr>
+<tr><th scope="row"><a href="#diff_10k">diff_10k</a></th>
+<td><strong style="--extent:39.82%">3.4452</strong></td>
+<td><span style="--extent:84.74%">7.3320</span></td>
+<td><span style="--extent:100.00%">8.6525</span></td>
+<td>−53.0%</td></tr>
 <tr><th scope="row"><a href="#json_parse">json_parse</a></th>
-<td><strong style="--extent:8.66%">3.7072</strong></td>
-<td><span style="--extent:19.97%">8.5483</span></td>
-<td><span style="--extent:100.00%">42.8051</span></td>
-<td>−56.6%</td></tr>
+<td><strong style="--extent:8.24%">3.7118</strong></td>
+<td><span style="--extent:23.01%">10.3692</span></td>
+<td><span style="--extent:100.00%">45.0660</span></td>
+<td>−64.2%</td></tr>
 <tr><th scope="row"><a href="#bytes_push">bytes_push</a></th>
-<td><strong style="--extent:13.44%">0.5211</strong></td>
-<td><span style="--extent:61.30%">2.3776</span></td>
-<td><span style="--extent:100.00%">3.8785</span></td>
-<td>−78.1%</td></tr>
+<td><strong style="--extent:14.78%">0.5275</strong></td>
+<td><span style="--extent:60.79%">2.1694</span></td>
+<td><span style="--extent:100.00%">3.5687</span></td>
+<td>−75.7%</td></tr>
 <tr><th scope="row"><a href="#str_push">str_push</a></th>
-<td><strong style="--extent:18.41%">0.1707</strong></td>
-<td><span style="--extent:100.00%">0.9275</span></td>
-<td><span style="--extent:88.74%">0.8231</span></td>
-<td>−79.3%</td></tr>
+<td><strong style="--extent:13.59%">0.1655</strong></td>
+<td><span style="--extent:100.00%">1.2180</span></td>
+<td><span style="--extent:77.57%">0.9448</span></td>
+<td>−82.5%</td></tr>
 </tbody></table></div>
 </details>
 <!-- end measured builds -->
- <div class="caption"><span>Median elapsed time · milliseconds</span><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-direct/README.md">Raw data and repeat ↗</a></div>
+ <div class="caption"><span>Median elapsed time · milliseconds</span><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-collections/README.md">Raw data and repeat ↗</a></div>
 </section>
 <section id="method">
  <div><p class="label">Field notes &nbsp; / &nbsp; 01–03</p><h2>Method.</h2></div>
@@ -335,11 +395,11 @@
  <p>We ran optimized Vela 0.9.0-dev, Blood 0.0.24 and Rust 1.101.0 programs one at a time on a shared AMD EPYC 9V74 running Linux. We used the tasks on <a href="https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159">Blood’s benchmark page</a> and reran the programs here. Hardware, tool versions and measurement boundaries affect the results.</p>
  <h3>02 &nbsp; Reading the bars</h3>
  <p>In the comparison charts, each row starts at zero and ends at its largest value. The seven public suites include process startup and input handling in the timed rows. The native table uses medians of the five passes inside each process. The samples view shows the spread. Expand a comparison to see how much more (+) or less (−) time or space the Vela build used relative to each other program. Small gaps can reverse on another run. The two CLI tasks each have two specialist comparisons. We show them separately and use the same underlying samples.</p>
- <p>For the 41 native workloads, we ran the three programs in all six orders. Each process measured five passes. We repeated eleven workloads on one logical CPU in all six orders twice. The repeat includes both appending to a vector and draining it, so a change that helps writes can also be checked against reads. The <a href="../docs/measurements.html#linux-09">strict CPU results</a> use a separate protocol.</p>
+ <p>For the 41 native workloads, we ran the three programs in all six orders. Each process measured five passes. We repeated 23 workloads on one logical CPU in all six orders twice. For <code>diff_10k</code>, Vela checks that all matching lines are unique and in order, then marks the gaps directly. Blood and Rust use the Myers algorithm. The repeat includes both appending to a vector and draining it, so a change that helps writes can also be checked against reads. The <a href="../docs/measurements.html#linux-09">strict CPU results</a> use a separate protocol.</p>
  <p>Earlier runtime experiments recorded <a id="packet-reuse" href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#packet-batches">packet batches</a>, <a id="process-cpu" href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#whole-process-cpu-time">whole-process CPU time</a> and <a id="page-faults" href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#minor-page-faults">minor page faults</a>.</p>
  <h3>03 &nbsp; What the results cover</h3>
  <p>Some programs call external libraries. Their labels identify the adapter. The size comparison counts the entire compressed module. These observations are separate from our <a href="../docs/measurements.html#linux-09">strict CPU tests</a>, which require a repeatable advantage of at least 3% against each rival.</p>
- <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-direct">Raw data ↗</a></div>
+ <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-collections">Raw data ↗</a></div>
  </div>
 </section>
 </main>

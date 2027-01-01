@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-direct")
+CURRENT = REPORTS.with_name("v0.9-linux-collections")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -553,6 +553,9 @@ def native_table(full, repeat):
     workloads = {
         "hex_encode", "hex_decode", "str_push", "str_join", "bytes_push", "vec_push",
         "vec_push_pop", "arena_alloc_20k", "alloc_churn_mixed", "nbody", "json_parse",
+        "interner_100k", "map_str_insert", "map_count_words", "map_insert_u64",
+        "nested_map_vec_mut", "hashmap", "vec_sort_str", "vec_sort_u64",
+        "wire_varint_codec", "diff_10k", "ast_enum_fold", "fails_propagate",
     }
     require(repeat["cases"].keys() == workloads <= report["cases"].keys(), "repeat suite")
     leads = []
