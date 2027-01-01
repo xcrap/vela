@@ -1,9 +1,10 @@
 //! The same loops as examples/gpu/matrix/linear.vel, on one thread or spread
 //! over several. See ../../PROTOCOL.md for the arguments and the output.
 //!
-//! `productByRows` is an extra reference for `product`. It adds the same terms to
-//! each element in the same order, so the bits are identical, but it walks both
-//! inputs along their rows, which a CPU can vectorize and cache.
+//! `productByRows` and `productWordsByRows` are extra references for `product` and
+//! `productWords`. They add the same terms to each element in the same order, so
+//! the bits are identical, but they walk both inputs along their rows, which a
+//! CPU can vectorize and cache.
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -119,6 +120,20 @@ fn product_words(a: &[u32], b: &[u32], inner: usize, cols: usize, out: &mut [u32
     });
 }
 
+fn product_words_by_rows(a: &[u32], b: &[u32], inner: usize, cols: usize, out: &mut [u32], threads: usize) {
+    split(out, cols, threads, |first, part| {
+        for (i, line) in part.chunks_exact_mut(cols.max(1)).enumerate() {
+            let row = &a[(first + i) * inner..][..inner];
+            line.fill(0);
+            for (k, a) in row.iter().enumerate() {
+                for (out, b) in line.iter_mut().zip(&b[k * cols..][..cols]) {
+                    *out = out.wrapping_add(a.wrapping_mul(*b));
+                }
+            }
+        }
+    });
+}
+
 fn measure<T>(reps: usize, out: &mut [T], mut prepare: impl FnMut(&mut [T]), mut work: impl FnMut(&mut [T])) {
     for _ in 0..reps {
         prepare(out);
@@ -176,10 +191,11 @@ fn main() {
             measure(reps, &mut out, |_| (), |out| transpose(&a, n, n, out, threads));
             checksum(out.iter().map(|x| x.to_bits()))
         }
-        "productWords" => {
+        "productWords" | "productWordsByRows" => {
             let (a, b) = (words(6, n * n), words(7, n * n));
             let mut out = vec![0; n * n];
-            measure(reps, &mut out, |_| (), |out| product_words(&a, &b, n, n, out, threads));
+            let work = if name == "productWords" { product_words } else { product_words_by_rows };
+            measure(reps, &mut out, |_| (), |out| work(&a, &b, n, n, out, threads));
             checksum(out.iter().copied())
         }
         _ => {
