@@ -210,10 +210,11 @@ fn packDistance(at: u64, entry: u64, reach: u64) -> u64 {
     return d
 }
 
-// Replace the rows in packFound with matches: distance and length << 16, or
-// zero. Of the matches with the most equal bytes among the first 16, the
-// nearest wins. Needs 16 bytes of input after every position. With a stride of
-// one, odd positions only try their newest candidate and stop at 8 bytes.
+// Replace the rows in packFound with matches: distance, length << 16 and the
+// equal bytes before both ends << 32, or zero. Of the matches with the most
+// equal bytes among the first 16, the nearest wins. Needs 16 bytes of input
+// after every position. With a stride of one, odd positions only try their
+// newest candidate and stop at 8 bytes.
 fn packSearch(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
     slot = packFound
     i = 0
@@ -224,6 +225,7 @@ fn packSearch(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
         if reach > packWindow { reach = packWindow }
         best = 0
         far = 0
+        back = 0
         if reach != 0 {
             if stride == 1 && i % 2 == 1 {
                 far = packDistance(at, row & 65535, reach)
@@ -242,10 +244,13 @@ fn packSearch(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
                     if limit > 258 { limit = 258 }
                     best = packSame(data, at - far, at, limit)
                 }
+                if at >= far + 16 {
+                    while back < 16 && back + best < 258 && data[at - 1 - back] == data[at - 1 - back - far] { back = back + 1 }
+                }
             }
         }
-        found = far | (best << 16)
-        if best < 3 { found = 0 }
+        found = far | (best << 16) | (back << 32)
+        if best < 3 || (best == 3 && far > 4096) { found = 0 }
         work[slot] = found
         slot = slot + 1
         i = i + stride
@@ -331,7 +336,13 @@ fn packDeep(data: u8[], mut work: u64[], from: u64, count: u64, enough: u64) {
                 }
             }
         }
-        if best > 3 && (best > size || (best == size && far < old & 65535)) { work[packFound + i] = far | (best << 16) }
+        if best > 3 && (best > size || (best == size && far < old & 65535)) {
+            back = 0
+            if at >= far + 16 {
+                while back < 16 && back + best < 258 && data[at - 1 - back] == data[at - 1 - back - far] { back = back + 1 }
+            }
+            work[packFound + i] = far | (best << 16) | (back << 32)
+        }
     }
 }
 
@@ -457,16 +468,15 @@ fn packCharge(total: u64, count: u64, extra: u64) -> u64 {
 
 // Find the cheapest way through a segment, backwards from its end. A word of
 // packCosts is the price from there to the end, then the match length and
-// distance to take, or zero and the number of literals up to the next match.
-// Each position considers a literal, its own match, and the match held from a
-// later search, in full or one byte shorter. That one grows backwards for as
-// long as the bytes before it are equal, until a match at least as long takes
-// its place. With a stride of one, the short matches at odd positions are
-// never held.
+// distance to take, or zero and the number of literals up to the next match. Each position considers a literal,
+// its own match, and the match held from a later search that extends back over
+// it, in full or one byte shorter. A match at least as long takes its place.
+// With a stride of one, the short matches at odd positions are never held.
 fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
     choice = (1 << 25) - 1
     work[packCosts + count] = 0
     after = 0
+    start = count + 1
     end = 0
     far = 0
     farPrice = 0
@@ -477,12 +487,9 @@ fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
     while p != 0 {
         p = p - 1
         run = run + 1
-        at = from + p
-        best = after + work[packPrices + data[at]]
+        best = after + work[packPrices + data[from + p]]
         held = 0
-        if end != 0 {
-            if end - p < 259 && at >= far && data[at] == data[at - far] { held = end - p } else { end = 0 }
-        }
+        if p >= start { held = end - p }
         full = endCost + work[packPrices + 257 + held] + farPrice + (far | (held << 16))
         if full < best { best = full }
         if p % stride == 0 {
@@ -497,6 +504,8 @@ fn packChoose(data: u8[], mut work: u64[], from: u64, count: u64, stride: u64) {
                 if own < best { best = own }
                 if n >= held && (stride > 1 || p % 2 == 0) {
                     held = n
+                    start = 0
+                    if p > found >> 32 { start = p - (found >> 32) }
                     end = p + n
                     far = d
                     farPrice = price
