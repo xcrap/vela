@@ -1434,13 +1434,15 @@ class Updates(Case):
             "for i in 0..n { wide[w[i] >> 6] = wide[w[i] >> 6] | (1 << (w[i] & 63)) }": 1,
             "for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1)\n bins[i] = bins[i] - a[i] }": 2,
             "for x in a { bins[u64(x)] = bins[u64(x)] + u32(1) }": 1,
+            "for i in 0..n { wide[u64(a[i])] = wide[u64(a[i])] + 1 }": 1,
+            "for i in 0..n { j = w[i] % k\n wide[j] = w[i] + wide[j] - 7 }": 1,
         }.items():
             with self.subTest(loop):
                 plan = self.planned(loop)
                 name = "wide" if "wide" in loop else "bins"
                 self.assertEqual(plan.loops, [("work", "accepted", f"one dimension, first saves a copy of {name} because iterations may share its elements")])
                 text = plan.assembly.decode()
-                self.assertEqual(len(re.findall(r'^\s*\.ascii " *vela_change_', text, re.M)), calls)
+                self.assertEqual(len(re.findall(r'^\s*\.ascii " *vela_change_(?!halves)', text, re.M)), calls)
                 # The bridge saves an array that is read and changed.
                 self.assertRegex(plan.rewritten.decode(), rf"!vx_gpu_0\(.*, mut {name}[,)]")
                 self.assertEqual([flag & ~1 for flag in self.flags(plan)], [16])
@@ -1521,7 +1523,6 @@ class Updates(Case):
             "j = w[i]\n small[j] = u64(u32(small[j]) + u32(1)) & 255": "cannot prove that each iteration stores to its own element of small",
             "j = w[i]\n small[j] = small[j] | 1": "which the device cannot do for u8[]. Use u32[]",
             "j = w[i]\n g[j] = g[j] + f32(1.0)": "adds up f32 values in elements of g, and their sum depends on the order",
-            "j = w[i]\n wide[j] = wide[j] + 1": "adds up u64 values in elements of wide that iterations may share, which the device can do only for u32[]",
         }.items():
             with self.subTest(loop):
                 plan = self.planned(f"for i in 0..n {{ {loop} }}")

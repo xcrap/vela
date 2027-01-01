@@ -173,9 +173,6 @@ fn shared(
     t = b[g+1]
     if t == 27 { return "adds up f32 values in elements of " + name + ", and their sum depends on the order" }
     if t == 9 { return "combines values with elements of " + name + " that iterations may share, which the device cannot do for u8[]. Use u32[]" }
-    if t == 8 && op == 1 {
-        return "adds up u64 values in elements of " + name + " that iterations may share, which the device can do only for u32[]"
-    }
     for n in c[49]..c[50] {
         if !mentions(nodes, links, c, n, g) || indices.kindAt(nodes, n) != tree.kindSetIndex() { continue }
         found = update(nodes, links, b, c, n)
