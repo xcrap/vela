@@ -198,6 +198,11 @@ class Generator:
         if pick < 0.26:
             count = const("u64", r.choice((0, 1, 5, 8, 16, 24, 31, 32, 33, 63, 64, 65))) if self.chance(0.7) else sub("u64")
             return ["bin", t, r.choice(("<<", ">>")), sub(t), count]
+        if pick < 0.27 and t == "u64" and self.loops:
+            # Nothing is left of the value, but it may still trap.
+            bytes_ = [a for a in self.arrays if a["element"] == "u8" and not a["store"]]
+            small = ["load", t, *(lambda a: (a["name"], self.index(a)))(r.choice(bytes_))] if bytes_ and self.chance(0.6) else self.risky(t)
+            return ["bin", t, r.choice(("<<", ">>")), small, const(t, r.choice((32, 40, 56, 60, 63)))]
         if pick < 0.36:
             right = sub(t)
             if not self.chance(self.danger):
@@ -298,6 +303,8 @@ class Generator:
             body += self.late_copy(r.choice(writes))
         if writes and self.chance(0.15):
             body += self.skipped_store(r.choice(writes))
+        if writes and self.chance(0.1):
+            body += self.risky_index(r.choice(writes))
         if depth < 2 and self.chance(0.15):
             body += self.counter_sum(r.choice(writes) if writes else None)
         own = [(name, t) for name, t, level in self.scope[mark:] if level == "local"]
@@ -409,33 +416,58 @@ class Generator:
         self.scope.append((y, "f32", "local"))
         return made
 
+    def risky(self, t):
+        """An expression that traps or becomes tiny in some iterations."""
+        r = self.random
+        found = [a for a in self.arrays if ELEMENT[a["element"]] == t and not a["store"]]
+        some, pick = var("u64", r.choice(("w", "m"))), r.random()
+        if found and pick < 0.45:
+            a = r.choice(found)
+            value = ["load", t, a["name"], binary("+", self.index(a), some)]
+            return binary("*", value, const(t, 0x3F000000)) if t == "f32" else value
+        if t == "f32":
+            return binary(r.choice("*/"), self.leaf(t), const(t, r.choice((0x3F000000, 0x3F400000))))
+        if pick < 0.75:
+            return binary(r.choice("/%"), self.leaf(t), some)
+        return ["cast", t, ["cast", "u32", binary("*", self.loops[0], var("u64", "p"))]]
+
     def skipped_store(self, array):
         """Something that may trap or become tiny, and then a store that often
         does not happen. Whoever tests only there forgets the first part."""
         r = self.random
-        name, t, pick = self.name("t"), r.choice(("u64", "f32")), r.random()
-        found = [a for a in self.arrays if ELEMENT[a["element"]] == t and not a["store"]]
-        some = var("u64", r.choice(("w", "m")))
-        if found and pick < 0.45:
-            a = r.choice(found)
-            value = ["load", t, a["name"], binary("+", self.index(a), some)]
-            if t == "f32":
-                value = binary("*", value, const(t, 0x3F000000))
-        elif t == "f32":
-            value = binary(r.choice("*/"), self.leaf(t), const(t, r.choice((0x3F000000, 0x3F400000))))
-        elif pick < 0.7:
-            value = binary(r.choice("/%"), self.leaf(t), some)
-        else:
-            value = ["cast", t, ["cast", "u32", binary("*", self.loops[0], var("u64", "p"))]]
-        made = [["let", name, value]]
+        made, t, shape = [], r.choice(("u64", "f32")), r.random()
+        store = ["store", array["name"], self.own(array), self.stored(array, 1)]
+        if shape < 0.5:
+            # The condition of the store is what goes wrong.
+            limit = const(t, r.choice((0, 0, 0x3F800000)) if t == "f32" else r.choice((0, 3, 1 << 40)))
+            test = ["cmp", "bool", r.choice(("==", "==", "<", ">", "!=")), self.risky(t), limit]
+            if self.chance(0.3):
+                test = [r.choice(("and", "or")), "bool", self.value("bool", 1), test]
+            other = ["store", array["name"], store[2], self.stored(array, 1)]
+            return [["if", test, [store], [other] if self.chance(0.25) else []]]
+        name = self.name("t")
+        made.append(["let", name, self.risky(t)])
         if self.chance(0.5):
             self.scope.append((name, t, "local"))
-        store = ["store", array["name"], self.own(array), self.stored(array, 1)]
-        if self.chance(0.6):
+        if shape < 0.8:
             made.append(["for", self.name("j"), const("u64", r.choice((0, 0, 1, 3))), var("u64", r.choice(("w", "m"))), [store]])
         else:
             made.append(["if", ["cmp", "bool", "==", var("u64", r.choice(("w", "m"))), const("u64", r.choice((2, 3, 5)))], [store], []])
         return made
+
+    def risky_index(self, array):
+        """A store whose index may trap. It stays among the elements that this
+        iteration owns, or the loop would not reach the device."""
+        r = self.random
+        offsets = array.get("offsets") or [0]
+        low, room = min(offsets), max(offsets) - min(offsets) + 1
+        store = ["store", array["name"], binary("+", self.own(array, low), binary("%", self.risky("u64"), const("u64", room))), self.stored(array, 1)]
+        pick = r.random()
+        if pick < 0.3:
+            return [store]
+        if pick < 0.65:
+            return [["if", self.value("bool", 1), [store], []]]
+        return [["for", self.name("j"), const("u64", r.choice((0, 1))), r.choice((var("u64", "w"), const("u64", 2))), [store]]]
 
     def counter_sum(self, array):
         """Add up a loop counter or what follows it. Metal's compiler knows
