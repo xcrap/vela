@@ -487,6 +487,24 @@ static void find_linear(void) {
     }
 }
 
+// The kernel remembers two bytes of a needle by its address. A later needle at
+// the same address must not inherit offsets that suit only the earlier one.
+static void find_reused(void) {
+    size_t n = 1 << 21;
+    uint8_t *p = guarded(n).low, *q = guarded(ROOM).high - 32;
+    memset(p, 'a', n);
+    memcpy(q - 8, &(word){32}, 8);
+    word view[3] = {n, (word)p, 0};
+    for (int round = 0; round < 4; ++round) {
+        memset(q, 'a', 32);
+        if (round & 1) q[31] = 'b'; else q[5] = 'q', q[6] = 'z';
+        word before = instructions(), got = call(k_find, (word)&view[1] | VIEW, 0, (word)q, 0, 0);
+        word used = instructions() - before;
+        if (got != n) fail("reused needle", p, n, q, 32, 0, got, n);
+        if (used > n) { fprintf(stderr, "a reused needle took %llu instructions\n", used); exit(1); }
+    }
+}
+
 int main(void) {
     parallel("find small", 131, find_small);
     parallel("find last", 131, find_last);
@@ -497,6 +515,7 @@ int main(void) {
     find_edges();
     bytes_edges();
     find_linear();
+    find_reused();
     printf("checks %llu\n", checks);
     return 0;
 }

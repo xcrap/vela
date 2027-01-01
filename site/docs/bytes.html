@@ -195,6 +195,18 @@
 <td>Returns the first matching byte offset at or after start. The needle is text. An empty needle matches a valid start. A miss or invalid start returns <code>data.len</code>.</td>
 </tr>
 <tr>
+<td><code>scan.findByte(data, start, byte)</code></td>
+<td>Returns the offset of the first equal byte at or after start, or <code>data.len</code>. Unlike a text needle the byte can be zero or above 127.</td>
+</tr>
+<tr>
+<td><code>scan.findLast(data, stop, byte)</code></td>
+<td>Returns the offset of the last equal byte before stop. A miss or a stop past the end returns <code>data.len</code>.</td>
+</tr>
+<tr>
+<td><code>scan.count(data, start, stop, byte)</code></td>
+<td>Counts equal bytes in the half-open range. An invalid range holds none.</td>
+</tr>
+<tr>
 <td><code>scan.lineLengths(data)</code></td>
 <td>Returns an owned word array of lengths in bytes. LF separates lines. A trailing LF ends the last line. CR counts as data. Empty input produces zero lines.</td>
 </tr>

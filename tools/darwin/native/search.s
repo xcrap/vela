@@ -341,36 +341,42 @@
 // Mula, "SIMD-friendly algorithms for substring searching". The first and
 // last byte serve until they let through a wrong candidate. Only then is it
 // worth looking for two rarer bytes. .Nchosen remembers them for the next
-// call with the same needle, one word for each needle: its address, then
-// the two offsets in a byte each. Any offsets inside the needle give the
-// right answer, so a stale word can only cost time. x7 is the address of
-// the word, or zero once the rarer bytes are in use.
+// call with the same needle, one word for each needle: the low half of its
+// address, the two offsets and the two bytes there. Any offsets inside the
+// needle give the right answer. Another needle at the same address has to
+// hold the same two bytes, so they are as rare as they were. x7 is the
+// address of the word, or zero once the rarer bytes are in use.
 .Npair:
     adrp x7, .Nchosen
     add x7, x7, :lo12:.Nchosen
     ubfx x0, x2, #4, #3
     add x7, x7, x0, lsl #3
     ldr x0, [x7]
-    sub x4, x3, #1
-    mov x16, #0
-    cmp x2, x0, lsr #16
+    sub x1, x3, #1
+    cmp w0, w2
     b.ne .Npair_ends
-    // A new needle may have taken the address of an old one.
-    ubfx x1, x0, #8, #8
-    and x0, x0, #255
-    cmp x1, x4
-    ccmp x0, x4, #2, ls
+    ubfx x16, x0, #32, #8
+    ubfx x4, x0, #40, #8
+    cmp x16, x1
+    ccmp x4, x1, #2, ls
     b.hi .Npair_ends
-    mov x16, x1
-    mov x4, x0
+    ldrb w11, [x2, x16]
+    ldrb w12, [x2, x4]
+    orr w13, w11, w12, lsl #8
+    cmp x13, x0, lsr #48
+    b.ne .Npair_ends
+    dup v16.16b, w11
+    dup v17.16b, w12
     mov x7, #0
-    add x0, x2, x16
-    ld1r {v16.16b}, [x0]
+    b .Npair_start
 .Npair_ends:
-    adrp x1, .Nbits
-    ldr q19, [x1, :lo12:.Nbits]
+    mov x16, #0
+    mov x4, x1
     add x0, x2, x4
     ld1r {v17.16b}, [x0]
+.Npair_start:
+    adrp x1, .Nbits
+    ldr q19, [x1, :lo12:.Nbits]
     sub x0, x6, x5
     cmp x0, #63
     b.lo .Npair_short
@@ -463,13 +469,15 @@
     add x14, x14, #1
     cmp x14, x11
     b.lo .Npair_rank
-    add x0, x2, x16
-    ld1r {v16.16b}, [x0]
-    add x0, x2, x4
-    ld1r {v17.16b}, [x0]
-    lsl x0, x2, #16
-    orr x0, x0, x16, lsl #8
-    orr x0, x0, x4
+    ldrb w11, [x2, x16]
+    ldrb w12, [x2, x4]
+    dup v16.16b, w11
+    dup v17.16b, w12
+    mov w0, w2
+    orr x0, x0, x16, lsl #32
+    orr x0, x0, x4, lsl #40
+    orr x0, x0, x11, lsl #48
+    orr x0, x0, x12, lsl #56
     str x0, [x7]
     mov x7, #0
     b .Npair_again
