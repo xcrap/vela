@@ -254,7 +254,7 @@ jobs:
       - name: Test each module, and keep going after a failure
         run: |
           failed=
-          for name in file map stream walk search regex inflate compress batch; do
+          for name in file map stream walk search regex inflate compress batch number print; do
             echo "== io_$name.py"
             python3 -B "packages/vela/tests/io_$name.py" || failed="$failed $name"
           done
