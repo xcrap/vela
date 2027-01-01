@@ -7,6 +7,8 @@
 // hook user_9600_fs_streamEdit .Nst_edit
 // hook user_9600_fs_streamEmit .Nst_emit
 // hook user_9600_fs_put .Nst_put
+// hook user_9600_fs_drain .Nst_drain
+// hook user_9600_builder_appendU64 .Nst_decimal
 .text
 .p2align 2
 
@@ -342,3 +344,85 @@
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
     b .Nst_put
+
+// drain(out, least) usually finds too little to write.
+.Nst_drain:
+    ldr x9, [x0]
+    cbz x9, 1f
+    cmp x9, x1
+    b.hs .Nst_drain_body
+1:  mov x0, #0
+    b vc_success
+
+// builder.appendU64(out, value): count the digits with a table of powers,
+// then store pairs from the right. The Vela body grows a full vector.
+.Nst_decimal:
+    ldp x9, x10, [x0]
+    subs x10, x10, x9
+    b.lo .Nst_decimal_body
+    cmp x10, #20
+    b.lo .Nst_decimal_body
+    orr x11, x1, #1
+    clz x11, x11
+    mov x12, #64
+    sub x11, x12, x11
+    mov x12, #1233                 // log10(2) * 4096
+    mul x11, x11, x12
+    lsr x11, x11, #12
+    adrp x12, .Nst_powers
+    add x12, x12, :lo12:.Nst_powers
+    ldr x13, [x12, x11, lsl #3]
+    cmp x1, x13
+    cinc x11, x11, hs              // digits
+    ldr x13, [x0, #16]
+    add x13, x13, x9
+    add x9, x9, x11
+    str x9, [x0]
+    add x13, x13, x11              // the end of the number
+    adrp x12, .Nst_pairs
+    add x12, x12, :lo12:.Nst_pairs
+    cmp x1, #100
+    b.lo 2f
+    mov x14, #0xf5c3               // ceil(2^66 / 25)
+    movk x14, #0x5c28, lsl #16
+    movk x14, #0xc28f, lsl #32
+    movk x14, #0x28f5, lsl #48
+    mov x15, #100
+1:  lsr x10, x1, #2
+    umulh x10, x10, x14
+    lsr x10, x10, #2
+    msub x11, x10, x15, x1
+    ldrh w11, [x12, x11, lsl #1]
+    strh w11, [x13, #-2]!
+    mov x1, x10
+    cmp x1, #100
+    b.hs 1b
+2:  cmp x1, #10
+    b.lo 3f
+    ldrh w11, [x12, x1, lsl #1]
+    strh w11, [x13, #-2]
+    ret
+3:  add w1, w1, #48
+    strb w1, [x13, #-1]
+    ret
+
+.section .rodata
+.p2align 3
+.Nst_powers:
+    .quad 0, 10, 100, 1000
+    .quad 10000, 100000, 1000000, 10000000
+    .quad 100000000, 1000000000, 10000000000, 100000000000
+    .quad 1000000000000, 10000000000000, 100000000000000, 1000000000000000
+    .quad 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000
+.Nst_pairs:
+    .ascii "00010203040506070809"
+    .ascii "10111213141516171819"
+    .ascii "20212223242526272829"
+    .ascii "30313233343536373839"
+    .ascii "40414243444546474849"
+    .ascii "50515253545556575859"
+    .ascii "60616263646566676869"
+    .ascii "70717273747576777879"
+    .ascii "80818283848586878889"
+    .ascii "90919293949596979899"
+.text
