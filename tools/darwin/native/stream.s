@@ -1,0 +1,344 @@
+// Apple Silicon kernels for fs_stream.vel. See search.s for the contract.
+// Every entry first checks its arguments against the real lengths, because
+// a program can call these helpers directly. Anything unexpected runs the
+// Vela body, which then traps or reports the error itself.
+//
+// hook user_9600_fs_streamSplit .Nst_split
+// hook user_9600_fs_streamEdit .Nst_edit
+// hook user_9600_fs_streamEmit .Nst_emit
+// hook user_9600_fs_put .Nst_put
+.text
+.p2align 2
+
+// streamSplit(data, from, stop, cursor, state, each) and
+// streamEdit(data, from, stop, cursor, sink, state, out, each).
+// Find line ends 64 bytes at a time. One view on this stack serves every
+// call, so a line costs no allocation. The handler cannot keep a loan, and
+// the collector sees its owner here and in x27.
+//   x19 data, x20 line start, x21 stop, x22 cursor, x23 state, x24 handler,
+//   x25 block, x26 line ends left in it, x27 output vector or zero, x28 calls
+// Stack: 16 the view (length, address, owner), 40 sink, 48 saved registers.
+.Nst_edit:
+    ldur x9, [x3, #-8]
+    cmp x9, #3
+    b.lo .Nst_edit_body
+    tbnz x3, #63, .Nst_edit_body
+    tbnz x6, #63, .Nst_edit_body
+    mov x10, x0
+    and x11, x0, #0x7fffffffffffffff
+    ldur x12, [x11, #-8]
+    tbz x0, #63, 1f
+    ldp x10, x11, [x11]
+1:  cmp x2, x12
+    b.hi .Nst_edit_body
+    cmp x1, x2
+    b.hs .Nst_edit_body
+    mov x13, x6
+    mov x14, x7
+    mov x15, x4
+    mov x4, x5
+    b .Nst_lines
+.Nst_split:
+    tbnz x3, #63, .Nst_split_body
+    ldur x9, [x3, #-8]
+    cmp x9, #2
+    b.lo .Nst_split_body
+    mov x10, x0
+    and x11, x0, #0x7fffffffffffffff
+    ldur x12, [x11, #-8]
+    tbz x0, #63, 1f
+    ldp x10, x11, [x11]
+1:  cmp x2, x12
+    b.hi .Nst_split_body
+    cmp x1, x2
+    b.hs .Nst_split_body
+    mov x13, #0
+    mov x14, x5
+    mov x15, #0
+
+// x10 data, x11 owner, x1 from, x2 stop, x3 cursor, x4 state, x13 output,
+// x14 handler, x15 sink. The range is not empty and lies inside the data.
+.Nst_lines:
+    stp x29, x30, [sp, #-128]!
+    mov x29, sp
+    stp x19, x20, [sp, #48]
+    stp x21, x22, [sp, #64]
+    stp x23, x24, [sp, #80]
+    stp x25, x26, [sp, #96]
+    stp x27, x28, [sp, #112]
+    stp x11, x15, [sp, #32]
+    mov x19, x10
+    mov x20, x10
+    add x21, x10, x2
+    mov x22, x3
+    mov x23, x4
+    mov x24, x14
+    add x25, x10, x1
+    mov x27, x13
+    mov x28, #0
+
+.Nst_block:
+    sub x9, x21, x25
+    cmp x9, #64
+    b.lo .Nst_tail
+    mov x10, x25
+    bl .Nst_mask
+    mov x26, x11
+    cbnz x26, .Nst_line
+.Nst_next:
+    add x25, x25, #64
+    cmp x25, x21
+    b.lo .Nst_block
+.Nst_end:
+    mov x0, #1
+.Nst_finish:
+    cbz x28, .Nst_done
+    ldr x9, [x22, #8]
+    sub x10, x20, x19
+    add x9, x9, x28
+    stp x10, x9, [x22]
+.Nst_done:
+    bl .Nst_restore
+    b vc_success
+
+// Fewer than 64 bytes are left. Mask the last 64 bytes before the end and
+// drop those already seen, or step through a short range.
+.Nst_tail:
+    cbz x9, .Nst_end
+    sub x10, x21, #64
+    cmp x10, x19
+    b.lo .Nst_short
+    bl .Nst_mask
+    mov x10, #64
+    sub x10, x10, x9
+    lsr x26, x11, x10
+    cbnz x26, .Nst_line
+    b .Nst_end
+.Nst_short:
+    mov x26, #0
+    mov x10, #0
+1:  ldrb w11, [x25, x10]
+    cmp w11, #10
+    cset x11, eq
+    lsl x11, x11, x10
+    orr x26, x26, x11
+    add x10, x10, #1
+    cmp x10, x9
+    b.lo 1b
+    cbz x26, .Nst_end
+
+.Nst_line:
+    rbit x9, x26
+    clz x9, x9
+    sub x10, x26, #1
+    and x26, x26, x10
+    add x9, x25, x9                // the LF
+    sub x10, x9, x20
+    stp x10, x20, [sp, #16]
+    add x20, x9, #1
+    add x28, x28, #1
+    add x0, sp, #24
+    orr x0, x0, #0x8000000000000000
+    mov x1, x23
+    mov x2, x27
+    mov x15, x24
+    ldr x16, [x24]
+    blr x16
+    ldp x9, x10, [x0]
+    cbnz x10, .Nst_failed
+    cbnz x27, .Nst_batch
+.Nst_more:
+    cbz x9, .Nst_stopped
+    cbnz x26, .Nst_line
+    b .Nst_next
+.Nst_stopped:
+    mov x0, #0
+    b .Nst_finish
+
+// The error leaves through the same constructor as the ? operator. Only
+// lines that were handed over before this one move cursor[0].
+.Nst_failed:
+    ldr x9, [x22, #8]
+    add x9, x9, x28
+    str x9, [x22, #8]
+    cmp x28, #1
+    b.eq 1f
+    ldr x9, [sp, #24]
+    sub x9, x9, x19
+    str x9, [x22]
+1:  mov x0, x10
+    mov x1, #0
+    bl .Nst_restore
+    b vc_failure_value
+
+// Write full batches. A write error ends the walk like a stop.
+.Nst_batch:
+    ldr x10, [x27]
+    cmp x10, #32, lsl #12
+    b.lo .Nst_more
+    stp x9, xzr, [sp, #-16]!
+    ldr x0, [sp, #56]
+    mov x1, x27
+    bl .Nst_emit
+    ldp x9, x10, [sp], #16
+    str x0, [x22, #16]
+    cbz x0, .Nst_more
+    b .Nst_stopped
+
+// Restore everything .Nst_lines saved. Keeps x0 and x1.
+.Nst_restore:
+    mov x9, x30
+    ldp x27, x28, [sp, #112]
+    ldp x25, x26, [sp, #96]
+    ldp x23, x24, [sp, #80]
+    ldp x21, x22, [sp, #64]
+    ldp x19, x20, [sp, #48]
+    ldp x29, x30, [sp], #128
+    br x9
+
+// One bit in x11 for every LF in the 64 bytes at x10. Keeps x9.
+.Nst_mask:
+    ldp q0, q1, [x10]
+    ldp q2, q3, [x10, #32]
+    movi v4.16b, #10
+    mov x11, #0x0201
+    movk x11, #0x0804, lsl #16
+    movk x11, #0x2010, lsl #32
+    movk x11, #0x8040, lsl #48
+    dup v5.2d, x11
+    cmeq v0.16b, v0.16b, v4.16b
+    cmeq v1.16b, v1.16b, v4.16b
+    cmeq v2.16b, v2.16b, v4.16b
+    cmeq v3.16b, v3.16b, v4.16b
+    and v0.16b, v0.16b, v5.16b
+    and v1.16b, v1.16b, v5.16b
+    and v2.16b, v2.16b, v5.16b
+    and v3.16b, v3.16b, v5.16b
+    addp v0.16b, v0.16b, v1.16b
+    addp v2.16b, v2.16b, v3.16b
+    addp v0.16b, v0.16b, v2.16b
+    addp v0.16b, v0.16b, v0.16b
+    fmov x11, d0
+    ret
+
+// streamEmit(fd, out): write straight from the vector's storage, which has
+// its capacity at -8 like any byte buffer. After a short or failed write
+// keep the rest at the front. The Vela body repeats the write, waits for a
+// nonblocking stream and reports errors.
+.Nst_emit:
+    tbnz x1, #63, .Nst_emit_body
+    ldp x9, x10, [x1]
+    cmp x9, x10
+    b.hi .Nst_emit_body
+    cbz x9, .Nst_emit_body
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    str x19, [sp, #32]
+    mov x19, #0                    // bytes written
+.Nst_write:
+    ldp x0, x1, [sp, #16]
+    ldr x3, [x1]
+    ldr x1, [x1, #16]
+    mov x2, x19
+    sub x3, x3, x19
+    bl vc_osFileWrite
+    cmn x0, #4                     // EINTR
+    b.eq .Nst_write
+    cmp x0, #0
+    b.le .Nst_keep
+    add x19, x19, x0
+    ldr x1, [sp, #24]
+    ldr x3, [x1]
+    cmp x19, x3
+    b.lo .Nst_write
+    str xzr, [x1]
+    mov x0, #0
+    ldr x19, [sp, #32]
+    ldp x29, x30, [sp], #48
+    ret
+.Nst_keep:
+    ldr x1, [sp, #24]
+    ldp x3, x4, [x1]
+    ldr x4, [x1, #16]
+    sub x3, x3, x19
+    str x3, [x1]
+    add x5, x4, x19
+    mov x0, x4
+    mov x1, x5
+    mov x2, x3
+    bl .Kcopy                      // forward, so the overlap is safe
+    ldp x0, x1, [sp, #16]
+    ldr x19, [sp, #32]
+    ldp x29, x30, [sp], #48
+    b .Nst_emit_body
+
+// put(out, data): one capacity check and a bounded copy. Growth doubles
+// like push. The stack roots both owners while vc_bytes may collect.
+.Nst_put:
+    tbnz x0, #63, .Nst_put_body
+    and x9, x1, #0x7fffffffffffffff
+    ldur x2, [x9, #-8]
+    tbz x1, #63, 1f
+    ldr x9, [x9]
+1:  cbz x2, .Nst_put_done
+    ldp x10, x11, [x0]
+    adds x12, x10, x2
+    b.cs .Nst_put_body
+    cmp x12, x11
+    b.hi .Nst_put_grow
+.Nst_put_copy:
+    ldr x3, [x0, #16]
+    add x3, x3, x10
+    str x12, [x0]
+// Copy x2 > 0 bytes from x9 to x3. The ranges are distinct.
+    cmp x2, #16
+    b.lo .Nst_put_small
+    add x4, x9, x2
+    add x5, x3, x2
+    ldr q1, [x4, #-16]             // the last 16 bytes, which may overlap
+1:  ldr q0, [x9], #16
+    str q0, [x3], #16
+    sub x2, x2, #16
+    cmp x2, #16
+    b.hi 1b
+    str q1, [x5, #-16]
+    ret
+.Nst_put_small:
+    tbz x2, #3, 1f
+    ldr x4, [x9], #8
+    str x4, [x3], #8
+1:  tbz x2, #2, 1f
+    ldr w4, [x9], #4
+    str w4, [x3], #4
+1:  tbz x2, #1, 1f
+    ldrh w4, [x9], #2
+    strh w4, [x3], #2
+1:  tbz x2, #0, .Nst_put_done
+    ldrb w4, [x9]
+    strb w4, [x3]
+.Nst_put_done:
+    ret
+.Nst_put_grow:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    mov x0, x11
+    cbnz x0, 1f
+    mov x0, #8
+1:  cmp x0, x12
+    b.hs 2f
+    adds x0, x0, x0
+    b.cs vc_trap
+    b 1b
+2:  bl vc_bytes
+    ldr x4, [sp, #16]              // the header
+    ldp x2, x5, [x4]
+    ldr x9, [x4, #16]
+    ldur x5, [x0, #-8]
+    stp x5, x0, [x4, #8]
+    mov x1, x9
+    bl .Kcopy
+    ldp x0, x1, [sp, #16]
+    ldp x29, x30, [sp], #32
+    b .Nst_put
