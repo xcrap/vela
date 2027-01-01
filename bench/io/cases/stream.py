@@ -132,6 +132,7 @@ def cases(ctx):
     }, Written(b"", body, out), size, native))
     lines = 5_000_000 if full else 50_000
     answer = b"".join(b"%d\n" % i for i in range(lines))
+    # All three collect 128 KiB before each write.
     found.append(Case("emit short lines", {
         "vela": [vela, "emit", lines], "rust tuned": [rust, "tuned", "emit", lines],
         "blood std": [blood, "std", "emit", lines],
