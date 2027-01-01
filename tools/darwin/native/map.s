@@ -433,7 +433,8 @@
     ldr x2, [x0, #16]
     add x1, x0, #24
     mov x0, #2
-    bl .Kwrite
+    mov x8, #64                     // write the path
+    svc #0
     adrp x1, .Nmap_lost_text
     add x1, x1, :lo12:.Nmap_lost_text
     mov x0, #2
