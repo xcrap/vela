@@ -9,7 +9,9 @@ spread over at least two. Reports keep every raw sample. Times cover the whole
 process, including startup.
 
   harness.py search walk          time two areas
-  harness.py --check              verify answers only, without clocks or the lock
+  harness.py --check              verify answers only, without clocks or the lock. Also
+                                  prints instruction counts, which a busy machine
+                                  barely changes. They omit children and are not times
   harness.py search --paired DIR  compare this checkout's Vela with the one in DIR
   harness.py --audit FILE...      recompute verdicts from the raw samples"""
 import argparse
@@ -317,7 +319,9 @@ class Runner:
         """Check every implementation once, outside the lock. A file that this
         changes is an output, so it is not expected to stay the same later."""
         before = identity(named_paths(self.ctx, self.case, self.argv))
-        self.length = sum(self.once(name)["wall_ns"] for name in self.names) / 1e9
+        seen = {name: self.once(name) for name in self.names}
+        self.length = sum(r["wall_ns"] for r in seen.values()) / 1e9
+        self.counts = {name: r["instructions"] for name, r in seen.items() if r.get("instructions")}
         self.inputs = [p for p, was in before.items() if p.exists() and identity([p])[p] == was]
 
     def plan(self, rounds):
@@ -435,7 +439,7 @@ def measure(ctx, cases, rounds, timeout=60, budget=BUDGET):
                 run.plan(rounds)
                 ready.append(run)
                 continue
-            found = {"case": case.name, "answers": run.answers()}
+            found = {"case": case.name, "answers": run.answers(), "instructions": run.counts}
         except (OSError, ValueError) as error:
             found = error
         yield case, found
@@ -587,7 +591,8 @@ def main():
                     print("FAIL", area, row, file=sys.stderr, flush=True)
                     report["failures"].append({"area": area, "case": case.name, "error": str(row)[-2000:]})
                 elif args.check:
-                    print("ok", case.name, flush=True)
+                    counts = ", ".join(f"{n} {c / 1e6:.1f}" for n, c in row["instructions"].items())
+                    print("ok", case.name + (f"   M instructions: {counts}" if counts else ""), flush=True)
                 else:
                     row.update(area=area, turn=turn)
                     report["rows"].append(verdict.judge(row, report["family"], report["host"]["cores"]))

@@ -484,7 +484,8 @@ def cases(ctx):
 
     def test_check_and_paired(self):
         code, text = self.main("tiny", "--check", "--only", "five", "--work", self.ctx.work)
-        self.assertEqual((code, text), (0, "ok five\n"))
+        self.assertEqual(code, 0, text)
+        self.assertRegex(text, r"^ok five(   M instructions: vela [\d.]+, rust [\d.]+)?\n$")
         code, text = self.main("tiny", "--only", "five", "--rounds", 2, "--paired", harness.ROOT, "--work", self.ctx.work)
         self.assertEqual(code, 0, text)
         self.assertIn("vela new / vela old", text)
