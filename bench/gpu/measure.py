@@ -21,8 +21,9 @@ class Turn:
     """The machine-wide benchmark lock, entered once per round.
 
     Waiting for a turn can take minutes on a shared Mac, so consecutive rounds
-    share one. After BUDGET seconds the next benchmark gets its chance. Never
-    build or test while holding it. `close` ends the turn early.
+    share one, also across sizes and workloads. After BUDGET seconds the next
+    benchmark gets its chance. Call `close` before anything that is not a
+    measurement, such as a build.
     """
 
     BUDGET = 20
@@ -99,7 +100,6 @@ def rounds(programs, workload, size, reps, count, agreement, turn, rng):
                 result = agreement.run(program, workload, size, reps)
                 runs.append({"program": program.name, "round": number, "position": position,
                              "load": load, **result})
-    turn.close()
     return runs
 
 
@@ -120,6 +120,7 @@ def cold_starts(programs, workload, size, count, agreement, turn, rng, work):
     runs = []
     devices = [p for p in programs if p.evidence in build.KERNELS]
     for number in range(count):
+        turn.close()
         copies = []
         for program in rng.sample(devices, len(devices)):
             path = build.salted(program.command[0], work / f"cold-{program.name}-{number}",
@@ -134,8 +135,6 @@ def cold_starts(programs, workload, size, count, agreement, turn, rng, work):
                     result = agreement.run(fresh, workload, size, 1)
                     runs.append({"program": fresh.name, "round": number, "position": position,
                                  "cache": cache, "load": load, **result})
-        # Preparing the next copies is not a measurement.
-        turn.close()
         for fresh in copies:
             Path(fresh.command[0]).unlink()
     return runs

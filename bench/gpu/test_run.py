@@ -110,8 +110,9 @@ class Workers(unittest.TestCase):
 
     def measure(self, programs, size=8, plan=None, **changes):
         plan = {"sizes": [8], "reps": 3, **(plan or {})}
-        return measure.measure(programs, "fill", size, plan, self.options(**changes),
-                               measure.Turn(self.lock), self.tmp)
+        turn = measure.Turn(self.lock)
+        self.addCleanup(turn.close)
+        return measure.measure(programs, "fill", size, plan, self.options(**changes), turn, self.tmp)
 
     def report(self, *rows, workload="fill"):
         return {"kind": "k", "format": 2, "machine": {"cpu": "M", "cores": 1, "os": "1"}, "rounds": 6, "large_rounds": 6,
@@ -360,8 +361,8 @@ class Commands(Workers):
         for key in ("machine", "toolchains", "revision", "load_before", "load_after"):
             self.assertIn(key, found)
         self.assertEqual([r["size"] for r in found["domains"]["matrix"]["workloads"][0]["rows"]], [8, 64, 4096])
-        # Every turn was short, so each measurement is one period.
-        self.assertEqual(found["lock_periods"], 5)
+        # All five measurements together were short enough for one turn.
+        self.assertEqual(found["lock_periods"], 1)
         self.assertIn("matrix: metal is missing, no source yet", out)
         self.assertNotIn(str(Path.home()), target.read_text())
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

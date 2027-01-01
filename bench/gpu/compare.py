@@ -103,6 +103,7 @@ def main(arguments=None):
         turn = measure.Turn(measure.LOCK, held=[])
         runs = measure.rounds(programs, name, options.size, reps, options.rounds, measure.Agreement(), turn,
                               random.Random(measure.SEED))
+        turn.close()
     except Rejected as error:
         print(error, file=sys.stderr)
         return 1

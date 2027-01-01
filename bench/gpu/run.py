@@ -78,6 +78,8 @@ def collect(options, built, folder, chosen, work, turn=None):
         entry["workloads"][-1]["rows"].append(row)
         print(f"{domain}/{name} at {size}: " + (f"REJECTED, {row['rejected']}" if "rejected" in row else
               "same checksum in " + ", ".join(sorted({r["program"] for r in row["complete"]}))))
+    if turn:
+        turn.close()
     held = turn.held if turn else []
     result.update(load_after=os.getloadavg(), lock_periods=len(held), lock_s=sum(held),
                   longest_lock_s=max(held, default=0))
