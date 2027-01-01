@@ -31,7 +31,7 @@ def corpus(ctx):
     found = dict(compress.corpus(ctx))
     body = found["source"].read_bytes()
     for size in MESSAGES:
-        path = ctx.data / f"message{size}k.bin"
+        path = ctx.data / f"message{size}k-{ctx.scale}.bin"
         if not path.exists():
             path.write_bytes(body[len(body) // 2:][:size << 10])
         found[f"message{size}k"] = path
@@ -59,7 +59,7 @@ def deflate(body, level):
 
 def streams(ctx):
     """Yield (name, level, kind, path, decoded size) for every compressed input."""
-    top = ctx.data / "streams"
+    top = ctx.data / f"streams-{ctx.scale}"  # the corpus differs between scales
     top.mkdir(exist_ok=True)
     for name, path in corpus(ctx).items():
         body = path.read_bytes()
