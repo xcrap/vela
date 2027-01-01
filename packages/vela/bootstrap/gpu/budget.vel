@@ -118,10 +118,10 @@ fn body(nodes: u64[], n: u64) -> u64 {
 // How often the text repeats the body of a loop that pays for each turn. One
 // payment then covers all copies, and only the loop's own test stands between
 // them. Counting single turns cost the short loops of a Mandelbrot and a
-// Collatz kernel 9 and 15 percent. With four copies the first took 2.5 percent
-// longer than without a budget and the second 9 percent less. A continue pays
-// for all copies, so a loop that mostly continues may run out up to four times
-// earlier.
+// Collatz kernel 9 and 15 percent. With four copies the first took between 2.5
+// and 3.5 percent longer than without a budget and the second 8 percent less.
+// A continue pays for all copies, so a loop that mostly continues may run out
+// up to four times earlier.
 fn copies(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], n: u64) -> u64 {
     start = nodes[5*body(nodes, n)+3]
     if repeats(nodes, start) || jumps(nodes, start) || each(words, nodes, kinds, info, n) > 100 { return 1 }
