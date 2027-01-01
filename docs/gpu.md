@@ -95,6 +95,19 @@ premultiply.vel:23:5  [refused] main: assigns sum, which is declared outside the
 
 An accepted loop can still run on the CPU, for example when it is too small. Only the trace of a run shows where it ran.
 
+## Loops over time steps
+
+A simulation often repeats the same loops for many steps. The CPU normally waits for the device after each loop. If a step contains nothing but eligible loops, calls to functions with such loops and simple length checks, all steps are sent together and the CPU waits once, after the last one.
+
+```vela
+for step in 0..50 {
+    blur(a, mut b)
+    blur(b, mut a)
+}
+```
+
+Reading an element, printing or creating an array between the loops brings back the wait after each of them. `vela explain` says "waits for the device once, after the last step" for a step loop that qualifies. If a check fails in any step, all steps are repeated on the CPU.
+
 ## Results stay exact
 
 The CPU result is the definition. The device must produce the same bits or its result is discarded.
@@ -119,7 +132,7 @@ These variables have an effect only in programs built with the flag.
 vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 ```
 
-A dispatch line is printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
+A group of steps prints one `batch` line with the number of steps and dispatches instead of a line for each loop. Both kinds of lines are printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
 
 A worker process prints one fallback with `reason=fork` for each loop it meets. It prints a summary only if it fails. A program that leaves through `linuxsys.osExit` prints none.
 
@@ -161,7 +174,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 - Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.
 - No sum or other reduction over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
 - Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
-- The CPU waits for every dispatch. Nothing runs on both at once.
+- The CPU waits for the device after each loop or [group of steps](#loops-over-time-steps). Nothing runs on both at once.
 - Packed arrays hold at most 16,777,215 elements, see [32-bit numbers](packed.md).
 
 ## Acceptance checks
@@ -175,6 +188,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 | Rows that overlap and arrays that share memory with a written one fall back to the CPU | Checked by [plan_test.py](../packages/vela/bootstrap/gpu/plan_test.py) and [memory_test.py](../tools/darwin/gpu/memory_test.py) |
 | A failed bounds check, division or conversion stops the program like an ordinary build | Checked by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) at three sizes |
 | A failure of the device, shader, memory or command leaves the inputs intact and the CPU finishes the loop | Checked with injected failures by [failure_test.py](../packages/vela/bootstrap/gpu/failure_test.py) and [bridge_test.py](../tools/darwin/gpu/bridge_test.py) |
+| Grouped time steps give the same result as single ones, also when a step fails, stops the program or reads its arrays | Checked by [batch_test.py](../packages/vela/bootstrap/gpu/batch_test.py) |
 | Loops of standard modules and the bundled HTTP package never become GPU code | Checked by [library_test.py](../packages/vela/bootstrap/gpu/library_test.py) |
 | Worker processes give the same result on the CPU while their parent uses the device | Checked by [worker_test.py](../packages/vela/bootstrap/gpu/worker_test.py) |
 | A real device loss or GPU timeout during a command | Open, only simulated |

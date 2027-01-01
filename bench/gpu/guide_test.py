@@ -9,6 +9,19 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+# Surroundings for the step loop in the guide.
+STEPS = """fn blur(a: u32[], mut b: u32[]) {
+    if a.len != b.len { fail("length") }
+    for i in 1..a.len - 1 { b[i] = (a[i - 1] + a[i] + a[i + 1]) / u32(3) }
+}
+fn main() {
+    a = u32s(100000)
+    b = u32s(100000)
+    for i in 0..a.len { a[i] = u32(i * 7 & 1023) }
+%s
+    print(u64(a[500]) * 1000 + u64(b[700]))
+}
+"""
 TRACE = re.compile(r"vela-gpu: dispatch kernel=\S+ place=(\S+) n=(\d+) gpu_ns=[1-9]\d* ")
 
 
@@ -18,7 +31,8 @@ class Guide(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         text = (ROOT / "docs/gpu.md").read_text()
         programs = re.findall(r"```vela\n(.*?)```", text, re.S)
-        self.assertEqual(len(programs), 1)
+        self.assertEqual(len(programs), 2)
+        self.steps = programs[1]
         self.file = Path(folder.name) / "premultiply.vel"
         self.file.write_text(programs[0])
         # The first output after the program is its result, the next its trace.
@@ -49,6 +63,18 @@ class Guide(unittest.TestCase):
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout[:len(self.decisions)], self.decisions)
+
+    @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "needs Apple Silicon")
+    def test_steps_wait_once(self):
+        file = self.file.with_name("steps.vel")
+        file.write_text(STEPS % self.steps)
+        runs = [subprocess.run([ROOT / "vela", "run", file, *flags], cwd=ROOT, capture_output=True, text=True,
+                               env={**os.environ, "VELA_GPU": "require", "VELA_GPU_TRACE": "1"})
+                for flags in ((), ("--with-gpu",))]
+        self.assertEqual([run.returncode for run in runs], [0, 0], runs[1].stderr)
+        self.assertEqual(runs[0].stdout, runs[1].stdout)
+        self.assertIn("vela-gpu: batch place=main steps=50 dispatches=100 ", runs[1].stderr)
+        self.assertNotIn("place=blur", runs[1].stderr)
 
 
 if __name__ == "__main__":
