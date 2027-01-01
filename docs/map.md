@@ -19,7 +19,7 @@ fn main() {
 | `fs.mapSparse(path) -> Result<Blob>` | Looking at a small part of a large file. Pages load when the program first touches them. |
 | `readBlob(path) -> Result<Blob>` | Bytes that must not depend on the file after the call, and input that is not a regular file. |
 
-A mapped `Blob` can be indexed, stored in a record, returned, passed to `scan.find` or `hex.encode`, and lent in part with [`view`](byte-views.md). `snapshot` and `thaw` copy it. The collector unmaps the file some time after the last reference is gone. Until then a deleted file keeps its disk space.
+A mapped `Blob` can be indexed, stored in a record, returned, passed to `scan.find` or `hex.encode`, and lent in part with [`view`](byte-views.md). `snapshot`, `thaw` and `scan.asText` copy it. The collector unmaps the file some time after the last reference is gone. Until then a deleted file keeps its disk space.
 
 ## Errors
 

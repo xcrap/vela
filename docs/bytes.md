@@ -51,7 +51,7 @@ fn decode(data: u8[], count: u64) -> Result<Packet> {
 - `snapshot(data, start, count)` returns `Result<Blob>`. It copies only the requested bytes. An empty range at the end is valid. An invalid range returns an error before copying any bytes.
 - Assigning, passing or returning a Blob shares its storage by reference count. It can be a field or the payload of a checked result. A failed result carries an empty Blob and an error string.
 - Read a local with `.len`, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared `u8[]` argument, including to `net.write` and `hex.encode`.
-- `scan.asText(packet.body)` validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers and borrowed byte views still copy.
+- `scan.asText(packet.body)` validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers, borrowed byte views and [mapped files](map.md) still copy.
 - `copy = thaw(packet.body)` allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. A standalone record can hold a private `u8[]` snapshot. To return it in a `Result`, use that record as the payload.
 
 ## Binary files

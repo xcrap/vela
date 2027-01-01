@@ -23,6 +23,7 @@ SECTIONS = (
             ("providers", "Dependency injection"),
         )),
         ("Runtime", (
+            ("files", "Files and compression"),
             ("network", "Networking"),
             ("async", "Async I/O"),
             ("jobs", "Background jobs"),
