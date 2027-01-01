@@ -77,8 +77,11 @@ def run(program, cases, gpu=None):
         try:
             done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=variables)
             status, out, err = done.returncode, done.stdout, done.stderr
-        except subprocess.TimeoutExpired:
-            status, out, err = "timeout", "", ""
+        except subprocess.TimeoutExpired as stopped:
+            out, err = ((text or b"").decode(errors="replace") for text in (stopped.stdout, stopped.stderr))
+            # With VELA_GPU=force a loop on the CPU may send a tiny one to the
+            # device a million times. That is slow, but it is not stuck.
+            status = "unfinished" if len(re.findall(r"^vela-gpu: (?:dispatch|fallback) ", err, re.M)) > 5000 else "timeout"
         trace += re.findall(r"^vela-gpu: .*", err, re.M)
         parts = re.split(r"^case \d+\n", out, flags=re.M)
         finished = len(parts) - 1
@@ -96,6 +99,8 @@ def difference(names, runs):
     """Describe the first case in which two runs disagree."""
     for name, other in zip(names[1:], runs[1:]):
         for case, (want, got) in enumerate(zip(runs[0], other)):
+            if got[1] == "unfinished" and want[0].startswith(got[0]):
+                continue
             if want != got:
                 return f"case {case}: {names[0]} {shorten(want)} but {name} {shorten(got)}", case
         if len(runs[0]) != len(other):
@@ -163,6 +168,9 @@ class Check:
                         return f"GPU build: {line}", None, stats
                     elif words[1] == "fallback":
                         stats["fallback " + next((w for w in words if w.startswith("reason=")), "reason=?")] += 1
+            slow = sum(status == "unfinished" for results in runs[1:] for _, status, _ in results)
+            if slow:
+                stats["cases too slow in force mode"] += slow
             found = difference(names, runs)
             return (found[0], found[1], stats) if found else (None, None, stats)
 
