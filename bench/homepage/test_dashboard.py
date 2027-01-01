@@ -11,6 +11,29 @@ from tools import home_comparisons as charts
 
 
 class Dashboard(unittest.TestCase):
+    def test_writing_medians(self):
+        report = json.loads((charts.CURRENT / "public/streams/transform-cpu.json").read_bytes())
+        board = charts.home_json.table(report)
+        self.assertEqual(board.count("data-cost="), 36)
+        case = report["cases"]["minify records"]
+        # The unchecked compactor must never win the validating column.
+        case["samples"]["simdjson minify"]["cpu_ns"] = [1] * 20
+        case["summary"]["simdjson minify"]["cpu_ns_per_byte"] = 1 / case["bytes"]
+        self.assertEqual(board, charts.home_json.table(report))
+        case["summary"]["vela"]["cpu_ns_per_byte"] += 1
+        with self.assertRaisesRegex(ValueError, "Incorrect median"):
+            charts.home_json.table(report)
+
+    def test_writing_requires_every_worker_and_turn(self):
+        report = json.loads((charts.CURRENT / "public/streams/transform-cpu.json").read_bytes())
+        case = report["cases"]["filter records"]
+        case["samples"]["blood typed"]["cpu_ns"].pop()
+        with self.assertRaisesRegex(ValueError, "Bad CPU samples"):
+            charts.home_json.table(report)
+        del case["samples"]["blood typed"]
+        with self.assertRaisesRegex(ValueError, "Incomplete measurement"):
+            charts.home_json.table(report)
+
     def test_direct_board(self):
         for group in json.loads(charts.render()):
             for row in group["rows"]:

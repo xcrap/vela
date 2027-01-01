@@ -1,0 +1,336 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "revision": "708da55960ba09110bad5941abdcc934171149a3",
+  "benchmark": "510e46f8465c8fdc10e6c19ef990510a5fadd637",
+  "simdjson_data": "4197c425e857f0ec38e89822fdd0bd9ea21f4daf",
+  "simdjson": "v5.4.1",
+  "tools": {
+    "vela": "vela 0.9.0-dev (x86_64 Linux)",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "blood": "blood 0.0.24 (store vintage #e480e909)",
+    "cxx": "clang version 19.1.7 (https://github.com/conda-forge/clangdev-feedstock 2b73c0859f161a352bad4e1d5129f33f29b0c374)",
+    "simdjson": "active=icelake builtin=haswell"
+  },
+  "inputs_sha256": {
+    "canada.json": "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78",
+    "gsoc-2018.json": "72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f",
+    "citm_catalog.json": "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059",
+    "simdjson.h": "c2bd73e053456b3095dfa583c599ae223c17a5c980932ba3ab9b2ff8ddf48560",
+    "simdjson.cpp": "f22871a7a0205bceb721620015e616bfad571f110f1b35e4bc1c65d459c55302",
+    "simdjson_bench.cpp": "7b4f7f4251984712910ff7976d49dd1d5030d4f520a43d178d773fdf723cf8ea",
+    "main.blood": "7b8ca97762e05a3490a0d8c83e2b45dee85359a32476c91257abd67df3475411"
+  },
+  "source_sha256": {
+    "stream.vel": "248364c4e6d157349e514c896d2e8a015d172fd7acbb453849ae359f79be4cc5",
+    "stream.rs": "642b2533070d88104bb19f6e25cf32b33f91fd56ce585ae59d0adad6a5e17078",
+    "Cargo.toml": "eea8609dc25550d9daefe6853374f2c88e96796f7c1211f007b28002745689e3",
+    "Cargo.lock": "531bd7e6b2340ae33a65a2c63c58979226cf1949cd0e3cf4fa10431fe6d99215"
+  },
+  "binaries_sha256": {
+    "vela": "7b593af604efc8078ada4f9f9cbc0dc73080922692a97d45c7b18dc4c15d3b11",
+    "blood": "8c32a08c2bde08dba7d8823b5ead73c1644e8d8101c4a0c6c5730ff2e4b888ce",
+    "rust": "a0d4796a05df9a77615a078afe4c4184b23873995d6077cb1caeaf32c1de9055",
+    "simdjson": "51908ee60a689673d3844206870f0b058b6e8594c105445272dd8a5877441e4a"
+  },
+  "commands": {
+    "vela": [
+      "vela-json"
+    ],
+    "blood": [
+      "blood-json",
+      "pull"
+    ],
+    "rust": [
+      "rust-json"
+    ],
+    "simdjson": [
+      "simdjson-bench",
+      "ondemand-reuse"
+    ]
+  },
+  "rounds": 12,
+  "rows": {
+    "gsoc-2018.json": {
+      "passes": 20,
+      "bytes": 3327831,
+      "stdout": "iters=20 objs=75860 arrs=0 keys=379200 strs=303360 nums=0 trues=0 falses=0 nulls=0 key_bytes=2657480 str_bytes=56258820 key_hash=72a446b7a888b1d0 str_hash=346e0f35c4437434 num_bits_sum=0000000000000000\n",
+      "ns": {
+        "vela": [
+          135890289,
+          146245087,
+          115182068,
+          152250117,
+          149675783,
+          145346383,
+          122226570,
+          119050504,
+          144196359,
+          164557408,
+          149922553,
+          144759657
+        ],
+        "blood": [
+          143826104,
+          149367844,
+          107142630,
+          142774761,
+          150317157,
+          115003179,
+          145829979,
+          141060834,
+          129382720,
+          138972129,
+          136010275,
+          105142141
+        ],
+        "rust": [
+          148189930,
+          170511697,
+          149272521,
+          199549762,
+          208446951,
+          170000623,
+          172706131,
+          158304747,
+          184405712,
+          262856566,
+          178388675,
+          167240831
+        ],
+        "simdjson": [
+          172283218,
+          190842548,
+          148179987,
+          139750813,
+          155066899,
+          162670482,
+          116692870,
+          122323126,
+          170208706,
+          185975092,
+          171884908,
+          132578320
+        ]
+      },
+      "median_ns": {
+        "vela": 145053020.0,
+        "blood": 140016481.5,
+        "rust": 171608914.0,
+        "simdjson": 158868690.5
+      }
+    },
+    "canada.json": {
+      "passes": 20,
+      "bytes": 2251051,
+      "stdout": "iters=20 objs=80 arrs=1120900 keys=160 strs=80 nums=2222520 trues=0 falses=0 nulls=0 key_bytes=1060 str_bytes=740 key_hash=8abe560c861c27f0 str_hash=b8f3fd369dafd348 num_bits_sum=ab60e858257f4b60\n",
+      "ns": {
+        "vela": [
+          42636066,
+          146881826,
+          61637170,
+          61093695,
+          92195402,
+          101148406,
+          152414649,
+          143772435,
+          79025215,
+          83989331,
+          173397202,
+          107761661
+        ],
+        "blood": [
+          47582970,
+          64707828,
+          77677331,
+          70628594,
+          106570300,
+          247219033,
+          140382538,
+          86679836,
+          81048273,
+          55169656,
+          180398904,
+          67080606
+        ],
+        "rust": [
+          178484640,
+          245171357,
+          322621144,
+          193387891,
+          517991610,
+          486389153,
+          622039143,
+          378932250,
+          213951312,
+          151073454,
+          315171848,
+          237743700
+        ],
+        "simdjson": [
+          111522082,
+          256589419,
+          158677860,
+          114363949,
+          291754465,
+          277382176,
+          241680189,
+          210888146,
+          95141955,
+          98931912,
+          162006830,
+          196802709
+        ]
+      },
+      "median_ns": {
+        "vela": 96671904.0,
+        "blood": 79362802.0,
+        "rust": 280171602.5,
+        "simdjson": 179404769.5
+      }
+    },
+    "citm_catalog.json": {
+      "passes": 30,
+      "bytes": 1727204,
+      "stdout": "iters=30 objs=328110 arrs=313530 keys=776070 strs=22050 nums=431760 trues=0 falses=0 nulls=37890 key_bytes=6148860 str_bytes=492510 key_hash=1288ee3563fc9942 str_hash=d8668619600398ba num_bits_sum=ff32885ed9400000\n",
+      "ns": {
+        "vela": [
+          72451186,
+          105961566,
+          117237877,
+          127945744,
+          121109056,
+          58828172,
+          66924531,
+          158630658,
+          100890868,
+          56223334,
+          168604509,
+          108821308
+        ],
+        "blood": [
+          50846352,
+          36115860,
+          77229349,
+          139136086,
+          86969189,
+          45751931,
+          39744638,
+          97606000,
+          103177770,
+          44702552,
+          42303242,
+          74898687
+        ],
+        "rust": [
+          79323301,
+          138842523,
+          184312240,
+          214859439,
+          77324978,
+          131214550,
+          71781089,
+          190454110,
+          112467054,
+          86901773,
+          79608684,
+          164522078
+        ],
+        "simdjson": [
+          89330101,
+          102718669,
+          131629393,
+          106970071,
+          54646969,
+          46757160,
+          52441049,
+          119283907,
+          85295222,
+          84779073,
+          45462266,
+          95198948
+        ]
+      },
+      "median_ns": {
+        "vela": 107391437.0,
+        "blood": 62872519.5,
+        "rust": 121840802.0,
+        "simdjson": 87312661.5
+      }
+    }
+  },
+  "clock": "elapsed nanoseconds, process start through exit including file read and stdout",
+  "order": [
+    [
+      "vela",
+      "blood",
+      "simdjson",
+      "rust"
+    ],
+    [
+      "blood",
+      "rust",
+      "vela",
+      "simdjson"
+    ],
+    [
+      "rust",
+      "simdjson",
+      "blood",
+      "vela"
+    ],
+    [
+      "simdjson",
+      "vela",
+      "rust",
+      "blood"
+    ],
+    [
+      "vela",
+      "blood",
+      "simdjson",
+      "rust"
+    ],
+    [
+      "blood",
+      "rust",
+      "vela",
+      "simdjson"
+    ],
+    [
+      "rust",
+      "simdjson",
+      "blood",
+      "vela"
+    ],
+    [
+      "simdjson",
+      "vela",
+      "rust",
+      "blood"
+    ],
+    [
+      "vela",
+      "blood",
+      "simdjson",
+      "rust"
+    ],
+    [
+      "blood",
+      "rust",
+      "vela",
+      "simdjson"
+    ],
+    [
+      "rust",
+      "simdjson",
+      "blood",
+      "vela"
+    ],
+    [
+      "simdjson",
+      "vela",
+      "rust",
+      "blood"
+    ]
+  ]
+}

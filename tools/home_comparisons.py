@@ -14,9 +14,10 @@ from statistics import median
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials, run as commands_run
+from tools import home_json
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-intern")
+CURRENT = REPORTS.with_name("v0.9-linux-writing")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -655,6 +656,10 @@ def elapsed_table(cases, rotations, caption, repeated_leads=(), repeated_losses=
 
 
 def with_results(html, current=CURRENT):
+    start, end = "<!-- measured writing -->", "<!-- end measured writing -->"
+    require(html.count(start) == html.count(end) == 1, "JSON output markers")
+    costs = home_json.table(json.loads((current / "public/streams/transform-cpu.json").read_bytes()))
+    html = html[:html.index(start)+len(start)] + "\n" + costs + "\n" + html[html.index(end):]
     start, end = "<!-- measured builds -->", "<!-- end measured builds -->"
     require(html.count(start) == html.count(end) == 1, "measurement markers")
     table = native_table((current / "full.json").read_bytes(),
