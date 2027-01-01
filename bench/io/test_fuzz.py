@@ -1,12 +1,17 @@
 """Plant broken kernels and require fuzz.py to find each one.
 Run with python3.12 -B bench/io/test_fuzz.py. It works in a private copy."""
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import io
 from pathlib import Path
 import random
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fuzz  # noqa: E402
@@ -120,6 +125,44 @@ class Plans(unittest.TestCase):
     def test_unknown_driver_is_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
             fuzz_drivers.ready(hostile.Library(fuzz.ROOT), ["nothing"])
+
+
+class Capping(unittest.TestCase):
+    def most(self, load, programs=12):
+        """The largest number of programs that run at once under a given load."""
+        saved, fuzz.os.getloadavg = fuzz.os.getloadavg, lambda: (load(), 0, 0)
+        self.addCleanup(setattr, fuzz.os, "getloadavg", saved)
+        lock, now, seen = threading.Lock(), [0], []
+        start = subprocess.run
+
+        def noted(*args, **options):
+            with lock:
+                now[0] += 1
+                seen.append(now[0])
+            time.sleep(.05)
+            with lock:
+                now[0] -= 1
+            return start(["/usr/bin/true"], capture_output=True)
+        with mock.patch.object(fuzz.subprocess, "run", noted), ThreadPoolExecutor(programs) as pool:
+            list(pool.map(lambda _: fuzz.run(["x"], "/"), range(programs)))
+        return max(seen), seen
+
+    def test_a_busy_machine_gets_fewer_programs(self):
+        self.assertEqual(self.most(lambda: 3)[0], fuzz.WORKERS)
+        self.assertEqual(self.most(lambda: 20)[0], 4)
+        self.assertEqual(self.most(lambda: 200)[0], 2)
+
+    def test_the_cap_follows_the_load_during_a_run(self):
+        started = time.monotonic()
+        _, seen = self.most(lambda: 3 if time.monotonic() - started < .04 else 200, 16)
+        self.assertEqual(max(seen[:fuzz.WORKERS]), fuzz.WORKERS)
+        self.assertLessEqual(max(seen[-4:]), 2)
+
+    def test_a_failure_gives_its_place_back(self):
+        self.assertIsNone(fuzz.run(["/bin/sleep", "5"], "/", .1))
+        with self.assertRaises(FileNotFoundError):
+            fuzz.run(["/no/such/program"], "/")
+        self.assertEqual(fuzz.GATE.running, 0)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,19 +31,46 @@ from harness import ROOT, quiet  # noqa: E402
 WORKERS = 6
 
 
+class Gate:
+    """Every build and every tested program runs inside this. It admits WORKERS
+    at once and fewer while the machine is busy, checked before each start."""
+    def __init__(self):
+        self.changed, self.running = threading.Condition(), 0
+
+    def allowed(self):
+        load = os.getloadavg()[0]
+        return WORKERS if load < 16 else 4 if load < 36 else 2
+
+    def __enter__(self):
+        with self.changed:
+            while self.running >= self.allowed():
+                self.changed.wait(1)
+            self.running += 1
+
+    def __exit__(self, *_):
+        with self.changed:
+            self.running -= 1
+            self.changed.notify()
+
+
+GATE = Gate()
+
+
 def run(argv, cwd, seconds=10, **options):
     """(status, stdout, stderr), or None when the program did not finish."""
     try:
-        proc = subprocess.run([str(a) for a in argv], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=seconds, **options)
+        with GATE:  # The time limit starts after the wait.
+            proc = subprocess.run([str(a) for a in argv], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=seconds, **options)
         return proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired:
         return None
 
 
 def build(root, source, target):
-    proc = subprocess.run([str(Path(root) / "vela"), "build", str(source), "-o", str(target)], cwd=root,
-                          capture_output=True, text=True)
+    with GATE:
+        proc = subprocess.run([str(Path(root) / "vela"), "build", str(source), "-o", str(target)], cwd=root,
+                              capture_output=True, text=True)
     if proc.returncode:
         raise RuntimeError((proc.stderr + proc.stdout)[-1500:])
 
