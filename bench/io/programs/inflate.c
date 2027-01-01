@@ -1,5 +1,5 @@
 // C libraries, as a reference for the native programs. Built with -DLIBDEFLATE
-// or against Apple's zlib. Usage: inflate raw|gzip|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
+// or against Apple's zlib. Usage: inflate raw|gzip|stream|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,6 +38,28 @@ int main(int argc, char **argv) {
         printf("%zu %u\n", n, sum);
         return 0;
     }
+#ifndef LIBDEFLATE
+    if (!strcmp(argv[1], "stream")) {  // pieces of 64 KiB in and out
+        enum { PIECE = 65536 };
+        z_stream z = {0};
+        out = malloc(PIECE);
+        if (inflateInit2(&z, 31)) return 1;
+        for (long i = 0; i < repeat; i++) {
+            size_t at = 0;
+            int status = Z_OK;
+            inflateReset(&z);
+            while (status == Z_OK) {
+                if (!z.avail_in) { z.avail_in = (uInt)(n - at < PIECE ? n - at : PIECE); z.next_in = in + at; at += z.avail_in; }
+                z.next_out = out; z.avail_out = PIECE;
+                status = inflate(&z, Z_NO_FLUSH);
+            }
+            if (status != Z_STREAM_END) return 1;
+            got = z.total_out;
+        }
+        printf("%zu\n", got);
+        return 0;
+    }
+#endif
     out = calloc(size + 1, 1);
 #ifdef LIBDEFLATE
     struct libdeflate_decompressor *d = libdeflate_alloc_decompressor();

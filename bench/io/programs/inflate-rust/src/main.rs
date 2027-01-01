@@ -1,5 +1,5 @@
 // flate2 with miniz_oxide or zlib-rs as its pure Rust backend, crc32fast and simd-adler32.
-// Usage: inflate raw|gzip|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
+// Usage: inflate raw|gzip|stream|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
 use flate2::{bufread::GzDecoder, Decompress, FlushDecompress, Status};
 use std::io::Read;
 
@@ -22,6 +22,21 @@ fn main() {
                 hasher.write(&input);
             }
             return println!("{} {}", input.len(), hasher.finish());
+        }
+        "stream" => {
+            // Pieces of 64 KiB in and out.
+            let (mut chunk, mut total) = (vec![0u8; 65536], 0);
+            for _ in 0..repeat {
+                let mut decoder = GzDecoder::new(std::io::BufReader::with_capacity(65536, &input[..]));
+                total = 0;
+                loop {
+                    match decoder.read(&mut chunk).unwrap() {
+                        0 => break,
+                        n => total += n,
+                    }
+                }
+            }
+            return println!("{}", total);
         }
         _ => {}
     }

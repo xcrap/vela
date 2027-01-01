@@ -16,14 +16,26 @@ IO = HERE.parent
 PROGRAMS = IO / "programs"
 LEVELS = (1, 6, 9)
 DEFLATE = Path("/opt/homebrew/opt/libdeflate")
-WORK = {"full": 96 << 20, "small": 8 << 20}  # bytes decoded by one run
+WORK = {"full": 64 << 20, "small": 8 << 20}  # bytes decoded by one run
+WRAPPED = ("source", "log", "mixed")  # also timed as gzip, whole and in pieces
 FOUND = {}
 
 
+MESSAGES = (1, 16)  # KiB from the middle of the source text, one call each
+
+
 def corpus(ctx):
+    """The files of the compression comparison, and two short messages."""
     sys.path.insert(0, str(HERE))
     import compress
-    return compress.corpus(ctx)
+    found = dict(compress.corpus(ctx))
+    body = found["source"].read_bytes()
+    for size in MESSAGES:
+        path = ctx.data / f"message{size}k.bin"
+        if not path.exists():
+            path.write_bytes(body[len(body) // 2:][:size << 10])
+        found[f"message{size}k"] = path
+    return found
 
 
 def deflate(body, level):
@@ -51,7 +63,7 @@ def streams(ctx):
     top.mkdir(exist_ok=True)
     for name, path in corpus(ctx).items():
         body = path.read_bytes()
-        for level in LEVELS:
+        for level in LEVELS if len(body) > 1 << 16 else (6,):
             raw, gz = top / f"{name}.{level}.raw", top / f"{name}.{level}.gz"
             if not gz.exists():
                 data = deflate(body, level)
@@ -59,7 +71,7 @@ def streams(ctx):
                 gz.write_bytes(b"\x1f\x8b\x08\0\0\0\0\0\0\xff" + data + zlib.crc32(body).to_bytes(4, "little") +
                                (len(body) & 0xffffffff).to_bytes(4, "little"))
             yield name, level, "raw", raw, len(body)
-            if level == 6:
+            if level == 6 and name in WRAPPED:
                 yield name, level, "gzip", gz, len(body)
 
 
@@ -114,10 +126,14 @@ def cases(ctx):
         sample = 0
         for byte in body[::1021]:
             sample = (sample * 31 + byte) & 0xffffffff
-        repeat = max(1, WORK[ctx.scale] // size)
+        repeat = max(1, WORK[ctx.scale] // size // (1 if size > 1 << 16 else 4))
         found.append(Case(f"{'gunzip' if kind == 'gzip' else 'inflate'}-{level}-{name}",
                           {tool: [program, kind, path, size, repeat] for tool, program in FOUND.items()},
                           f"{size} {sample}\n".encode(), size * repeat, native=native))
+        if kind == "gzip":  # libdeflate cannot decode in pieces
+            found.append(Case(f"stream-{level}-{name}",
+                              {tool: [program, "stream", path, size, repeat] for tool, program in FOUND.items() if tool != "libdeflate"},
+                              f"{size}\n".encode(), size * repeat, native=native))
     # Both Rust programs hold the same checksum crates. Blood's Adler-32 takes no running value.
     path = corpus(ctx)["mixed"]
     body = path.read_bytes()

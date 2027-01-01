@@ -1,6 +1,6 @@
 namespace inflate
 
-/// Blood's standard library. Usage: inflate raw|gzip|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
+/// Blood's standard library. Usage: inflate raw|gzip|stream|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.compress.deflate.Error, std.compress.gzip.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -14,6 +14,30 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.compress
             return
         }
         let out: std.Vec<u8> = []
+        if args[0] == "stream" {
+            // Pieces of 64 KiB in and out.
+            let total: u64 = 0
+            for _ in 0..repeat {
+                let decoder = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: size })
+                let at: u64 = 0
+                total = 0
+                while at < input.len() {
+                    let end = if input.len() - at > 65536 { at + 65536 } else { input.len() }
+                    while at < end {
+                        out.clear()
+                        let (read, wrote) = decoder.push_bounded(input[at..end], 65536, mut out)?
+                        at += read
+                        total += wrote
+                    }
+                }
+                while !decoder.is_finished() {
+                    out.clear()
+                    total += decoder.finish_bounded(65536, mut out)?
+                }
+            }
+            std.sys.Stdio.write_out("${total}\n")?
+            return
+        }
         let scratch = std.compress.deflate.InflateScratch.new()
         let options = std.compress.deflate.Options { max_out: size, size_hint: size }
         for _ in 0..repeat {
