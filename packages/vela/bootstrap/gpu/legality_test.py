@@ -45,6 +45,15 @@ fn halved(x: u64) -> u64 {
     return t
 }
 
+fn found(start: u64, count: u64, at: u64) -> u64 {
+    t = start
+    for j in 0..count {
+        if j == at { return t * 3 + j }
+        t = t * 31 + j
+    }
+    return t
+}
+
 fn quotient(x: u32, d: u64) -> u32 { return u32(u64(x) / d) }
 
 fn signed(x: i64) -> u64 {
@@ -1054,8 +1063,89 @@ for step in 0..4 {
 print(t)""", [Run(device=True)]),
 }
 
+# The shader writes the body of a short loop four times if the loop can end
+# early and nothing bounds its work, see copies in budget.vel. So every length
+# up to 9 and an exit in every copy have to give the same values. The limits are
+# loaded, which leaves the kernel without a bound.
+COPIES = {
+    "range with a break": ("""
+for i in 0..n {
+    t = i
+    last = 99
+    at = i % 11
+    for j in 0..w[i] % 10 {
+        if j == at { break }
+        t = t * 31 + j
+        last = j
+    }
+    big[i] = t * 128 + last
+}""", device()),
+    "range with a start and a break at the end": ("""
+for i in 0..n {
+    t = i
+    for j in i % 5..w[i] % 10 {
+        t = t * 31 + j
+        if t & 7 == 3 { break }
+    }
+    big[i] = t
+}""", device()),
+    "range with a continue and a break": ("""
+for i in 0..n {
+    t = i
+    at = i % 11
+    for j in 0..w[i] % 10 {
+        if (i + j) & 3 == 1 { continue }
+        t = t * 31 + j
+        if j == at { break }
+        t = t ^ 5
+    }
+    big[i] = t
+}""", device()),
+    "array loop with a break": ("""
+few = array(k)
+for j in 0..few.len { few[j] = j * 77 + 5 }
+for i in 0..n {
+    t = i
+    at = (i % 11) * 77 + 5
+    for m in 0..w[i] % 3 { t = t * 3 + m }
+    for e in few {
+        if e == at { break }
+        t = t * 31 + e
+    }
+    big[i] = t
+}""", runs(*range(1, 10))),
+    "return out of a range": ("for i in 0..n { big[i] = found(i, w[i] % 10, i % 11) }", device()),
+    "range with a break in a while": ("""
+for i in 0..n {
+    t = i
+    at = i % 11
+    m = w[i] % 10
+    while m > 0 {
+        for j in 0..m {
+            if j == at { break }
+            t = t * 31 + j
+        }
+        m = m - 1
+    }
+    big[i] = t
+}""", device()),
+    "while": ("""
+for i in 0..n {
+    t = i
+    m = 0
+    at = i % 11
+    count = w[i] % 10
+    while m < count {
+        if m == at { break }
+        t = t * 31 + m
+        m = m + 1
+    }
+    big[i] = t * 16 + m
+}""", device()),
+}
+
 GROUPS = {"indices": INDICES, "ends": ENDS, "ranges": RANGES, "traps": TRAPS, "meaning": MEANING, "steps": STEPS,
-          "headers": HEADERS, "totals": TOTALS}
+          "headers": HEADERS, "totals": TOTALS, "copies": COPIES}
 
 
 def program():
@@ -1275,6 +1365,19 @@ class Hard(unittest.TestCase):
 
     def test_totals(self):
         self.group("totals")
+
+    def test_copies(self):
+        self.group("copies")
+        # Without four bodies in the text the values above would prove nothing.
+        # Each form multiplies by 31 once.
+        program = self.gpu.read_bytes()
+        text = program[program.index(b"#include <metal_stdlib>"):].split(b"\0")[0].decode()
+        places = {name: number for name, number, _ in self.calls if name in COPIES}
+        for name, number in places.items():
+            head = "static ulong f_found" if name == "return out of a range" else f"// work{number}\nkernel void "
+            bodies = [body.split("\n}\n")[0].count(" * 31ul") for body in text.split(head)[1:]]
+            with self.subTest(name):
+                self.assertEqual(max(bodies), 4, bodies)
 
     def test_fault_behind_changed_totals(self):
         source, cpu, gpu = (self.cpu.with_name(name) for name in ("pieces.vel", "pieces-cpu", "pieces-gpu"))
