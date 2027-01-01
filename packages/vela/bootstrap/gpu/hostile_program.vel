@@ -232,6 +232,22 @@ fn fades(n: u64, count: u64, spare: u64) {
     print(h)
 }
 
+// Two loops in steps that wait for the device once. With a small gap the
+// iterations of the second one store to the same elements, and only a guard
+// inside the batch knows it.
+fn apart(mut o: u32[], mut c: u32[], n: u64, gap: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..c.len { c[i] = c[i] * u32(3) + u32(i & 7) }
+        for i in 0..n { o[i * gap] = o[i * gap] * u32(3) + u32(i & 255) }
+    }
+}
+fn tiles(mut o: u32[], mut c: u32[], h: u64, v: u64, w: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..c.len { c[i] = c[i] * u32(3) + u32(i & 7) }
+        for y in 0..h { for x in 0..v { o[y * w + x] = o[y * w + x] * u32(3) + u32(x + y & 255) } }
+    }
+}
+
 // Few rows with many columns. Long ones run in pieces of their columns, which
 // start at any column of every row. A wrong start can leave the array, and the
 // result is then still right because the CPU repeats the loop. So the test
@@ -385,6 +401,20 @@ fn main() {
         banner(mut o, a, 63, 3001)
         banner(mut o, a, 63, 3001)
         show("o", o)
+    }
+    if name == "apart" {
+        c = u32s(20000)
+        for gap in 0..4 {
+            o = u32s(60000)
+            apart(mut o, mut c, 20000, gap, 5)
+            show("o", o)
+        }
+        for w in 97..103 {
+            o = u32s(60000)
+            tiles(mut o, mut c, 300, 100, w, 5)
+            show("o", o)
+        }
+        show("c", c)
     }
     if name == "reach" {
         a = u32s(200000)

@@ -354,6 +354,7 @@ HOSTILE = {
     "later": (70, {"late": 0}),
     "fade": (0, {"fade": 8}),
     "banner": (0, {"banner": 10}),
+    "apart": (0, {"apart": 3, "tiles": 3}),
 }
 
 
@@ -376,7 +377,7 @@ class Hostile(unittest.TestCase):
                         self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
                         self.assertNotIn("reason=library", got.stderr)
                         if mode != "default":
-                            kind = "batch" if {"steps", "hollow", "late", "fade"} & set(expected) else "dispatch"
+                            kind = "batch" if {"steps", "hollow", "late", "fade", "apart"} & set(expected) else "dispatch"
                             ran = Counter(re.findall(rf"^vela-gpu: {kind} .*?place=(\w+)", got.stderr, re.M))
                             self.assertEqual({place: ran[place] for place in expected}, expected)
             self.assertGreater(split, 50, "hardly any loop ran in pieces")
