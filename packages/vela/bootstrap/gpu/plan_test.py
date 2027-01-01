@@ -16,6 +16,8 @@ import sys
 import tempfile
 import unittest
 
+from flag_test import missing_device
+
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
 WRAPPER = re.compile(r"if (?:(?!if )[^\n])*?!vx_gpu_\d+\([^\n]*?\) \{ (?=for )")
@@ -667,6 +669,8 @@ fn main() {
         for mode in ("off", "force"):
             done = subprocess.run([flagged], capture_output=True, text=True, env={**environment(), "VELA_GPU": mode, "VELA_GPU_TRACE": "1"})
             self.assertEqual((done.returncode, done.stdout), (0, ordinary.stdout), done.stderr)
+        if missing_device(flagged):
+            self.skipTest("compared on the CPU only, " + missing_device(flagged))
         places = re.findall(r"dispatch kernel=\w+ place=(\w+)", done.stderr)
         self.assertEqual(places, ["main", "scale", "table", "spread", "overlap"], done.stderr)
 
