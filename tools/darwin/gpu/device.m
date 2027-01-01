@@ -39,17 +39,24 @@ static NSString *source(void) {
 // Exact results were only established for Apple silicon, whose Macs have one
 // GPU. Asking for the system default device also asks the window server which
 // one drives the display, which takes longer than all other steps together.
-static id<MTLDevice> find_device(void) {
-    for (id<MTLDevice> device in MTLCopyAllDevices())
-        if ([device supportsFamily:MTLGPUFamilyApple7]) return device;
+static id<MTLDevice> find_device(struct vela_gpu_refusal *refusal) {
+    NSArray<id<MTLDevice>> *devices = vela_gpu_fails("device") ? @[] : MTLCopyAllDevices();
+    bool unsupported = vela_gpu_fails("family");
+    for (id<MTLDevice> device in devices)
+        if (!unsupported && [device supportsFamily:MTLGPUFamilyApple7]) return device;
+    // A virtual Mac can have a device of another family.
+    NSString *why = @"no Metal device";
+    if (devices.count)
+        why = [NSString stringWithFormat:@"unsupported device %@, which lacks Apple7", devices[0].name];
+    *refusal = refuse(VELA_GPU_DEVICE, nil, strdup(why.UTF8String));
     return nil;
 }
 
 static struct vela_gpu_refusal open_library(id<MTLLibrary> __strong *library) {
     if (@available(macOS 15.0, *)) {
-        id<MTLDevice> device = find_device();
-        if (!device || vela_gpu_fails("device"))
-            return refuse(VELA_GPU_DEVICE, nil, "no Apple silicon GPU");
+        struct vela_gpu_refusal refusal;
+        id<MTLDevice> device = find_device(&refusal);
+        if (!device) return refusal;
         id<MTLCommandQueue> created = [device newCommandQueue];
         if (!created || vela_gpu_fails("queue")) return refuse(VELA_GPU_DEVICE, nil, "no command queue");
         pthread_mutex_lock(&lock);
