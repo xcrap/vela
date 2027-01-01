@@ -4,7 +4,7 @@ from pathlib import Path
 import random
 import shutil
 
-from harness import Case
+from harness import Case, store
 
 HERE = Path(__file__).resolve().parents[1] / "programs"
 KB, MB = 1 << 10, 1 << 20
@@ -43,17 +43,14 @@ def fixtures(ctx):
     paths = [folder / f"{i % 64:02}" / f"{i}.txt" for i in range(count)]
     if not paths[-1].exists():
         for path in paths:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(text(rng, rng.randrange(1 * KB, 8 * KB + 1)))
+            store(path, text(rng, rng.randrange(1 * KB, 8 * KB + 1)))
     groups = {"small": paths}
     sizes = [("64KB", 64 * KB), ("1MB", MB), ("16MB", 16 * MB), ("119MB", 119_000_000), ("256MB", 256 * MB), ("1GB", 1024 * MB)]
     for name, size in sizes if ctx.scale == "full" else sizes[:3]:
         path = ctx.data / f"{name}.txt"
         if not path.exists() or path.stat().st_size != size:
             block = text(rng, min(size, 16 * MB))
-            with open(path, "wb") as f:
-                for at in range(0, size, len(block)):
-                    f.write(text(rng, size - at) if size - at < len(block) else block)
+            store(path, (text(rng, size - at) if size - at < len(block) else block for at in range(0, size, len(block))))
         groups[name] = [path]
     for name, paths in groups.items():
         (ctx.data / f"{name}.list").write_text("".join(f"{p}\n" for p in paths))

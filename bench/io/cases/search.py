@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import shutil
 
-from harness import Case, ROOT
+from harness import Case, ROOT, store
 
 HERE = Path(__file__).resolve().parents[1] / "programs"
 TREES = [ROOT / ".build/homepage-blood/compiler", ROOT.parents[2] / ".build/homepage-blood/compiler"]
@@ -48,10 +48,10 @@ def build(ctx):
     for name, make in (("source", source), ("log", log)):
         path = ctx.data / f"search-{name}-{ctx.scale}"
         if not path.is_file():
-            path.write_bytes(make(size))
+            store(path, make(size))
     path = ctx.data / f"search-runs-{ctx.scale}"
     if not path.is_file():
-        path.write_bytes((b"a" * 99 + b"c") * (size // 400) + b"a" * (size // 4))
+        store(path, (b"a" * 99 + b"c") * (size // 400) + b"a" * (size // 4))
     ctx.vela(HERE / "search.vel", "search-vela")
     ctx.clang(HERE / "search.c", "search-c", "-Wall", "-Werror")
     target = ctx.work / "cargo"

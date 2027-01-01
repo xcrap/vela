@@ -542,11 +542,14 @@ def gather(area, contexts):
 
 def store(path, data):
     """Write a file whole or not at all. Use it for every input that a later run
-    takes as it is when it exists, since a run can be stopped at any point."""
+    takes as it is when it exists, since a run can be stopped at any point. data
+    is bytes, or parts of them in order."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f".{path.name}.{os.getpid()}.partial")
-    partial.write_bytes(data)
+    with partial.open("wb") as file:
+        for part in (data,) if isinstance(data, (bytes, bytearray)) else data:
+            file.write(part)
     partial.replace(path)
 
 

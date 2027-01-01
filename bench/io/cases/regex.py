@@ -39,7 +39,9 @@ def blood_tools():
 def build(ctx):
     log = ctx.data / f"regex-{ctx.scale}.log"
     if not log.exists():
-        full.log(log, LINES[ctx.scale])
+        partial = log.with_suffix(".partial")
+        full.log(partial, LINES[ctx.scale])
+        partial.replace(log)
     ctx.vela(HERE / "programs/regex_lines.vel", "regex_vela")
     if not getattr(ctx, "only_vela", False):
         target = ROOT / ".build/regex-cargo"

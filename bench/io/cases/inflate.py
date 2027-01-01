@@ -11,6 +11,8 @@ import shutil
 import sys
 import zlib
 
+from harness import store
+
 HERE = Path(__file__).resolve().parent
 IO = HERE.parent
 PROGRAMS = IO / "programs"
@@ -33,7 +35,7 @@ def corpus(ctx):
     for size in MESSAGES:
         path = ctx.data / f"message{size}k-{ctx.scale}.bin"
         if not path.exists():
-            path.write_bytes(body[len(body) // 2:][:size << 10])
+            store(path, body[len(body) // 2:][:size << 10])
         found[f"message{size}k"] = path
     return found
 
@@ -67,9 +69,9 @@ def streams(ctx):
             raw, gz = top / f"{name}.{level}.raw", top / f"{name}.{level}.gz"
             if not gz.exists():
                 data = deflate(body, level)
-                raw.write_bytes(data)
-                gz.write_bytes(b"\x1f\x8b\x08\0\0\0\0\0\0\xff" + data + zlib.crc32(body).to_bytes(4, "little") +
-                               (len(body) & 0xffffffff).to_bytes(4, "little"))
+                store(raw, data)  # The .gz comes last and stands for both.
+                store(gz, b"\x1f\x8b\x08\0\0\0\0\0\0\xff" + data + zlib.crc32(body).to_bytes(4, "little") +
+                      (len(body) & 0xffffffff).to_bytes(4, "little"))
             yield name, level, "raw", raw, len(body)
             if level == 6 and name in WRAPPED:
                 yield name, level, "gzip", gz, len(body)

@@ -552,6 +552,15 @@ def cases(ctx):
             harness.store(path, b"two")  # stopped before the last step
         self.assertEqual(path.read_bytes(), b"one")
 
+        def parts():
+            yield b"th"
+            raise ValueError("stopped between two parts")
+        with self.assertRaises(ValueError):
+            harness.store(path, parts())
+        self.assertEqual(path.read_bytes(), b"one")
+        harness.store(path, (part for part in (b"thr", b"ee")))
+        self.assertEqual(path.read_bytes(), b"three")
+
     def test_an_area_without_cases_is_named(self):
         folder, path = Path(self.dir.name), Path(self.dir.name, "out.json")
         (folder / "cases").mkdir(exist_ok=True)
