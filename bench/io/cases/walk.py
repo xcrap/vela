@@ -94,7 +94,8 @@ def cases(ctx):
                     "bsd_find": ["/usr/bin/find", root, "-type", "f"]}
         if bgrep:
             commands["bgrep_files"] = [bgrep, "-j1", "--files", root]
-        found.append(Case("walk " + name, commands, same(listing), stdout_only=True))
+        found.append(Case("walk " + name, commands, same(listing), stdout_only=True,
+                          native=("vela_files", "vela_walk", "rust_readdir", "bgrep_files")))
         for label, needle, counts in (("search", "pub fn", False), ("absent", "zzqqz", False), ("count", "NEEDLE_A", True)):
             if (name == "compiler") == counts:
                 continue
@@ -113,5 +114,5 @@ def cases(ctx):
             if status:  # The repository's program always exits with zero.
                 del commands["rust_repository"]
             found.append(Case(f"{label} {name}", commands, expect, size, status=status, stdout_only=True,
-                              native=("vela", "rust_memchr", "rust_repository")))
+                              native=("vela", "rust_memchr", "rust_repository", "blood_bgrep_1")))
     return found
