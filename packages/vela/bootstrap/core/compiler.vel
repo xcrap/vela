@@ -1046,6 +1046,36 @@ fn sqlCall(s: string, mut p: u64[], position: u64, callee: string) -> u64 {
     return 16777218
 }
 
+// --with-gpu rewrites a checked program to offer selected loops to the
+// Metal bridge. Only that build step may declare vx_gpu_ functions, and
+// the loader rejects the prefix in user source. A kernel number has one
+// spelling and fits a single move immediate.
+fn gpuKernel(key: string) -> u64 {
+    if !same(key, 0, "vx_gpu_") || key.len == 7 || key.len > 11 { return ~0 }
+    if key[7] == '0' && key.len > 8 { return ~0 }
+    n = 0
+    for i in 7..key.len {
+        if !digit(key[i]) { return ~0 }
+        n = n * 10 + key[i] - '0'
+    }
+    return n
+}
+
+// The bridge reads scalar words and numeric arrays, shared or mut.
+fn gpuKind(t: u64) -> bool {
+    return t == 1 || t == 3 || t == 7 || t == 39 || t == 40 || t == 4 || t == 8 || packedArray(t)
+}
+
+// Every argument already has its own 16-byte slot. The bridge reads them
+// through x1, argument 0 at the highest address. Views keep the tag in
+// bit 63 and resolve there. The slots also root the arrays for the call.
+fn gpuCall(key: string, n: u64) {
+    print("movz x0, #" + text(gpuKernel(key)))
+    print("add x1, sp, #" + text((n - 1) * 16))
+    print("bl _vela_gpu_run")
+    print("add sp, sp, #" + text(n * 16))
+}
+
 fn widenFloat() {
     print("fmov d0, x0")
     print("fcvt d0, s0")
@@ -1054,7 +1084,7 @@ fn widenFloat() {
 
 fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if p[8189] != 0 {
-        if p[8176] != 0 && (callee == "sqlite_query" || callee == "sqlite_exec" ||
+        if p[8176] != 0 && p[8176] != 4 && (callee == "sqlite_query" || callee == "sqlite_exec" ||
                            callee == "sqlite_scan" || callee == "sqlite_batch") {
             return sqlCall(s, mut p, position, callee)
         }
@@ -1848,6 +1878,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     if callee == "main" { reject(p, "cannot call main") }
     native = p[8176] == 2 && !callable(base) && (p[base + 35] & 1) != 0 &&
              same(callee, 0, "vx_external_")
+    gpu = p[8176] == 4 && !callable(base) && (p[base + 35] & 1) != 0 && gpuKernel(callee) != ~0
     locals = p[3]
     n = 0
     while n < p[base + 1] {
@@ -1897,6 +1928,9 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         }
         extra = extra + n * 16
         n = 0
+    } else if gpu {
+        gpuCall(callee, n)
+        n = 0
     } else if n <= 12 {
         while n > 0 {
             n = n - 1
@@ -1913,13 +1947,13 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         print("bl " + nativeLabel(p, base, callee))
         if extra != 0 { print("add sp, sp, #" + text(extra)) }
         nativeResult(mut p, p[base + 2])
-    } else if (p[base + 35] & 1) != 0 {
+    } else if !gpu && (p[base + 35] & 1) != 0 {
         // Never lower an unapproved adapter, including during inspection.
         if linux.linuxExtern(callee, p, base) {
             if same(callee, 0, "linuxsys_os") { print("bl vx_host_" + piece(callee, 9, callee.len)) }
             else { print("bl vc_" + piece(callee, 9, callee.len)) }
         } else { print("b vc_trap") }
-    } else { print("bl " + symbol(p, owner, callee)) }
+    } else if !gpu { print("bl " + symbol(p, owner, callee)) }
     if n > 12 { print("add sp, sp, #" + text(n * 16)) }
     p[3] = locals
     if pairType(p, p[base + 2]) { pairValue(s, mut p, position) }
@@ -3331,6 +3365,8 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     if native && key == "vx_external_main" {
         rejectAt(p, start, "extern_link", "main must be a Vela function")
     }
+    gpu = p[8176] == 4 && same(key, 0, "vx_gpu_")
+    if gpu && (!external || gpuKernel(key) == ~0) { reject(p, "reserved GPU kernel name " + key) }
     if !emit && member(s, p, p[14], key, false) != 0 { reject(p, "duplicate function") }
     if reserved(key) || constant(s, p, p[14], key) != 0 || member(s, p, p[14], key, true) != 0 {
         reject(p, "reserved function")
@@ -3361,6 +3397,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if native && !nativeKind(t, 0) {
             rejectAt(p, pos, "extern_type", "use integers, strings, borrowed buffers or mut Socket for native calls")
         }
+        if gpu && !gpuKind(t) { reject(p, "unsupported GPU kernel argument " + id) }
         addLocal(mut p, pos, t)
         if writable { p[9] = p[9] | (1 << n) }
         // Preserve the signature layout shared with callbacks and native
@@ -3397,7 +3434,9 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     if result == 23 { reject(p, "reactor cannot escape its scope") }
     if key == "main" && (n != 0 || result != 0) { reject(p, "invalid main signature") }
     if external {
-        if !native && (p[8189] != 1 || !linux.linuxExtern(key, p, base)) {
+        // The bridge needs the work estimate and the first range.
+        if gpu && (n < 3 || result != 3) { reject(p, "invalid GPU kernel signature " + key) }
+        if !native && !gpu && (p[8189] != 1 || !linux.linuxExtern(key, p, base)) {
             if p[8179] == 0 { reject(p, "invalid Linux adapter") }
             // Inspection can point to an invalid callback argument more
             // precisely than to its declaration. Keep the first forbidden
@@ -3705,9 +3744,13 @@ fn compile() {
         if p[8177] == 0 { fail("direct SQLite adapter requires Darwin") }
         p[8176] = 3
     }
+    if mode == "--gpu" {
+        if p[8177] == 0 { fail("GPU kernels require Darwin") }
+        p[8176] = 4
+    }
     if mode == "--inspect-json" || mode == "--check-json" { p[8179] = 1 }
     inspect = mode == "--inspect" || p[8179] != 0 || p[8176] == 1
-    if mode == "--hosted" || mode == "--test-plan" || p[8176] == 2 || mode == "--sqlite" || inspect {
+    if mode == "--hosted" || mode == "--test-plan" || p[8176] == 2 || mode == "--sqlite" || p[8176] == 4 || inspect {
         first = first + 1
         p[8189] = 1
     }

@@ -55,10 +55,19 @@ case "$cmd:${1-}" in
         manifest=$2
         shift 2 ;;
     build:--sqlite|run:--sqlite|asm:--sqlite) foreign=--sqlite; shift ;;
+    build:--with-gpu|run:--with-gpu)
+        foreign=--gpu
+        shift
+        [ "$target" = arm64-apple-darwin ] || { echo "--with-gpu requires Apple Silicon" >&2; exit 1; }
+        [ -z "$reference" ] || { echo "--with-gpu cannot be combined with VELA_DRIVER=reference" >&2; exit 1; }
+        case "${1-}" in
+            ''|-o|--) ;;
+            *) echo "--with-gpu cannot be combined with $1" >&2; exit 1 ;;
+        esac ;;
     native-object:*) foreign=--native ;;
 esac
 case "$target:$foreign" in
-    *:|x86_64-linux-gnu:*|arm64-apple-darwin:--sqlite|arm64-apple-darwin:--package-ui) ;;
+    *:|x86_64-linux-gnu:*|arm64-apple-darwin:--sqlite|arm64-apple-darwin:--package-ui|arm64-apple-darwin:--gpu) ;;
     *) echo "Standalone native links require Linux x86-64" >&2; exit 1 ;;
 esac
 if [ "$cmd:${1-}:${2-}" = build:--target:wasm32-unknown-unknown ]; then
@@ -119,7 +128,7 @@ check_output() {
         exit 1
     fi
     if [ -e "$output" ]; then
-        for protected in "$bin/vela-free-link" "$bin/vela-explain" "${VELA_LINKER-}" "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
+        for protected in "$bin/vela-free-link" "$bin/vela-explain" "${VELA_LINKER-}" "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$bin/vela-gpu" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
                 "$build/darwin-arm64/vela-core" "$build/darwin-arm64/vela-bundle" \
                 "$build/darwin-arm64/vela-darwin" "$build/darwin-arm64/vela-host" \
                 "$here/../seed/darwin-arm64/runtime.s.gz" "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
@@ -248,7 +257,9 @@ publish=
 trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
 # Pin one complete generation for the lifetime of this command.
 if [ "$target" = arm64-apple-darwin ]; then
-    sh "$darwin" pin "$stage" "$reference" "$wasm" "$cmd"
+    extra=$cmd
+    if [ "$foreign" = --gpu ]; then extra=gpu; fi
+    sh "$darwin" pin "$stage" "$reference" "$wasm" "$extra"
 else
     (
         flock -s 9
@@ -398,6 +409,9 @@ run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
 # Only bundling shares extern qualification with the Linux adapter.
 # The Darwin compiler itself never enters general --native mode.
 if [ "$foreign" = --package-ui ]; then mode=--package-ui; fi
+# Compile the program as written first. Its errors then name user source,
+# and the result is ready if no loop can run on the GPU.
+if [ "$foreign" = --gpu ]; then mode=--hosted; fi
 if [ "$mode" = --sqlite ] && [ "$target" = x86_64-linux-gnu ]; then mode=--native; fi
 if [ "$cmd" = test-source ] && [ "$target" != arm64-apple-darwin ]; then
     sh "$here/runtime.sh" >"$stage/kernel.s"
@@ -408,6 +422,15 @@ if [ "$cmd" = test-source ] && [ -n "${cache_file-}" ]; then
     cache_test_plan
 else
     compile_program "$mode" >"$stage/program.s"
+fi
+if [ "$foreign" = --gpu ]; then
+    run_tool "$stage/vela-gpu" "$stage/program.vel" "$stage/gpu.vel" "$stage/gpu.s" "$stage/gpu.report"
+    if grep -q '^extern fn vx_gpu_' "$stage/gpu.vel"; then
+        run_tool "$stage/vela-core" --gpu "$stage/gpu.vel" >"$stage/program.s"
+    else
+        echo "warning: no loop in $input can run on the GPU, building an ordinary CPU executable" >&2
+        foreign=
+    fi
 fi
 case "$cmd" in
     build|run|asm|native-object|test-source)

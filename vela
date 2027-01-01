@@ -15,7 +15,11 @@ web="$packages/vela-web"
 # Never retry an unsuccessful standalone build with a different compiler.
 case "${1-}:${3-}:${4-}:${VELA_DRIVER-default}" in
     build:--target:wasm32-vela:default|build:--target:x86_64-windows-gnu:default)
-        . "$root/tools/legacy.sh" ;;
+        # Leave the rejected GPU combination to the standalone driver.
+        case "${5-}:${7-}" in
+            --with-gpu:*|*:--with-gpu) ;;
+            *) . "$root/tools/legacy.sh" ;;
+        esac ;;
 esac
 case "$(uname -sm)" in
     "Linux "*|"Darwin arm64")

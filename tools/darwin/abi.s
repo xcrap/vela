@@ -47,6 +47,11 @@ _vela_darwin_syscall:
     b Labi_done
 
 Labi_exit:
+.ifdef VELA_GPU
+    str x0, [sp, #-16]!
+    bl _vela_gpu_exit               // _exit skips every atexit handler
+    ldr x0, [sp], #16
+.endif
     bl __exit
     brk #0
 Labi_close:
@@ -59,6 +64,12 @@ Labi_write:
     bl _write
     b Labi_long
 Labi_unmap:
+.ifdef VELA_GPU
+    // A Metal buffer may still wrap these pages.
+    stp x0, x1, [sp, #-16]!
+    bl _vela_gpu_unmap
+    ldp x0, x1, [sp], #16
+.endif
     bl _munmap
     b Labi_int
 

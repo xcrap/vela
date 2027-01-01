@@ -363,6 +363,13 @@ fn reserved(name: string) -> bool {
     return false
 }
 
+// The GPU planner appends its kernel declarations to the flattened program.
+// In a --with-gpu build neither a declaration, a local nor a qualified
+// module member may spell their prefix. Ordinary builds leave it free.
+fn kernelName(key: string, index: dict) -> bool {
+    return key.len >= 7 && part(key, 0, 7) == "vx_gpu_" && hasKey(index, "!gpu:")
+}
+
 // Qualifying a sibling declaration must not let it hide a language
 // builtin that the emitter would reject in the entry module.
 fn languageBuiltin(key: string) -> bool {
@@ -378,7 +385,8 @@ fn languageBuiltin(key: string) -> bool {
 fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: dict,
           mut names: stringVector) -> u64 {
     out = flatName(module, key)
-    if userModule(module) && (reserved(key) || languageBuiltin(key) || jsonTarget(key) != "") {
+    if userModule(module) && (reserved(key) || languageBuiltin(key) || jsonTarget(key) != "" ||
+                              kernelName(out, index)) {
         fail("reserved identifier " + key)
     }
     alias = ""
@@ -721,6 +729,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         if meta[id+3] == 'e' || (hasMatch && block != 0 && spans[3*limit+block] != 0) { continue }
         key = spelling(s, span)
         following = mark(s, spans[i])
+        if user && kernelName(key, index) { fail("reserved identifier " + key) }
         if key == "match" && block != 0 && following != '=' {
             startArm = i
             depth = 0
@@ -1005,7 +1014,7 @@ fn main() {
         mode == "--text-symbol" || mode == "--brief" || mode == "--brief-json"
     checking = mode == "--inspect-json" || mode == "--diagnose" || mode == "--check"
     inspect = mode == "--inspect" || checking || mapping
-    hosted = mode == "--hosted" || mode == "--native" || mode == "--sqlite" || inspect
+    hosted = mode == "--hosted" || mode == "--gpu" || mode == "--native" || mode == "--sqlite" || inspect
     entryArg = 2
     if hosted { entryArg = 3 }
     if mode == "--diagnose" || mode == "--symbol" || mode == "--text-symbol" { entryArg = 4 }
@@ -1015,6 +1024,7 @@ fn main() {
     }
     index = dict()
     index["/"] = entryArg
+    if mode == "--gpu" { index["!gpu:"] = 1 }
     argn = entryArg + 1
     while !mapping && arg(argn) != "" {
         key = moduleName(arg(argn))

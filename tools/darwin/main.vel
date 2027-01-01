@@ -12,6 +12,44 @@ fn front() {
     print("position.vel")
 }
 
+// Name of the module imported by the line at start, or "".
+fn importAt(s: string, start: u64) -> string {
+    if !assembly.at(s, start, "import ") { return "" }
+    end = assembly.symbolEnd(s, start + 7)
+    return assembly.part(s, start + 7, end)
+}
+
+// The compiler rejects a listed module that nothing imports. Follow the
+// planner's own imports so its files can change without a new toolchain.
+// A name next to gpu/main.vel comes before the shared bootstrap modules.
+fn planner() {
+    found = stringVector()
+    push(mut found, "gpu/main.vel")
+    done = 0
+    while done < found.len {
+        source = assembly.load(found[done])
+        print(found[done])
+        done = done + 1
+        start = 0
+        while start < source.len {
+            name = importAt(source, start)
+            if name != "" {
+                path = "gpu/" + name + ".vel"
+                near = readFile(path)
+                if !near.ok {
+                    path = name + ".vel"
+                    shared = readFile(path)
+                    if !shared.ok { path = "core/" + name + ".vel" }
+                }
+                known = false
+                for i in 0..found.len { if found[i] == path { known = true } }
+                if !known { push(mut found, path) }
+            }
+            start = assembly.find(source, start, "\n") + 1
+        }
+    }
+}
+
 fn sources(name: string) {
     if name == "core" || name == "reference" {
         if name == "reference" { print("reference/host.vel") }
@@ -52,6 +90,8 @@ fn sources(name: string) {
     } else if name == "recover" {
         print("recovery/recover.vel")
         print("recovery/spelling.vel")
+    } else if name == "gpu" {
+        planner()
     } else { fail("unknown Darwin compiler tool") }
 }
 
@@ -147,6 +187,7 @@ fn plan(action: string, stage: string, wasm: string, command: string, available:
     print("pin darwin darwin")
     print("pin host host")
     if command == "explain" { extra("explain", available) }
+    if command == "gpu" { extra("gpu", available) }
     if wasm == "yes" { extra("wasm", available) }
 }
 

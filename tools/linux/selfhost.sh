@@ -116,12 +116,80 @@ standalone_tests() {
     fi
     exec sh "$root/tools/linux/test-selfhost.sh"
 }
+# GPU execution is a property of one build command. No manifest, import or
+# variable can request it. The value of -o and everything after -- belong
+# to the caller even if they spell the flag.
+gpu_fail() { echo "$*" >&2; exit 1; }
+gpu_requested() {
+    value=no
+    for option do
+        if [ "$value" = yes ]; then value=no; continue; fi
+        case "$option" in
+            --with-gpu) return 0 ;;
+            --) return 1 ;;
+            -o) value=yes ;;
+        esac
+    done
+    return 1
+}
+# Reject every unsupported combination before preparing a tool or looking
+# at the output. Pass one canonical order of options to the hosted driver.
+gpu_command() {
+    operation=$1
+    shift
+    case "$operation" in
+        build|run) ;;
+        *) gpu_fail "--with-gpu works only with vela build and vela run" ;;
+    esac
+    [ "$system:$(uname -m)" = Darwin:arm64 ] || gpu_fail "--with-gpu requires Apple Silicon"
+    usage="usage: ./vela build FILE --with-gpu [-o EXE] or ./vela run FILE --with-gpu [-- ARGS...]"
+    case "$1" in -*) gpu_fail "$usage" ;; esac
+    entry=$1
+    shift
+    requested=no
+    output=
+    while [ "$#" -gt 0 ]; do
+        case "$operation:$1" in
+            *:--with-gpu)
+                [ "$requested" = no ] || gpu_fail "duplicate --with-gpu"
+                requested=yes ;;
+            *:--self-hosted) export VELA_DRIVER=self-hosted ;;
+            build:-o)
+                [ -z "$output" ] || gpu_fail "duplicate -o"
+                [ -n "${2-}" ] || gpu_fail "$usage"
+                output=$2
+                shift ;;
+            run:--) break ;;
+            *:--sqlite|*:--package|*:--native|*:--sysroot|*:--target|*:--no-foreign)
+                gpu_fail "--with-gpu cannot be combined with $1" ;;
+            *) gpu_fail "$usage" ;;
+        esac
+        shift
+    done
+    case "${VELA_DRIVER-default}" in
+        default|self-hosted) ;;
+        *) gpu_fail "--with-gpu cannot be combined with VELA_DRIVER=$VELA_DRIVER" ;;
+    esac
+    if [ "${VELA_DRIVER-}" != self-hosted ] && [ "${VELA_STAGE:-0}" != 0 ]; then
+        gpu_fail "--with-gpu cannot be combined with VELA_STAGE=$VELA_STAGE"
+    fi
+    if [ "${VELA_LINKER+x}" ]; then gpu_fail "--with-gpu cannot be combined with VELA_LINKER"; fi
+    if [ "$(project_imports "$entry")" = sqlite ]; then
+        gpu_fail "--with-gpu cannot be combined with import sqlite"
+    fi
+    if [ "$operation" = build ] && [ -n "$output" ]; then set -- -o "$output"; fi
+    exec sh "$core_dir/hosted.sh" "$operation" "$entry" --with-gpu "$@"
+}
 # An explicit self-hosted command never enters the legacy toolchain,
 # even when the caller normally selects that driver or a numbered stage.
 case "${1-}" in
     test) if [ "${2-}" = --self-hosted ]; then export VELA_DRIVER=self-hosted; fi ;;
     check|map|brief|explain|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then export VELA_DRIVER=self-hosted; fi ;;
+esac
+case "${1-}" in
+    build|run|check|map|brief|explain|asm|test)
+        if gpu_requested "$@"; then gpu_command "$@"; fi ;;
 esac
 if [ "${VELA_DRIVER-}" = legacy ]; then return 0; fi
 case "${1-}" in
@@ -179,6 +247,7 @@ vela 0.9.0-dev · standalone compiler
   vela build FILE --package ui -o EXE  Link the AppKit package on Apple Silicon
   vela build FILE --target wasm32-vela|x86_64-windows-gnu -o FILE  Build a resumable application
   vela build FILE [-o EXE]            Build an executable
+  vela build|run FILE --with-gpu      Offer eligible loops to Metal (Apple Silicon)
   vela app FILE --name NAME --id IDENTIFIER -o PATH.app [--resource FILE]...  (Apple Silicon)
   vela library FILE --export NAME -o LIB.a  Export a static library and C header
   vela derive json FILE --record NAME -o OUTPUT.vel

@@ -17,17 +17,52 @@ work=$(mktemp -d "$bin/prepare.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 sdk_path=
-assemble() { /usr/bin/as -arch arm64 -o "$2" "$1"; }
-link() {
+minimum=
+assemble() { /usr/bin/as -arch arm64 ${minimum:+"$minimum"} -o "$2" "$1"; }
+find_sdk() {
     if [ -z "$sdk_path" ]; then
         sdk_path=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
         sdk_version=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
     fi
+}
+link() {
+    find_sdk
     output=$1
     shift
     /usr/bin/ld -arch arm64 -stack_size 0x2000000 \
         -platform_version macos "${MACOSX_DEPLOYMENT_TARGET:-11.0}" "$sdk_version" \
         -syslibroot "$sdk_path" "$@" -lSystem -o "$output"
+}
+# Compile the Metal bridge for --with-gpu and set "bridge" to a directory
+# of objects. Its name covers everything that decides their contents, so a
+# changed file never touches another build. One rename publishes the whole
+# directory. If a concurrent build got there first, use its copy.
+build_bridge() {
+    find_sdk
+    minimum=-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+    set -- -arch arm64 -O2 -fobjc-arc -Wall -Wextra "$minimum" -isysroot "$sdk_path"
+    # Compile in the failure hooks used by the tests. This cannot request
+    # GPU support, because only --with-gpu ever reaches this function.
+    if [ "${VELA_GPU_TEST-}" = 1 ]; then set -- "$@" -DVELA_GPU_TEST; fi
+    (
+        cd "$here/gpu" &&
+            shasum -a 256 bridge.m device.m trace.m memory.m buffers.m ./*.h &&
+            printf '%s\n' "$@" "$sdk_version" &&
+            /usr/bin/clang --version
+    ) > "$work/bridge.inputs" || die "incomplete Metal bridge in $here/gpu"
+    sum=$(shasum -a 256 < "$work/bridge.inputs")
+    bridge=$bin/bridge-${sum%% *}
+    if [ -d "$bridge" ]; then return; fi
+    mkdir "$work/bridge"
+    jobs=
+    for name in bridge device trace memory buffers; do
+        /usr/bin/clang "$@" -c "$here/gpu/$name.m" -o "$work/bridge/$name.o" &
+        jobs="$jobs $!"
+    done
+    failed=no
+    for job in $jobs; do wait "$job" || failed=yes; done
+    [ "$failed" = no ] || die "could not compile the Metal bridge"
+    "$dest/vela-host" "$work/bridge" "$bridge" || [ -d "$bridge" ] || die "could not store the Metal bridge"
 }
 # Link the user program outside the cache lock, using the pinned driver.
 if [ "$action" = link ]; then
@@ -61,6 +96,20 @@ if [ "$action" = link ]; then
             -I"$root/packages/vela/src" "$work/app.o" "$work/abi.o" "$adapter"/*.m \
             -Wl,-stack_size,0x2000000 -framework Carbon -framework Security -framework UserNotifications \
             -framework Metal -framework AppKit -framework QuartzCore -o "$dest/program"
+        exit 0
+    fi
+    if [ "${3-}" = --gpu ]; then
+        build_bridge
+        # The bridge checks the system version with @available, which needs
+        # Clang's own runtime library. Let Clang name it.
+        printf '.set VELA_HOSTED, 1\n.set VELA_GPU, 1\n' > "$work/abi.s"
+        cat "$here/abi.s" >> "$work/abi.s"
+        assemble "$work/abi.s" "$work/abi.o"
+        assemble "$work/app.s" "$work/app.o"
+        assemble "$dest/gpu.s" "$work/gpu.o"
+        /usr/bin/clang -arch arm64 "$minimum" -isysroot "$sdk_path" -Wl,-stack_size,0x2000000 \
+            "$work/app.o" "$work/abi.o" "$work/gpu.o" "$bridge"/*.o \
+            -framework Metal -framework Foundation -o "$dest/program"
         exit 0
     fi
     if [ "${3-}" = --sqlite ] && grep -qx 'bl vx_sql' "$dest/program.s"; then
@@ -113,6 +162,14 @@ fingerprint() (
     printf '%s' "${sum%% *}"
 )
 stamp=$(fingerprint)
+# The planner for --with-gpu adds its own files to the common stamp.
+# Editing one rebuilds that tool alone, and only for a flagged build.
+planner_stamp() {
+    sum=$(cd "$boot/gpu" && shasum -a 256 ./*.vel | shasum -a 256) || exit 1
+    printf '%s' "$stamp-${sum%% *}"
+}
+gpu_stamp=
+if [ "${5-}" = gpu ]; then gpu_stamp=$(planner_stamp); fi
 available=:
 if [ "$action" != rebuild ] && [ "$action" != reference ] &&
     [ -x "$bin/vela-host" ] && [ -x "$bin/vela-core" ] && [ -x "$bin/vela-bundle" ] &&
@@ -128,6 +185,10 @@ if [ "$action" != rebuild ] && [ "$action" != reference ] &&
         fi
         available=$available$name:
     done
+    if [ -n "$gpu_stamp" ] && [ -x "$bin/vela-gpu" ] && [ -f "$bin/gpu.ready" ] &&
+        [ "$(cat "$bin/gpu.ready")" = "$gpu_stamp" ]; then
+        available=${available}gpu:
+    fi
 fi
 
 link_tool() {
@@ -175,7 +236,10 @@ while read -r op a b c; do
         compile) compile "$a" "$b" "$c" ;;
         link) link_tool "$a" "$b" ;;
         compare) cmp -s "$work/$a.s" "$work/$b.s" || die "$b did not reproduce its assembly" ;;
-        verify) [ "$(fingerprint)" = "$stamp" ] || die "compiler sources changed during bootstrap, retry" ;;
+        verify)
+            [ "$(fingerprint)" = "$stamp" ] || die "compiler sources changed during bootstrap, retry"
+            [ -z "$gpu_stamp" ] || [ "$(planner_stamp)" = "$gpu_stamp" ] ||
+                die "planner sources changed during bootstrap, retry" ;;
         install)
             case "$b" in
                 core|bundle|optimize|darwin) ready=ready ;;
@@ -189,7 +253,8 @@ while read -r op a b c; do
             fi
             "$host" "$work/$a" "$bin/vela-$b" ;;
         ready)
-            printf '%s' "$stamp" > "$work/stamp"
+            if [ "$a" = gpu ]; then printf '%s' "$gpu_stamp" > "$work/stamp"
+            else printf '%s' "$stamp" > "$work/stamp"; fi
             "$host" "$work/stamp" "$bin/$ready"
             case "$a" in
                 core) echo "Verified three identical generations of Vela compiler, loader, optimizer and Darwin driver assembly" >&2 ;;
