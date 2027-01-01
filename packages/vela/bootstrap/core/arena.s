@@ -613,7 +613,7 @@ vc_bytes:
     cmp x17, #8
     b.hi .Amap_open
     cmp x20, #2048, lsl #12
-    b.hi .Amap_open
+    b.hi .Amap_file
     ldr x11, [x21]
     cmp x11, #16, lsl #12
     b.hi .Amap_open
@@ -626,6 +626,31 @@ vc_bytes:
     add x11, x11, #16
     cmp x11, x12
     b.lo .Amap_match_next
+    b .Amap_open
+
+// A large file read costs more in page faults than in copying, so look
+// for the buffer of an earlier read. Nothing is cleared in this case, and
+// up to twice the size will do. Collecting an arena of at most 1/16 of
+// the request is cheap next to faulting in the whole buffer.
+.Amap_file:
+    ldr x11, [sp, #248]
+    cmp x11, #3
+    b.ne .Amap_open
+    ldr x11, [x21]
+    cmp x20, x11, lsl #4
+    b.lo .Amap_open
+    mov x11, x16
+    add x12, x16, x17, lsl #4
+.Amap_file_next:
+    ldr x13, [x11, #8]
+    cmp x13, x20
+    b.lo .Amap_file_other
+    cmp x13, x20, lsl #1
+    b.ls .Acollect
+.Amap_file_other:
+    add x11, x11, #16
+    cmp x11, x12
+    b.lo .Amap_file_next
     b .Amap_open
 
 // A map-only probe starts with x28 zero. The normal root scan already
@@ -875,12 +900,24 @@ vc_bytes:
     tbnz x1, #0, .Alive_map
     cbnz x19, .Amap_park
     cmp x1, #2048, lsl #12
-    b.hi .Aunmap
+    b.hi .Amap_spent
     // The mark work list in x26 is now empty. Hold at most one dead
     // extent for a pending mapping of exactly the same physical size.
     cbnz x26, .Aunmap
     cmp x1, x20
     b.ne .Aunmap
+    mov x26, x0
+    b .Akeep_map
+.Amap_spent:
+    // Only a file read takes over a larger extent, as in .Amap_file.
+    ldr x13, [sp, #248]
+    cmp x13, #3
+    b.ne .Aunmap
+    cbnz x26, .Aunmap
+    cmp x1, x20
+    b.lo .Aunmap
+    cmp x1, x20, lsl #1
+    b.hi .Aunmap
     mov x26, x0
     b .Akeep_map
 .Amap_park:

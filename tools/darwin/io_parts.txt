@@ -4,3 +4,8 @@ io_fuzz|python3.12 -B bench/io/test_fuzz.py
 io_corpus|python3.12 -B bench/io/test_corpus.py
 io_map|python3.12 -B packages/vela/tests/io_map.py
 io_file|python3.12 -B packages/vela/tests/io_file.py
+io_file.sizes|python3.12 -B packages/vela/tests/io_file.py Files.test_sizes Files.test_errors_and_links Files.test_signals
+io_file.hints|python3.12 -B packages/vela/tests/io_file.py Files.test_reported_size_is_only_a_hint Files.test_standard_input_keeps_its_offset
+io_file.memory|python3.12 -B packages/vela/tests/io_file.py Files.test_collections_keep_results Files.test_large_reads_recycle_memory Files.test_limit
+io_file.races|python3.12 -B packages/vela/tests/io_file.py Files.test_concurrent_changes Files.test_streams
+io_file.text|python3.12 -B packages/vela/tests/io_file.py Files.test_text_is_checked_at_every_size

@@ -107,4 +107,6 @@ def cases(ctx):
                 "vela": [vela, "write", *rest], "rust std": [rust, "write", *rest],
                 "rust pread": [rust, "pwrite", *rest], "blood std": [blood, "write", *rest],
             }, expected(paths, sample, 1), paths[0].stat().st_size * turns, native))
+    for case in found:
+        case.stdout_only = True
     return found

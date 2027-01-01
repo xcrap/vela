@@ -45,6 +45,19 @@ fn crowded(path: string, small: string) -> Result {
     return success("")
 }
 
+// Hold one file per frame while deeper frames read, recycle and collect.
+fn nest(folder: string, depth: u64) -> Result<u64> {
+    if depth == 0 { return success(0) }
+    path = folder + "/" + text(depth)
+    data = readBlob(path)?
+    words = readFile(path)?
+    below = nest(folder, depth - 1)?
+    again = readBlob(path)?
+    if data != again { return failure("lost " + path) }
+    if words != readFile(path)? { return failure("lost the text of " + path) }
+    return success(below + data.len)
+}
+
 fn main() {
     mode = arg(1)
     if mode == "signals" {
@@ -61,6 +74,16 @@ fn main() {
         }
     } else if mode == "crowded" {
         crowded(arg(2), arg(3))?
+    } else if mode == "nest" {
+        print(nest(arg(2), number(arg(3)))?)
+    } else if mode == "each" {
+        // One pass over a folder of numbered files, holding none of them.
+        total = 0
+        for i in 1..number(arg(3)) + 1 {
+            data = readBlob(arg(2) + "/" + text(i))?
+            total = total + data.len + data[data.len - 1]
+        }
+        print(total)
     } else if mode == "many" {
         // Early results must survive the collections of later reads.
         first = readBlob(arg(2))?
@@ -219,6 +242,27 @@ class Files(unittest.TestCase):
             self.assertEqual(self.call("many", first, other, rounds, self.out), str(rounds * (2 * size + 7)))
             self.assertEqual(self.out.read_bytes(), b"k" * size)
             self.assertEqual(Path(f"{self.out}.text").read_bytes(), b"k" * size)
+
+    def test_large_reads_recycle_memory(self):
+        folder = self.work / "folder"
+        folder.mkdir()
+        sizes = [20_000_000, 20_000_000, 19_000_000, 12_000_000, 20_000_000, 9 * MIB, 17_000_000, 30_000_000]
+        for turn in range(1, 41):
+            size = sizes[turn % len(sizes)]
+            (folder / str(turn)).write_bytes(bytes([97 + turn % 26]) * size)
+        total = sum(sizes[t % len(sizes)] + 97 + t % 26 for t in range(1, 41))
+        out = self.work / "usage"
+        with open(out, "wb") as sink:
+            pid = os.posix_spawn(self.app, [str(self.app), "each", str(folder), "40"], os.environ,
+                                 file_actions=[(os.POSIX_SPAWN_DUP2, sink.fileno(), 1)])
+            _, status, usage = os.wait4(pid, 0)
+        self.assertEqual((status, out.read_bytes()), (0, b"%d\n" % total))
+        # A buffer per file would touch 720 MB before the first collection
+        # at 128 MiB of new mappings.
+        self.assertLess(usage.ru_maxrss, 128 * MIB)
+        # Every live buffer keeps its contents, whatever gets recycled.
+        self.assertEqual(self.call("nest", folder, 24), str(sum(sizes[t % len(sizes)] for t in range(1, 25))))
+        shutil.rmtree(folder)
 
     def altered(self, name, before, after):
         """Link the probe with one change to the Darwin runtime."""
