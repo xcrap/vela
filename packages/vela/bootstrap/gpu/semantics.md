@@ -255,6 +255,11 @@ It does not help to put `vela_apart` around the index, to give it a name or to c
 - This includes the indices that the quick version calculates in 32 bits. In an inner loop, `x[(a[i] & 7) + ((a[i] & 4095) + 500 - (i % 9 ^ 1))]` loaded the wrong byte where `a[i] & 4095` was less than `i % 9 ^ 1`. Nothing wraps there. The compiler probably adds the 500 last, and what it has before that is below zero.
 - Cutting an index to 32 bits after its check is not enough. In `w[i] % 5000 - (90 - i % 9) + 900` the compiler knows that the cut changes nothing, drops it, and loads from the wrong address again.
 
+The guard has a price, and only indices in 32 bits pay it. At a size of 1,024 on an M4 Pro, `sobel` became 9% slower, `productWords` 7% and `convolve` 6%. `blurColumns` lost 2 to 3%, and the other loops of the benchmarks at most 1%. Two ways to save it are not safe:
+
+- **No guard for a counter, or a counter plus a literal.** Such an index subtracts nothing. But the compiler knows how the counter runs and may count from the end of the loop, and then a part of the address is below zero after all. Nobody has seen that happen to such an index, but nothing rules it out, and a test that finds no mistake is no proof.
+- **`a[int(i)]` instead of `a[i ^ zero]`.** Every index of the quick version is below 2^30, so a part below zero would do no harm in an `int`. But the complete program of [address_test.py](address_test.py) gave wrong results with it.
+
 [undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fifteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
 
 ## Signed divisions by a power of two
