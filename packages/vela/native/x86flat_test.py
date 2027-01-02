@@ -358,6 +358,8 @@ class FlatRows(NativeCase):
         # restart at every byte, sign preservation, and an untouched
         # suffix (the caller owns any separator after the subtree).
         for raw in (b"[]", b"{}", b"[ 1]", b"[-1,0,-0,12.5e-2,5e-324]", b"-12.5e-17",
+                    b"true", b"false", b"null", b"truez", b"false0", b"null!", b"tRue",
+                    b"falsE", b"fals\0", b"nUll", b"[", b"{", b"0", b"9", b"-", b"[}",
                     b"[0.5,-11,2e+3,true]", b"[1,0,{]", b"[2,3,1e309]", b"[1,2,-]",
                     b"[7,8,1.00000000000000011102230246251565404236316680908203125]"):
             cases.extend((raw[:i], 0, 13) for i in range(len(raw) + 1))
@@ -415,6 +417,8 @@ class FlatRows(NativeCase):
         detect("49 8b 41 60 49 01 46 60", 3, 0x58, b"[1]".ljust(129), subtree_expected(b"[0]", 0, 13))
         # Count an empty array as an object, with all other fields intact.
         detect("49 ff 40 08 48 89 cb", 3, 0, b"[]", subtree_expected(b"{}", 0, 13))
+        # A complete literal increments exactly one counter.
+        detect("49 ff 40 28 e9", 3, 0x38, b"true", subtree_expected(b"null", 0, 13))
         # Increment the caller's key count before the value has validated.
         leaked = subtree_expected(b'{"a":', 0, 13)
         leaked[2 + 2] += 1

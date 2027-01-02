@@ -448,35 +448,40 @@ fn treeSkip(mut out: u8[], at: u64) -> u64 {
     return x86json.flatSkip(mut out, p)
 }
 
-// Empty containers and numeric roots need no delimiter stack, string
+// Empty containers, literals and numeric roots need no delimiter stack, string
 // constants or private array of totals. The caller has already checked
 // the output span and both pointers. Limit array speculation to 128
 // bytes (two cache lines' worth) so mixed arrays can restart cheaply.
-fn compactRoot(mut out: u8[], at: u64, read: u64) -> u64 {
-    ordinary = vector()
+fn compactRoot(mut out: u8[], at: u64, mut calls: vector, mut ordinary: vector) -> u64 {
     retry = vector()
     p = x86json.fallback(mut out, at, 0x483b73f80f83, mut ordinary)
-    p = x86.op(mut out, p, 0x0fb6043331d2) // tag, scalar marker
-    scalar = x86.op(mut out, p, 0x3c3976)
-    p = x86.op(mut out, scalar+1, 0x488d4e02)
-    p = x86json.fallback(mut out, p, 0x483b4bf80f87, mut ordinary)
-    array = x86.op(mut out, p, 0x3c5b74)
-    p = x86json.fallback(mut out, array+1, 0x3c7b0f85, mut ordinary)
-    p = x86json.fallback(mut out, p, 0x807c33017d0f85, mut ordinary)
-    empty = x86.op(mut out, p, 0x49ff00eb)
-    out[array] = empty-array
-    items = x86.op(mut out, empty+1, 0x0fb64433013c5d75)
-    p = x86.op(mut out, items+1, 0x49ff4008)
-    out[empty] = p-empty-1
-    p = x86.op(mut out, p, 0x4889cb)
+    // Load the checked pair together. A single final byte may
+    // still be a complete number, so read that byte separately.
+    p = x86.op(mut out, p, 0x31d2488d4e02)
+    last = x86.op(mut out, p, 0x483b4bf877)
+    p = x86.op(mut out, last+1, 0x0fb70433)
+    more = x86.op(mut out, p, 0x663d5b5d75)
+    ready = x86.op(mut out, more+1, 0x49ff4008)
+    p = x86.op(mut out, ready, 0x4889cb)
     p = x86.op(mut out, p, 0x41ffa7f0000000)
-    out[items] = p-items-1
+    out[more] = p-more-1
+    scalar = x86.op(mut out, p, 0x3c3976)
+    array = x86.op(mut out, scalar+1, 0x3c5b74)
+    word = x86.op(mut out, array+1, 0x3c7b0f85)
+    p = x86json.fallback(mut out, word+4, 0x80fc7d0f85, mut ordinary)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x49ff00e9), ready)
+    out[last] = p-last-1
+    p = x86json.fallback(mut out, p, 0x0fb604333c390f87, mut ordinary)
+    digit = x86.op(mut out, p, 0xeb)
+    out[array] = digit-array
+    p = x86.op(mut out, digit+1, 0x88e0) // second byte in AH
     p = x86json.fallback(mut out, p, 0x3c390f87, mut ordinary)
     p = x86.op(mut out, p, 0x488b4bf84829f1)
     p = x86.op(mut out, p, 0x4881f980000000) // remaining <= 128
     p = x86json.fallback(mut out, p, 0x0f87, mut ordinary)
     p = x86.op(mut out, p, 0xffc2)
     out[scalar] = p-scalar-1
+    out[digit] = p-digit-1
     p = x86json.fallback(mut out, p, 0x3c2d0f82, mut ordinary)
 
     // R12 = document, R9 = pending array count (zero for a scalar),
@@ -488,7 +493,7 @@ fn compactRoot(mut out: u8[], at: u64, read: u64) -> u64 {
     next = p
     p = x86.op(mut out, p, 0x4531ed3c2d410f94)
     p = x86.op(mut out, p, 0xc54c01ee49c1e53f)
-    p = x86control.rel(mut out, x86.op(mut out, p, 0xe8), read)
+    p = x86json.fallback(mut out, p, 0xe8, mut calls)
     p = x86json.fallback(mut out, p, 0x4885f60f84, mut retry)
     p = x86.op(mut out, p, 0x4889d848c1e834)
     p = x86json.fallback(mut out, p, 0x3dff0700000f83, mut retry)
@@ -520,8 +525,24 @@ fn compactRoot(mut out: u8[], at: u64, read: u64) -> u64 {
     p = x86.op(mut out, p, 0x4c89e3415d415c)
     p = x86.op(mut out, p, 0x5d41595e5f)
     p = x86.load(mut out, p, 8, 4)
-    for branch in ordinary { x86control.rel(mut out, branch, p) }
-    return p
+    p = x86json.fallback(mut out, p, 0xe9, mut ordinary)
+
+    // A literal root owns exactly four or five bytes. The caller
+    // handles any trailing separator, just as for a numeric root.
+    x86control.rel(mut out, word, p)
+    p = x86.op(mut out, p, 0x488d4e04)
+    p = x86json.fallback(mut out, p, 0x483b4bf80f87, mut ordinary)
+    p = x86.op(mut out, p, 0x8b04333d74727565)
+    no = x86.op(mut out, p, 0x75)
+    p = x86control.rel(mut out, x86.op(mut out, no+1, 0x49ff4028e9), ready)
+    out[no] = p-no-1
+    longer = x86.op(mut out, p, 0x3d6e756c6c75)
+    p = x86control.rel(mut out, x86.op(mut out, longer+1, 0x49ff4038e9), ready)
+    out[longer] = p-longer-1
+    p = x86json.fallback(mut out, p, 0x3d66616c730f85, mut ordinary)
+    p = x86json.fallback(mut out, p, 0x483b4bf80f83, mut ordinary)
+    p = x86json.fallback(mut out, p, 0x803c0b650f85, mut ordinary)
+    return x86control.rel(mut out, x86.op(mut out, p, 0x48ffc149ff4030e9), ready)
 }
 
 // Fold an arbitrary subtree without unwinding between object members.
@@ -536,13 +557,16 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4889d84c09c0)
     tagged = x86.op(mut out, p, 0x0f88)
     short = x86.op(mut out, tagged+4, 0x498378f80d0f82)
-    enter = x86.op(mut out, short+4, 0xe9)
-    skip = enter+4
+    // Keep shallow successes adjacent to the entry guards, before
+    // the out-of-line scanner, string and numeric helpers.
+    calls = vector()
+    full = vector()
+    skip = compactRoot(mut out, short+4, mut calls, mut full)
     hash = treeSkip(mut out, skip)
     read = x86json.hashBody(mut out, hash, true, true)
     p = x86parsefloat.local(mut out, read)
-    x86control.rel(mut out, enter, p)
-    p = compactRoot(mut out, p, read)
+    for call in calls { x86control.rel(mut out, call, read) }
+    for branch in full { x86control.rel(mut out, branch, p) }
     p = x86.op(mut out, p, 0x55415141544155)
     p = x86.op(mut out, p, 0x415656)
     p = x86.op(mut out, p, 0x4881ec00100000)
