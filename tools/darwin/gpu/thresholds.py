@@ -88,7 +88,11 @@ class Stopped(RuntimeError):
 def launch(program, kind, size, steps, reps, rest, **settings):
     """One process with the clock of the GPU in every repetition."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
-    env |= {"VELA_GPU_TRACE": "1", "VELA_GPU_WORK": "1", **settings}
+    env |= settings
+    if settings["VELA_GPU"] != "off":
+        # The bridge prints a line for each offer, about 1.4 us. On the CPU a
+        # step loop would pay for that in every step.
+        env |= {"VELA_GPU_TRACE": "1", "VELA_GPU_WORK": "1"}
     clock = measure.clock.shared()
     lines, marks = [], []
     with tempfile.TemporaryFile() as trace:

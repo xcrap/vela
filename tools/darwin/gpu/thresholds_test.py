@@ -128,6 +128,12 @@ class Launch(unittest.TestCase):
         self.assertEqual((run["setup"], run["samples"], run["result"], run["work"], run["gpu"]), (900, [50, 40], "77", 640, [20, 10]))
         self.assertIsNone(self.launch(self.TIMES, mode="off")["work"])
 
+    def test_a_run_on_the_cpu_prints_nothing_for_an_offer(self):
+        script = self.TIMES + "echo ${VELA_GPU_TRACE-quiet} ${VELA_GPU_WORK-quiet}\n"
+        self.assertEqual(self.launch(script, mode="off")["result"], "quiet quiet")
+        device = "echo 'vela-gpu: dispatch kernel=vela_k1 place=count gpu_ns=7' >&2\n" * 3
+        self.assertEqual(self.launch(self.OFFER + device + script)["result"], "1 1")
+
     def test_useless_runs_stop_the_measurement(self):
         fallback = "echo 'vela-gpu: fallback kernel=vela_k1 place=count reason=command code=2' >&2\n"
         for script, reason in ((self.OFFER + fallback + self.TIMES, "stay on the device"), (self.TIMES, "did not offer"),
