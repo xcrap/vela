@@ -179,20 +179,94 @@ def subtree_expected(raw, start, n):
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class FlatRows(NativeCase):
-    def build_pair(self, source, marker):
+    def build_pair(self, source, marker, symbol="user_9600_json_"):
         src = self.base / "probe.vel"
         src.write_text(source)
         asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
         kernel = self.base / "kernel.s"
         kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
-        for label, listing in (("fast", asm), ("slow", asm.replace("user_9600_json_", "user_9600_slow_"))):
+        for label, listing in (("fast", asm), ("slow", asm.replace(symbol, "user_9600_slow_"))):
             program = self.base / "probe.s"
             program.write_text(listing)
             exe = self.base / label
             self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
             exe.chmod(0o700)
-            # Ensure the native side actually emitted the summary stores.
+            # Ensure the native side actually emitted the shortcut.
             self.assertEqual(bytes.fromhex(marker) in exe.read_bytes(), label == "fast")
+
+    def test_short_utf8_calls(self):
+        # Validate a complete byte buffer and an unaligned borrowed view
+        # at the same offsets, including every individual high-bit byte.
+        marker = "48 85 c8 75 18 bb 01 00 00 00"
+        self.build_pair("""
+import scan
+
+fn probe(data: u8[], start: u64, stop: u64) {
+    print(scan.utf8(data, start, stop))
+    print(scan.utf8(data, 0, data.len))
+}
+
+fn main() {
+    raw = readBlob(arg(1))?
+    data = heap(raw.len)
+    for i in 0..raw.len { data[i] = raw[i] }
+    at = 0
+    while at < data.len {
+        size = data[at]
+        start = data[at+1]
+        stop = data[at+2]
+        at = at+3
+        owned = heap(size)
+        for i in 0..size { owned[i] = data[at+i] }
+        probe(owned, start, stop)
+        probe(view(data, at, size), start, stop)
+        at = at+size
+    }
+}
+""", marker, "user_9600_scan_utf8")
+        cases = []
+        for n in range(34):
+            raw = bytes(range(n))
+            for start, stop in ((0, n), (1, n), (0, n+1), (0, n//2), (n, 0), (n, n)):
+                cases.append((raw, start, stop))
+            for pos in range(n):
+                cases.append((raw[:pos] + b"\x80" + raw[pos+1:], 0, n))
+            for tail in (b"\xc3\xa9", b"\xe2\x82\xac", b"\xf0\x9f\x8c\x8a", b"\xed\xa0\x80"):
+                cases.extend((raw + tail[:k], 0, n+k) for k in range(1, len(tail)+1))
+        path = self.base / "input"
+        path.write_bytes(b"".join(bytes((len(raw), start, stop)) + raw for raw, start, stop in cases))
+        expected, broken = [], []
+        for raw, start, stop in cases:
+            try:
+                raw[start:stop].decode()
+                ok = start <= stop <= len(raw)
+            except UnicodeDecodeError:
+                ok = False
+            text = str(ok).lower()
+            short = start == 0 and stop == len(raw) <= 16 and raw.isascii()
+            try:
+                raw.decode()
+                whole = "true"
+            except UnicodeDecodeError:
+                whole = "false"
+            expected.extend([text, whole, text, whole])
+            broken.extend(["false" if short else text,
+                           "false" if raw.isascii() and len(raw) <= 16 else whole, text, whole])
+        for exe in ("fast", "slow"):
+            self.assertEqual(self.run_cmd(self.base / exe, path).stdout.splitlines(), expected)
+
+        # Corrupt only the inlined true result. All other ranges, tagged
+        # views and valid multibyte sequences must still use the full call.
+        fault = self.base / "fault"
+        image = (self.base / "fast").read_bytes()
+        damaged = image.replace(bytes.fromhex(marker), bytes.fromhex(marker.replace("bb 01", "bb 00")))
+        direct = bytes.fromhex("48 85 c8 0f 85")
+        self.assertEqual(image.count(direct), 1)
+        pos = image.index(direct) + len(direct) + 4
+        self.assertEqual(image[pos:pos+5], bytes.fromhex("bb 01 00 00 00"))
+        fault.write_bytes(damaged[:pos+1] + b"\0" + damaged[pos+2:])
+        fault.chmod(0o700)
+        self.assertEqual(self.run_cmd(fault, path).stdout.splitlines(), broken)
 
     def test_sibling_boundaries(self):
         self.build_pair(SOURCE, "f3 41 0f 7f 40 20")

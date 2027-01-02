@@ -89,7 +89,7 @@ class JsonScans(NativeCase):
             exe.chmod(0o700)
             image = exe.read_bytes()
             for code in ("42 0f b6 4c 13 0f 48 31 cf 49 0f af fb",
-                         "48 3b 73 f8 73 06 80 3c 33 20 76 16 48 89 f3",  # EOF or token
+                         "48 3b 73 f8 73 06 80 3c 33 20 76 08 48 89 f3",  # EOF or token, next BL replaces link
                          "f3 0f 6f 44 0b 10 66 0f 74 c1 66 0f d7 d0",  # second space block
                          "f6 c2 04 74 38 42 0f b6 4c 13 00",  # four checked hash bytes
                          "c4 e2 79 00 44 08 50 c4 e2 79 04 40 20",  # fractional digits
@@ -107,7 +107,7 @@ class JsonScans(NativeCase):
                 baseline.chmod(0o700)
                 # Change the shared token/EOF return to zero. On an empty
                 # document, offsets 1 and ~0 must both survive unchanged.
-                stop = bytes.fromhex("48 3b 73 f8 73 06 80 3c 33 20 76 16 48 89 f3")
+                stop = bytes.fromhex("48 3b 73 f8 73 06 80 3c 33 20 76 08 48 89 f3")
                 fault = self.base / "zero-offset"
                 fault.write_bytes(image.replace(stop, stop[:-2] + b"\x31\xdb"))
                 fault.chmod(0o700)
