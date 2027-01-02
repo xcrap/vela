@@ -807,12 +807,16 @@ class Linear(Case):
         # The same estimate for both, and only the first needs no device to refuse.
         text = "".join(f"fn {name}(mut x: u64[], m: u64) {{\nfor i in 0..x.len {{\np = x[i]\nt = p\nfor j in 0..m {{ t = t * 5 + {value} }}\nx[i] = t\n}}\n}}\n"
                        for name, value in (("steps", "p"), ("almost", "j")))
+        # A turn less, and the CPU makes each of them. Every row counts.
+        text += "fn grid(mut x: u64[], m: u64) {\nfor y in 0..256 {\nfor i in 0..256 {\np = x[y * 256 + i]\nt = p\nfor j in 0..m { t = t * 5 + p }\nx[y * 256 + i] = t\n}\n}\n}\n"
         entry = self.work / "marked.vel"
-        entry.write_text(text + "fn main() {\nx = array(65536)\nsteps(mut x, 64)\nalmost(mut x, 64)\nprint(text(x[9]))\n}\n")
+        entry.write_text(text + "fn main() {\nx = array(65536)\nsteps(mut x, 64)\nalmost(mut x, 64)\ngrid(mut x, 63)\nprint(text(x[9]))\n}\n")
         subprocess.run([ROOT / "vela", "build", entry, "--with-gpu", "-o", self.work / "marked"], check=True, capture_output=True, env=environment())
         traced = subprocess.run([self.work / "marked"], capture_output=True, text=True, check=True, env=environment(VELA_GPU_TRACE="1")).stderr
         self.assertRegex(traced, r"fallback kernel=\S+ place=steps reason=cost code=0 detail=linear_steps\n")
         self.assertNotIn("place=almost reason=cost", traced)
+        self.assertNotIn("place=grid reason=cost", traced)
+        self.assertRegex(traced, r"kernel=\S+ place=grid ")
 
 
 class Largest(Case):

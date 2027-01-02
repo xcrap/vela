@@ -263,11 +263,11 @@ class Bridge(unittest.TestCase):
     def test_a_loop_that_the_cpu_shortens(self):
         # The CPU makes 64 turns of a linear inner loop at once, so the same
         # estimate is worth a dispatch only if the kernel is not marked.
-        every = [1 << 20] + [65536, 65536, 40000, 40000, 1280, 1279] * 2
+        every = [1 << 20] + [65536, 65536, 40000, 40000, 1280, 1279, 12794, 12792] * 2
         self.run_case("linear")
-        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 65536, 40000, 1280, *every[7:]])
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 65536, 40000, 1280, 12794, *every[9:]])
         self.assertEqual([(f["place"], f["reason"], f["detail"]) for f in self.of("fallback")], [("linear", "cost", "linear_steps")])
-        self.assertEqual(self.of("summary")[0]["fallbacks"], "3")
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "4")
         for mode in ("force", "require"):
             self.run_case("linear", mode=mode)
             self.assertEqual([int(f["n"]) for f in self.of("dispatch")], every)
@@ -361,6 +361,9 @@ class Bridge(unittest.TestCase):
                     self.assertGreater(refused, 1000)
                     self.assertGreaterEqual(waited, least)
                 self.assertEqual(len(self.of("dispatch")), 1)
+        # All turns of this one would take the CPU 240 ms, and it needs 4.
+        out = self.run_case("hasty linear", 5003 * (7 + 3 * 64000), program="failing", VELA_GPU_FAIL="slow")
+        self.assertGreater(int(re.search(r"refused (\d+) times", out)[1]), 1000)
 
     def test_modes_without_a_trace_are_silent(self):
         for mode in (None, "", "off", "force", "require"):

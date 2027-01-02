@@ -410,10 +410,12 @@ int main(int argc, char **argv) {
         // Iterations and turns on both sides of each limit, for a loop that the
         // CPU shortens and then for one that it does not.
         static const uint64_t sides[][2] = { { 65536, 63 }, { 65536, 64 }, { 40000, 94 }, { 40000, 93 },
-                                             { 1280, 256000 }, { 1279, 256000 } };
+                                             { 1280, 256000 }, { 1279, 256000 },
+                                             // These hold the device for 101 ms, so they have to gain ten times.
+                                             { 12794, 280000 }, { 12792, 280000 } };
         run_scale(1 << 20, 0, HUGE_WORK);
         for (int k = 0; k < 2; k++)
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 8; i++)
                 run_scaled(k ? SCALE : LINEAR, sides[i][0], 0, sides[i][0] * (7 + 3 * sides[i][1]));
     } else if (!strcmp(what, "steps")) {
         // The CPU needs 10 of the 199 operations of each iteration. So the
@@ -537,11 +539,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(what, "warming")) {
         // Enough work for a warm device and too little to wait for a cold one.
         for (int i = 0; i < 400; i++) { run_scale(SOME, 0, 5000000); usleep(10000); }
-    } else if (!strcmp(what, "hasty")) {
+    } else if (!strcmp(what, "hasty") || !strcmp(what, "hasty linear")) {
         // Offer one loop again and again until its shader is ready.
+        uint64_t kernel = !strcmp(what, "hasty") ? SCALE : LINEAR;
         uint32_t *in = array(SOME, 4), *out = array(SOME, 4);
         uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), waited = 0, refused = 0;
-        while (!OFFER(SCALE, value, 0, SOME, 3, ADDRESS(in), ADDRESS(out)))
+        while (!OFFER(kernel, value, 0, SOME, 3, ADDRESS(in), ADDRESS(out)))
             if (!refused++) waited = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began;
         printf("refused %llu times, first after %llu ns\n", refused, waited);
         release(in, 4); release(out, 4);
