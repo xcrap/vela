@@ -218,7 +218,7 @@ fn count(data: u8[], size: u64) -> u64 {
 ```
 
 - **The state has 17 words**, one more than for `json.stream`. A string is valid UTF-8 by its type. Bytes are not, so this function checks them, and `state[16]` counts the bytes from `state[0]` on that it has checked. A full column and the rest in the next window then need no second check. A shorter state returns 0 and stays as it is.
-- **Start each window with the unread rest, unchanged.** `state[16]` is true only for those bytes.
+- **Start each window with the unread rest, unchanged.** `state[16]` is true only for those bytes, and the call relies on it. If you set it yourself or put other bytes there, invalid UTF-8 among them can be accepted.
 - **A token has to fit in the window.** If `state[0]` is zero after the result 3, pass a longer window. Without more bytes the next call returns 0. Memory is therefore bounded by the longest token, not by the document.
 - **Invalid UTF-8 and a zero byte return 0**, where a control byte in the same place would: `state[0]` is the opening quote of the string or key around the byte, or the byte itself outside of strings.
 - **Use windows of at least 64 KiB.** Without hashing, three documents then took 1.07 to 1.21 times the cycles of `json.stream` on an M4 Pro, against 1.6 to 2.7 times in windows of 4 KiB.
