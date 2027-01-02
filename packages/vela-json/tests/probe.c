@@ -2495,6 +2495,36 @@ static void stream_small(int entry) {
         small_case(entry, k, index);
     }
 }
+// Closed documents with one to fourteen more tokens behind them, which all have
+// to be refused. A kernel looks for the next offset behind the last bracket, so
+// each token may lie directly behind it, and the rest may be of any length.
+static void stream_junk(int entry, u64 count) {
+    static const char *const closers[] = {"1]", "\"a\"]", "[]]", "{}]", "[1]]", "[1,2]]", "[1,2],[3,4]]", "[1,2],[3,4],[5,6]]", "[[[2]]]]", "[[[[[[[[[1]]]]]]]]]]", "{\"k\":1}]", "{\"k\":{\"k\":[1]}}]",
+        "true]", "null]", "1.5 ]", "\"a\\n\"]", "[1.5,-2],[7,8]\n]", "12345678901234567890123]", "{\"k\":\"v\"}]", "[1,2,3]]"};
+    static const char *const behind[] = {"x", ",", ":", "]", "}", "[", "{", "1", "\"", "\"a\"", "t", "true", "e5", ".5", "-", "0", ",1", ",\"a\"", "]]", "}]", "\x01", "\\", "\xc3\xa9", "[1,2]", "{\"k\":1}", "\"k\":1", "\n,", "\"\\n\"", "/", "+"};
+    enum { CLOSERS = sizeof closers / sizeof *closers, BEHIND = sizeof behind / sizeof *behind };
+    for (u64 i = 0; i < count; i++) {
+        state = mix(i + 0x7a11);
+        size_t k = (size_t)below(chance(50) ? 70 : 3);
+        memset(doc, ' ', k);
+        doc[k++] = '[';
+        for (u64 m = below(chance(70) ? 120 : 600), kind = below(6); m--;) k += (size_t)sprintf((char *)doc + k, "%s,", (const char *[]){"1", "\"ab\"", "[1,2]", "{\"k\":1}", "[]", "true"}[kind]);
+        k += (size_t)sprintf((char *)doc + k, "%s", closers[i % CLOSERS]);
+        // One kind all along, or any mixture, with or without space between.
+        u64 tokens_ = 1 + i / CLOSERS % 14, one = below(BEHIND), mixed = below(3), gaps = below(4);
+        for (u64 m = 0; m < tokens_; m++) {
+            if (gaps == 1 || (gaps == 2 && m)) doc[k++] = ' ';
+            if (gaps == 3) for (u64 g = below(chance(80) ? 3 : 60); g--;) doc[k++] = (u8)" \n"[below(2)];
+            k += (size_t)sprintf((char *)doc + k, "%s", behind[mixed ? below(BEHIND) : one]);
+        }
+        // So much space that the last block before the copy ends anywhere.
+        size_t n = chance(60) ? below(260) : below(700);
+        memset(doc + k, ' ', n);
+        k += n;
+        if (chance(15)) k += (size_t)sprintf((char *)doc + k, "%s", behind[below(BEHIND)]);
+        small_case(entry, k, i);
+    }
+}
 // The kernel remembers how far a number stands from its comma. An old distance
 // must not count in a copy of the last bytes, which begins elsewhere. On the
 // small stack nothing is mapped that far in front of the copy.
@@ -2523,6 +2553,9 @@ static void stream_distances(int entry) {
     }
 }
 static void stream_sweep(int entry) {
+    u64 junk = getenv("PROBE_JUNK") ? strtoull(getenv("PROBE_JUNK"), 0, 10) : 60000;
+    stream_junk(entry, junk);
+    if (getenv("PROBE_JUNK")) return;
     stream_small(entry);
     stream_distances(entry);
     if (getenv("PROBE_SMALL")) return;
