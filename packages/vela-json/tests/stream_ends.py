@@ -26,6 +26,9 @@ SAMPLES = (b"[]", b"{}", b"[0.1]", b'{"lat":52.520008,"lon":-13.404954}', b'[tru
            b'{"id":17,"price":19.99,"tags":["a\\n","\\u00e9\\ud83d\\ude00",""],"ok":true}', b"[[1.5,2.5],[3.5,4.5],[5.5,6.5]]",
            b"[[1.5,2.5,3.5],[4.5,5.5,6.5],[7.5,8.5,9.5]]", b"[1, 2, 3.25, 4.5, 6e7]", b' { "a" : [ 1 , 2 ] , "b" : { } } ',
            b"[12345678901234567890123,0.30000000000000004441,1e400]", b"3.25", b'"text"', b"null", b"\n\t[\r\n1\n]\n")
+# Documents of one value, or close to one.
+VALUES = (b"1", b"0", b"-0", b"-1", b"12", b"01", b"-", b"1e", b"1e5", b"1E+5", b"1.5", b"-2.5e-3", b"1.", b"1e400", b"5e-324", b"0.1", b"9007199254740993", b"1" * 19, b"1" * 31, b"0." + b"7" * 40,
+          b"true", b"false", b"null", b"tru", b"nulL", b'""', b'"a"', b'"', b'"\\"', b'"\\n"', b'"\\u00e9\\ud83d\\ude00"', b'"\\ud83d"', '"é京🌊"'.encode(), b'"\x01"')
 
 
 class StreamEnds(unittest.TestCase):
@@ -82,6 +85,57 @@ class StreamEnds(unittest.TestCase):
         frames = [b"", b"[", b"[1,", b'{"k":', b'{"k":1,"l":[[', b"[" + b"3.25," * 60]
         for end in b"", b" ", b"]", b" ]", b"}", b",", b"\n":
             self.verdicts(frame + token + end for frame in frames for token in cut + whole)
+
+    def test_scalar_documents(self):
+        """Nothing but space may follow a value outside of containers."""
+        ends = [b"", b" ", b"\n\t\r ", b" " * 180, b" " * 520]
+        ends += [gap + text for gap in (b"", b" ") for text in (b"1", b"2", b"-", b",", b"]", b"}", b":", b'"', b'"b"', b"[", b"{", b"[]", b"e", b"E5", b"e5e5", b".", b".5",
+                                                               b"x", b"true", b"false", b"null", b"\x01", b"\x1f", b"\0", b"\x7f", b"\\", b", 1", b" " * 200 + b"1")]
+        fronts = b"", b" ", b"\r\n\t" * 6
+        self.verdicts(front + value + end for front in fronts for value in VALUES for end in ends)
+
+    def test_scalar_lengths(self):
+        """Lengths around the sizes that the copy takes at once and at most,
+        and numbers of several hundred digits."""
+        docs = []
+        for size in (*range(1, 70), 100, *range(SHORT - 3, SHORT + 4), 300, *range(COPY - 4, COPY + 5), 700, 2200):
+            docs += [b"1" * size, b"-" + b"9" * size, b"0." + b"3" * size, b"0." + b"0" * size + b"1", b"1" * size + b".5", b"7" * size + b"e-5", b"1." + b"2" * size + b"E+10",
+                     b'"' + b"x" * size + b'"', b'"' + b"\\n" * size + b'"', b'"' + b"x" * size + b'\\u00e9"', b'"' + "é".encode() * size + b'"', b" " * size + b"true", b"null" + b" " * size]
+        # And the same with something behind the value.
+        docs += [doc + end for doc in docs for end in (b",", b" 1", b"\0")]
+        self.verdicts(docs)
+
+    def test_cut_scalars(self):
+        """The end of the text, or of the longest copy, inside a token."""
+        tokens = [b'"ab\\n\\\\\\"\\u00e9\\ud83d\\ude00z"', "\"é京🌊\"".encode(), b"-12.50e+10", b"false"]
+        docs = []
+        for token in tokens:
+            quote = token[:1] == b'"'
+            for size in (0, 20, SHORT - 20, COPY - 30, COPY + 20):
+                filled = token[:1] + b"y" * size + token[1:] if quote else b" " * size + token
+                docs += [filled[:n] for n in range(len(filled) - len(token) + 1, len(filled) + 1)]
+        # A character that is cut is no text, so these are only for the two readers of bytes.
+        text = [doc for doc in docs if doc.decode(errors="ignore").encode() == doc]
+        self.verdicts(text)
+        self.calls((("portableStreamBytes", 17), ("streamBytes", 17)), [(doc, [0] * 17, COLUMNS[0], None) for doc in docs])
+
+    def test_scalars_and_more_text(self):
+        """A scalar may go on in the next window, or has ended already."""
+        docs = [front + value + end for value in VALUES for front in (b"", b" " * 200) for end in (b"", b" ", b" " * 200, b"1", b",", b'"')]
+        docs += [b'"' + b"\\n" * size + end for size in (5, 100, 150, 400) for end in (b"", b'"', b'" ', b'" 1', b"\\")]
+        self.assertEqual(set(self.compare(docs, more=1)), {0, 3})
+
+    def test_scalars_and_full_columns(self):
+        """Without room for the value the cursor stays in front of it."""
+        calls = []
+        for doc, slot, words in ((b'"ab"', 11, 2), (b' "a\\n" ', 11, 2), (b"12", 12, 1), (b" -1.5e3 ", 12, 1), (b"true", 12, 1)):
+            for size in (2, 16):
+                for left in range(4):
+                    state = [0] * 17
+                    state[slot] = size - left if size >= left else 0
+                    room = size - state[slot]
+                    calls.append((doc, state, (size, size, size), 1 if room >= words or doc == b"true" else 2))
+        self.calls((("stream", 16), ("portableStreamBytes", 17), ("streamBytes", 17)), calls)
 
     def test_windows_with_more_text(self):
         """A cut token asks for more where the body does."""

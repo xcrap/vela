@@ -22,9 +22,10 @@
 // string, where the walker needs one to see that the string has escapes.
 //
 // The portable body handles everything unusual: corrupt state, columns too
-// small for one item, malformed input, a scalar document and the last bytes
-// of a window that more text follows. The last bytes of the whole text are
-// read from a copy with space behind it. The state words have the same
+// small for one item, malformed input, a scalar document above 512 bytes and
+// the last bytes of a window that more text follows. The last bytes of the
+// whole text are read from a copy with space behind it, and so is a scalar
+// document of up to 512 bytes. The state words have the same
 // meaning on both sides, so the kernel stores them and branches to the body
 // from any token boundary.
 //
@@ -627,10 +628,15 @@
     b.eq 2f
     lsr x14, x15, x7
     cbnz x14, .Njson_stream_body
-2:  // Outside a container only the start of a document is handled here, unless
-    // it begins with a scalar.
+2:  // Outside a container only the start of a document is handled here. Unless
+    // the copy of the last bytes has room for all of it, it may not begin with
+    // a scalar. Leading space hides one from this test, which costs only time.
     cbnz x7, 3f
     cbnz x6, .Njson_stream_body
+    sub x14, x9, x5
+    cmp x14, #512
+    ccmp x16, #0, #0, ls
+    b.eq 3f
     ldrb w14, [x0, x5]
     cmp w14, #32
     b.ls 3f
@@ -734,15 +740,55 @@
 .Njson_stream_start_value:
     tbnz x21, #0, .Njson_stream_value
     cbnz x23, .Njson_stream_item
-    // The document itself. Leave a scalar to the body.
+    // The document itself.
     stream_ready start
     stream_take 10, 11
     cmp w11, #91
     b.eq .Njson_stream_open_array
     cmp w11, #123
     b.eq .Njson_stream_open_object
+    // A scalar. Take it only from the copy of the last bytes: no more text
+    // follows there, all of it is classified, and the space behind it ends a
+    // token that the text cuts off. Without the copy, make one or leave. A
+    // column without room is left to the body as well.
     mov w13, #0
-    b .Njson_stream_leave
+    ldr x14, [x29, #8928]
+    cbz x14, .Njson_stream_rest
+    cmp w11, #34
+    b.eq .Njson_stream_start_string
+    sub w12, w11, #45
+    cmp w12, #12
+    b.hi .Njson_stream_nested
+    cmp x4, x7
+    b.hi .Njson_stream_leave
+    stream_number start
+// Only space may follow a scalar document. The byte directly behind a value
+// has no offset, so look at it here. .Njson_stream_end finds any other. An 'e'
+// belongs to a number, or the code for exponents refuses it.
+.Njson_stream_after_document:
+    ldrb w11, [x0, x10]
+    orr w12, w11, #32
+    cmp w12, #101
+    b.eq .Njson_stream_start_exponent
+    stream_space .Njson_stream_bad_end
+    b .Njson_stream_end
+
+.Njson_stream_start_string:
+    cmp x3, x6
+    b.hi .Njson_stream_leave
+    ldr w12, [x19], #4
+    ldrb w14, [x0, x12]
+    cmp w14, #34
+    b.ne .Njson_stream_start_escaped
+    stream_span x3, 0
+    b .Njson_stream_after_document
+
+.Njson_stream_start_escaped:
+    bl .Njson_stream_escapes
+    cmp w14, #34
+    b.ne .Njson_stream_bad_value
+    stream_span x3, 1
+    b .Njson_stream_after_document
 
 // ---- Arrays ----
 .p2align 4
@@ -905,7 +951,7 @@
     cmp w12, #12
     b.ls .Njson_stream_value_number
 
-// Anything but a string or number, in either container.
+// Anything but a string or number, in either container or outside of them.
 .Njson_stream_nested:
     cmp w11, #91
     b.eq .Njson_stream_open_array
@@ -942,8 +988,9 @@
     str x12, [x14, #64]
     add x10, x10, #1
 3:  add x10, x10, #4
-    tbz x21, #0, .Njson_stream_after_item
-    b .Njson_stream_after_value
+    tbnz x21, #0, .Njson_stream_after_value
+    cbnz x23, .Njson_stream_after_item
+    b .Njson_stream_after_document
 .p2align 2
 .Njson_stream_null:
     .word 0x6c6c756e
@@ -1224,6 +1271,7 @@
 // ---- Numbers ----
     stream_number_rest item
     stream_number_rest value
+    stream_number_rest start
 
 // x10 = token, x16 = 1 after a sign. Return the magnitude in d0 and its
 // length in x12, or leave for the body.
@@ -1252,8 +1300,10 @@
     b .Njson_stream_decided
 
 // Everything else goes to the exact reader in the body. It wants a string,
-// so bytes leave for their own body in front of this number.
+// so bytes leave for their own body in front of this number. So does a number
+// outside of containers: it may end with the text, which is refused below.
 .Njson_stream_decimal:
+    cbz x23, .Njson_stream_bad_value
     ldr x16, [x29, #8760]
     cbnz x16, .Njson_stream_bad_value
     ldr x16, [x29, #152]
