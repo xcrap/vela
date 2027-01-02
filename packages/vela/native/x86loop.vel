@@ -735,6 +735,54 @@ fn frameOperand(src: u8[], first: u64, last: u64, homes: u64[]) -> u64 {
     return load
 }
 
+// A two-way choice followed by a short loop test can give each arm
+// its own back edge. Put inequality on fallthrough. Neither arm needs
+// a jump to the test, and the final jump over the second arm on exit
+// preserves the flags from the comparison. Only the register copy of
+// the loop changes. All guest entry points retain their original code.
+fn splitTail(src: u8[], first: u64, last: u64, loc: u64[], mut out: u8[], end: u64) -> u64 {
+    if !x86row.condition(x86row.word(src, last)) { return end }
+    split = 0
+    other = 0
+    join = 0
+    // Branches already lowered to conditional moves have no bytes.
+    // Require exactly B.NE to the second arm and B to the shared tail.
+    for i in first..last {
+        w = x86row.word(src, i)
+        if !jump(w) && !zero(w) && !x86row.condition(w) { continue }
+        size = loc[i+1-first] - loc[i-first]
+        if size == 0 { continue }
+        if split == 0 && (w & 0xff00001f) == 0x54000001 && size == 6 {
+            split = loc[i+1-first]
+            other = target(w, i)
+        } else if jump(w) && size == 5 && i+1 == other {
+            join = target(w, i)
+        } else { return end }
+    }
+    if join <= other || join >= last { return end }
+    right = loc[other-first]
+    tail = loc[join-first]
+    leftSize = right - 5 - split
+    tailSize = end - tail
+    if leftSize == 0 || leftSize > 64 || right >= tail || tailSize > 48 { return end }
+
+    // The branch-free spans use register operands or local displacements.
+    // Save the equality arm, slide the second arm and test over it, then
+    // append the saved arm and a copy of the test with its own displacement.
+    saved = bytes(64)
+    for k in 0..leftSize { saved[k] = out[split+k] }
+    for k in 0..end-right { out[split+k] = out[right+k] }
+    p = split + end - right
+    x86control.rel(mut out, p-4, loc[0])
+    out[split-5] = 0x84 // JE
+    x86control.rel(mut out, split-4, p+2)
+    out[p] = 0xeb
+    out[p+1] = leftSize + tailSize
+    for k in 0..leftSize { out[p+2+k] = saved[k] }
+    for k in 0..tailSize { out[p+2+leftSize+k] = out[p-tailSize+k] }
+    return x86control.rel(mut out, p+2+leftSize+tailSize-4, loc[0])
+}
+
 // Preserve each guest register at both exits. An external jump
 // into the original body still uses the normal register convention.
 fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
@@ -888,6 +936,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         }
     }
     if cycle != 0 { p = x86period.finish(cycle, loc[0], mut out, p) }
+    else if fault == 0 { p = splitTail(src, first, last, loc, mut out, p) }
     if cached != 0 { p = x86.op(mut out, p, 0x4159) } // pop r9 without changing flags
     return leave(homes, x86row.condition(x86row.word(src, last)), offsets[last+1], mut out, p)
 }

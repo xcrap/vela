@@ -303,6 +303,67 @@ class ScalarLoops(unittest.TestCase):
     {after}
 """)
 
+    def test_split_tail_preserves_back_edges_and_exit_flags(self):
+        # A second JB after the equality arm, with a short jump around
+        # that arm on exit. Both conditional edges return to the same CMP.
+        marker = rb"(?s)\x0f\x82....\xeb.\x49\x83\xc1\x0b"
+        for count, hit, edge, entry in ((1, 0, "", ""), (1, 7, "", ""), (9, 0, "", ""),
+                                       (9, 4, "", ""), (9, 8, "", ""), (9, 0, "cbz x7, .other", ""),
+                                       (9, 0, "", "b .other")):
+            value = total = 0
+            for i in range(count):
+                matched = i == hit and (i != 0 or not (entry or edge))
+                value = (value + (11 if matched else -1)) & MASK
+                total = (total + value) & MASK
+            check = []
+            for reg, expected in ((19, value), (20, total)):
+                check += load(2, expected) + [f"cmp x{reg}, x2", "b.ne vc_trap"]
+            image = self.counted(f"""
+    {edge}
+    cmp x7, #{hit}
+    b.ne .other
+    add x19, x19, #11
+    b .join
+.other:
+    sub x19, x19, #1
+.join:
+    add x20, x20, x19
+""", f"mov x19, #0\nmov x20, #0\n{entry}", "\n".join(check), count)
+            if edge:
+                self.assertNotRegex(image, marker)
+            else:
+                self.assertRegex(image, marker)
+
+    def test_split_tail_bounds_and_edge_over_join(self):
+        # 16 additions in the first arm, 8 in the tail plus MOV, ADD,
+        # CMP and JB give the largest permitted short exit (64 + 48).
+        for left, tail, edge in ((16, 8, ""), (17, 8, ""), (16, 9, ""), (16, 8, "cbz x7, .after")):
+            first = "add x19, x19, #11\n" * left
+            shared = "add x20, x20, #1\n" * tail
+            image = self.counted(f"""
+    {edge}
+    cmp x7, #0
+    b.ne .other
+    {first}
+    b .join
+.other:
+    add x19, x19, #3
+.join:
+    {shared}
+.after:
+    mov x0, x19
+""", "mov x19, #0\nmov x20, #0", f"""
+    cmp x0, #{3 if edge else left * 11 + 3}
+    b.ne vc_trap
+    cmp x20, #{tail if edge else tail * 2}
+    b.ne vc_trap
+""", count=2)
+            marker = rb"(?s)\x0f\x82....\xeb.\x49\x83\xc1\x0b"
+            if left == 16 and tail == 8 and not edge:
+                self.assertIn(bytes.fromhex("eb 70 49 83 c1 0b"), image)
+            else:
+                self.assertNotRegex(image, marker)
+
     def test_shifted_operand_keeps_both_temporaries_and_joins(self):
         for edge in ("", "cbz x7, .restore", "cbz x7, .operand", "cbz x7, .shift"):
             rhs = {"cbz x7, .restore": 7, "cbz x7, .operand": 71}.get(edge, 4)
