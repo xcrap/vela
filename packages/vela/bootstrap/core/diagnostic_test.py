@@ -154,9 +154,13 @@ class HostedDiagnostics(unittest.TestCase):
         self.other = self.root / "other.vel"
         self.entry.write_text("import other\nfn main() {}\n")
 
-    def vela(self, command, *args, status=1):
+    def vela(self, command, *args, status=1, locations=None):
+        env = os.environ.copy()
+        env.pop("VELA_RUNTIME_LOCATIONS", None)
+        if locations is not None:
+            env["VELA_RUNTIME_LOCATIONS"] = locations
         result = subprocess.run([ROOT / "vela", command, self.entry, *args], cwd=self.root,
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, timeout=120, env=env)
         self.assertEqual(result.returncode, status, result.stderr)
         # A cold checkout can refresh the compiler before this invocation.
         result.stderr = result.stderr.removeprefix(
@@ -244,6 +248,20 @@ class HostedDiagnostics(unittest.TestCase):
                 self.other.write_bytes(source.replace("\n", "\r\n").replace("@", "").encode())
                 failed = self.vela("run", status=70)
                 self.assertEqual(failed.stderr, f"other.vel:5:{line.index('@')+1} index {index}, length {length}\n")
+
+    def test_locations_on_saved_executables(self):
+        self.entry.write_text("import other\nfn main() { other.read() }\n")
+        self.other.write_text("fn read() {\n    a = array(2)\n    print(a[4])\n}\n")
+        compact = "index 4, length 2\n"
+        detailed = "other.vel:3:13 " + compact
+        self.assertEqual(self.vela("run", status=70, locations="0").stderr, compact)
+        self.assertEqual(self.vela("run", status=70).stderr, detailed)
+        self.assertIn("must be 0 or 1", self.vela("build", locations="bad").stderr)
+        for value, expected in ((None, compact), ("0", compact), ("1", detailed)):
+            exe = self.root / ("app-" + str(value))
+            self.vela("build", "-o", exe, status=0, locations=value)
+            result = subprocess.run([exe], capture_output=True, text=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (70, "", expected))
 
     def test_checked_vector_updates(self):
         body = """fn change(mut v: vector, n: u64) { v[0] = v[0] + n }

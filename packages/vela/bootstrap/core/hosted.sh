@@ -477,7 +477,13 @@ fi
 bundle_mode=$mode
 locations=--mapped
 if [ "$freestanding" = no ] && [ "$foreign" != --gpu ]; then
-    case "$cmd" in build|run) locations=--located ;; esac
+    # Saved executables keep the compact diagnostic format shared with
+    # other targets. The development command includes index sites by default.
+    case "$cmd:${VELA_RUNTIME_LOCATIONS-}" in
+        run:|run:1|build:1) locations=--located ;;
+        run:0|build:0|build:) ;;
+        run:*|build:*) echo "VELA_RUNTIME_LOCATIONS must be 0 or 1" >&2; exit 1 ;;
+    esac
 fi
 run_tool "$stage/vela-bundle" "$bundle_mode" "$root" "$entry" >"$stage/program.vel"
 # The loader shares extern qualification. The emitter selects the host

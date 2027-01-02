@@ -19,7 +19,7 @@ DARWIN = platform.system() == "Darwin" and platform.machine() == "arm64"
 
 
 def build(root, out):
-    env = dict(os.environ, VELA_DRIVER="self-hosted")
+    env = dict(os.environ, VELA_DRIVER="self-hosted", VELA_RUNTIME_LOCATIONS="1")
     proc = subprocess.run([root / "vela", "build", HERE / "io_map/probe.vel", "-o", out], cwd=root, env=env,
                           capture_output=True, text=True)
     if proc.returncode or not out.exists():

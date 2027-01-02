@@ -256,7 +256,7 @@ fn main() {
 }
 ```
 
-- `heap(n)` reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70. The message [names the source line](tools/README.md#failed-runtime-checks) of a failed index, byte, division or `pop`.
+- `heap(n)` reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70. For direct index failures, `./vela run` and `VELA_RUNTIME_LOCATIONS=1 ./vela build` [name the source line](tools/README.md#failed-runtime-checks).
 - `bytes(256)` and `[5, 6, 7]` create stack-owned byte buffers. Stack buffer length must be known at compile time. The total limit is 16,384 bytes per function. Reads yield `u64` and writes must fit 0–255.
 - [Binary operations](docs/bytes.md#byte-operations) include checked copies between buffers, little-endian word loads and unsigned variable-length integers.
 - A buffer parameter borrows by default. Write `mut` in the signature and at the call site for exclusive mutation. A call cannot simultaneously borrow one buffer as both mutable and shared. `for mut pixel in pixels` grants exclusive access through the current byte.

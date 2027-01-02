@@ -45,7 +45,7 @@ def setUpModule():
     (WORK / "src/main.vel").write_text(main)
     TOOL = WORK / "cases"
     proc = subprocess.run([ROOT / "vela", "build", WORK / "src/main.vel", "-o", TOOL], cwd=ROOT,
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=dict(os.environ, VELA_RUNTIME_LOCATIONS="1"))
     if proc.returncode:
         raise AssertionError(proc.stdout + proc.stderr)
     RUST = None

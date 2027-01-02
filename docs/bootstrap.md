@@ -104,7 +104,9 @@ The hosted loader accepts up to 1,024 modules, including the entry file and stan
 
 `check`, `check --json`, `build` and `run` map compiler errors back to the original file. Columns start at one and count Unicode characters. The loader replays the bundle with the same native options to reverse edits such as replacing `places.describe` with `places_describe`.
 
-Ordinary hosted builds include source locations for direct array, vector, string and constant-table index checks. A failure such as `other.vel:5:11 index 4, length 3` names the first token of the index expression. Each failure branch selects a message in read-only data. Successful accesses do no location lookup. Checks inside runtime helpers, including borrowed byte views, can still fail without a location. Freestanding and GPU builds omit this table.
+`./vela run` includes source locations for direct array, vector, string and constant-table index checks. A failure such as `other.vel:5:11 index 4, length 3` names the first token of the index expression. Each failure branch selects a message in read-only data. Successful accesses do no location lookup. Checks inside runtime helpers, including borrowed byte views, can still fail without a location.
+
+Saved executables keep the compact runtime messages shared with other targets. Use `VELA_RUNTIME_LOCATIONS=1 ./vela build app.vel -o app` to include the same table as `run`. To get the compact output with `run`, set `VELA_RUNTIME_LOCATIONS=0`. The setting applies when compiling a hosted program. Freestanding and GPU builds omit the table. Compile errors use the original source positions with either setting.
 
 The direct compiler interface below accepts explicit inputs without package search. Lowering errors can refer to byte offsets in the combined input. Choose the commands for your host.
 
