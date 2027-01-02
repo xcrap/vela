@@ -8,9 +8,10 @@
 differential_test.py mixes everything in whole programs. Here each loop is a
 small one from random_loops.py, close to a mistake that was made before, and
 there are many of them. Each appears twice in the first two families: once
-as it is, mostly with a quick version, and once with a test of an f32, which
-leaves only the checked version. A second pass puts a number among the f32 that
-the device cannot hold, so that the CPU has to repeat a loop half done.
+as it is, mostly with a quick version, and once with a test of an f32. All
+loops run three times. In the second pass the f32 are too small for a quick
+version, so those loops use the checked one. The third pass puts a number among
+them that the device cannot hold, so that the CPU has to repeat a loop half done.
 
 To see whether the test still finds something, take one of these out of a copy
 of the planner. The short run has to fail then:
@@ -18,6 +19,7 @@ of the planner. The short run has to fail then:
     the addition for negative numbers in vela_shift_divide, see prelude.vel
     the sign in vela_shift_remainder
     ^ zero around the indices of the quick version, see values.vel
+    ^ zero around the loads of the checked version, see expressions.vel
     the test for another store in an update, see updates.vel
     the test that the index of an update does not change in between
     the carry of a 64-bit update in scatter.vel

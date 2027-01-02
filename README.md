@@ -333,7 +333,7 @@ VELA_GPU_TRACE=1 ./vela run examples/gpu/image/main.vel --with-gpu
 
 The trace shows which loops ran on the GPU and why others stayed on the CPU. You need Apple Silicon, macOS 15 or later and the Xcode Command Line Tools.
 
-On an M4 Pro, whole programs with the flag were mostly faster than ordinary Vela (51 of 53) and mostly slower than Rust on all 14 cores (12 wins, 40 losses, one undecided). It wins with large pictures that need some calculation for each pixel. It loses to Rust on all cores with matrix products, simple arithmetic, particles and most smaller inputs. Read [the GPU guide](docs/gpu.md) for the rules and limits, and [the full results](bench/results/v0.9-mac-gpu/README.md) for every size.
+On an M4 Pro, whole programs with the flag were mostly faster than the same programs built without it, and mostly slower than Rust on all 14 cores. Against ordinary Vela they had 51 wins, 1 loss and 1 undecided as whole processes, and against Rust on all cores 13 wins, 37 losses and 3 undecided. In the clearest case, a Mandelbrot picture with 4,095 by 4,095 pixels took 64 ms as a whole process with the GPU at 338 to 826 MHz. Rust took 374 ms on all cores and ordinary Vela 7.4 seconds. Matrix programs and particle programs never beat Rust on all cores as a whole process. Read [the GPU guide](docs/gpu.md) for the rules and limits, and [the full results](bench/results/v0.9-mac-gpu-2/README.md) for every size.
 
 ## Coding agents
 

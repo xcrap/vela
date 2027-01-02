@@ -4,7 +4,7 @@ The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimi
 
 The [UI benchmarks](ui/README.md) compare retained layout and single-line text across Vela UI, BloodUI, GPUI and Rune. The report also includes the independent framework suites.
 
-The [GPU comparison](gpu/PROTOCOL.md) has its own runner, rules and [results](results/v0.9-mac-gpu/README.md). None of them count towards the strict CPU gate.
+The [GPU comparison](gpu/PROTOCOL.md) has its own runner, rules and [results](results/v0.9-mac-gpu-2/README.md). None of them count towards the strict CPU gate.
 
 The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
 

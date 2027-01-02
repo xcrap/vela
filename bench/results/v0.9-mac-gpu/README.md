@@ -1,5 +1,7 @@
 # GPU loops on an Apple M4 Pro
 
+**A [second comparison](../v0.9-mac-gpu-2/README.md) measured a newer Vela against the same programs.** It was also measured in a different way, so do not compare the numbers on both pages. This page keeps the results of the first run.
+
 A Vela program built with [`--with-gpu`](../../../docs/gpu.md) is mostly faster than the same program built without it, and mostly slower than Rust on all 14 cores. As a whole process it won 51 of 53 comparisons with ordinary Vela. Against Rust on all cores it won 12, lost 40 and one was undecided.
 
 - **Where it wins against all cores:** large pictures, if each pixel needs some calculation. The clearest case is a Mandelbrot picture with 4,095 by 4,095 pixels. The whole process took 86 ms, Rust on all cores 372 ms, Rust on one thread 1.4 seconds and ordinary Vela 7.4 seconds. The GPU ran at 495 to 681 MHz. Every one of the 12 wins is a picture.

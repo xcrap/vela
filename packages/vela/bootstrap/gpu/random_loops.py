@@ -13,7 +13,7 @@ from collections import namedtuple
 # arguments: of every loop. call: what main passes. setup: the arrays, for the sizes n and m. changed: those that a loop stores to.
 Family = namedtuple("Family", "loop arguments call setup changed")
 ELEMENTS = {"u8[]": ("h ^ u64({})", "i & 255"), "u32[]": ("h ^ u64({})", "u32(i * 2654435761 & 4294967295)"), "u64[]": ("h ^ {}", "i * 11400714819323198485")}
-# Random words, the f32 number 1.5 and, where the second pass begins, one that the device cannot hold.
+# Random words and the f32 number 1.5. See program for the other f32 numbers.
 WORDS = """    v = 88172645463325252 + m
     for i in 0..w.len {
         v = v ^ (v << 13)
@@ -25,6 +25,8 @@ WORDS = """    v = 88172645463325252 + m
         f[i] = f32(1.5)
     }
 """
+
+SMALL = (127 - 60) << 23  # 2^-60, below what the quick version accepts. See vela_enough in prelude.vel.
 
 
 def counted(r, counters, i):
@@ -262,14 +264,14 @@ def show(family):
 
 
 def program(family, loops, sizes):
-    """Run every loop for all sizes, first with ordinary f32 numbers and then with a tiny one near the end,
-    where the device has to give up after it stored a lot."""
+    """Run every loop for all sizes, first with ordinary f32 numbers, then with numbers that the quick version leaves
+    to the checked one, and then with one that the device cannot hold, where it has to give up after it stored a lot."""
     passed = ", ".join("mut " + part.split(":")[0] for part in family.changed.split(", "))
     text = HELPERS + "".join(function(family, name, lines) for name, _, lines in loops) + show(family) + "fn run(n: u64, m: u64) {\n" + family.setup + WORDS
-    text += f'    show("start", {passed})\n    for turn in 0..2 {{\n'
+    text += f'    show("start", {passed})\n    for turn in 0..3 {{\n'
     for name, _, _ in loops:
         text += f"        {name}({family.call})\n        show(\"{name}\", {passed})\n"
-    text += "        f[n / 3] = f32FromBits(u32(1))\n    }\n}\nfn main() {\n"
+    text += f"        for i in 0..n {{ f[i] = f32FromBits(u32({SMALL})) }}\n        if turn == 1 {{ f[n / 3] = f32FromBits(u32(1)) }}\n    }}\n}}\nfn main() {{\n"
     return text + "".join(f"    run({n}, {m})\n" for n, m in sizes) + "}\n"
 
 

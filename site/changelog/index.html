@@ -155,6 +155,12 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-1f33d6f" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/1f33d6feb32479106c0b5b5d0e22c45722970874">1f33d6f ↗</a></div>
+     <h4><a href="#change-1f33d6f">New measurements of --with-gpu, with the wins and the losses</a></h4>
+     <p>We measured every GPU loop again, because nearly all of them have changed. On an M4 Pro, whole programs with <code>--with-gpu</code> were mostly faster than the same programs built without it, and mostly slower than Rust on all 14 cores. Against ordinary Vela they had 51 wins, 1 loss and 1 undecided as whole processes, and against Rust on all cores 13 wins, 37 losses and 3 undecided.</p>
+     <p>In the clearest case, a Mandelbrot picture with 4,095 by 4,095 pixels took 64 ms as a whole process with the GPU at 338 to 826 MHz. Rust took 374 ms on all cores and ordinary Vela 7.4 seconds. Matrix programs and particle programs never beat Rust on all cores as a whole process.</p>
+     <p>This run also had shorter pauses and fewer repetitions than the first one. So do not compare the numbers of the two runs, but Vela with Rust, Blood and Metal inside each.</p><a href="../docs/gpu.html#measured-speed" class="under">See every result <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     <article id="change-83a13ba" data-area="language">
      <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/83a13baa3dc08ab52ab60abd069496a0fafc7bea">83a13ba ↗</a></div>
      <h4><a href="#change-83a13ba">Read long lists of JSON records in batches, and short messages faster</a></h4>
