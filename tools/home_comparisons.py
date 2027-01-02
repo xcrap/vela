@@ -17,7 +17,7 @@ from bench.homepage import paired as trials, run as commands_run
 from tools import home_json
 
 REPORTS = ROOT / "bench/results/v0.9-linux-churn"
-CURRENT = REPORTS.with_name("v0.9-linux-writing")
+CURRENT = REPORTS.with_name("v0.9-linux-streaming")
 PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
@@ -142,7 +142,7 @@ def streams(sample):
         require(all(len(s) == 12 for s in row["ns"].values()), key)
     return group("json", "JSON", "Stream JSON.",
                  "Time per full pass includes a share of startup and file loading. We check all 13 counters for each reader. "
-                 "Vela scans flat objects, batches numeric rows and hashes decoded strings. Blood uses Pull, Rust uses serde_json "
+                 "Vela batches numeric values and flat objects, then hashes each string as it decodes it. Blood uses Pull, Rust uses serde_json "
                  "and simdjson reuses its On Demand parser.", JSON, rows)
 
 
@@ -656,6 +656,13 @@ def elapsed_table(cases, rotations, caption, repeated_leads=(), repeated_losses=
 
 
 def with_results(html, current=CURRENT):
+    start, end = "<!-- measured streams -->", "<!-- end measured streams -->"
+    require(html.count(start) == html.count(end) == 1, "JSON stream markers")
+    stream_data = [json.loads((current / "public/streams" / name).read_bytes())
+                   for name in ("wall.json", "numbers-wall.json", "extended-wall.json")]
+    stream_repeat = [json.loads((current / "public/streams" / name).read_bytes())
+                     for name in ("primary-second.json", "numbers-second.json", "extended-second.json")]
+    html = html[:html.index(start)+len(start)] + "\n" + home_json.stream_table(stream_data, stream_repeat) + "\n" + html[html.index(end):]
     start, end = "<!-- measured writing -->", "<!-- end measured writing -->"
     require(html.count(start) == html.count(end) == 1, "JSON output markers")
     costs = home_json.table(json.loads((current / "public/streams/transform-cpu.json").read_bytes()))

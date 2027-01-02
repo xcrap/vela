@@ -1,4 +1,4 @@
-"""Recompute the nine JSON output rows from the matched Linux processes."""
+"""Recompute JSON reading and writing tables from the matched Linux processes."""
 from math import isfinite
 from statistics import median
 
@@ -51,14 +51,89 @@ def rows(report):
     return result
 
 
+STREAM_FILES = (
+    {"gsoc-2018": "GSoC 2018", "canada": "Canada", "citm_catalog": "CITM catalog"},
+    {"doubles": "Doubles", "exponents": "Exponents", "science": "Science", "integers": "Integers"},
+    {"twitter": "Twitter", "twitterescaped": "Twitter escaped", "github_events": "GitHub events",
+     "update-center": "Update center", "apache_builds": "Apache builds", "random": "Random",
+     "instruments": "Instruments", "numbers": "Numbers", "mesh": "Mesh", "mesh.pretty": "Mesh formatted",
+     "marine_ik": "Marine IK", "semanticscholar-corpus": "Semantic Scholar",
+     "mixed-16m": "Mixed · 16 MiB", "mixed": "Mixed · 119 MB"},
+)
+
+
+def stream_rows(reports):
+    """Check all four readers against the same three schedules and recompute ms per pass."""
+    results = {}
+    workers = tuple(name.lower() for name in NAMES)
+    for files, report in zip(STREAM_FILES, reports, strict=True):
+        if (report["rounds"] != 12 or not report["platform"].startswith("Linux-")
+                or set(report["commands"]) != set(workers)
+                or set(report["rows"]) != {f"{name}.json" for name in files}
+                or len(report["order"]) != 12
+                or any(sorted(turn) != sorted(workers) for turn in report["order"])
+                or any(report[k] != reports[0][k] for k in ("revision", "binaries_sha256", "clock", "order"))):
+            raise ValueError("Inconsistent JSON stream runs")
+        for stem, title in files.items():
+            row = report["rows"][stem + ".json"]
+            count = row["passes"]
+            output = row["stdout"].split()
+            if (count < 1 or row["bytes"] <= 0 or len(output) != 14 or output[0] != f"iters={count}"
+                    or row.get("unsupported") or set(row["ns"]) != set(workers)
+                    or set(row["median_ns"]) != set(workers)):
+                raise ValueError(f"Incomplete JSON stream results for {stem}")
+            costs = []
+            for name in workers:
+                samples = row["ns"][name]
+                if (len(samples) != 12 or not all(isfinite(x) and x > 0 for x in samples)
+                        or median(samples) != row["median_ns"][name]):
+                    raise ValueError(f"Bad elapsed samples for {stem} in {name}")
+                costs.append(median(samples) / count / 1e6)
+            results[title] = costs
+    return results
+
+
 def table(report):
     costs = rows(report)
     both = sum(v < min(b, r) for v, b, r, _ in costs.values())
+    summary = (f'Vela used less CPU time per byte than both Blood and Rust '
+               f'on <strong>{both} of {len(costs)}</strong> tasks.')
+    return comparison_table("writing", "JSON output", "Task", costs, summary)
+
+
+def stream_table(reports, repeats):
+    first = stream_rows(reports)
+    more = stream_rows(repeats)
+    for left, right in zip(reports, repeats, strict=True):
+        if any(left[k] != right[k] for k in ("revision", "binaries_sha256", "inputs_sha256",
+                                            "source_sha256", "clock", "order", "commands")):
+            raise ValueError("JSON repeat changed workers or inputs")
+        for name, row in left["rows"].items():
+            if any(row[k] != right["rows"][name][k] for k in ("bytes", "passes", "stdout")):
+                raise ValueError(f"JSON repeat changed work for {name}")
+
+    def leads(costs):
+        return {name for name, (v, b, r, _) in costs.items() if v < min(b, r)}
+
+    led, repeated = leads(first), leads(more)
+    summary = (f'Vela read <strong>{len(led)} of {len(first)}</strong> files faster than both Blood and Rust. '
+               f'It led both times on <strong>{len(led & repeated)}</strong>.')
+    confirm = (f'In the second run, Vela had a lower median than both languages on '
+               f'<strong>{len(repeated)} of {len(more)}</strong> files.')
+    return "\n".join((
+        comparison_table("streams", "Full JSON streams", "File", first, summary),
+        '<details class="rivals" id="stream-repeat"><summary>Repeat with the same four readers</summary>',
+        comparison_table("confirmation", "Repeated JSON streams", "File", more, confirm),
+        '<p id="confirmation-unit" class="writing-note">Elapsed ms per pass · 12 more trials per reader</p>',
+        '</details>',
+    ))
+
+
+def comparison_table(key, label, column, costs, summary):
     parts = [
-        f'<p class="writing-summary">Vela used less CPU time per byte than both Blood and Rust '
-        f'on <strong>{both} of {len(costs)}</strong> tasks.</p>',
-        '<div class="rivals"><div class="rival-scroll" tabindex="0" role="region" aria-label="JSON output">',
-        '<table id="writing-table" aria-describedby="writing-unit"><thead><tr><th scope="col">Task</th>',
+        f'<p class="writing-summary">{summary}</p>',
+        f'<div class="rivals"><div class="rival-scroll" tabindex="0" role="region" aria-label="{label}">',
+        f'<table id="{key}-table" aria-describedby="{key}-unit"><thead><tr><th scope="col">{column}</th>',
         *(f'<th scope="col">{name}</th>' for name in NAMES),
         '</tr></thead><tbody>',
     ]

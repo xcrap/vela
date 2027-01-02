@@ -11,6 +11,37 @@ from tools import home_comparisons as charts
 
 
 class Dashboard(unittest.TestCase):
+    def test_stream_medians_and_coverage(self):
+        reports = [json.loads((charts.CURRENT / "public/streams" / name).read_bytes())
+                   for name in ("wall.json", "numbers-wall.json", "extended-wall.json")]
+        repeats = [json.loads((charts.CURRENT / "public/streams" / name).read_bytes())
+                   for name in ("primary-second.json", "numbers-second.json", "extended-second.json")]
+        board = charts.home_json.stream_table(reports, repeats)
+        self.assertEqual(board.count("data-cost="), 168)
+        repeats[1]["rows"]["science.json"]["passes"] += 1
+        with self.assertRaisesRegex(ValueError, "Incomplete JSON stream"):
+            charts.home_json.stream_table(reports, repeats)
+        repeats[1]["rows"]["science.json"]["passes"] -= 1
+        repeats[-1]["rows"]["mixed.json"]["bytes"] += 1
+        with self.assertRaisesRegex(ValueError, "changed work"):
+            charts.home_json.stream_table(reports, repeats)
+        costs = charts.home_json.stream_rows(reports)
+        for label, key in (("Mixed · 119 MB", "mixed"), ("Mixed · 16 MiB", "mixed-16m")):
+            row = reports[-1]["rows"][key + ".json"]
+            self.assertEqual(costs[label][0], median(row["ns"]["vela"]) / row["passes"] / 1e6)
+        row = reports[1]["rows"]["exponents.json"]
+        row["median_ns"]["blood"] += 1
+        with self.assertRaisesRegex(ValueError, "Bad elapsed samples"):
+            charts.home_json.stream_rows(reports)
+        row["median_ns"]["blood"] -= 1
+        saved = row["ns"].pop("rust")
+        with self.assertRaisesRegex(ValueError, "Incomplete JSON stream"):
+            charts.home_json.stream_rows(reports)
+        row["ns"]["rust"] = saved
+        reports[-1]["revision"] += "-mismatch"
+        with self.assertRaisesRegex(ValueError, "Inconsistent JSON stream runs"):
+            charts.home_json.stream_rows(reports)
+
     def test_writing_medians(self):
         report = json.loads((charts.CURRENT / "public/streams/transform-cpu.json").read_bytes())
         board = charts.home_json.table(report)

@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-writing/public/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -176,7 +176,7 @@ function prepareRivals() {
   select('all');
   function reveal() {
     const target = document.getElementById(location.hash.slice(1));
-    if (target?.matches('#speed [data-result], #speed, #builds, #repeat, #writing')) {
+    if (target?.matches('#speed [data-result], #speed, #builds, #repeat, #writing, #streams')) {
       if (target.hidden) select('all');
       if (target.id === 'repeat') target.open = true;
       target.scrollIntoView();
@@ -186,12 +186,12 @@ function prepareRivals() {
   return reveal;
 }
 
-function prepareWriting() {
-  const picker = document.getElementById('writing-picker');
-  const unit = document.getElementById('writing-unit');
-  const rows = [...document.querySelectorAll('#writing-table tbody tr')];
+function prepareJSON(key, measure, absolute, relative) {
+  const picker = document.getElementById(key + '-picker');
+  const unit = document.getElementById(key + '-unit');
+  const rows = [...document.querySelectorAll('#' + key + '-table tbody tr')];
   picker.className = 'switch';
-  const labels = ['CPU ns/B','vs Blood','vs Rust'];
+  const labels = [measure,'vs Blood','vs Rust'];
   function show(index) {
     for (const row of rows) {
       const cells = row.querySelectorAll('[data-cost]');
@@ -202,19 +202,20 @@ function prepareWriting() {
       }
     }
     [...picker.children].forEach((button,i) => button.setAttribute('aria-pressed',String(i === index)));
-    unit.textContent = index ? 'CPU cost ' + labels[index] + ' at 1× · lower is better'
-      : 'CPU ns per input byte · lower is better';
+    unit.textContent = index ? relative + ' ' + labels[index] + ' at 1× · lower is better'
+      : absolute + ' · lower is better';
   }
   labels.forEach((label,i) => {
     const button = item(picker,'button','',label);
-    button.setAttribute('aria-controls','writing-table');
+    button.setAttribute('aria-controls',key + '-table');
     button.onclick = () => show(i);
   });
   arrowKeys(picker);
   show(0);
 }
 
-prepareWriting();
+prepareJSON('streams', 'ms/pass', 'Elapsed ms per pass', 'Elapsed time');
+prepareJSON('writing', 'CPU ns/B', 'CPU ns per input byte', 'CPU cost');
 const revealRival = prepareRivals();
 
 fetch('lab.json').then(response=>{
@@ -226,6 +227,6 @@ fetch('lab.json').then(response=>{
 }).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-writing';
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-streaming';
   revealRival();
 });

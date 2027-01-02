@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Benchmarks · Vela</title>
-<meta name="description" content="Explore JSON writing and 21 comparisons across search, command-line tools, streaming JSON, compression, decimals, images and WebAssembly. Inspect timings, sizes and the programs behind each result.">
+<meta name="description" content="Explore 21 JSON streams, nine writing tasks and 21 comparisons across search, command-line tools, streaming JSON, compression, decimals, images and WebAssembly. Inspect timings, sizes and the programs behind each result.">
 <meta name="theme-color" content="#ffda00">
 <link rel="canonical" href="https://xcrap.github.io/vela/benchmarks/">
 <link rel="icon" href="../assets/flame.svg">
@@ -35,6 +35,7 @@
  <div class="spec"><div aria-hidden="true" class="register">+ &nbsp; + &nbsp; +</div>
  <p>How does Vela compare with Blood, Rust and specialist tools on the same inputs?</p>
  <a href="#builds" class="label">All 41 native workloads ↓</a>
+ <a href="#streams" class="label">JSON streams ↓</a>
  <a href="#writing" class="label">JSON writing ↓</a></div>
 </div>
 </div></header>
@@ -43,6 +44,293 @@
 <div id="groups" aria-label="Benchmark suite" role="group"><button id="grep">Grep</button><button id="tools">Tools</button><button id="json">JSON</button><button id="zlib">Zlib</button><button id="floats">Floats</button><button id="images">Images</button><button id="size">Size</button></div>
 <div id="results"><p class="loading">Loading results…</p>
 <noscript><style>#groups,.loading{display:none}</style><p>Enable JavaScript for charts or <a href="lab.json">download the results</a>.</p></noscript></div>
+<section id="streams" aria-labelledby="streams-title">
+ <div class="panel-head">
+  <div>
+   <div class="label">21 files &nbsp; / &nbsp; 12 trials per reader</div>
+   <h2 id="streams-title">Reading JSON.</h2>
+   <p>Every reader visits the whole document. We check all 13 totals, including the hashes of decoded text and the binary64 values of the numbers. Yellow marks the fastest reader for each file.</p>
+  </div>
+  <div id="streams-picker" role="group" aria-label="Compare JSON readers"></div>
+ </div>
+ <!-- measured streams -->
+<p class="writing-summary">Vela read <strong>6 of 21</strong> files faster than both Blood and Rust. It led both times on <strong>5</strong>.</p>
+<div class="rivals"><div class="rival-scroll" tabindex="0" role="region" aria-label="Full JSON streams">
+<table id="streams-table" aria-describedby="streams-unit"><thead><tr><th scope="col">File</th>
+<th scope="col">Vela</th>
+<th scope="col">Blood</th>
+<th scope="col">Rust</th>
+<th scope="col">simdjson</th>
+</tr></thead><tbody>
+<tr><th scope="row">GSoC 2018</th>
+<td><span data-cost="7.37852595" style="--extent:87.52%">7.3785</span></td>
+<td><strong data-cost="6.245787175" style="--extent:74.08%">6.2458</strong></td>
+<td><span data-cost="8.43065675" style="--extent:100.00%">8.4307</span></td>
+<td><span data-cost="8.047874575" style="--extent:95.46%">8.0479</span></td>
+</tr>
+<tr><th scope="row">Canada</th>
+<td><strong data-cost="3.066459525" style="--extent:35.68%">3.0665</strong></td>
+<td><span data-cost="3.408634725" style="--extent:39.67%">3.4086</span></td>
+<td><span data-cost="8.593420225" style="--extent:100.00%">8.5934</span></td>
+<td><span data-cost="6.117566875" style="--extent:71.19%">6.1176</span></td>
+</tr>
+<tr><th scope="row">CITM catalog</th>
+<td><strong data-cost="1.3402905" style="--extent:60.22%">1.3403</strong></td>
+<td><span data-cost="1.4142470333333335" style="--extent:63.54%">1.4142</span></td>
+<td><span data-cost="2.2257154666666668" style="--extent:100.00%">2.2257</span></td>
+<td><span data-cost="1.6330584166666668" style="--extent:73.37%">1.6331</span></td>
+</tr>
+<tr><th scope="row">Doubles</th>
+<td><span data-cost="6.77863785" style="--extent:62.13%">6.7786</span></td>
+<td><strong data-cost="6.7594448499999995" style="--extent:61.95%">6.7594</strong></td>
+<td><span data-cost="10.91026125" style="--extent:100.00%">10.9103</span></td>
+<td><span data-cost="7.152741349999999" style="--extent:65.56%">7.1527</span></td>
+</tr>
+<tr><th scope="row">Exponents</th>
+<td><strong data-cost="4.21536885" style="--extent:33.85%">4.2154</strong></td>
+<td><span data-cost="4.8979443" style="--extent:39.33%">4.8979</span></td>
+<td><span data-cost="12.453278150000001" style="--extent:100.00%">12.4533</span></td>
+<td><span data-cost="6.9442965" style="--extent:55.76%">6.9443</span></td>
+</tr>
+<tr><th scope="row">Science</th>
+<td><span data-cost="11.5537417" style="--extent:100.00%">11.5537</span></td>
+<td><strong data-cost="7.48752835" style="--extent:64.81%">7.4875</strong></td>
+<td><span data-cost="10.620131599999999" style="--extent:91.92%">10.6201</span></td>
+<td><span data-cost="7.82296865" style="--extent:67.71%">7.8230</span></td>
+</tr>
+<tr><th scope="row">Integers</th>
+<td><strong data-cost="5.24316885" style="--extent:38.35%">5.2432</strong></td>
+<td><span data-cost="8.5012174" style="--extent:62.18%">8.5012</span></td>
+<td><span data-cost="13.6722065" style="--extent:100.00%">13.6722</span></td>
+<td><span data-cost="11.63098175" style="--extent:85.07%">11.6310</span></td>
+</tr>
+<tr><th scope="row">Twitter</th>
+<td><span data-cost="1.84728948125" style="--extent:86.72%">1.8473</span></td>
+<td><strong data-cost="0.9558562375" style="--extent:44.87%">0.9559</strong></td>
+<td><span data-cost="2.13018968125" style="--extent:100.00%">2.1302</span></td>
+<td><span data-cost="1.3013622375" style="--extent:61.09%">1.3014</span></td>
+</tr>
+<tr><th scope="row">Twitter escaped</th>
+<td><span data-cost="1.5923306333333334" style="--extent:76.26%">1.5923</span></td>
+<td><span data-cost="1.1150105555555554" style="--extent:53.40%">1.1150</span></td>
+<td><span data-cost="2.088163872222222" style="--extent:100.00%">2.0882</span></td>
+<td><strong data-cost="1.0976143166666668" style="--extent:52.56%">1.0976</strong></td>
+</tr>
+<tr><th scope="row">GitHub events</th>
+<td><span data-cost="0.16403530624999998" style="--extent:92.96%">0.1640</span></td>
+<td><strong data-cost="0.110248484375" style="--extent:62.48%">0.1102</strong></td>
+<td><span data-cost="0.176461313125" style="--extent:100.00%">0.1765</span></td>
+<td><span data-cost="0.117071910625" style="--extent:66.34%">0.1171</span></td>
+</tr>
+<tr><th scope="row">Update center</th>
+<td><span data-cost="2.121532175" style="--extent:90.12%">2.1215</span></td>
+<td><strong data-cost="1.21887857" style="--extent:51.78%">1.2189</strong></td>
+<td><span data-cost="2.35407954" style="--extent:100.00%">2.3541</span></td>
+<td><span data-cost="1.382574875" style="--extent:58.73%">1.3826</span></td>
+</tr>
+<tr><th scope="row">Apache builds</th>
+<td><span data-cost="0.38343264875" style="--extent:100.00%">0.3834</span></td>
+<td><strong data-cost="0.20840670625" style="--extent:54.35%">0.2084</strong></td>
+<td><span data-cost="0.3305815925" style="--extent:86.22%">0.3306</span></td>
+<td><span data-cost="0.22993232500000002" style="--extent:59.97%">0.2299</span></td>
+</tr>
+<tr><th scope="row">Random</th>
+<td><span data-cost="2.07199601" style="--extent:100.00%">2.0720</span></td>
+<td><span data-cost="1.10340795" style="--extent:53.25%">1.1034</span></td>
+<td><span data-cost="1.742585915" style="--extent:84.10%">1.7426</span></td>
+<td><strong data-cost="1.066942265" style="--extent:51.49%">1.0669</strong></td>
+</tr>
+<tr><th scope="row">Instruments</th>
+<td><span data-cost="0.5688650021739131" style="--extent:100.00%">0.5689</span></td>
+<td><strong data-cost="0.29095624565217393" style="--extent:51.15%">0.2910</strong></td>
+<td><span data-cost="0.5021519782608695" style="--extent:88.27%">0.5022</span></td>
+<td><span data-cost="0.31879538260869567" style="--extent:56.04%">0.3188</span></td>
+</tr>
+<tr><th scope="row">Numbers</th>
+<td><strong data-cost="0.19241404090909092" style="--extent:44.29%">0.1924</strong></td>
+<td><span data-cost="0.20605357424242424" style="--extent:47.43%">0.2061</span></td>
+<td><span data-cost="0.4344520348484848" style="--extent:100.00%">0.4345</span></td>
+<td><span data-cost="0.2622844151515152" style="--extent:60.37%">0.2623</span></td>
+</tr>
+<tr><th scope="row">Mesh</th>
+<td><span data-cost="1.4035140714285714" style="--extent:72.15%">1.4035</span></td>
+<td><strong data-cost="1.2656934714285715" style="--extent:65.07%">1.2657</strong></td>
+<td><span data-cost="1.9452295714285714" style="--extent:100.00%">1.9452</span></td>
+<td><span data-cost="1.5518598285714285" style="--extent:79.78%">1.5519</span></td>
+</tr>
+<tr><th scope="row">Mesh formatted</th>
+<td><strong data-cost="1.5975936499999999" style="--extent:44.29%">1.5976</strong></td>
+<td><span data-cost="2.158057933333333" style="--extent:59.82%">2.1581</span></td>
+<td><span data-cost="3.6075076666666663" style="--extent:100.00%">3.6075</span></td>
+<td><span data-cost="1.9319783333333334" style="--extent:53.55%">1.9320</span></td>
+</tr>
+<tr><th scope="row">Marine IK</th>
+<td><span data-cost="7.966508176470588" style="--extent:100.00%">7.9665</span></td>
+<td><strong data-cost="4.916294794117647" style="--extent:61.71%">4.9163</strong></td>
+<td><span data-cost="7.830627176470588" style="--extent:98.29%">7.8306</span></td>
+<td><span data-cost="6.759400911764706" style="--extent:84.85%">6.7594</span></td>
+</tr>
+<tr><th scope="row">Semantic Scholar</th>
+<td><span data-cost="31.337425666666668" style="--extent:92.52%">31.3374</span></td>
+<td><strong data-cost="20.89574341666667" style="--extent:61.69%">20.8957</strong></td>
+<td><span data-cost="33.872047916666666" style="--extent:100.00%">33.8720</span></td>
+<td><span data-cost="28.909471333333332" style="--extent:85.35%">28.9095</span></td>
+</tr>
+<tr><th scope="row">Mixed · 16 MiB</th>
+<td><span data-cost="53.9555985" style="--extent:89.79%">53.9556</span></td>
+<td><strong data-cost="42.1206425" style="--extent:70.09%">42.1206</strong></td>
+<td><span data-cost="60.09298475" style="--extent:100.00%">60.0930</span></td>
+<td><span data-cost="51.7892155" style="--extent:86.18%">51.7892</span></td>
+</tr>
+<tr><th scope="row">Mixed · 119 MB</th>
+<td><span data-cost="976.7617805" style="--extent:100.00%">976.7618</span></td>
+<td><strong data-cost="478.433644" style="--extent:48.98%">478.4336</strong></td>
+<td><span data-cost="681.65672" style="--extent:69.79%">681.6567</span></td>
+<td><span data-cost="713.231652" style="--extent:73.02%">713.2317</span></td>
+</tr>
+</tbody></table></div></div>
+<details class="rivals" id="stream-repeat"><summary>Repeat with the same four readers</summary>
+<p class="writing-summary">In the second run, Vela had a lower median than both languages on <strong>6 of 21</strong> files.</p>
+<div class="rivals"><div class="rival-scroll" tabindex="0" role="region" aria-label="Repeated JSON streams">
+<table id="confirmation-table" aria-describedby="confirmation-unit"><thead><tr><th scope="col">File</th>
+<th scope="col">Vela</th>
+<th scope="col">Blood</th>
+<th scope="col">Rust</th>
+<th scope="col">simdjson</th>
+</tr></thead><tbody>
+<tr><th scope="row">GSoC 2018</th>
+<td><span data-cost="8.5953705" style="--extent:94.49%">8.5954</span></td>
+<td><strong data-cost="6.85143515" style="--extent:75.32%">6.8514</strong></td>
+<td><span data-cost="9.096398650000001" style="--extent:100.00%">9.0964</span></td>
+<td><span data-cost="8.636705475" style="--extent:94.95%">8.6367</span></td>
+</tr>
+<tr><th scope="row">Canada</th>
+<td><strong data-cost="2.9823993" style="--extent:30.33%">2.9824</strong></td>
+<td><span data-cost="3.53617535" style="--extent:35.96%">3.5362</span></td>
+<td><span data-cost="9.8335334" style="--extent:100.00%">9.8335</span></td>
+<td><span data-cost="5.33715055" style="--extent:54.28%">5.3372</span></td>
+</tr>
+<tr><th scope="row">CITM catalog</th>
+<td><span data-cost="1.9623794833333335" style="--extent:62.78%">1.9624</span></td>
+<td><strong data-cost="1.7704364666666665" style="--extent:56.64%">1.7704</strong></td>
+<td><span data-cost="3.1260461666666663" style="--extent:100.00%">3.1260</span></td>
+<td><span data-cost="2.0033619" style="--extent:64.09%">2.0034</span></td>
+</tr>
+<tr><th scope="row">Doubles</th>
+<td><span data-cost="6.71874975" style="--extent:61.83%">6.7187</span></td>
+<td><strong data-cost="5.8442094" style="--extent:53.78%">5.8442</strong></td>
+<td><span data-cost="10.8666924" style="--extent:100.00%">10.8667</span></td>
+<td><span data-cost="7.3863249500000006" style="--extent:67.97%">7.3863</span></td>
+</tr>
+<tr><th scope="row">Exponents</th>
+<td><strong data-cost="2.91880385" style="--extent:24.13%">2.9188</strong></td>
+<td><span data-cost="4.73078275" style="--extent:39.11%">4.7308</span></td>
+<td><span data-cost="12.097527900000001" style="--extent:100.00%">12.0975</span></td>
+<td><span data-cost="6.7446316500000005" style="--extent:55.75%">6.7446</span></td>
+</tr>
+<tr><th scope="row">Science</th>
+<td><span data-cost="11.127650699999998" style="--extent:100.00%">11.1277</span></td>
+<td><strong data-cost="4.9986885" style="--extent:44.92%">4.9987</strong></td>
+<td><span data-cost="9.1086229" style="--extent:81.86%">9.1086</span></td>
+<td><span data-cost="6.551989799999999" style="--extent:58.88%">6.5520</span></td>
+</tr>
+<tr><th scope="row">Integers</th>
+<td><strong data-cost="4.18695265" style="--extent:46.49%">4.1870</strong></td>
+<td><span data-cost="6.0898107999999995" style="--extent:67.61%">6.0898</span></td>
+<td><span data-cost="8.49333765" style="--extent:94.30%">8.4933</span></td>
+<td><span data-cost="9.006962" style="--extent:100.00%">9.0070</span></td>
+</tr>
+<tr><th scope="row">Twitter</th>
+<td><span data-cost="1.6600945" style="--extent:86.66%">1.6601</span></td>
+<td><strong data-cost="1.085122575" style="--extent:56.65%">1.0851</strong></td>
+<td><span data-cost="1.91557815" style="--extent:100.00%">1.9156</span></td>
+<td><span data-cost="1.56697285625" style="--extent:81.80%">1.5670</span></td>
+</tr>
+<tr><th scope="row">Twitter escaped</th>
+<td><span data-cost="2.121833144444444" style="--extent:91.97%">2.1218</span></td>
+<td><strong data-cost="1.4063184722222222" style="--extent:60.95%">1.4063</strong></td>
+<td><span data-cost="2.3071773666666666" style="--extent:100.00%">2.3072</span></td>
+<td><span data-cost="1.4095403777777777" style="--extent:61.09%">1.4095</span></td>
+</tr>
+<tr><th scope="row">GitHub events</th>
+<td><span data-cost="0.187101453125" style="--extent:96.79%">0.1871</span></td>
+<td><strong data-cost="0.100192384375" style="--extent:51.83%">0.1002</strong></td>
+<td><span data-cost="0.193305415" style="--extent:100.00%">0.1933</span></td>
+<td><span data-cost="0.140806338125" style="--extent:72.84%">0.1408</span></td>
+</tr>
+<tr><th scope="row">Update center</th>
+<td><span data-cost="2.041168715" style="--extent:100.00%">2.0412</span></td>
+<td><strong data-cost="0.9863784200000001" style="--extent:48.32%">0.9864</strong></td>
+<td><span data-cost="2.015164585" style="--extent:98.73%">2.0152</span></td>
+<td><span data-cost="1.3825833" style="--extent:67.73%">1.3826</span></td>
+</tr>
+<tr><th scope="row">Apache builds</th>
+<td><span data-cost="0.34634360999999997" style="--extent:100.00%">0.3463</span></td>
+<td><strong data-cost="0.190605375" style="--extent:55.03%">0.1906</strong></td>
+<td><span data-cost="0.33951941999999996" style="--extent:98.03%">0.3395</span></td>
+<td><span data-cost="0.20279079125000002" style="--extent:58.55%">0.2028</span></td>
+</tr>
+<tr><th scope="row">Random</th>
+<td><span data-cost="2.01338557" style="--extent:100.00%">2.0134</span></td>
+<td><span data-cost="1.18484197" style="--extent:58.85%">1.1848</span></td>
+<td><span data-cost="1.7293046200000002" style="--extent:85.89%">1.7293</span></td>
+<td><strong data-cost="1.056091675" style="--extent:52.45%">1.0561</strong></td>
+</tr>
+<tr><th scope="row">Instruments</th>
+<td><span data-cost="0.5667133760869565" style="--extent:100.00%">0.5667</span></td>
+<td><strong data-cost="0.22279407391304348" style="--extent:39.31%">0.2228</strong></td>
+<td><span data-cost="0.5007952652173913" style="--extent:88.37%">0.5008</span></td>
+<td><span data-cost="0.3273283195652174" style="--extent:57.76%">0.3273</span></td>
+</tr>
+<tr><th scope="row">Numbers</th>
+<td><strong data-cost="0.1542290893939394" style="--extent:45.78%">0.1542</strong></td>
+<td><span data-cost="0.20170052424242424" style="--extent:59.87%">0.2017</span></td>
+<td><span data-cost="0.33692500757575755" style="--extent:100.00%">0.3369</span></td>
+<td><span data-cost="0.24470805606060606" style="--extent:72.63%">0.2447</span></td>
+</tr>
+<tr><th scope="row">Mesh</th>
+<td><strong data-cost="1.320897392857143" style="--extent:60.74%">1.3209</strong></td>
+<td><span data-cost="1.5127535142857145" style="--extent:69.57%">1.5128</span></td>
+<td><span data-cost="2.1745644714285715" style="--extent:100.00%">2.1746</span></td>
+<td><span data-cost="1.4899936285714286" style="--extent:68.52%">1.4900</span></td>
+</tr>
+<tr><th scope="row">Mesh formatted</th>
+<td><strong data-cost="1.9201324833333333" style="--extent:46.76%">1.9201</strong></td>
+<td><span data-cost="2.48822755" style="--extent:60.59%">2.4882</span></td>
+<td><span data-cost="4.106728216666667" style="--extent:100.00%">4.1067</span></td>
+<td><span data-cost="1.9364246666666667" style="--extent:47.15%">1.9364</span></td>
+</tr>
+<tr><th scope="row">Marine IK</th>
+<td><span data-cost="8.437559117647059" style="--extent:93.59%">8.4376</span></td>
+<td><strong data-cost="6.008642029411765" style="--extent:66.65%">6.0086</strong></td>
+<td><span data-cost="9.015600529411765" style="--extent:100.00%">9.0156</span></td>
+<td><span data-cost="7.417913352941177" style="--extent:82.28%">7.4179</span></td>
+</tr>
+<tr><th scope="row">Semantic Scholar</th>
+<td><span data-cost="27.467317416666667" style="--extent:100.00%">27.4673</span></td>
+<td><strong data-cost="19.558239" style="--extent:71.21%">19.5582</strong></td>
+<td><span data-cost="27.448563083333333" style="--extent:99.93%">27.4486</span></td>
+<td><span data-cost="25.051111916666667" style="--extent:91.20%">25.0511</span></td>
+</tr>
+<tr><th scope="row">Mixed · 16 MiB</th>
+<td><span data-cost="45.22671325" style="--extent:94.07%">45.2267</span></td>
+<td><strong data-cost="32.25803025" style="--extent:67.09%">32.2580</strong></td>
+<td><span data-cost="44.465806625" style="--extent:92.48%">44.4658</span></td>
+<td><span data-cost="48.080055625" style="--extent:100.00%">48.0801</span></td>
+</tr>
+<tr><th scope="row">Mixed · 119 MB</th>
+<td><span data-cost="602.291473" style="--extent:100.00%">602.2915</span></td>
+<td><strong data-cost="361.665014" style="--extent:60.05%">361.6650</strong></td>
+<td><span data-cost="508.139373" style="--extent:84.37%">508.1394</span></td>
+<td><span data-cost="535.5397645" style="--extent:88.92%">535.5398</span></td>
+</tr>
+</tbody></table></div></div>
+<p id="confirmation-unit" class="writing-note">Elapsed ms per pass · 12 more trials per reader</p>
+</details>
+<!-- end measured streams -->
+ <div class="caption"><span id="streams-unit" aria-live="polite">Elapsed ms per pass · lower is better</span><a href="../docs/measurements.html#full-streams">Method and samples ↗</a></div>
+ <p class="writing-note">Each median includes a share of startup and file loading. The 119 MB mixed file runs once per process. Its 16 MiB prefix runs four times. Compare readers within a row.</p>
+</section>
 <section id="writing" aria-labelledby="writing-title">
  <div class="panel-head">
   <div>
@@ -53,7 +341,7 @@
   <div id="writing-picker" role="group" aria-label="Compare JSON writing costs"></div>
  </div>
  <!-- measured writing -->
-<p class="writing-summary">Vela used less CPU time per byte than both Blood and Rust on <strong>9 of 9</strong> tasks.</p>
+<p class="writing-summary">Vela used less CPU time per byte than both Blood and Rust on <strong>8 of 9</strong> tasks.</p>
 <div class="rivals"><div class="rival-scroll" tabindex="0" role="region" aria-label="JSON output">
 <table id="writing-table" aria-describedby="writing-unit"><thead><tr><th scope="col">Task</th>
 <th scope="col">Vela</th>
@@ -62,63 +350,63 @@
 <th scope="col">simdjson</th>
 </tr></thead><tbody>
 <tr><th scope="row">Quote ASCII</th>
-<td><strong data-cost="0.1600416334674432" style="--extent:14.81%">0.1600</strong></td>
-<td><span data-cost="0.3592559698424211" style="--extent:33.24%">0.3593</span></td>
-<td><span data-cost="1.0809249763603697" style="--extent:100.00%">1.0809</span></td>
-<td><span data-cost="0.22262449982335622" style="--extent:20.60%">0.2226</span></td>
+<td><strong data-cost="0.12895725220573737" style="--extent:11.27%">0.1290</strong></td>
+<td><span data-cost="0.378760640265007" style="--extent:33.10%">0.3788</span></td>
+<td><span data-cost="1.14437024244085" style="--extent:100.00%">1.1444</span></td>
+<td><span data-cost="0.27117342528697624" style="--extent:23.70%">0.2712</span></td>
 </tr>
 <tr><th scope="row">Quote escapes</th>
-<td><strong data-cost="0.3162048252537603" style="--extent:3.00%">0.3162</strong></td>
-<td><span data-cost="10.53971481939047" style="--extent:100.00%">10.5397</span></td>
-<td><span data-cost="6.168985950580006" style="--extent:58.53%">6.1690</span></td>
-<td><span data-cost="5.464673980902835" style="--extent:51.85%">5.4647</span></td>
+<td><strong data-cost="0.32411295277769897" style="--extent:3.39%">0.3241</strong></td>
+<td><span data-cost="9.565353825787469" style="--extent:100.00%">9.5654</span></td>
+<td><span data-cost="5.972462967824942" style="--extent:62.44%">5.9725</span></td>
+<td><span data-cost="4.657127871219721" style="--extent:48.69%">4.6571</span></td>
 </tr>
 <tr><th scope="row">Quote Unicode</th>
-<td><strong data-cost="0.0491277648347625" style="--extent:4.54%">0.0491</strong></td>
-<td><span data-cost="0.3305634480705867" style="--extent:30.54%">0.3306</span></td>
-<td><span data-cost="1.0824597382874164" style="--extent:100.00%">1.0825</span></td>
-<td><span data-cost="0.27337223980633973" style="--extent:25.25%">0.2734</span></td>
+<td><strong data-cost="0.21401518384507637" style="--extent:15.76%">0.2140</strong></td>
+<td><span data-cost="0.3187493903365128" style="--extent:23.48%">0.3187</span></td>
+<td><span data-cost="1.357680872469258" style="--extent:100.00%">1.3577</span></td>
+<td><span data-cost="0.22609714260090658" style="--extent:16.65%">0.2261</span></td>
 </tr>
 <tr><th scope="row">Quote short strings</th>
-<td><strong data-cost="1.5739155226511286" style="--extent:48.26%">1.5739</strong></td>
-<td><span data-cost="2.562893243419605" style="--extent:78.59%">2.5629</span></td>
-<td><span data-cost="3.2612801231617055" style="--extent:100.00%">3.2613</span></td>
-<td><span data-cost="1.6503925239031438" style="--extent:50.61%">1.6504</span></td>
+<td><strong data-cost="1.76923375380612" style="--extent:55.19%">1.7692</strong></td>
+<td><span data-cost="2.5891523109217687" style="--extent:80.77%">2.5892</span></td>
+<td><span data-cost="3.2056062471214646" style="--extent:100.00%">3.2056</span></td>
+<td><span data-cost="1.7743144593502655" style="--extent:55.35%">1.7743</span></td>
 </tr>
 <tr><th scope="row">Quote mixed text</th>
-<td><strong data-cost="0.6020072245810768" style="--extent:35.06%">0.6020</strong></td>
-<td><span data-cost="1.3939057510079453" style="--extent:81.17%">1.3939</span></td>
-<td><span data-cost="1.717179016377813" style="--extent:100.00%">1.7172</span></td>
-<td><span data-cost="0.9729920793518151" style="--extent:56.66%">0.9730</span></td>
+<td><strong data-cost="0.5790709051297123" style="--extent:34.26%">0.5791</strong></td>
+<td><span data-cost="1.5662464988124087" style="--extent:92.68%">1.5662</span></td>
+<td><span data-cost="1.6899842718421567" style="--extent:100.00%">1.6900</span></td>
+<td><span data-cost="0.9879733461391205" style="--extent:58.46%">0.9880</span></td>
 </tr>
 <tr><th scope="row">Quote one long string</th>
-<td><span data-cost="0.04585627859460366" style="--extent:4.20%">0.0459</span></td>
-<td><span data-cost="0.09434111483580662" style="--extent:8.64%">0.0943</span></td>
-<td><span data-cost="1.0914865624498273" style="--extent:100.00%">1.0915</span></td>
-<td><strong data-cost="0.0337006342812907" style="--extent:3.09%">0.0337</strong></td>
+<td><span data-cost="0.12073764933928353" style="--extent:10.20%">0.1207</span></td>
+<td><span data-cost="0.09563052375415303" style="--extent:8.08%">0.0956</span></td>
+<td><span data-cost="1.1841403498880354" style="--extent:100.00%">1.1841</span></td>
+<td><strong data-cost="0.055096404819548826" style="--extent:4.65%">0.0551</strong></td>
 </tr>
 <tr><th scope="row">Filter records</th>
-<td><strong data-cost="1.439293276976909" style="--extent:41.91%">1.4393</strong></td>
-<td><span data-cost="2.122240597386909" style="--extent:61.79%">2.1222</span></td>
-<td><span data-cost="3.434333903438975" style="--extent:100.00%">3.4343</span></td>
-<td><span data-cost="1.927204996070935" style="--extent:56.12%">1.9272</span></td>
+<td><strong data-cost="1.4394738441530082" style="--extent:42.69%">1.4395</strong></td>
+<td><span data-cost="2.124000166890173" style="--extent:62.99%">2.1240</span></td>
+<td><span data-cost="3.3722303204252904" style="--extent:100.00%">3.3722</span></td>
+<td><span data-cost="1.9254262172936176" style="--extent:57.10%">1.9254</span></td>
 </tr>
 <tr><th scope="row">Minify records</th>
-<td><span data-cost="1.2060231698543822" style="--extent:34.64%">1.2060</span></td>
-<td><span data-cost="2.351953561062737" style="--extent:67.56%">2.3520</span></td>
-<td><span data-cost="3.4811262434571213" style="--extent:100.00%">3.4811</span></td>
-<td><strong data-cost="1.1799340130485474" style="--extent:33.90%">1.1799</strong></td>
+<td><span data-cost="1.1434377713279253" style="--extent:32.07%">1.1434</span></td>
+<td><span data-cost="2.274305276475404" style="--extent:63.79%">2.2743</span></td>
+<td><span data-cost="3.565176750762819" style="--extent:100.00%">3.5652</span></td>
+<td><strong data-cost="1.0322224702934681" style="--extent:28.95%">1.0322</strong></td>
 </tr>
 <tr><th scope="row">Minify CITM</th>
-<td><strong data-cost="0.5323444899777516" style="--extent:31.29%">0.5323</strong></td>
-<td><span data-cost="0.9447067623171893" style="--extent:55.53%">0.9447</span></td>
-<td><span data-cost="1.701127837357258" style="--extent:100.00%">1.7011</span></td>
-<td><span data-cost="0.7661808618730904" style="--extent:45.04%">0.7662</span></td>
+<td><span data-cost="0.6323710263719666" style="--extent:35.10%">0.6324</span></td>
+<td><span data-cost="0.8898286388959176" style="--extent:49.39%">0.8898</span></td>
+<td><span data-cost="1.8017934969262086" style="--extent:100.00%">1.8018</span></td>
+<td><strong data-cost="0.528483434092731" style="--extent:29.33%">0.5285</strong></td>
 </tr>
 </tbody></table></div></div>
 <!-- end measured writing -->
  <div class="caption"><span id="writing-unit" aria-live="polite">CPU ns per input byte · lower is better</span><a href="../docs/measurements.html#write-json">Method and samples ↗</a></div>
- <p class="writing-note">Each column uses the fastest version that checks the full input. Small differences can change with process startup noise. The <a href="../docs/measurements.html#writing-repeat">longer repeat</a> checks the three tasks most affected by noise.</p>
+ <p class="writing-note">Each column uses the fastest version that checks the full input. Small differences can change with process startup noise. The <a href="../docs/measurements.html#writing-repeat">longer repeat</a> covers tasks with frequent timing noise.</p>
 </section>
 <section id="builds" aria-labelledby="builds-title">
  <div class="panel-head">
@@ -130,353 +418,353 @@
   <div id="rival-picker" role="group" aria-label="Filter by Vela’s median"></div>
  </div>
  <!-- measured builds -->
-<ul class="native-score" aria-label="Workloads where Vela took less time"><li><span>Ahead of Blood</span><b>25 / 41</b><i aria-hidden="true" style="--score:60.975610%;--tick:2.439024%"></i></li><li><span>Ahead of Rust</span><b>31 / 41</b><i aria-hidden="true" style="--score:75.609756%;--tick:2.439024%"></i></li><li><span>Ahead of both</span><b>23 / 41</b><i aria-hidden="true" style="--score:56.097561%;--tick:2.439024%"></i></li></ul>
+<ul class="native-score" aria-label="Workloads where Vela took less time"><li><span>Ahead of Blood</span><b>26 / 41</b><i aria-hidden="true" style="--score:63.414634%;--tick:2.439024%"></i></li><li><span>Ahead of Rust</span><b>38 / 41</b><i aria-hidden="true" style="--score:92.682927%;--tick:2.439024%"></i></li><li><span>Ahead of both</span><b>25 / 41</b><i aria-hidden="true" style="--score:60.975610%;--tick:2.439024%"></i></li></ul>
 <div class="rivals" id="speed">
 <div class="rival-scroll" tabindex="0" role="region" aria-label="All 41 elapsed medians in milliseconds">
 <table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th><th scope="col">Vela gap</th></tr></thead><tbody>
-<tr id="fails_propagate" data-result="behind" data-behind-blood="1.2634638929394422" data-behind-rust="1.2859171993891922" data-trailed-twice><th scope="row">fails_propagate</th>
-<td><span style="--extent:100.00%">18.6307</span></td>
-<td><span style="--extent:44.18%">8.2310</span></td>
-<td><strong style="--extent:43.75%">8.1502</strong></td>
-<td>+128.6%</td></tr>
-<tr id="wire_varint_codec" data-result="behind" data-behind-blood="0.7865089936782681" data-behind-rust="0.655109621669328"><th scope="row">wire_varint_codec</th>
-<td><span style="--extent:100.00%">32.8859</span></td>
-<td><strong style="--extent:55.98%">18.4079</strong></td>
-<td><span style="--extent:60.42%">19.8693</span></td>
-<td>+78.7%</td></tr>
-<tr id="ast_enum_fold" data-result="behind" data-behind-blood="0.7476122498906228" data-behind-rust="0.6583799141206166" data-trailed-twice><th scope="row">ast_enum_fold</th>
-<td><span style="--extent:100.00%">18.3126</span></td>
-<td><strong style="--extent:57.22%">10.4786</strong></td>
-<td><span style="--extent:60.30%">11.0425</span></td>
-<td>+74.8%</td></tr>
-<tr id="parsing" data-result="behind" data-behind-blood="0.6442459562456695" data-behind-rust="0.11531987934500187"><th scope="row">f64_parse_and_fmt</th>
-<td><span style="--extent:100.00%">11.5804</span></td>
-<td><strong style="--extent:60.82%">7.0430</strong></td>
-<td><span style="--extent:89.66%">10.3830</span></td>
-<td>+64.4%</td></tr>
-<tr id="vec_sort_u64" data-result="behind" data-behind-blood="0.5182013845477464"><th scope="row">vec_sort_u64</th>
-<td><span style="--extent:67.29%">3.5361</span></td>
-<td><strong style="--extent:44.32%">2.3291</strong></td>
-<td><span style="--extent:100.00%">5.2548</span></td>
-<td>+51.8%</td></tr>
-<tr id="sha256_16mb" data-result="behind" data-behind-blood="0.3752067999400781" data-behind-rust="0.32521563244410245"><th scope="row">sha256_16mb</th>
-<td><span style="--extent:100.00%">19.1082</span></td>
-<td><strong style="--extent:72.72%">13.8948</strong></td>
-<td><span style="--extent:75.46%">14.4189</span></td>
-<td>+37.5%</td></tr>
-<tr id="vec_push" data-result="behind" data-behind-blood="0.3162594193873469"><th scope="row">vec_push</th>
-<td><span style="--extent:20.73%">5.7587</span></td>
-<td><strong style="--extent:15.75%">4.3751</strong></td>
-<td><span style="--extent:100.00%">27.7765</span></td>
-<td>+31.6%</td></tr>
-<tr id="hex_encode" data-result="behind" data-behind-blood="0.28511352507703025"><th scope="row">hex_encode</th>
-<td><span style="--extent:75.76%">0.4127</span></td>
-<td><strong style="--extent:58.95%">0.3211</strong></td>
-<td><span style="--extent:100.00%">0.5448</span></td>
-<td>+28.5%</td></tr>
-<tr id="utf8_validate_16mb" data-result="behind" data-behind-blood="0.1449342520720025" data-behind-rust="0.1136741970092705"><th scope="row">utf8_validate_16mb</th>
-<td><span style="--extent:100.00%">1.4133</span></td>
-<td><strong style="--extent:87.34%">1.2344</strong></td>
-<td><span style="--extent:89.79%">1.2690</span></td>
-<td>+14.5%</td></tr>
-<tr id="hex_decode" data-result="behind" data-behind-blood="0.14197850104729937"><th scope="row">hex_decode</th>
-<td><span style="--extent:60.48%">0.4626</span></td>
-<td><strong style="--extent:52.96%">0.4051</strong></td>
-<td><span style="--extent:100.00%">0.7649</span></td>
-<td>+14.2%</td></tr>
-<tr id="heapsort" data-result="behind" data-behind-blood="0.11311301272915864"><th scope="row">heapsort</th>
-<td><span style="--extent:57.30%">347.0918</span></td>
-<td><strong style="--extent:51.47%">311.8208</strong></td>
-<td><span style="--extent:100.00%">605.7863</span></td>
-<td>+11.3%</td></tr>
-<tr id="map_insert_u64" data-result="behind" data-behind-blood="0.10715408938469162"><th scope="row">map_insert_u64</th>
-<td><span style="--extent:36.21%">63.4681</span></td>
-<td><strong style="--extent:32.70%">57.3254</strong></td>
-<td><span style="--extent:100.00%">175.2989</span></td>
-<td>+10.7%</td></tr>
-<tr id="bytes_eq" data-result="behind" data-behind-rust="0.1068472925747046"><th scope="row">bytes_eq</th>
-<td><span style="--extent:86.31%">0.7047</span></td>
-<td><span style="--extent:100.00%">0.8165</span></td>
-<td><strong style="--extent:77.98%">0.6367</strong></td>
-<td>+10.7%</td></tr>
-<tr id="map_count_words" data-result="behind" data-behind-blood="0.09379751067220243" data-behind-rust="0.016944830541864908"><th scope="row">map_count_words</th>
-<td><span style="--extent:100.00%">22.2433</span></td>
-<td><strong style="--extent:91.42%">20.3359</strong></td>
-<td><span style="--extent:98.33%">21.8727</span></td>
-<td>+9.4%</td></tr>
-<tr id="hashmap" data-result="behind" data-behind-rust="0.08681599674174945"><th scope="row">hashmap</th>
-<td><span style="--extent:95.05%">45.2572</span></td>
-<td><span style="--extent:100.00%">47.6134</span></td>
-<td><strong style="--extent:87.46%">41.6420</strong></td>
-<td>+8.7%</td></tr>
-<tr id="map_str_insert" data-result="behind" data-behind-blood="0.04423070458513445"><th scope="row">map_str_insert</th>
-<td><span style="--extent:33.73%">9.2104</span></td>
-<td><strong style="--extent:32.30%">8.8203</strong></td>
-<td><span style="--extent:100.00%">27.3092</span></td>
-<td>+4.4%</td></tr>
-<tr id="str_to_u64" data-result="behind" data-behind-blood="0.02720180253189941"><th scope="row">str_to_u64</th>
-<td><span style="--extent:38.22%">2.4171</span></td>
-<td><strong style="--extent:37.21%">2.3531</strong></td>
-<td><span style="--extent:100.00%">6.3241</span></td>
-<td>+2.7%</td></tr>
-<tr id="zstd_decompress" data-result="behind" data-behind-blood="0.015457910204046854" data-behind-rust="0.007142775952378777"><th scope="row">zstd_decompress</th>
-<td><span style="--extent:100.00%">10.7212</span></td>
-<td><strong style="--extent:98.48%">10.5580</strong></td>
-<td><span style="--extent:99.29%">10.6452</span></td>
+<tr id="ast_enum_fold" data-result="behind" data-behind-blood="0.7097063164031352" data-behind-rust="1.5636981649432227" data-trailed-twice><th scope="row">ast_enum_fold</th>
+<td><span style="--extent:100.00%">15.0213</span></td>
+<td><span style="--extent:58.49%">8.7859</span></td>
+<td><strong style="--extent:39.01%">5.8592</strong></td>
+<td>+156.4%</td></tr>
+<tr id="fails_propagate" data-result="behind" data-behind-blood="1.302810132249911" data-behind-rust="1.4710628360181128" data-trailed-twice><th scope="row">fails_propagate</th>
+<td><span style="--extent:100.00%">18.4793</span></td>
+<td><span style="--extent:43.43%">8.0247</span></td>
+<td><strong style="--extent:40.47%">7.4783</strong></td>
+<td>+147.1%</td></tr>
+<tr id="vec_sort_u64" data-result="behind" data-behind-blood="0.6222960567808595"><th scope="row">vec_sort_u64</th>
+<td><span style="--extent:66.48%">3.1227</span></td>
+<td><strong style="--extent:40.98%">1.9249</strong></td>
+<td><span style="--extent:100.00%">4.6975</span></td>
+<td>+62.2%</td></tr>
+<tr id="vec_push_pop" data-result="behind" data-behind-blood="0.5209282970742766"><th scope="row">vec_push_pop</th>
+<td><span style="--extent:34.24%">8.6129</span></td>
+<td><strong style="--extent:22.52%">5.6629</strong></td>
+<td><span style="--extent:100.00%">25.1510</span></td>
+<td>+52.1%</td></tr>
+<tr id="map_str_insert" data-result="behind" data-behind-blood="0.4791082960183939"><th scope="row">map_str_insert</th>
+<td><span style="--extent:35.32%">12.4789</span></td>
+<td><strong style="--extent:23.88%">8.4367</strong></td>
+<td><span style="--extent:100.00%">35.3332</span></td>
+<td>+47.9%</td></tr>
+<tr id="wire_varint_codec" data-result="behind" data-behind-blood="0.3523935318904763"><th scope="row">wire_varint_codec</th>
+<td><span style="--extent:99.44%">21.2307</span></td>
+<td><strong style="--extent:73.53%">15.6986</strong></td>
+<td><span style="--extent:100.00%">21.3500</span></td>
+<td>+35.2%</td></tr>
+<tr id="map_insert_u64" data-result="behind" data-behind-blood="0.34969048737035346"><th scope="row">map_insert_u64</th>
+<td><span style="--extent:34.74%">75.1714</span></td>
+<td><strong style="--extent:25.74%">55.6953</strong></td>
+<td><span style="--extent:100.00%">216.3621</span></td>
+<td>+35.0%</td></tr>
+<tr id="parsing" data-result="behind" data-behind-blood="0.30356897478277856"><th scope="row">f64_parse_and_fmt</th>
+<td><span style="--extent:90.19%">13.5705</span></td>
+<td><strong style="--extent:69.18%">10.4103</strong></td>
+<td><span style="--extent:100.00%">15.0471</span></td>
+<td>+30.4%</td></tr>
+<tr id="nested_map_vec_mut" data-result="behind" data-behind-blood="0.15603001301269126"><th scope="row">nested_map_vec_mut</th>
+<td><span style="--extent:74.05%">12.8949</span></td>
+<td><strong style="--extent:64.06%">11.1545</strong></td>
+<td><span style="--extent:100.00%">17.4131</span></td>
+<td>+15.6%</td></tr>
+<tr id="sha256_16mb" data-result="behind" data-behind-rust="0.11417068388039375"><th scope="row">sha256_16mb</th>
+<td><span style="--extent:97.89%">16.2921</span></td>
+<td><span style="--extent:100.00%">16.6435</span></td>
+<td><strong style="--extent:87.86%">14.6226</strong></td>
+<td>+11.4%</td></tr>
+<tr id="hashmap" data-result="behind" data-behind-blood="0.1110457972591874"><th scope="row">hashmap</th>
+<td><span style="--extent:96.35%">37.9702</span></td>
+<td><strong style="--extent:86.72%">34.1752</strong></td>
+<td><span style="--extent:100.00%">39.4082</span></td>
+<td>+11.1%</td></tr>
+<tr id="zstd_decompress" data-result="behind" data-behind-blood="0.10507014429230543"><th scope="row">zstd_decompress</th>
+<td><span style="--extent:81.12%">9.7349</span></td>
+<td><strong style="--extent:73.41%">8.8093</strong></td>
+<td><span style="--extent:100.00%">12.0001</span></td>
+<td>+10.5%</td></tr>
+<tr id="heapsort" data-result="behind" data-behind-blood="0.10356973503766742"><th scope="row">heapsort</th>
+<td><span style="--extent:48.48%">341.7267</span></td>
+<td><strong style="--extent:43.93%">309.6558</strong></td>
+<td><span style="--extent:100.00%">704.8828</span></td>
+<td>+10.4%</td></tr>
+<tr id="search" data-result="behind" data-behind-blood="0.09130931075791149"><th scope="row">bytes_find_any</th>
+<td><span style="--extent:89.81%">15.9245</span></td>
+<td><strong style="--extent:82.30%">14.5921</strong></td>
+<td><span style="--extent:100.00%">17.7306</span></td>
+<td>+9.1%</td></tr>
+<tr id="service_dispatch" data-result="behind" data-behind-blood="0.07274521833409242"><th scope="row">service_dispatch</th>
+<td><span style="--extent:99.18%">10.3855</span></td>
+<td><strong style="--extent:92.46%">9.6813</strong></td>
+<td><span style="--extent:100.00%">10.4712</span></td>
+<td>+7.3%</td></tr>
+<tr id="hex_encode" data-result="behind" data-behind-blood="0.014705700506986608"><th scope="row">hex_encode</th>
+<td><span style="--extent:38.39%">0.1641</span></td>
+<td><strong style="--extent:37.83%">0.1617</strong></td>
+<td><span style="--extent:100.00%">0.4275</span></td>
 <td>+1.5%</td></tr>
-<tr id="particles" data-result="ahead"><th scope="row">particles</th>
-<td><strong style="--extent:22.73%">158.2755</strong></td>
-<td><span style="--extent:22.95%">159.8521</span></td>
-<td><span style="--extent:100.00%">696.4168</span></td>
-<td>−1.0%</td></tr>
-<tr id="search" data-result="ahead"><th scope="row">bytes_find_any</th>
-<td><strong style="--extent:78.05%">18.1464</strong></td>
-<td><span style="--extent:79.16%">18.4045</span></td>
-<td><span style="--extent:100.00%">23.2495</span></td>
-<td>−1.4%</td></tr>
-<tr id="blake3_16mb" data-result="ahead"><th scope="row">blake3_16mb</th>
-<td><strong style="--extent:77.15%">6.5742</strong></td>
-<td><span style="--extent:100.00%">8.5213</span></td>
-<td><span style="--extent:80.24%">6.8372</span></td>
-<td>−3.8%</td></tr>
-<tr id="service_dispatch" data-result="ahead"><th scope="row">service_dispatch</th>
-<td><strong style="--extent:94.22%">11.4500</strong></td>
-<td><span style="--extent:100.00%">12.1524</span></td>
-<td><span style="--extent:98.11%">11.9229</span></td>
-<td>−4.0%</td></tr>
-<tr id="vec_push_pop" data-result="ahead" data-led-twice><th scope="row">vec_push_pop</th>
-<td><strong style="--extent:31.45%">7.2940</strong></td>
-<td><span style="--extent:32.83%">7.6138</span></td>
-<td><span style="--extent:100.00%">23.1897</span></td>
-<td>−4.2%</td></tr>
-<tr id="nested_map_vec_mut" data-result="ahead" data-led-twice><th scope="row">nested_map_vec_mut</th>
-<td><strong style="--extent:80.53%">14.3087</strong></td>
-<td><span style="--extent:85.47%">15.1856</span></td>
-<td><span style="--extent:100.00%">17.7674</span></td>
-<td>−5.8%</td></tr>
+<tr id="vec_push" data-result="ahead" data-led-twice><th scope="row">vec_push</th>
+<td><strong style="--extent:19.54%">4.4544</strong></td>
+<td><span style="--extent:20.02%">4.5640</span></td>
+<td><span style="--extent:100.00%">22.7951</span></td>
+<td>−2.4%</td></tr>
 <tr id="str_join" data-result="ahead" data-led-twice><th scope="row">str_join</th>
-<td><strong style="--extent:82.22%">22.8063</strong></td>
-<td><span style="--extent:100.00%">27.7392</span></td>
-<td><span style="--extent:93.20%">25.8541</span></td>
-<td>−11.8%</td></tr>
-<tr id="u64_to_str" data-result="ahead"><th scope="row">u64_to_str</th>
-<td><strong style="--extent:82.10%">65.1260</strong></td>
-<td><span style="--extent:99.79%">79.1572</span></td>
-<td><span style="--extent:100.00%">79.3226</span></td>
-<td>−17.7%</td></tr>
-<tr id="vec_sum_i64" data-result="ahead"><th scope="row">vec_sum_i64</th>
-<td><strong style="--extent:75.30%">2.7985</strong></td>
-<td><span style="--extent:100.00%">3.7163</span></td>
-<td><span style="--extent:94.98%">3.5296</span></td>
-<td>−20.7%</td></tr>
-<tr id="array-reuse" data-result="ahead"><th scope="row">arena_alloc_20k</th>
-<td><strong style="--extent:71.46%">0.4531</strong></td>
-<td><span style="--extent:100.00%">0.6340</span></td>
-<td><span style="--extent:97.89%">0.6206</span></td>
-<td>−27.0%</td></tr>
-<tr id="memory" data-result="ahead" data-led-twice><th scope="row">alloc_churn_mixed</th>
-<td><strong style="--extent:70.80%">30.3722</strong></td>
-<td><span style="--extent:100.00%">42.8975</span></td>
-<td><span style="--extent:99.11%">42.5157</span></td>
-<td>−28.6%</td></tr>
-<tr id="str_split_lines" data-result="ahead"><th scope="row">str_split_lines</th>
-<td><strong style="--extent:67.80%">1.0709</strong></td>
-<td><span style="--extent:100.00%">1.5795</span></td>
-<td><span style="--extent:95.42%">1.5071</span></td>
-<td>−28.9%</td></tr>
-<tr id="bytes_push" data-result="ahead" data-led-twice><th scope="row">bytes_push</th>
-<td><strong style="--extent:47.72%">3.1631</strong></td>
-<td><span style="--extent:68.62%">4.5479</span></td>
-<td><span style="--extent:100.00%">6.6282</span></td>
-<td>−30.4%</td></tr>
-<tr id="vec_sort_str" data-result="ahead" data-led-twice><th scope="row">vec_sort_str</th>
-<td><strong style="--extent:59.59%">3.7333</strong></td>
-<td><span style="--extent:93.70%">5.8705</span></td>
-<td><span style="--extent:100.00%">6.2654</span></td>
-<td>−36.4%</td></tr>
-<tr id="nbody" data-result="ahead" data-led-twice><th scope="row">nbody</th>
-<td><strong style="--extent:48.36%">79.5762</strong></td>
-<td><span style="--extent:80.33%">132.1870</span></td>
-<td><span style="--extent:100.00%">164.5575</span></td>
-<td>−39.8%</td></tr>
-<tr id="bitset_and" data-result="ahead"><th scope="row">bitset_and</th>
-<td><strong style="--extent:51.53%">0.0573</strong></td>
-<td><span style="--extent:87.40%">0.0971</span></td>
-<td><span style="--extent:100.00%">0.1111</span></td>
-<td>−41.0%</td></tr>
+<td><strong style="--extent:77.63%">27.1070</strong></td>
+<td><span style="--extent:100.00%">34.9197</span></td>
+<td><span style="--extent:83.62%">29.1991</span></td>
+<td>−7.2%</td></tr>
+<tr id="array-reuse" data-result="ahead" data-led-twice><th scope="row">arena_alloc_20k</th>
+<td><strong style="--extent:83.61%">0.4082</strong></td>
+<td><span style="--extent:100.00%">0.4883</span></td>
+<td><span style="--extent:91.35%">0.4460</span></td>
+<td>−8.5%</td></tr>
+<tr id="str_to_u64" data-result="ahead"><th scope="row">str_to_u64</th>
+<td><strong style="--extent:46.74%">1.9838</strong></td>
+<td><span style="--extent:51.31%">2.1777</span></td>
+<td><span style="--extent:100.00%">4.2442</span></td>
+<td>−8.9%</td></tr>
 <tr id="map_u64_lookup" data-result="ahead"><th scope="row">map_u64_lookup</th>
-<td><strong style="--extent:21.22%">1.5936</strong></td>
-<td><span style="--extent:36.95%">2.7755</span></td>
-<td><span style="--extent:100.00%">7.5109</span></td>
-<td>−42.6%</td></tr>
-<tr id="interner_100k" data-result="ahead" data-led-twice><th scope="row">interner_100k</th>
-<td><strong style="--extent:6.02%">1.4072</strong></td>
-<td><span style="--extent:12.08%">2.8211</span></td>
-<td><span style="--extent:100.00%">23.3566</span></td>
-<td>−50.1%</td></tr>
+<td><strong style="--extent:54.22%">1.0610</strong></td>
+<td><span style="--extent:59.57%">1.1658</span></td>
+<td><span style="--extent:100.00%">1.9570</span></td>
+<td>−9.0%</td></tr>
+<tr id="memory" data-result="ahead" data-led-twice><th scope="row">alloc_churn_mixed</th>
+<td><strong style="--extent:68.06%">29.9434</strong></td>
+<td><span style="--extent:100.00%">43.9929</span></td>
+<td><span style="--extent:75.90%">33.3920</span></td>
+<td>−10.3%</td></tr>
+<tr id="bytes_eq" data-result="ahead"><th scope="row">bytes_eq</th>
+<td><strong style="--extent:87.21%">0.7924</strong></td>
+<td><span style="--extent:100.00%">0.9086</span></td>
+<td><span style="--extent:97.39%">0.8849</span></td>
+<td>−10.5%</td></tr>
+<tr id="blake3_16mb" data-result="ahead"><th scope="row">blake3_16mb</th>
+<td><strong style="--extent:79.38%">6.1420</strong></td>
+<td><span style="--extent:100.00%">7.7372</span></td>
+<td><span style="--extent:88.84%">6.8738</span></td>
+<td>−10.6%</td></tr>
+<tr id="utf8_validate_16mb" data-result="ahead"><th scope="row">utf8_validate_16mb</th>
+<td><strong style="--extent:86.61%">1.0675</strong></td>
+<td><span style="--extent:100.00%">1.2325</span></td>
+<td><span style="--extent:99.97%">1.2322</span></td>
+<td>−13.4%</td></tr>
+<tr id="map_count_words" data-result="ahead" data-led-twice><th scope="row">map_count_words</th>
+<td><strong style="--extent:78.98%">16.6896</strong></td>
+<td><span style="--extent:92.20%">19.4826</span></td>
+<td><span style="--extent:100.00%">21.1304</span></td>
+<td>−14.3%</td></tr>
+<tr id="str_split_lines" data-result="ahead"><th scope="row">str_split_lines</th>
+<td><strong style="--extent:79.81%">1.2331</strong></td>
+<td><span style="--extent:93.39%">1.4429</span></td>
+<td><span style="--extent:100.00%">1.5451</span></td>
+<td>−14.5%</td></tr>
+<tr id="u64_to_str" data-result="ahead"><th scope="row">u64_to_str</th>
+<td><strong style="--extent:75.68%">60.0520</strong></td>
+<td><span style="--extent:90.11%">71.5008</span></td>
+<td><span style="--extent:100.00%">79.3457</span></td>
+<td>−16.0%</td></tr>
+<tr id="particles" data-result="ahead"><th scope="row">particles</th>
+<td><strong style="--extent:18.89%">126.9888</strong></td>
+<td><span style="--extent:23.08%">155.1685</span></td>
+<td><span style="--extent:100.00%">672.3308</span></td>
+<td>−18.2%</td></tr>
+<tr id="vec_sum_i64" data-result="ahead"><th scope="row">vec_sum_i64</th>
+<td><strong style="--extent:58.33%">2.5876</strong></td>
+<td><span style="--extent:100.00%">4.4363</span></td>
+<td><span style="--extent:79.55%">3.5291</span></td>
+<td>−26.7%</td></tr>
+<tr id="nbody" data-result="ahead" data-led-twice><th scope="row">nbody</th>
+<td><strong style="--extent:56.02%">87.9066</strong></td>
+<td><span style="--extent:78.13%">122.5996</span></td>
+<td><span style="--extent:100.00%">156.9264</span></td>
+<td>−28.3%</td></tr>
+<tr id="vec_sort_str" data-result="ahead" data-led-twice><th scope="row">vec_sort_str</th>
+<td><strong style="--extent:43.19%">2.8544</strong></td>
+<td><span style="--extent:69.59%">4.5990</span></td>
+<td><span style="--extent:100.00%">6.6083</span></td>
+<td>−37.9%</td></tr>
 <tr id="closure_hof_chain" data-result="ahead"><th scope="row">closure_hof_chain</th>
-<td><strong style="--extent:46.68%">1.1478</strong></td>
-<td><span style="--extent:98.10%">2.4120</span></td>
-<td><span style="--extent:100.00%">2.4587</span></td>
-<td>−52.4%</td></tr>
+<td><strong style="--extent:49.46%">0.8040</strong></td>
+<td><span style="--extent:83.33%">1.3546</span></td>
+<td><span style="--extent:100.00%">1.6256</span></td>
+<td>−40.6%</td></tr>
+<tr id="bytes_push" data-result="ahead" data-led-twice><th scope="row">bytes_push</th>
+<td><strong style="--extent:38.54%">1.7588</strong></td>
+<td><span style="--extent:71.76%">3.2744</span></td>
+<td><span style="--extent:100.00%">4.5630</span></td>
+<td>−46.3%</td></tr>
+<tr id="bitset_and" data-result="ahead"><th scope="row">bitset_and</th>
+<td><strong style="--extent:29.78%">0.0553</strong></td>
+<td><span style="--extent:100.00%">0.1858</span></td>
+<td><span style="--extent:56.06%">0.1042</span></td>
+<td>−46.9%</td></tr>
 <tr id="json_parse" data-result="ahead" data-led-twice><th scope="row">json_parse</th>
-<td><strong style="--extent:8.39%">3.4370</strong></td>
-<td><span style="--extent:22.63%">9.2681</span></td>
-<td><span style="--extent:100.00%">40.9595</span></td>
-<td>−62.9%</td></tr>
+<td><strong style="--extent:6.50%">2.9925</strong></td>
+<td><span style="--extent:13.06%">6.0124</span></td>
+<td><span style="--extent:100.00%">46.0383</span></td>
+<td>−50.2%</td></tr>
+<tr id="interner_100k" data-result="ahead" data-led-twice><th scope="row">interner_100k</th>
+<td><strong style="--extent:10.35%">1.7133</strong></td>
+<td><span style="--extent:23.40%">3.8749</span></td>
+<td><span style="--extent:100.00%">16.5565</span></td>
+<td>−55.8%</td></tr>
 <tr id="diff_10k" data-result="ahead" data-led-twice><th scope="row">diff_10k</th>
-<td><strong style="--extent:32.39%">4.3103</strong></td>
-<td><span style="--extent:90.14%">11.9944</span></td>
-<td><span style="--extent:100.00%">13.3058</span></td>
-<td>−64.1%</td></tr>
+<td><strong style="--extent:33.16%">3.6402</strong></td>
+<td><span style="--extent:79.43%">8.7194</span></td>
+<td><span style="--extent:100.00%">10.9780</span></td>
+<td>−58.3%</td></tr>
+<tr id="hex_decode" data-result="ahead" data-led-twice><th scope="row">hex_decode</th>
+<td><strong style="--extent:20.12%">0.1484</strong></td>
+<td><span style="--extent:54.43%">0.4012</span></td>
+<td><span style="--extent:100.00%">0.7372</span></td>
+<td>−63.0%</td></tr>
 <tr id="str_push" data-result="ahead" data-led-twice><th scope="row">str_push</th>
-<td><strong style="--extent:9.35%">0.1484</strong></td>
-<td><span style="--extent:100.00%">1.5866</span></td>
-<td><span style="--extent:52.71%">0.8362</span></td>
-<td>−82.3%</td></tr>
+<td><strong style="--extent:12.64%">0.1471</strong></td>
+<td><span style="--extent:100.00%">1.1634</span></td>
+<td><span style="--extent:73.17%">0.8513</span></td>
+<td>−82.7%</td></tr>
 <tr id="vec_index_write" data-result="ahead"><th scope="row">vec_index_write</th>
-<td><strong style="--extent:0.98%">0.0189</strong></td>
-<td><span style="--extent:100.00%">1.9295</span></td>
-<td><span style="--extent:96.77%">1.8672</span></td>
-<td>−99.0%</td></tr>
+<td><strong style="--extent:0.51%">0.0136</strong></td>
+<td><span style="--extent:100.00%">2.6867</span></td>
+<td><span style="--extent:84.71%">2.2759</span></td>
+<td>−99.4%</td></tr>
 </tbody></table></div>
 </div>
-<details class="rivals" id="repeat"><summary>Repeat on one CPU · 25 workloads · 11 led twice · 2 trailed twice</summary>
+<details class="rivals" id="repeat"><summary>Repeat on one CPU · 25 workloads · 13 led twice · 2 trailed twice</summary>
 <p>We ran the same three programs in each order twice on one logical CPU. These lists show where Vela’s median was lower or higher than both rivals in the full run and again in the repeat.</p>
-<p><strong>Led twice (11)</strong><br><code>interner_100k</code> · <code>nested_map_vec_mut</code> · <code>vec_sort_str</code> · <code>diff_10k</code> · <code>alloc_churn_mixed</code> · <code>nbody</code> · <code>str_push</code> · <code>str_join</code> · <code>bytes_push</code> · <code>vec_push_pop</code> · <code>json_parse</code></p>
+<p><strong>Led twice (13)</strong><br><code>interner_100k</code> · <code>map_count_words</code> · <code>vec_sort_str</code> · <code>diff_10k</code> · <code>alloc_churn_mixed</code> · <code>arena_alloc_20k</code> · <code>nbody</code> · <code>hex_decode</code> · <code>str_push</code> · <code>str_join</code> · <code>bytes_push</code> · <code>vec_push</code> · <code>json_parse</code></p>
 <p><strong>Trailed twice (2)</strong><br><code>ast_enum_fold</code> · <code>fails_propagate</code></p>
 <p>The gap compares Vela with the faster rival in the repeat. Select a workload to see its time in the full run.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="One CPU elapsed medians in milliseconds">
 <table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th><th scope="col">Vela gap</th></tr></thead><tbody>
 <tr><th scope="row"><a href="#ast_enum_fold">ast_enum_fold</a></th>
-<td><span style="--extent:100.00%">15.9007</span></td>
-<td><strong style="--extent:36.90%">5.8680</strong></td>
-<td><span style="--extent:38.61%">6.1385</span></td>
-<td>+171.0%</td></tr>
+<td><span style="--extent:100.00%">19.0033</span></td>
+<td><span style="--extent:52.69%">10.0123</span></td>
+<td><strong style="--extent:31.82%">6.0464</strong></td>
+<td>+214.3%</td></tr>
 <tr><th scope="row"><a href="#fails_propagate">fails_propagate</a></th>
-<td><span style="--extent:100.00%">15.7798</span></td>
-<td><span style="--extent:45.98%">7.2551</span></td>
-<td><strong style="--extent:42.38%">6.6868</strong></td>
-<td>+136.0%</td></tr>
+<td><span style="--extent:100.00%">15.5227</span></td>
+<td><span style="--extent:49.60%">7.6992</span></td>
+<td><strong style="--extent:42.66%">6.6223</strong></td>
+<td>+134.4%</td></tr>
 <tr><th scope="row"><a href="#vec_sort_u64">vec_sort_u64</a></th>
-<td><span style="--extent:70.19%">3.5491</span></td>
-<td><strong style="--extent:41.22%">2.0845</strong></td>
-<td><span style="--extent:100.00%">5.0564</span></td>
-<td>+70.3%</td></tr>
+<td><span style="--extent:64.58%">2.5900</span></td>
+<td><strong style="--extent:38.91%">1.5603</strong></td>
+<td><span style="--extent:100.00%">4.0104</span></td>
+<td>+66.0%</td></tr>
 <tr><th scope="row"><a href="#hex_encode">hex_encode</a></th>
-<td><span style="--extent:87.91%">0.2411</span></td>
-<td><strong style="--extent:55.91%">0.1534</strong></td>
-<td><span style="--extent:100.00%">0.2743</span></td>
-<td>+57.2%</td></tr>
-<tr><th scope="row"><a href="#map_str_insert">map_str_insert</a></th>
-<td><span style="--extent:33.25%">9.5050</span></td>
-<td><strong style="--extent:25.45%">7.2742</strong></td>
-<td><span style="--extent:100.00%">28.5834</span></td>
-<td>+30.7%</td></tr>
-<tr><th scope="row"><a href="#parsing">f64_parse_and_fmt</a></th>
-<td><span style="--extent:97.96%">10.5355</span></td>
-<td><strong style="--extent:76.60%">8.2377</strong></td>
-<td><span style="--extent:100.00%">10.7546</span></td>
-<td>+27.9%</td></tr>
+<td><span style="--extent:66.73%">0.2151</span></td>
+<td><strong style="--extent:52.35%">0.1688</strong></td>
+<td><span style="--extent:100.00%">0.3224</span></td>
+<td>+27.5%</td></tr>
 <tr><th scope="row"><a href="#wire_varint_codec">wire_varint_codec</a></th>
-<td><span style="--extent:89.19%">21.4258</span></td>
-<td><strong style="--extent:70.87%">17.0256</strong></td>
-<td><span style="--extent:100.00%">24.0220</span></td>
-<td>+25.8%</td></tr>
-<tr><th scope="row"><a href="#hashmap">hashmap</a></th>
-<td><span style="--extent:100.00%">48.0732</span></td>
-<td><strong style="--extent:83.23%">40.0126</strong></td>
-<td><span style="--extent:91.42%">43.9483</span></td>
-<td>+20.1%</td></tr>
-<tr><th scope="row"><a href="#map_insert_u64">map_insert_u64</a></th>
-<td><span style="--extent:31.26%">53.3618</span></td>
-<td><strong style="--extent:28.71%">49.0108</strong></td>
-<td><span style="--extent:100.00%">170.6883</span></td>
-<td>+8.9%</td></tr>
-<tr><th scope="row"><a href="#array-reuse">arena_alloc_20k</a></th>
-<td><span style="--extent:100.00%">0.5382</span></td>
-<td><span style="--extent:97.69%">0.5257</span></td>
-<td><strong style="--extent:94.05%">0.5061</strong></td>
-<td>+6.3%</td></tr>
+<td><span style="--extent:100.00%">22.3749</span></td>
+<td><strong style="--extent:79.59%">17.8074</strong></td>
+<td><span style="--extent:88.55%">19.8137</span></td>
+<td>+25.6%</td></tr>
+<tr><th scope="row"><a href="#parsing">f64_parse_and_fmt</a></th>
+<td><span style="--extent:87.16%">9.4882</span></td>
+<td><strong style="--extent:69.64%">7.5802</strong></td>
+<td><span style="--extent:100.00%">10.8854</span></td>
+<td>+25.2%</td></tr>
+<tr><th scope="row"><a href="#map_str_insert">map_str_insert</a></th>
+<td><span style="--extent:31.96%">9.5502</span></td>
+<td><strong style="--extent:26.12%">7.8049</strong></td>
+<td><span style="--extent:100.00%">29.8792</span></td>
+<td>+22.4%</td></tr>
 <tr><th scope="row"><a href="#zstd_decompress">zstd_decompress</a></th>
-<td><span style="--extent:69.90%">11.6536</span></td>
-<td><strong style="--extent:67.60%">11.2700</strong></td>
-<td><span style="--extent:100.00%">16.6728</span></td>
-<td>+3.4%</td></tr>
-<tr><th scope="row"><a href="#vec_push_pop">vec_push_pop</a></th>
-<td><strong style="--extent:24.25%">6.3576</strong></td>
-<td><span style="--extent:25.42%">6.6651</span></td>
-<td><span style="--extent:100.00%">26.2193</span></td>
-<td>−4.6%</td></tr>
-<tr><th scope="row"><a href="#str_join">str_join</a></th>
-<td><strong style="--extent:86.08%">24.5523</strong></td>
-<td><span style="--extent:100.00%">28.5215</span></td>
-<td><span style="--extent:95.70%">27.2939</span></td>
-<td>−10.0%</td></tr>
+<td><span style="--extent:98.85%">8.9168</span></td>
+<td><strong style="--extent:86.83%">7.8329</strong></td>
+<td><span style="--extent:100.00%">9.0209</span></td>
+<td>+13.8%</td></tr>
+<tr><th scope="row"><a href="#hashmap">hashmap</a></th>
+<td><strong style="--extent:96.18%">37.0082</strong></td>
+<td><span style="--extent:97.52%">37.5254</span></td>
+<td><span style="--extent:100.00%">38.4793</span></td>
+<td>−1.4%</td></tr>
+<tr><th scope="row"><a href="#array-reuse">arena_alloc_20k</a></th>
+<td><strong style="--extent:74.71%">0.5363</strong></td>
+<td><span style="--extent:100.00%">0.7178</span></td>
+<td><span style="--extent:76.60%">0.5498</span></td>
+<td>−2.5%</td></tr>
 <tr><th scope="row"><a href="#vec_push">vec_push</a></th>
-<td><strong style="--extent:16.36%">3.1215</strong></td>
-<td><span style="--extent:18.28%">3.4880</span></td>
-<td><span style="--extent:100.00%">19.0773</span></td>
-<td>−10.5%</td></tr>
-<tr><th scope="row"><a href="#nested_map_vec_mut">nested_map_vec_mut</a></th>
-<td><strong style="--extent:73.79%">14.2146</strong></td>
-<td><span style="--extent:82.88%">15.9645</span></td>
-<td><span style="--extent:100.00%">19.2627</span></td>
-<td>−11.0%</td></tr>
-<tr><th scope="row"><a href="#map_count_words">map_count_words</a></th>
-<td><strong style="--extent:76.25%">13.8801</strong></td>
-<td><span style="--extent:91.35%">16.6300</span></td>
-<td><span style="--extent:100.00%">18.2039</span></td>
+<td><strong style="--extent:17.89%">4.8074</strong></td>
+<td><span style="--extent:18.38%">4.9382</span></td>
+<td><span style="--extent:100.00%">26.8664</span></td>
+<td>−2.6%</td></tr>
+<tr><th scope="row"><a href="#str_join">str_join</a></th>
+<td><strong style="--extent:86.46%">25.0331</strong></td>
+<td><span style="--extent:100.00%">28.9536</span></td>
+<td><span style="--extent:89.61%">25.9448</span></td>
+<td>−3.5%</td></tr>
+<tr><th scope="row"><a href="#map_insert_u64">map_insert_u64</a></th>
+<td><strong style="--extent:27.89%">46.3675</strong></td>
+<td><span style="--extent:33.40%">55.5271</span></td>
+<td><span style="--extent:100.00%">166.2451</span></td>
 <td>−16.5%</td></tr>
+<tr><th scope="row"><a href="#nested_map_vec_mut">nested_map_vec_mut</a></th>
+<td><strong style="--extent:72.48%">11.6216</strong></td>
+<td><span style="--extent:87.88%">14.0893</span></td>
+<td><span style="--extent:100.00%">16.0333</span></td>
+<td>−17.5%</td></tr>
 <tr><th scope="row"><a href="#memory">alloc_churn_mixed</a></th>
-<td><strong style="--extent:71.94%">32.5459</strong></td>
-<td><span style="--extent:100.00%">45.2379</span></td>
-<td><span style="--extent:91.13%">41.2256</span></td>
-<td>−21.1%</td></tr>
-<tr><th scope="row"><a href="#nbody">nbody</a></th>
-<td><strong style="--extent:53.35%">88.8234</strong></td>
-<td><span style="--extent:73.37%">122.1555</span></td>
-<td><span style="--extent:100.00%">166.4918</span></td>
-<td>−27.3%</td></tr>
+<td><strong style="--extent:66.83%">31.0445</strong></td>
+<td><span style="--extent:100.00%">46.4559</span></td>
+<td><span style="--extent:81.27%">37.7535</span></td>
+<td>−17.8%</td></tr>
+<tr><th scope="row"><a href="#vec_push_pop">vec_push_pop</a></th>
+<td><strong style="--extent:25.29%">7.9313</strong></td>
+<td><span style="--extent:31.61%">9.9113</span></td>
+<td><span style="--extent:100.00%">31.3562</span></td>
+<td>−20.0%</td></tr>
 <tr><th scope="row"><a href="#vec_sort_str">vec_sort_str</a></th>
-<td><strong style="--extent:52.54%">2.9029</strong></td>
-<td><span style="--extent:74.14%">4.0964</span></td>
-<td><span style="--extent:100.00%">5.5250</span></td>
-<td>−29.1%</td></tr>
+<td><strong style="--extent:53.33%">2.5889</strong></td>
+<td><span style="--extent:71.09%">3.4510</span></td>
+<td><span style="--extent:100.00%">4.8541</span></td>
+<td>−25.0%</td></tr>
+<tr><th scope="row"><a href="#map_count_words">map_count_words</a></th>
+<td><strong style="--extent:69.52%">12.6299</strong></td>
+<td><span style="--extent:99.71%">18.1162</span></td>
+<td><span style="--extent:100.00%">18.1682</span></td>
+<td>−30.3%</td></tr>
+<tr><th scope="row"><a href="#nbody">nbody</a></th>
+<td><strong style="--extent:52.41%">88.6928</strong></td>
+<td><span style="--extent:75.30%">127.4325</span></td>
+<td><span style="--extent:100.00%">169.2246</span></td>
+<td>−30.4%</td></tr>
 <tr><th scope="row"><a href="#hex_decode">hex_decode</a></th>
-<td><strong style="--extent:36.12%">0.1763</strong></td>
-<td><span style="--extent:66.18%">0.3230</span></td>
-<td><span style="--extent:100.00%">0.4881</span></td>
-<td>−45.4%</td></tr>
+<td><strong style="--extent:35.40%">0.2816</strong></td>
+<td><span style="--extent:63.93%">0.5085</span></td>
+<td><span style="--extent:100.00%">0.7954</span></td>
+<td>−44.6%</td></tr>
 <tr><th scope="row"><a href="#diff_10k">diff_10k</a></th>
-<td><strong style="--extent:40.13%">3.5413</strong></td>
-<td><span style="--extent:85.27%">7.5249</span></td>
-<td><span style="--extent:100.00%">8.8246</span></td>
-<td>−52.9%</td></tr>
-<tr><th scope="row"><a href="#bytes_push">bytes_push</a></th>
-<td><strong style="--extent:31.78%">1.2780</strong></td>
-<td><span style="--extent:69.16%">2.7807</span></td>
-<td><span style="--extent:100.00%">4.0210</span></td>
-<td>−54.0%</td></tr>
-<tr><th scope="row"><a href="#json_parse">json_parse</a></th>
-<td><strong style="--extent:7.74%">2.9702</strong></td>
-<td><span style="--extent:17.10%">6.5667</span></td>
-<td><span style="--extent:100.00%">38.3988</span></td>
-<td>−54.8%</td></tr>
+<td><strong style="--extent:36.60%">2.6616</strong></td>
+<td><span style="--extent:75.42%">5.4843</span></td>
+<td><span style="--extent:100.00%">7.2719</span></td>
+<td>−51.5%</td></tr>
 <tr><th scope="row"><a href="#interner_100k">interner_100k</a></th>
-<td><strong style="--extent:4.60%">1.1359</strong></td>
-<td><span style="--extent:13.76%">3.4009</span></td>
-<td><span style="--extent:100.00%">24.7090</span></td>
-<td>−66.6%</td></tr>
+<td><strong style="--extent:6.30%">1.2731</strong></td>
+<td><span style="--extent:18.42%">3.7243</span></td>
+<td><span style="--extent:100.00%">20.2229</span></td>
+<td>−65.8%</td></tr>
+<tr><th scope="row"><a href="#json_parse">json_parse</a></th>
+<td><strong style="--extent:5.85%">2.3460</strong></td>
+<td><span style="--extent:19.17%">7.6826</span></td>
+<td><span style="--extent:100.00%">40.0729</span></td>
+<td>−69.5%</td></tr>
+<tr><th scope="row"><a href="#bytes_push">bytes_push</a></th>
+<td><strong style="--extent:15.93%">0.8152</strong></td>
+<td><span style="--extent:68.72%">3.5173</span></td>
+<td><span style="--extent:100.00%">5.1184</span></td>
+<td>−76.8%</td></tr>
 <tr><th scope="row"><a href="#str_push">str_push</a></th>
-<td><strong style="--extent:19.09%">0.1463</strong></td>
-<td><span style="--extent:100.00%">0.7665</span></td>
-<td><span style="--extent:80.65%">0.6182</span></td>
-<td>−76.3%</td></tr>
+<td><strong style="--extent:14.38%">0.1483</strong></td>
+<td><span style="--extent:100.00%">1.0316</span></td>
+<td><span style="--extent:74.02%">0.7636</span></td>
+<td>−80.6%</td></tr>
 </tbody></table></div>
 </details>
 <!-- end measured builds -->
- <div class="caption"><span>Median elapsed time · milliseconds</span><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-writing/README.md">Raw data and repeat ↗</a></div>
+ <div class="caption"><span>Median elapsed time · milliseconds</span><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/README.md">Raw data and repeat ↗</a></div>
 </section>
 <section id="method">
  <div><p class="label">Field notes &nbsp; / &nbsp; 01–03</p><h2>Method.</h2></div>
@@ -486,11 +774,12 @@
  <h3>02 &nbsp; Reading the bars</h3>
  <p>In the comparison charts, each row starts at zero and ends at its largest value. The seven public suites include process startup and input handling in the timed rows. The native table uses medians of the five passes inside each process. The samples view shows the spread. Expand a comparison to see how much more (+) or less (−) time or space the Vela build used relative to each other program. Small gaps can reverse on another run. The two CLI tasks each have two specialist comparisons. We show them separately and use the same underlying samples.</p>
  <p>For the 41 native workloads, we ran the three programs in all six orders. Each process measured five passes. We repeated 25 workloads on one logical CPU in all six orders twice. For <code>diff_10k</code>, Vela checks that all matching lines are unique and in order, then marks the gaps directly. Blood and Rust use the Myers algorithm. The repeat includes dictionary operations, varint encoding and decoding, decimal conversion and Zstandard decompression. The <a href="../docs/measurements.html#linux-09">strict CPU results</a> use a separate protocol.</p>
+ <p>The <a href="#streams">full JSON comparison</a> adds 18 files to the three shown in the chart. The four readers check the same outputs on each document. The results are elapsed medians. Startup and file loading count toward every process.</p>
  <p>The <a href="../docs/measurements.html#write-json">nine JSON writing tests</a> measure CPU time per byte for quoting, filtering and minifying. They have their own table because the stream charts above measure elapsed time while reading.</p>
  <p>Earlier runtime experiments recorded <a id="packet-reuse" href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#packet-batches">packet batches</a>, <a id="process-cpu" href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#whole-process-cpu-time">whole-process CPU time</a> and <a id="page-faults" href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#minor-page-faults">minor page faults</a>.</p>
  <h3>03 &nbsp; What the results cover</h3>
  <p>Some programs call external libraries. Their labels identify the adapter. The size comparison counts the entire compressed module. These observations are separate from our <a href="../docs/measurements.html#linux-09">strict CPU tests</a>, which require a repeatable advantage of at least 3% against each rival.</p>
- <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-writing">Raw data ↗</a></div>
+ <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-streaming">Raw data ↗</a></div>
  </div>
 </section>
 </main>
