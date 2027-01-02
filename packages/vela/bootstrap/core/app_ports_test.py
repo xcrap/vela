@@ -1,7 +1,9 @@
 """Public driver checks for numeric tables, record vectors and file updates."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -193,6 +195,55 @@ fn main() {
         self.assertEqual(output, "false\nfalse\ntrue\n0\n0\n")
         self.assertEqual(target.read_bytes(), b"safe")
         self.assertEqual(list(folder.iterdir()), [folder / "alias"])
+
+    def test_file_error_messages(self):
+        folder = self.directory / "docs"
+        folder.mkdir()
+        item = folder / "first"
+        item.write_bytes(b"keep")
+        output = self.invoke("""import fs
+fn remove(fd: u64) -> Result<u64> { return fs.removeFolderAt(fd, "docs") }
+fn main() {
+    path = arg(1)
+    duplicate = fs.makeFolder(path + "/docs")
+    data = [1]
+    existing = fs.createPrivate(path + "/docs/first", data)
+    nonempty = fs.folder(path, remove)
+    print(duplicate.error)
+    print(existing.error)
+    print(nonempty.error)
+}
+""", self.directory)
+        self.assertEqual(output.splitlines(), [
+            f"{folder}: File exists", f"{item}: File exists", "docs: Directory not empty"])
+        self.assertEqual(item.read_bytes(), b"keep")
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("strace"), "needs Linux strace")
+    def test_write_and_close_failures(self):
+        self.main.write_text("""import fs
+fn main() {
+    data = [1]
+    created = fs.createPrivate(arg(1), data)
+    updated = fs.writeAt(arg(1), 0, data)
+    print(created.error)
+    print(updated.error)
+}
+""")
+        app = self.directory / "app"
+        subprocess.run([ROOT / "vela", "build", self.main, "--self-hosted", "-o", app],
+                       check=True, timeout=90)
+        # A failed close can report a delayed error. A previous write
+        # failure takes precedence. Neither path may retry the close.
+        for faults, message in [([], "No space left on device"),
+                                (["-e", "inject=pwrite64:error=EFBIG"], "File too large")]:
+            path = self.directory / ("partial" if faults else "complete")
+            proc = subprocess.run(["strace", "-e", "trace=pwrite64,close", "-e", "inject=close:error=ENOSPC",
+                                   *faults, app, path], capture_output=True, text=True, timeout=10)
+            if "ptrace" in proc.stderr and "Operation not permitted" in proc.stderr:
+                self.skipTest("tracing disabled on this host")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout, f"{path}: {message}\n" * 2)
+            self.assertEqual(proc.stderr.count("close("), 2)
 
 
 if __name__ == "__main__":

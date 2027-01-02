@@ -125,6 +125,7 @@ vc_processSpawn:
     ret
 
 vc_monotonicClock: b vc_osTime
+vc_fileClose: b vc_osClose
 vc_directoryClose: b vc_osClose
 vc_directoryError: b .Freport
 

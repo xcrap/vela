@@ -184,7 +184,8 @@ the value.
 | `fs.rename(from, to)` | Renames a file or directory using the operating system's replacement rules. Returns zero. |
 | `fs.info(path)` | Reports the final entry itself. `Info` has `kind`, `size`, `modified` (Unix seconds), `nanoseconds`, `device` and `inode`. Links have kind `fs.Kind.Other`. |
 
-A failed write may have written a prefix. A failed private write may leave
+Both `writeAt` and `createPrivate` report errors from writing or closing
+the file. A failed write may have written a prefix. A failed private write may leave
 a new file. Use a temporary name and rename after success when partial
 content would be a problem. These path operations can traverse intermediate
 links. Use them with a trusted parent.

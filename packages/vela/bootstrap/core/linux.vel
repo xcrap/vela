@@ -91,6 +91,7 @@ fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
     if name == "linuxsys_processEnvironment" { return signature(p, at, 16777218, "2") }
     if name == "linuxsys_processSpawn" { return signature(p, at, 1, "84") }
     if name == "linuxsys_fileWriteAt" { return signature(p, at, 1, "191") }
+    if name == "linuxsys_fileClose" { return signature(p, at, 1, "1") }
     if name == "linuxsys_directoryRemove" || name == "linuxsys_directoryOpen" { return signature(p, at, 1, "121") }
     if name == "linuxsys_directoryClose" || name == "linuxsys_workerStop" { return signature(p, at, 0, "1") }
     if name == "linuxsys_directoryRead" || name == "linuxsys_directoryStat" ||

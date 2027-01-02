@@ -276,12 +276,12 @@ Labi_lf:
     .ascii "\n"
 Labi_errors:
     .byte   5,  5,  2,  5,  4,  5,  5,  5,  5,  9
-    .byte  10,  5,  5, 13,  5,  5,  5,  5,  5,  5
+    .byte  10,  5,  5, 13,  5,  5,  5, 17,  5,  5
     .byte  20, 21, 22,  5, 24,  5,  5, 27, 28,  5
     .byte  30,  5, 32,  5,  5, 11,  5,  5,  5,  5
     .byte  90,  5,  5,  5,  5,  5,  5,  5,  5,  5
     .byte   5,  5,  5,  5,104,105,  5,107,  5,  5
-    .byte 110,111, 40, 36
+    .byte 110,111, 40, 36,  5,  5, 39
 .text
 .p2align 2
 .globl _vela_darwin_errno
@@ -292,7 +292,7 @@ _vela_darwin_errno:
     bl ___error
     ldr w9, [x0]
     mov x0, #-5
-    cmp w9, #64
+    cmp w9, #67
     b.hs 1f
     adrp x10, Labi_errors@PAGE
     add x10, x10, Labi_errors@PAGEOFF

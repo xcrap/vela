@@ -168,14 +168,21 @@ fn removeFolderAt(parent: u64, name: string) -> Result<u64> {
     return fileStatus(name, directoryRemove(parent, name, 1))
 }
 
-fn fileWriteAll(path: string, fd: u64, offset: u64, data: u8[]) -> Result<u64> {
+// A filesystem may report a delayed write error on close. Close just
+// once, preserving any earlier error from the write.
+fn fileWriteAndClose(path: string, fd: u64, offset: u64, data: u8[]) -> Result<u64> {
     sent = 0
     while sent < data.len {
         count = fileWriteAt(fd, view(data, sent, data.len - sent), offset + sent)
         if count == 0 - 4 { continue }
-        if count == 0 || count > data.len - sent { return failure(streamError(path, count)) }
+        if count == 0 || count > data.len - sent {
+            directoryClose(fd)
+            return failure(streamError(path, count))
+        }
         sent = sent + count
     }
+    closed = fileClose(fd)
+    if closed != 0 { return failure(streamError(path, closed)) }
     return success(sent)
 }
 
@@ -191,9 +198,7 @@ fn writeAt(path: string, offset: u64, data: u8[]) -> Result<u64> {
         if code != 0 { return failure(streamError(path, code)) }
         return failure(path + ": Not a regular file")
     }
-    result = fileWriteAll(path, fd, offset, data)
-    directoryClose(fd)
-    return result
+    return fileWriteAndClose(path, fd, offset, data)
 }
 
 // Exclusive creation with mode 0600. A write error can leave a partial
@@ -201,7 +206,5 @@ fn writeAt(path: string, offset: u64, data: u8[]) -> Result<u64> {
 fn createPrivate(path: string, data: u8[]) -> Result<u64> {
     fd = linuxsys.osOpen(path, 3)
     if fd > 0x7fffffff { return fileStatus(path, fd) }
-    result = fileWriteAll(path, fd, 0, data)
-    directoryClose(fd)
-    return result
+    return fileWriteAndClose(path, fd, 0, data)
 }

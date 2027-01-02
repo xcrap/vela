@@ -377,7 +377,7 @@ fn adapter(module: string, key: string) -> bool {
         return contains(" socketReceive socketSend socketThreshold workerCount workerTake workerPoll workerStop ", " " + key + " ")
     }
     if module == "~services" {
-        return contains(" directoryOpen directoryClose directoryRead directoryStat directoryEntry directoryError directoryMake directoryRemove fileWriteAt monotonicClock processEnvironment processSpawn ", " " + key + " ")
+        return contains(" directoryOpen directoryClose directoryRead directoryStat directoryEntry directoryError directoryMake directoryRemove fileWriteAt fileClose monotonicClock processEnvironment processSpawn ", " " + key + " ")
     }
     return false
 }
