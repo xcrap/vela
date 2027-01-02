@@ -35,7 +35,7 @@ LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
 # These take longest and start first, so that none of them is left to run alone.
 SLOW = ["failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
 # These say most about a device and start first in a trial.
-TELLING = ["divide_test.py", "operand_test.py", "combine_test.py", "budget_test.py", "updates_test.py", "numeric_test.py", "shader_test.py",
+TELLING = ["divide_test.py", "helpers_test.py", "operand_test.py", "combine_test.py", "budget_test.py", "updates_test.py", "numeric_test.py", "shader_test.py",
            "differential_test.py", "batch_test.py", "legality_test.py", "trap_test.py", "failure_test.py", "matrix_test.py",
            "worker_test.py", "plan_test.py", "bridge_test.py", "memory_test.py"]
 # A trial has no time for these. They mostly keep the CPU busy, wait for the
