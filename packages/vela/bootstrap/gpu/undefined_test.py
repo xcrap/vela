@@ -124,6 +124,35 @@ class Reader(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("shows an address how", found[0])
 
+    def test_addresses_in_helpers(self):
+        """Every call hides the index that it gives to these helpers."""
+        change = "static void vela_change_add(device uint *a, ulong at, uint value) { BODY }\n"
+        halves = "static void vela_change_halves(device atomic_uint *halves, ulong value) { BODY }\n"
+        load = "template <typename T> static T vela_load(const device T *data, ulong i, ulong size, thread uint &trap) { BODY }\n"
+        kept = "static uint vela_kept(const device uint *data, ulong i) { BODY }\n"
+        for head, body, whole in ((load, "return data[i];", True), (load, "return data[3];", True), (load, "return data[size];", False), (load, "return data[i - 1ul];", False),
+                                  (load, "return data[uint(i)];", False), (load, "return *(data + i);", True), (load, "return *(data + i - 1ul);", False), (load, "return *(i + data);", False),
+                                  (load, "return *data;", False), (load, "if (i > 3) { return 0; } return data[i + i];", False), (kept, "return data[i];", False),
+                                  (change, "f((device atomic_uint *)(a + at), value);", True), (change, "f((device atomic_uint *)(a + value), at);", False),
+                                  (change, "f((device atomic_uint *)(a + (at - 0ul)), value);", False), (change, "device atomic_uint *halves = (device atomic_uint *)(a + at); f(halves + 1, value);", True),
+                                  (change, "device atomic_uint *halves = (device atomic_uint *)(a + at); f(halves + (2ul - value), value);", False),
+                                  (halves, "f(halves, 1u); f(halves + 1, uint(value));", True), (halves, "f(halves + value, 1u);", False), (halves, "f(halves - 1, 1u);", False)):
+            with self.subTest(head[:40] + body):
+                found = undefined.problems("#include <metal_stdlib>\n" + head.replace("BODY", body) + HEAD + "}\n")
+                self.assertEqual(len(found), 0 if whole else 1, found)
+
+    def test_zero(self):
+        """What a kernel gives to a function as the zero, and where it comes from."""
+        called = "static ulong vela_rest(ulong a, ulong b, uint zero) { return 0; }\nstatic ulong f_g(ulong v_x, uint zero)\n{\n    return vela_rest(v_x, 7ul, zero);\n}\n"
+        start = NAMES.index("    const uint zero")
+        for zero, line, whole in (("uint(args[4])", "v_t = f_g(v_n, zero);", True), ("uint(args[4])", "v_t = f_g(v_n, 0u);", False), ("uint(args[4])", "v_t = f_g(v_n, v_q);", False),
+                                  ("uint(args[4])", "v_t = f_g(v_n, zero ^ zero);", False), ("uint(args[4])", "v_t = f_g(f_g(v_n, 0u), zero);", False), ("uint(args[4])", "v_t = vela_rest(v_n, 3ul, 0u);", False),
+                                  ("0u", "v_t = f_g(v_n, zero);", False), ("uint(args[4] - args[4])", "v_t = f_g(v_n, zero);", False)):
+            with self.subTest(line, zero=zero):
+                names = NAMES[:start] + f"    const uint zero = {zero};\n    ulong v_t = 0ul;\n"
+                found = undefined.problems("#include <metal_stdlib>\n" + called + HEAD + names + f"    {line}\n}}\n")
+                self.assertEqual(len(found), 0 if whole else 1, found)
+
     def test_limits_from_the_start(self):
         """What the quick version may calculate with signed numbers."""
         def read(*lines, name="quick_k0"):

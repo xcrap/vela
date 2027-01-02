@@ -18,6 +18,8 @@ the type of every expression and looks for the guard itself:
 - An address does not show how its index was calculated, because Metal's
   compiler gets some of them wrong. The index ends in ^ zero, whether it has 32
   or 64 bits. Only a literal, or a constant for one, may stand there by itself.
+- The zero is the last word of args, and a function that needs it gets this word
+  and no other. Otherwise Metal's compiler knows it, and it hides nothing.
 - A variable has a value from the start, and a function returns one on every way
   through it. Metal's compiler takes both for granted.
 
@@ -29,8 +31,8 @@ knows the limits. It also knows that a loop ends before such a divisor is zero.
 The reader lists these operations as proofs, and sanitizer_test.py runs them.
 Anything else without a limit is refused.
 
-The bodies of the helpers, whose names start with vela_, are not read here.
-undefined_test.py runs them. A form that the reader does not know is an error,
+Of the helpers, whose names start with vela_, only the addresses are read here.
+undefined_test.py runs them, but a CPU finds every element. A form that the reader does not know is an error,
 because skipping it could hide an operation.
 """
 from collections import Counter
@@ -41,6 +43,7 @@ TOKEN = re.compile(r"\s+|//[^\n]*|(?P<number>0x[\da-f]+(?:p-?\d+f|[ul]*)|\d+\.\d
                    r"(?P<sign>\+\+|<<|>>|<=|>=|==|!=|&&|\|\||\|=|[-+*/%&|^~!<>=?:;,.(){}\[\]])")
 WIDTH = {"bool": 1, "uchar": 8, "int": 32, "uint": 32, "long": 64, "ulong": 64}
 SIGNED = {"int", "long"}
+ZERO = re.compile(r"const uint zero = uint\(args\[\d+\]\);")
 TYPES = {*WIDTH, "float", "uint2", "atomic_uint", "void", "T"}
 SPACES = {"const", "device", "thread", "constant", "static", "kernel"}
 LEVEL = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, ">": 7, "<=": 7, ">=": 7, "<<": 8, ">>": 8,
@@ -74,11 +77,18 @@ class Value(NamedTuple):
     changes: bool = False  # whether it comes from a variable, a parameter or a function
     fixed: bool = False    # whether it is the value of a constant
     hidden: bool = False   # whether it ends in ^ zero, or is a constant for a literal
+    zero: bool = False     # whether it is the zero itself
 
 
 class Function(NamedTuple):
     result: str
     inputs: tuple
+    names: tuple
+
+
+def hides(name):
+    """Whether the second number for a helper is the index of an element."""
+    return name == "vela_load" or name.startswith("vela_change_") and name != "vela_change_halves"
 
 
 def tokens(source):
@@ -208,26 +218,39 @@ class Reader:
         self.seen.setdefault(self.name, Counter())
         self.names, self.known, self.fixed = [self.constants, {}], {}, set()
         self.expect("(")
-        inputs = []
+        inputs, names = [], []
         while not self.take(")"):
             inputs.append(self.type())
-            self.names[1][self.next()] = Value(inputs[-1], changes=True)
+            names.append(self.next())
+            self.names[1][names[-1]] = Value(inputs[-1], changes=True, zero=names[-1] == "zero")
             if self.take("["):
                 # An attribute, as in [[buffer(0)]].
                 while not self.take("]"):
                     self.next()
                 self.expect("]")
             self.take(",")
-        self.functions.setdefault(self.name, []).append(Function(result, tuple(inputs)))
+        self.functions.setdefault(self.name, []).append(Function(result, tuple(inputs), tuple(names)))
         self.expect("{")
         if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_", "vela_change_")):
-            depth = 1
-            while depth:
-                depth += {"{": 1, "}": -1}.get(self.next(), 0)
+            self.helper({name for name, kind in zip(names, inputs) if "*" in kind}, names[1] if hides(self.name) else None)
         elif not self.block() and result != "void":
             self.at -= 1
             self.complain("may end without a result")
             self.at += 1
+
+    def helper(self, pointers, guarded):
+        """Read a helper up to its end, but only what becomes an address. That
+        is a literal or the index whose calculation every call hides."""
+        depth = 1
+        while depth:
+            before, name = self.tokens[self.at - 1][1], self.next()
+            depth += {"{": 1, "}": -1}.get(name, 0)
+            if before == "*" and self.text == "=":
+                pointers.add(name)
+            elif name in pointers and (before in ("+", "-", "*") or self.text not in (",", ")", ";")):
+                place, end = self.tokens[self.at + 1], self.tokens[self.at + 2][1]
+                if before in ("+", "-", "*") or self.text not in ("[", "+") or end not in ("]", ")", ",") or not (place[0] == "number" or place[1] == guarded):
+                    self.complain("shows an address how its index was calculated")
 
     def type(self):
         while self.text in SPACES:
@@ -345,7 +368,9 @@ class Reader:
                 self.expect("=")
                 value = self.value()
                 self.becomes(kind, value)
-                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, hidden=value.hidden or value.literal is not None) if fixed else Value(kind, changes=True)
+                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, hidden=value.hidden or value.literal is not None, zero=name == "zero") if fixed else Value(kind, changes=True)
+                if name == "zero" and not ZERO.fullmatch(self.line()):
+                    self.complain("lets Metal know the zero")
                 if fixed and len(self.names) == 3:
                     self.fixed.add(name)
                 if not self.take(","):
@@ -587,8 +612,10 @@ class Reader:
                    for a, b, value in zip(filled, kinds, inputs)):
                 self.note(f"{name} {kinds[0]}" if kinds else name)
                 changes = not name.startswith("vela_") or any(x.changes for x in inputs)
-                if name == "vela_load" or name.startswith("vela_change_"):
+                if hides(name):
                     self.address(inputs[1])
+                if any(wanted == "zero" and not value.zero for wanted, value in zip(function.names, inputs)):
+                    self.complain("gives a function another word than the zero")
                 if name in SHIFTS:
                     if not 1 <= (inputs[1].literal or 0) <= 62:
                         self.complain("shifts by a count that does not divide")
