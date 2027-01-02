@@ -37,11 +37,6 @@ fn bare(s: string) -> string {
 
 fn refuse(mut q: u64[]) { q[12] = 1 }
 
-// Off until every f32 operation has a row in semantics.md that says why it is
-// exact without the checks, and a test. Every f32 value passes real or raw, so
-// a kernel that uses one has only the checked version until then.
-fn floatsReady() -> bool { return false }
-
 fn helper(mut q: u64[], id: u64) { q[7] = q[7] | (1 << id) }
 
 // Mention the trap word, the low word or both.
@@ -627,11 +622,10 @@ fn condition(
         x = condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
         y = condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
     } else if t == 25 {
-        // A NaN compares the same on both sides.
         first = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
         second = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
-        x = first.code
-        y = second.code
+        x = sure(words, nodes, mut q, left, first.code)
+        y = sure(words, nodes, mut q, right, second.code)
     } else {
         narrow = fitsShort(words, nodes, kinds, links, b, v, m, fast, q, left) && fitsShort(words, nodes, kinds, links, b, v, m, fast, q, right)
         x = integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left, narrow)
@@ -641,6 +635,14 @@ fn condition(
 }
 
 // f32
+
+// A value that decides something. A NaN leaves the thread to the checked version.
+fn sure(words: stringVector, nodes: u64[], mut q: u64[], n: u64, code: string) -> string {
+    if spelling.isNumber(nodes, spelling.literal(words, nodes, n)) { return code }
+    helper(mut q, prelude.sure())
+    touch(mut q, 2)
+    return "vela_sure(" + bare(code) + ", low)"
+}
 
 // Make a value a tested one, so that a product of two of them is exact. The
 // test of a variable stays true until the next assignment.
@@ -661,7 +663,6 @@ fn real(
     words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
     mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
 ) -> Real {
-    if !floatsReady() { refuse(mut q) }
     kind = nodes[5*n] & 255
     t = kinds[n] & 255
     left = nodes[5*n+2]
@@ -778,7 +779,6 @@ fn raw(
     words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
     mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
 ) -> string {
-    if !floatsReady() { refuse(mut q) }
     kind = nodes[5*n] & 255
     left = nodes[5*n+2]
     right = nodes[5*n+3]

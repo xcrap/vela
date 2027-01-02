@@ -7,6 +7,10 @@ index is inside its array. testing/rules.vel takes every pair of ranges between
 numbers where a type or a rule changes, and looks for operands whose result is
 not in the range that ranges.vel gives. Results wrap there as they do in Vela.
 Conditions, names and functions are left to sanitizer_test.py.
+
+It also leaves out the tests for subnormal f32 numbers where two exponents show
+that none can appear. testing/exponents.vel compares these rules with the f32
+arithmetic of the CPU.
 """
 from pathlib import Path
 import re
@@ -20,7 +24,7 @@ from metal import environment
 GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
 MODULES = ("scanner", "declarations", "types", "syntax", "literals", "tree", "core/decimal",
-           "gpu/spelling", "gpu/typing", "gpu/program", "gpu/ranges", "gpu/testing/rules")
+           "gpu/spelling", "gpu/typing", "gpu/program", "gpu/ranges")
 TYPES = {"1": "u64", "2": "i64", "24": "u32"}
 ANY = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"}
 # What ranges.vel has a rule for. Everything else gives the whole type.
@@ -28,13 +32,13 @@ RULES = {"1": ANY, "2": {"+", "-", "*", "/"}, "24": ANY}
 
 
 class Rules(unittest.TestCase):
-    def lines(self, change=lambda text: text):
-        """What rules.vel prints, perhaps with a changed rule."""
+    def lines(self, change=lambda text: text, program="rules"):
+        """What a program in testing prints, perhaps with a changed rule."""
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            for name in MODULES:
+            for name in (*MODULES, f"gpu/testing/{program}"):
                 shutil.copy(GPU.parent / f"{name}.vel", work)
-            ranges, rules = work / "ranges.vel", work / "rules.vel"
+            ranges, rules = work / "ranges.vel", work / f"{program}.vel"
             ranges.write_text(change(ranges.read_text()))
             rules.write_text(rules.read_text().replace("import gpu/", "import "))
             made = subprocess.run([ROOT / "vela", "build", rules, "-o", work / "rules"], cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
@@ -65,6 +69,32 @@ class Rules(unittest.TestCase):
                     self.assertEqual(text.count(old), 1)
                     return text.replace(old, new)
                 self.assertTrue(any(line.startswith("wrong") for line in self.lines(change)))
+
+    def test_no_f32_is_subnormal_or_outside_of_its_exponents(self):
+        lines = self.lines(program="exponents")
+        self.assertEqual([line for line in lines if line.startswith("wrong")], [])
+        found = {match[1]: int(match[2]) for line in lines if (match := re.fullmatch(r"exponents of (\w+) (\d+) claims, 0 wrong", line))}
+        self.assertEqual(set(found), {"product", "sum", "root", "join"})
+        self.assertGreater(found["product"], 5000)
+        self.assertGreater(found["sum"], 2000)
+
+    def test_a_wrong_exponent_is_noticed(self):
+        for name, old, new in (
+                ("subnormal products", "fn normal() -> u64 { return 4096 - 126 }", "fn normal() -> u64 { return 4096 - 127 }"),
+                ("the magnitude of a product", "low = x.least + y.least - 4096", "low = x.least + y.least - 4095"),
+                ("the digits of a rounded product", "if grid < low - 23 { grid = low - 23 }", "if grid < low - 22 { grid = low - 22 }"),
+                ("the digits of a product", "grid = x.grid + y.grid - 4096", "grid = x.grid + y.grid - 4095"),
+                ("a difference that is small", "return Fine(grid, grid)", "return Fine(spelling.least(x.least, y.least), grid)"),
+                ("the digits of a sum", "grid = spelling.least(x.grid, y.grid)\n", "grid = x.grid\n"),
+                ("an odd exponent under a root", "low = (x.least + 4096) / 2", "low = (x.least + 4097) / 2"),
+                ("the digits of a root", "return Fine(low, low - 23)", "return Fine(low, low - 22)"),
+                ("one side of a join", "return Fine(spelling.least(x.least, y.least), spelling.least(x.grid, y.grid))", "return y"),
+                ("the digits of a literal", "grid = 4096 + power - 150", "grid = 4096 + power - 149")):
+            with self.subTest(name):
+                def change(text):
+                    self.assertEqual(text.count(old), 1)
+                    return text.replace(old, new)
+                self.assertTrue(any(line.startswith("wrong") for line in self.lines(change, "exponents")))
 
 
 if __name__ == "__main__":

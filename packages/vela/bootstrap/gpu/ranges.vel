@@ -456,8 +456,8 @@ fn join(b: u64[], mut v: u64[], q: u64[], saved: u64[]) {
 // at least the magnitude 2^least, and every value is a multiple of 2^grid.
 // Zero, infinity and NaN are exempt. Rounding keeps both. No operand or
 // result is subnormal while least stays at -126 or above. Exponents are
-// stored with 4096 added, and an exact zero has 8191. 09 checked the rules
-// below exhaustively in small formats, see semantics.md.
+// stored with 4096 added, and an exact zero has 8191. semantics.md says
+// why, and range_test.py compares the rules below with the arithmetic of the CPU.
 struct Fine {
     least: u64
     grid: u64

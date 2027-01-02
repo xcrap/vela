@@ -1,13 +1,14 @@
 """Measure a newer Vela against the unchanged rivals of the first official runs.
 
-usage: rerun.py build DIR FROM [FROM_TRANSFORMS]
+usage: rerun.py build DIR FROM [FROM_TRANSFORMS] [--plan SET]
        rerun.py run DIR FOLDER [--minutes N]
 
 build copies the rivals, the documents and the controls of the earlier build
 FROM, refuses any that is not the program of the published reports, builds all
 Vela programs from this checkout and compares the answers of every program with
-Python. It times nothing. run measures each group of third.py twice and writes
-the reports for its page to FOLDER.
+Python. It times nothing. run measures each group of the plan twice and writes
+the reports for its page to FOLDER. The plan is third.py or fourth.py, and run
+takes the one that build has noted in DIR.
 
 Both can be stopped and started again with the same command. build goes on
 after its last finished step. run keeps every finished report. One that was
@@ -33,13 +34,14 @@ import broken
 import build
 import controls
 import filters
+import fourth
 import run
 import short
-import third as plan
+import third
 
 PUBLISHED = build.ROOT / "bench/results" / short.FIRST
-# The small Vela program of these runs takes part in the group of single values.
-EARLIER = build.ROOT / "bench/results" / plan.PREVIOUS["values"]
+PLANS = {"third": third, "fourth": fourth}
+plan = third
 
 
 def python(*args, **more):
@@ -84,9 +86,12 @@ def rivals(out):
     for key, path in found.items():
         if build.digest(path) != wanted[key]:
             sys.exit(f"{path} is not the program of the first official runs")
-    if build.digest(out / plan.BEFORE) != json.loads((EARLIER / "small-one.json").read_text())["binaries_sha256"]["vela-small"]:
-        sys.exit("the small Vela program is not the one of the second official runs")
-    if controls.assembly() != (out / "kernel.c").read_text():
+    # The small Vela program of the published runs takes part in the group of single values.
+    earlier = build.ROOT / "bench/results" / plan.PREVIOUS["values"] / "small-one.json"
+    if build.digest(out / plan.BEFORE) != json.loads(earlier.read_text())["binaries_sha256"]["vela-small"]:
+        sys.exit(f"the small Vela program is not the one of the {plan.THEN}")
+    # Only the controls measure the rivals with Vela's hash code. Without that group, they keep the published code.
+    if "controls" in plan.groups() and controls.assembly() != (out / "kernel.c").read_text():
         sys.exit("hash.s has changed, so the rivals with it need another build")
     return len(found)
 
@@ -156,9 +161,11 @@ def hashes(out):
 def prepare(out, source, source_transforms):
     out.mkdir(parents=True, exist_ok=True)
     state, now = out / "rerun.json", revision()
-    found = json.loads(state.read_text()) if state.exists() else {"revision": now, "done": []}
-    if found["revision"] != now:
-        sys.exit(f"{out} belongs to {found['revision'][:8]}. Use a fresh directory for {now[:8]}")
+    title = next(n for n, module in PLANS.items() if module is plan)
+    found = json.loads(state.read_text()) if state.exists() else {"revision": now, "plan": title, "done": []}
+    # The builds of the third runs did not name their plan.
+    if (found["revision"], found.get("plan", "third")) != (now, title):
+        sys.exit(f"{out} belongs to {found['revision'][:8]} and the {found.get('plan', 'third')} runs. Use a fresh directory for {now[:8]} and the {title} runs")
     for name, work in steps(out, source, source_transforms).items():
         if name not in found["done"]:
             print("==", name, flush=True)
@@ -168,6 +175,7 @@ def prepare(out, source, source_transforms):
     found["binaries_sha256"] = hashes(out)
     state.write_text(json.dumps(found, indent=1) + "\n")
     print(f"ready: {len(found['binaries_sha256'])} programs for {now[:8]}, and {rivals(out)} rivals as published")
+    print("groups:", ", ".join(plan.groups()))
 
 
 def command(kind, out, path):
@@ -205,12 +213,13 @@ def measure(out, folder, minutes):
     run.lock.refuse_taken()
     run.lock.refuse_held_back()
     folder.mkdir(parents=True, exist_ok=True)
-    for name in ("broken.json", "malformed.json"):
+    # Only the page of the transforms needs the short malformed documents.
+    for name in ("broken.json", *(["malformed.json"] if "transforms" in plan.TURNS else [])):
         if not (folder / name).exists():
             shutil.copyfile(out / name, folder / name)
     began = time.monotonic()
     left = []
-    for kind in plan.TURNS:
+    for kind in plan.groups():
         todo = [n for n in ("one", "two") if not (folder / plan.name(kind, n)).exists()]
         if todo and (left or minutes and time.monotonic() - began + plan.EXPECTED[kind] * len(todo) > 60 * minutes):
             left.append(kind)
@@ -238,6 +247,7 @@ if __name__ == "__main__":
     one.add_argument("out", type=Path)
     one.add_argument("source", type=Path)
     one.add_argument("transforms", type=Path, nargs="?")
+    one.add_argument("--plan", choices=PLANS, default="third")
     two = sub.add_parser("run")
     two.add_argument("out", type=Path)
     two.add_argument("folder", type=Path)
@@ -247,6 +257,7 @@ if __name__ == "__main__":
         ap.error("the reports come from Apple Silicon")
     # Leave through the normal way, which also ends the program that is running.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+    plan = PLANS[args.plan if args.what == "build" else json.loads((args.out / "rerun.json").read_text()).get("plan", "third")]
     if args.what == "build":
         prepare(args.out.resolve(), args.source.resolve(), (args.transforms or transforms(args.source)).resolve())
     else:

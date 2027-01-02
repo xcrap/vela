@@ -1,6 +1,6 @@
 // Public: parse, get, getString, raw, at, quote, index, stringAt, object,
 //   project, next, events, rows, numericRows, appendString, appendValue,
-//   stream, streamBytes, hashSpans, hashSpansBytes
+//   stream, streamBytes, streamRows, hashSpans, hashSpansBytes
 
 // Recursive descent on UTF-8 bytes. A scan returns the first byte after
 // the token. Zero always means failure. Never examine a byte past the end.
@@ -302,6 +302,24 @@ fn rows(doc: string, key: string, mut fields: dict, mut offsets: u64[]) -> u64 {
 // remaining columns keep their ordinary source offsets, including zero.
 fn numericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
     return jsonNumericRows(doc, key, count, mut fields, mut out)
+}
+
+// Read an array of records in batches, with the fields and rows of
+// numericRows and a buffer of any size from one row up. Start with a zeroed
+// array(4) state. If state[0] stays 0, the array has to be the whole document.
+// For an array inside a document, set state[0] to its offset. Nothing behind
+// that array is checked, and state[0] ends up right after it.
+//
+// Return 2 when out is full and another record follows. Read the state[1]
+// rows in out and call again with the same document, count and fields. Return
+// 1 when the array is complete and valid, with its last rows in out, and 0
+// for an invalid document or wrong arguments. state[0] is then the start of
+// the wrong record, or the wrong byte between two. Rows are provisional until
+// the result is 1. After 0 or 1 every call with this state returns 0. Impossible
+// state words give 0 as well. No words of a caller and no change of arguments
+// between two calls can make it read or write outside of doc and out.
+fn streamRows(doc: string, mut state: u64[], count: u64, mut fields: dict, mut out: u64[]) -> u64 {
+    return portableStreamRows(doc, mut state, count, mut fields, mut out)
 }
 
 // Validate and tokenize a document in bounded steps, without a tree or an

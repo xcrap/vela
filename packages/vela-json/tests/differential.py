@@ -105,6 +105,7 @@ TABLE = [
     ("x_repeat", "T P{ P{ M", 3),
     ("x_mixed", "T P{ M N", 3),
     ("x_named", "T K P{ M Ol O Oo Oc", 1),
+    ("x_batch", "T K M O O", 1),
     ("x_walk", "T Ot", 1),
     ("x_utf8", "L P P", 1),
 ]
@@ -241,6 +242,21 @@ fn x_named(doc: string, names: string, start: u64, count: u64, mut layout: u64[]
     return json.portableMixedRows(doc, start, count, fields, mut layout, mut row, mut out, mut cursor)
 }
 
+// One call of json.streamRows with any state, and any names, one per line.
+fn x_batch(doc: string, names: string, count: u64, mut state: u64[], mut out: u64[]) -> u64 {
+    fields = dict()
+    from = 0
+    if names.len != 0 {
+        for i in 0..names.len + 1 {
+            if i < names.len && names[i] != '\\n' { continue }
+            name = slice(names, from, i)
+            if name.ok { fields[name.value] = 0 }
+            from = i + 1
+        }
+    }
+    return json.streamRows(doc, mut state, count, mut fields, mut out)
+}
+
 fn x_walk(doc: string, mut stats: u64[]) -> u64 {
     walk(doc, mut stats)
     return 1
@@ -271,6 +287,14 @@ PLANTED = [
     ("word_before_a_view", "portableStreamBytes", "and x9, x0, #0x7fffffffffffffff; ldr x9, [x9]; ldur x9, [x9, #-8]", "signal"),
     ("word_of_the_caller", "portableStreamBytes", "ldur x9, [x1, #-8]; cmp x9, #17; b.lo 1f; str xzr, [x1, #128]; 1:", r"state\[16\]"),
 ]
+
+# The end of stream_number_near in stream.s. If a number begins where the kernel
+# expects it, the kernel goes on from there and does not wait for the offset.
+SHORTCUT = """    cmp x10, x14
+    b.ne 9f
+    mov x10, x14
+9:  ldrb w11, [x0, x10]
+"""
 
 # u64 call(fn, args[8], result[2]). The record at sp is the process entry that
 # the collector expects, then the caller's registers. Every register that a
@@ -1078,11 +1102,13 @@ class Differential(unittest.TestCase):
         if sys.platform != "darwin" or os.uname().machine != "arm64":
             raise unittest.SkipTest("the kernels need Apple Silicon")
         if cls.built:
+            cls.work = cls.built.resolve()
             cls.probe = Probe(cls.built / "probe", *json.loads((cls.built / "names.json").read_text()))
             return
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
-        cls.probe = Probe(*build(cls.root, work.name))
+        cls.work = Path(work.name).resolve()
+        cls.probe = Probe(*build(cls.root, cls.work))
 
     def setUp(self):
         self.problems = []
@@ -1173,6 +1199,49 @@ class Differential(unittest.TestCase):
                     run = subprocess.run([program, "fuzz", "1", "0", "300", name], capture_output=True, text=True)
                     self.assertRegex(run.stdout, rf"(?m)^FAIL {name} .*\n  .*({report})")
 
+    def beside(self, new=None, *arguments):
+        """Link beside.c to the kernels of the probe and run it. With new text,
+        put that in the place of SHORTCUT first."""
+        clang = ["/usr/bin/clang", "-arch", "arm64"]
+        with tempfile.TemporaryDirectory() as temp:
+            temp, kernels = Path(temp).resolve(), self.work / "k.o"
+            if new:
+                text = (self.work / "k.s").read_text()
+                if text.count(SHORTCUT) != 1:
+                    if self.root != ROOT:
+                        self.skipTest("no stream_number_near in this tree")
+                    self.fail("stream_number_near in stream.s has changed, bring SHORTCUT in line with it")
+                (temp / "k.s").write_text(text.replace(SHORTCUT, new))
+                kernels = temp / "k.o"
+                subprocess.run([*clang, "-c", temp / "k.s", "-o", temp / "k0.o"], check=True)
+                subprocess.run([*clang, "-r", "-nostdlib", f"-Wl,-exported_symbols_list,{self.work / 'k.exports'}",
+                                temp / "k0.o", self.work / "abi.o", "-o", kernels], check=True)
+            subprocess.run([*clang, "-O2", "-Wall", "-Wextra", "-Werror", "-I", self.work, HERE / "beside.c",
+                            kernels, self.work / "v.o", "-o", temp / "beside"], check=True)
+            return subprocess.run([temp / "beside", *arguments], capture_output=True, text=True, errors="replace")
+
+    def test_text_beside_the_stack(self):
+        """Texts next to the stack of a kernel and 2^32 bytes away from it. No
+        other test notices if only 32 bits are compared."""
+        if not {"portableStream", "portableStreamBytes", "streamBytes"} <= set(self.probe.names):
+            self.skipTest("no json.streamBytes in this tree")
+        run = self.beside()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        calls, accepted = map(int, re.search(r"^calls=(\d+) accepted=(\d+)$", run.stdout, re.M).groups())
+        self.assertGreater(accepted, calls // 2)
+        for old, new in ("cmp x10, x14", "cmp w10, w14"), ("[x0, x10]", "[x0, x14]"):
+            with self.subTest(new):
+                run = self.beside(SHORTCUT.replace(old, new))
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, "^different: ")
+
+    def test_first_number_shortcut(self):
+        """The kernel still goes on from where it expects the first number of a
+        short text, as a document and in an array. Otherwise only the time
+        would show it."""
+        run = self.beside(SHORTCUT.replace("    mov x10", "    brk #(1248 + \\skip)\n    mov x10"), "taken")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
     def test_stream(self):
         """Columns of one item, and every token as the place to resume.
         probe.c compares all state after each call and with its own reader."""
@@ -1224,6 +1293,46 @@ class Differential(unittest.TestCase):
         calls, failures, text = fuzz(self.probe, self.seed, self.calls, self.jobs)
         self.assertEqual(failures, 0, text[-4000:])
         self.assertGreater(calls, self.calls * 0.8)
+
+    def test_batches_with_any_state(self):
+        """json.streamRows with words that no earlier call left, and with other
+        fields than in the call before. The text, the state and the rows lie
+        between inaccessible pages, and impossible words have to give 0."""
+        if "x_batch" not in self.probe.names:
+            self.skipTest("no json.streamRows in this tree")
+        rng = random.Random(self.seed + 41)
+        rows = ('{"id":%d,"status":5}', '{"status": 7, "id": %d, "x": [{"id": 3}]}', '{"id":%d,"status":"}"}', '{"x":"\\"","id":%d}')
+        names = (b"id\nstatus", b"status\nid", b"id", b"x\nid\nstatus", b"id\nmissing", b"", b"a name of more than thirty-two bytes\nid",
+                 b"a\nb\nc\nd\ne\nf\ng\nh\nid")
+        requests, impossible = [], []
+        for _ in range(30000):
+            form = rng.sample(rows, rng.randrange(1, 4))
+            doc = b"[" + b",".join((rng.choice(form) % rng.randrange(10 ** rng.randrange(1, 9))).encode() for _ in range(rng.randrange(1, 40))) + b"]"
+            if rng.randrange(3) == 0:
+                doc = doc[:rng.randrange(len(doc) + 1)]
+            if rng.randrange(6) == 0:
+                doc = doc[1:]  # Starts with a record, as no running state can.
+            doc += b" " * rng.choice((0, 0, 1, 64, 200))
+            braces = [i for i, byte in enumerate(doc) if byte == 123] or [0]
+            state = [rng.choice((0, 0, rng.randrange(len(doc) + 2), rng.choice(braces), rng.choice(braces), rng.choice(braces), rng.getrandbits(64))),
+                     rng.choice((0, rng.getrandbits(64))), rng.choice((0, 1, 1, 2, 2, 3, rng.getrandbits(rng.randrange(1, 65)))),
+                     rng.choice((0, rng.randrange(11), 10, 11, rng.getrandbits(rng.randrange(1, 65))))]
+            state = (state + [rng.getrandbits(64)] * rng.randrange(3))[:rng.choice((4, 4, 4, 4, 5, 6, rng.randrange(4)))]
+            fields, count, room = rng.choice(names), rng.choice((0, 1, 1, 2, 2, 3, rng.getrandbits(64))), rng.choice((rng.randrange(12), rng.randrange(120)))
+            if rng.randrange(2):
+                # A state that could come from a call before, with any fields.
+                state = [rng.choice(braces[:3]), rng.randrange(9), rng.choice((1, 2)), rng.randrange(11)]
+                fields, count, room = rng.choice(names[:4]), rng.choice((0, 1, 1)), rng.randrange(3, 120)
+            width = len(fields.split(b"\n")) if fields else 0
+            requests.append(self.probe.request("x_batch", doc, fields, count, state, [rng.getrandbits(64) for _ in range(room)], mode=rng.randrange(3)))
+            impossible.append(len(state) < 4 or not 0 < width <= room or count > width or state[0] > len(doc) or state[2] > 2 or
+                              state[3] > 10 or (state[2] > 0 and state[0] == 0))
+        seen = {0: 0, 1: 0, 2: 0}
+        for request, refused, (kernel, portable, reason) in zip(requests, impossible, self.probe.call(requests)):
+            seen[kernel[1]] = seen.get(kernel[1], 0) + 1
+            if reason or kernel[0] != "returned" or kernel[1] > 2 or (refused and kernel[1]):
+                self.problems.append(f"x_batch {request[168:400]!r}: {reason} {kernel[:2]} {portable[:2]}, impossible {refused}")
+        self.assertGreater(min(seen.values()), 1000, seen)
 
     def test_regressions(self):
         # Each stream among them starts with the given state and reads to the end.

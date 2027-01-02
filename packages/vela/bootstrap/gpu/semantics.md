@@ -77,7 +77,7 @@ The comparison used an Apple M4 Pro with macOS 27.2, `MTLMathModeSafe` and contr
 
 - Loads, stores and bit casts keep every pattern, including subnormals and NaN payloads.
 - `+ - * /` and `precise::sqrt` are correctly rounded whenever no operand or result is subnormal or NaN. `sqrt` without `precise` is not.
-- An operation with a NaN operand gives a NaN, and comparisons treat it as the CPU does. Only its sign and payload are lost, so a test is needed just where those bits become visible, in a store or `f32Bits`.
+- An operation with a NaN operand gives a NaN. Its sign and payload are lost. A single comparison treats it as the CPU does, but two combined ones may not: `x < y || x > y` becomes `x != y`. We saw this only where the decision picks between two stores and no operand has a test for NaN. So a store, `f32Bits` and every comparison need a test.
 - Subnormal operands count as zero in arithmetic and comparisons. Subnormal results become zero. Nothing in the result reveals this, so the helper functions in [numeric_prelude.metal](numeric_prelude.metal) compare each tiny result with its operands.
 - The Metal compiler folds constants without flushing them. A test of `r == 0` misses that case. `fabs(r) < 0x1p-126f` catches both.
 - Without the contraction pragma, `x * y + z` becomes one fused operation even in safe mode. In three separate samples, 18% to 24% of the results then differed, and no check in the shader can see it.
@@ -215,6 +215,64 @@ A thread only reports a trap at the next store or loop. Until then it goes on wi
 **A value that waits for its store**
 
 Stores at the top level of a loop wait for the last test, and a later read of the same element gets the value directly. If the newest waiting store into the array has the same index expression, without variables that change, its value is the right one. Any other expression may name the same element, as `i` and `i + 0` do, or another one. Then all waiting stores happen first and the thread reads the array. The loops in [alias_program.vel](alias_program.vel) store to one element under two spellings.
+
+## `f32` in the quick version
+
+The quick version does the same `f32` operations as the checked one, in the same order. Only the tests differ. The checked version looks at every operand and result for a subnormal number or a NaN. The quick version needs this much:
+
+- **Subnormal numbers.** A number from an array, an argument or a division has to be zero or at least 2^-51 in magnitude. `low` collects the smallest one, and the thread reads it before its first store. From there [ranges.vel](ranges.vel) follows two exponents through the arithmetic at compile time: a value that is not zero has at least the magnitude 2^least, and every value is a multiple of 2^grid. While no operand and no result lies below 2^-126, the device rounds as the CPU does. Where the exponents do not show this, the operand is tested at that place, against the same 2^-51.
+- **NaN.** Its sign and payload differ on the device, so a store and `f32Bits` test for it. So does every comparison. Metal's compiler turns `x < y || x > y` into `x != y`, also in its safe mode, and a NaN makes only the second one true. Between these places a NaN stays a NaN and needs no test.
+
+A thread whose numbers fail a test runs the checked version, which decides between the device and the CPU as before. After a store it can no longer start over, and a small number alone is no reason to leave the device. So a kernel that would have to test a number after a store has no quick version. Only the NaN in a later store sends the loop to the CPU, as it would in the checked version. Infinity fulfils every claim about exponents. It comes from the same operations as on the CPU.
+
+| Operation | Why it needs no test of its own | Least and grid of the result | Kernels |
+| --- | --- | --- | --- |
+| Element or argument that is calculated with | It is the tested number | -51 and -74 | `load`, `widened` |
+| Element that is only copied, `f32FromBits` | It stays a `uint`. No `f32` operation sees it | None | `copy`, `copyNegated` |
+| `-x` | Changes only the sign, also of zero | Those of `x` | `negate` |
+| `x * y` | The exact product is zero only if a factor is, and at least the product of both magnitudes. This has to be 2^-126 or more, so two tested numbers are enough and a third factor is tested again | Least: sum of both. Grid: sum of both, or least - 23 if that is higher, because 24 digits are left | `multiply`, `threeFactors` |
+| `x + y`, `x - y` | Both are multiples of 2^grid, so the exact sum is too. It is zero or at least 2^grid, which has to be 2^-126 or more. Rounding drops lower digits only | The lower grid, twice | `add`, `subtract`, `squareOfDifference`, `productOfSums` |
+| `x / y` | `y` is not subnormal, so `y == 0` finds exactly the zeros. The quotient is tested itself. A zero from an `x` that is not zero fails, because a flushed result looks the same | -51 and -74 | `divide` |
+| `sqrt(x)` | Half the exponent, rounded down | Least: half. Grid: least - 23 | `root` |
+| Number from an integer | Zero or at least 1, and a whole number | 0 and 0 | `integers` |
+| Literal | Known. A kernel with a subnormal one has no quick version | Those of its digits | `literals` |
+| One `f64` operation between `f32` numbers | The `f32` operation, see `float_through_f64`. Only the tests reach it so far, because [legal.vel](legal.vel) still refuses such a loop | As above | `throughDoubles` |
+| Comparison | No operand is subnormal. An operand that is not a literal is tested for NaN | | `less`, `lessEqual`, `greater`, `greaterEqual`, `equal`, `notEqual`, `notLess`, `apart`, `notApart` |
+| `u64(f64(x))`, `i64(f64(x))` | As in the table of values. A NaN gives 0 | | `toWord`, `toSigned` |
+| `f32Bits(x)`, store | Tests for NaN, unless it is a copy | | `bits`, `square` |
+| Variable that changes, result of a function | Each assignment has to keep 2^-126 for both, and is tested if the exponents do not show it. So every turn of a loop begins with that | -126 and -126 | `steps`, `fading` |
+| Both ways of an `if` | The lower of both | The lower of both | `either` |
+
+[range_test.py](range_test.py) runs the functions of `ranges.vel` on numbers that fulfil each pair of claims as tightly as possible, looks for a result outside on the CPU, and has to notice ten planted mistakes. `Reals` in [quick_test.py](quick_test.py) runs the kernels named here on the device with all pairs of numbers at an edge and compares the bits with the CPU. It does the same with formulas that a compiler likes to rewrite, such as `x < y || x > y` or `x - x`, and puts a mistake into at least one kernel of each row, for example `0 - x` for `-x`, and fails unless the result then differs.
+
+## What the quick version of `f32` gains
+
+That depends on how much of its time a loop waits for memory. These are the kernels of [bench/gpu/matrix](../../../../bench/gpu/matrix) on an M4 Pro with macOS 27.2, as device time in milliseconds without and with the quick version. Each number is the median of 4 to 12 processes, which ran in turns, and of the second half of their 50 to 800 repetitions:
+
+| Kernel | Size | Checked | Quick | Gain |
+| --- | --- | --- | --- | --- |
+| `product` | 256 | 0.382 | 0.089 | 4.29 |
+| `product` | 512 | 2.906 | 0.636 | 4.57 |
+| `product` | 1,024 | 23.126 | 5.029 | 4.60 |
+| `timesVector` | 1,024 | 0.204 | 0.093 | 2.21 |
+| `timesVector` | 2,048 | 0.412 | 0.196 | 2.11 |
+| `scaleAdd` | 1,048,576 | 0.058 | 0.052 | 1.11 |
+| `scaleAdd` | 8,388,608 | 0.477 | 0.479 | 0.99 |
+| `multiply` | 1,048,576 | 0.025 | 0.023 | 1.08 |
+| `multiply` | 8,388,608 | 0.416 | 0.420 | 0.99 |
+| `transpose` | 1,024 | 0.022 | 0.021 | 1.08 |
+| `transpose` | 2,048 | 0.132 | 0.133 | 0.99 |
+
+Short processes swing much more, because the GPU changes its clock. In one series of 30 pairs with 30 repetitions each, `multiply` with 8,388,608 elements took a third longer with the quick version, although the fastest runs of both were equal. So 100 new pairs of `multiply` and 36 of `scaleAdd` recorded the clock. For `multiply`, the slowest process of each version ran at 681 and 536 MHz on average and the fastest one at 908 and 789 MHz:
+
+| Kernel | Size | Checked | Quick | Quick / checked, time | Time and clock multiplied |
+| --- | --- | --- | --- | --- | --- |
+| `multiply` | 8,388,608 | 0.422 | 0.426 | 1.009 | 1.004 |
+| `scaleAdd` | 8,388,608 | 0.450 | 0.449 | 0.999 | 0.990 |
+
+An earlier series does not count, because random kernels ran on the same GPU meanwhile. It gave 1.170 for `multiply`, and 0.983 with the clock.
+
+The longer source costs nothing that could be measured. The first start of the matrix example took 95 instead of 97 ms with an empty shader cache, and 39 instead of 40 ms with a filled one, as the median of 20 starts.
 
 ## Divisions that Metal's compiler gets wrong
 
