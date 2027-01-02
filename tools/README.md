@@ -105,7 +105,9 @@ A misspelled name is corrected only if it has at least six letters, occurs once 
 
 ## Failed runtime checks
 
-A program that fails a check while running prints where, and stops with status 70. An index error also shows the index and the length. A byte that does not fit shows its value.
+A failed runtime check stops the program with status 70. The standalone `./vela run` command reports the source file, line and column for direct index checks, for example `other.vel:5:11 index 4, length 3`. Use `VELA_RUNTIME_LOCATIONS=1 ./vela build app.vel -o app` to keep these locations in a saved executable. Plain `build` and `VELA_RUNTIME_LOCATIONS=0 ./vela run app.vel` keep compact messages. Helper calls such as borrowed byte views can fail without a location. Freestanding and GPU builds omit this table.
+
+The legacy runtime also reports the value of a byte that does not fit. Its index errors look like this.
 
 ```text
 runtime error: byte index out of bounds at crash.vel:2:16 (index 40, length 12)

@@ -20,19 +20,25 @@ struct Declaration {
 // of each. A constant stops at its value. This takes at most four words more
 // than the declaration has tokens.
 fn vela_parse_declaration(source: u8[], tokens: u64[], start: u64, imports: bool, mut out: u64[]) -> Declaration {
+    return parseDeclaration(source, tokens, start, imports, mut out, false)
+}
+
+// Keep the flat type grammar used by the legacy host stable. Only the
+// standalone checker and emitter understand the extended sequence types.
+fn parseDeclaration(source: u8[], tokens: u64[], start: u64, imports: bool, mut out: u64[], standalone: bool) -> Declaration {
     if tokens[start * 2 + 1] == 0 {
         out[0] = 0
         return Declaration(start, 0)
     }
     if types.tokenIs(source, tokens, start, "fn") {
         out[0] = 3
-        end = readFunction(source, tokens, start, mut out)
+        end = readFunction(source, tokens, start, mut out, standalone)
         return Declaration(end.next, end.problem)
     }
     if types.tokenIs(source, tokens, start, "extern") {
         out[0] = 4
         if !types.tokenIs(source, tokens, start + 1, "fn") { return Declaration(start + 1, 'f' | ('n' << 8)) }
-        end = readFunction(source, tokens, start + 1, mut out)
+        end = readFunction(source, tokens, start + 1, mut out, standalone)
         if end.problem == 0 && !declarationEnds(tokens, end.next) { return Declaration(end.next, 8) }
         return Declaration(end.next, end.problem)
     }
@@ -107,7 +113,7 @@ fn readRecord(source: u8[], tokens: u64[], start: u64, mut out: u64[]) -> types.
         if !types.tokenIsName(source, tokens, index) { return types.Reader(index, used, 1) }
         if types.tokenMark(source, tokens, index + 1) != ':' { return types.Reader(index + 1, used, ':') }
         out[used] = index << 32
-        field = types.readType(source, tokens, index + 2, 0, mut out, used + 1)
+        field = types.readType(source, tokens, index + 2, 0, mut out, used + 1, false)
         if field.problem != 0 { return field }
         index = field.next
         used = field.used
@@ -123,7 +129,7 @@ fn readRecord(source: u8[], tokens: u64[], start: u64, mut out: u64[]) -> types.
     return types.Reader(index + 1, used, 0)
 }
 
-fn readFunction(source: u8[], tokens: u64[], start: u64, mut out: u64[]) -> types.Reader {
+fn readFunction(source: u8[], tokens: u64[], start: u64, mut out: u64[], standalone: bool) -> types.Reader {
     name = start + 1
     if !types.tokenIsName(source, tokens, name) { return types.Reader(name, 0, 1) }
     if types.tokenMark(source, tokens, name + 1) != '(' { return types.Reader(name + 1, 0, '(') }
@@ -140,7 +146,7 @@ fn readFunction(source: u8[], tokens: u64[], start: u64, mut out: u64[]) -> type
         if !types.tokenIsName(source, tokens, index) { return types.Reader(index, used, 1) }
         if types.tokenMark(source, tokens, index + 1) != ':' { return types.Reader(index + 1, used, ':') }
         out[used] = marks | (index << 32)
-        parameter = types.readParameter(source, tokens, index + 2, mut out, used + 1)
+        parameter = types.readParameter(source, tokens, index + 2, mut out, used + 1, standalone)
         if parameter.problem != 0 { return parameter }
         index = parameter.next
         used = parameter.used
@@ -151,5 +157,5 @@ fn readFunction(source: u8[], tokens: u64[], start: u64, mut out: u64[]) -> type
     }
     out[1] = name << 32
     out[2] = count
-    return types.readOutput(source, tokens, index + 1, mut out, used)
+    return types.readOutput(source, tokens, index + 1, mut out, used, standalone)
 }

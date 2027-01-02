@@ -52,6 +52,10 @@ vc_contains:
 vc_read_source:
     stp x0, x30, [sp, #-16]!
     bl .Kparent
+    // A package search can also miss an intermediate directory. Keep
+    // links, inaccessible parents and malformed paths distinct from ENOENT.
+    cmn x0, #2
+    b.eq .Ksource_missing
     tbnz x0, #63, .Ksource_error
 .Ksource_open:
     mov x0, x9

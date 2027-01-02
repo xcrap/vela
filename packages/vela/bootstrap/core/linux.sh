@@ -44,3 +44,5 @@ while IFS= read -r line; do
     esac
     printf '%s\n' "$line"
 done <"$here/linux.s"
+# Keep the Linux child launch sequence out of Darwin's runtime.
+while IFS= read -r line; do printf '%s\n' "$line"; done <"$here/process.s"

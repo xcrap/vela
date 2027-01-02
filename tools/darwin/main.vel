@@ -76,6 +76,8 @@ fn sources(name: string) {
     } else if name == "darwin" {
         print("../../../tools/darwin/main.vel")
         print("../../../tools/darwin/assembly.vel")
+    } else if name == "manifest" {
+        print("core/manifest.vel")
     } else if name == "wasm" {
         print("wasm/main.vel")
         print("wasm/loader.vel")
@@ -187,6 +189,7 @@ fn plan(action: string, stage: string, wasm: string, command: string, available:
     print("pin darwin darwin")
     print("pin host host")
     if command == "explain" { extra("explain", available) }
+    if command == "manifest" { extra("manifest", available) }
     if command == "gpu" { extra("gpu", available) }
     if wasm == "yes" { extra("wasm", available) }
 }

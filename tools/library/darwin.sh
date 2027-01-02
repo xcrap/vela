@@ -3,6 +3,7 @@
 # compiler and the Apple assembly driver from a single bootstrap generation.
 set -eu
 export LC_ALL=C
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
 root=$1
 input=$2
 work=$3
@@ -81,8 +82,8 @@ test -s "$stage/public"
 
 printf '.set VELA_HOSTED, 1\n' > "$stage/abi.s"
 cat "$darwin/abi.s" >> "$stage/abi.s"
-/usr/bin/as -arch arm64 -o "$stage/library.o" "$stage/library.s"
-/usr/bin/as -arch arm64 -o "$stage/abi.o" "$stage/abi.s"
+/usr/bin/clang -c -arch arm64 -o "$stage/library.o" "$stage/library.s"
+/usr/bin/clang -c -arch arm64 -o "$stage/abi.o" "$stage/abi.s"
 # Use a relative list path, even when the checkout contains a comma.
 (
     cd "$stage"

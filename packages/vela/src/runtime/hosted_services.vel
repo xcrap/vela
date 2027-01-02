@@ -1,0 +1,7 @@
+// Additional private adapters for the standalone runtime.
+extern fn directoryMake(parent: u64, name: string) -> u64
+extern fn directoryRemove(parent: u64, name: string, folder: u64) -> u64
+extern fn fileWriteAt(fd: u64, data: u8[], offset: u64) -> u64
+extern fn fileClose(fd: u64) -> u64
+extern fn processEnvironment(name: string) -> Result
+extern fn processSpawn(mut data: u8[], mut slots: u64[]) -> u64

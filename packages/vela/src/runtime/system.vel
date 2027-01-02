@@ -1,0 +1,55 @@
+// Public: env, exit, stderr, run
+// Environment and child processes of a hosted program.
+import linuxsys
+
+// An empty value is a success. Missing variables and invalid text fail.
+fn env(name: string) -> Result {
+    if name == "" || contains(name, "=") { return failure("invalid environment variable name") }
+    return processEnvironment(name)
+}
+
+fn exit(status: u64) {
+    if status > 255 { fail("exit status must be in 0..255") }
+    linuxsys.osExit(status)
+}
+
+// Return the number of bytes written, including the final line feed.
+fn stderr(line: string) -> Result<u64> {
+    data = heap(line.len + 1)
+    for i in 0..line.len { data[i] = line[i] }
+    data[line.len] = 10
+    sent = 0
+    while sent < data.len {
+        count = linuxsys.osWrite(2, data, sent, data.len - sent)
+        if count == 0 - 4 { continue }
+        if count == 0 || count > data.len - sent { return failure("could not write standard error") }
+        sent = sent + count
+    }
+    return success(sent)
+}
+
+// Use the path as argv[0]. No shell interpretation or PATH search.
+// The child inherits the working directory, environment and standard I/O.
+fn run(path: string, args: stringVector) -> Result<u64> {
+    if path == "" { return failure("empty executable path") }
+    if args.len > 65535 { return failure("too many program arguments") }
+    size = path.len + 1
+    for item in args { size = size + item.len + 1 }
+    if size > 16777216 { return failure("program arguments exceed 16 MiB") }
+    data = heap(size)
+    for i in 0..path.len { data[i] = path[i] }
+    at = path.len + 1
+    for item in args {
+        for c in item {
+            data[at] = c
+            at = at + 1
+        }
+        at = at + 1
+    }
+    slots = array(args.len + 2)
+    status = processSpawn(mut data, mut slots)
+    if status > 0xffffffff { return failure(path + ": cannot run program (error " + text(0 - status) + ")") }
+    signal = status & 127
+    if signal != 0 { return failure(path + ": terminated by signal " + text(signal)) }
+    return success((status >> 8) & 255)
+}

@@ -41,7 +41,7 @@ class DarwinDriver(unittest.TestCase):
         return result.stdout
 
     def test_compiler_inputs_in_order(self):
-        for name in ("core", "bundle", "optimize", "reference", "wasm", "explain", "recover"):
+        for name in ("core", "bundle", "optimize", "reference", "wasm", "explain", "recover", "manifest"):
             with self.subTest(tool=name):
                 paths = self.invoke("sources", name).decode().splitlines()
                 inputs = []
@@ -111,12 +111,14 @@ class DarwinDriver(unittest.TestCase):
         loader = [tools / "vela-bundle", "--sqlite", ROOT, source]
         bundled.write_bytes(subprocess.check_output(loader, cwd=ROOT, timeout=30))
         driver = [tools / "vela-core", "--darwin"]
-        listing = subprocess.check_output([*driver, "--sqlite", bundled], cwd=ROOT, timeout=30, text=True)
-        for sequence in expected:
-            self.assertIn(sequence, listing)
-        self.assertEqual(listing.count("bl vx_sql\n"), 20)
-        self.assertNotIn("vx_sql_", listing)
-        # A general native bridge and user externs must remain unavailable.
+        for mode in ("--sqlite", "--package-ui", "--darwin-native", "--darwin-native-ui"):
+            with self.subTest(mode=mode):
+                listing = subprocess.check_output([*driver, mode, bundled], cwd=ROOT, timeout=30, text=True)
+                for sequence in expected:
+                    self.assertIn(sequence, listing)
+                self.assertEqual(listing.count("bl vx_sql\n"), 20)
+                self.assertNotIn("vx_sql_", listing)
+        # Neither the Linux bridge nor implicit user externs are permitted.
         source.write_text("import sqlite\nextern fn extra() -> u64\nfn main() {}\n")
         bundled.write_text("extern fn vx_external_extra() -> u64\nfn main() {}\n")
         for args in ([*driver, "--native", bundled], [*driver, "--package-ui", bundled],
@@ -124,6 +126,34 @@ class DarwinDriver(unittest.TestCase):
             proc = subprocess.run(args, cwd=ROOT, capture_output=True, timeout=30)
             self.assertNotEqual(proc.returncode, 0)
             self.assertTrue(proc.stderr)
+
+    def test_application_adapter_lowering(self):
+        tools = ROOT / ".build"
+        if platform.system() == "Darwin":
+            tools /= "darwin-arm64"
+        elif platform.machine() == "x86_64":
+            tools /= "x86_64"
+        bundled = self.work / "adapter.vel"
+        bundled.write_text("""
+extern fn vx_external_probe(a:u64, b:u64, c:u64, d:u64, e:u64, f:u64, g:u64, mut data:u8[], input:u64[]) -> Result
+extern fn vx_external_uiWidth() -> u64
+fn main() {
+    data = bytes(1)
+    words = array(1)
+    print(vx_external_probe(1,2,3,4,5,6,7,mut data,words)?)
+    print(vx_external_uiWidth())
+}
+""")
+        for mode in ("--darwin-native", "--darwin-native-ui"):
+            listing = subprocess.check_output([tools / "vela-core", "--darwin", mode, bundled],
+                                              cwd=ROOT, timeout=30, text=True)
+            # Eleven words. The eighth is a pointer passed in x7, followed
+            # by its length and a second pointer/length pair on the stack.
+            self.assertIn("ldr x7, [sp, #80]", listing)
+            for offset in (0, 8, 16):
+                self.assertIn(f"str x9, [sp, #{offset}]", listing)
+            self.assertIn("bl _vx_ext_probe\nadd sp, sp, #208\nbl _vx_darwin_take_result", listing)
+            self.assertIn("bl vx_native_u_uiWidth" if mode.endswith("-ui") else "bl _vx_ext_uiWidth", listing)
 
     @unittest.skipUnless((ROOT / "apps/vela-tokens/report.vel").is_file(), "needs the tokens submodule")
     @unittest.skipUnless(platform.system() == "Darwin" or platform.machine() == "x86_64",

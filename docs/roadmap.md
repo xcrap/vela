@@ -57,8 +57,8 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 
 Porting a larger program to Vela exposed these gaps. With the shared syntax tree in place, we can address them in this order. Constants, enums, exhaustive `match` and source locations for runtime errors are already available.
 
-1. **Small additions.** Add constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`.
-2. **Data types.** Support nested fields with managed values and functions that change records passed with `mut`.
+1. **Small additions.** The standalone compiler supports constant tables of `u64` and `f64` values. Next, produce the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`.
+2. **Data types.** Records now support `mut` parameters and direct array and vector field operations. Lists of records use `vector(Row)`. Nested fields with managed values remain open.
 3. **Later.** Check disjoint mutable ranges for parallel loops. The experimental [`--with-gpu` flag](gpu.md) already runs independent loops over packed arrays on Apple GPUs.
 
 ## Language requests from HTTP and Web

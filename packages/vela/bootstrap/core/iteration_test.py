@@ -97,6 +97,96 @@ fn main() {
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, b"9\n5\n5\nok\n")
 
+    def test_returned_vectors_and_literals(self):
+        path = self.work / "sequences.vel"
+        path.write_text("""
+fn words() -> stringVector { return ["one", "two"] }
+fn values(mut calls: vector) -> vector {
+    push(mut calls, 1)
+    v = vector()
+    push(mut v, 300)
+    other = move v
+    return move other
+}
+fn bytesOut() -> byteVector {
+    v = byteVector()
+    push(mut v, "a")
+    return move v
+}
+fn main() {
+    for word in ["a", "b",] { print(word) }
+    for word in words() { print(word) }
+    for n in [0, 255] { print(n) }
+    calls = vector()
+    for n in values(mut calls) { print(n) }
+    print(calls.len)
+    data = bytesOut()
+    push(mut data, 98)
+    print(data[0])
+    print(data[1])
+}
+""")
+        run = subprocess.run([ROOT / "vela", "run", path, "--self-hosted"],
+                             cwd=ROOT, capture_output=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, b"a\nb\none\ntwo\n0\n255\n300\n1\n97\n98\n")
+
+    def test_vector_results_own_their_values(self):
+        for kind, first, second in (("vector", "317", "21"), ("byteVector", "65", "97"),
+                                    ("stringVector", '"oak"', '"fir"')):
+            with self.subTest(kind=kind):
+                path = self.work / "results.vel"
+                path.write_text(f"""
+fn saved(v: {kind}, ok: bool) -> Result<{kind}> {{
+    if ok {{ return success(v) }}
+    return failure("missing")
+}}
+fn relay(v: {kind}, ok: bool) -> Result<{kind}> {{
+    x = saved(v, ok)?
+    return success(x)
+}}
+fn main() {{
+    v = {kind}()
+    push(mut v, {first})
+    a = relay(v, true)
+    v[0] = {second}
+    b = a.value
+    b[0] = {second}
+    c = a?
+    print(c[0])
+    for x in relay(v, true)? {{ print(x) }}
+    missing = relay(v, false)
+    print(missing.error)
+    d = missing.value
+    push(mut d, {first})
+    print(missing.value.len)
+}}
+""")
+                run = subprocess.run([ROOT / "vela", "run", path, "--self-hosted"],
+                                     cwd=ROOT, capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout.splitlines(), [first.strip('"'), second.strip('"'), "missing", "0"])
+
+    def test_sequence_ownership_and_byte_ranges(self):
+        for kind in ("vector", "stringVector", "byteVector"):
+            for value in ("v", "move v", "(v)"):
+                with self.subTest(kind=kind, value=value):
+                    path = self.work / "borrow.vel"
+                    path.write_text(f"fn escape(mut v: {kind}) -> {kind} {{ return {value} }}")
+                    result = subprocess.run([ROOT / "vela", "check", path, "--self-hosted", "--json"],
+                                            cwd=ROOT, capture_output=True, timeout=60)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertFalse(json.loads(result.stdout)["ok"])
+        self.reject('fn main() { items = ["a", @1] }', "type_mismatch")
+        self.reject("fn main() { data = [1, @256] }", "invalid_constant")
+        self.reject("const big = 300\nfn main() { data = [@big] }", "invalid_constant")
+        self.reject("fn main() { v = vector()\nfor x in @(v) { push(mut v, 3) } }", "borrow_conflict")
+        path = self.work / "dynamic.vel"
+        path.write_text("fn main() { size = 256\ndata = [0, 1, size]\nprint(data[2]) }")
+        run = subprocess.run([ROOT / "vela", "run", path, "--self-hosted"],
+                             cwd=ROOT, capture_output=True, timeout=60)
+        self.assertEqual(run.returncode, 70, run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -77,7 +77,8 @@ permissions:
 jobs:
   apple-silicon:
     runs-on: macos-26
-    timeout-minutes: 20
+    # Includes the native UI, file service and large import graph suites.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,6 +110,10 @@ jobs:
         run: |
           python3 -B packages/vela/bootstrap/core/record_buffers_test.py
           python3 -B packages/vela/bootstrap/core/packed32_test.py
+          python3 -B packages/vela/bootstrap/core/system_test.py
+          python3 -B packages/vela/bootstrap/core/app_ports_test.py
+          python3 -B packages/vela/bootstrap/core/scan_text_test.py
+          python3 -B packages/vela/bootstrap/core/diagnostic_test.py HostedDiagnostics
           python3 -B packages/vela/bootstrap/core/incremental_test.py
           python3 -B packages/vela/bootstrap/core/modelcheck_test.py
           ./vela run examples/properties/main.vel
@@ -123,6 +128,7 @@ jobs:
         run: |
           git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui \
             apps/vela-ledger apps/vela-balance apps/vela-expenses
+          python3 -B tools/darwin/test_native.py
           python3 -B packages/vela-sqlite/tests/sqlite_api.py \
             SQLite.test_sqlite SQLite.test_scan_is_read_only_and_connection_local \
             SQLite.test_batch_same_connection SQLite.test_batch_errors_and_rollback \
@@ -185,6 +191,10 @@ jobs:
         run: |
           python3 -B packages/vela/bootstrap/core/record_buffers_test.py
           python3 -B packages/vela/bootstrap/core/packed32_test.py
+          python3 -B packages/vela/bootstrap/core/system_test.py
+          python3 -B packages/vela/bootstrap/core/app_ports_test.py
+          python3 -B packages/vela/bootstrap/core/scan_text_test.py
+          python3 -B packages/vela/bootstrap/core/diagnostic_test.py HostedDiagnostics
           python3 -B packages/vela/bootstrap/core/incremental_test.py
           python3 -B packages/vela/bootstrap/core/modelcheck_test.py
           ./vela run examples/properties/main.vel

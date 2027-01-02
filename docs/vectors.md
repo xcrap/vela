@@ -20,17 +20,36 @@ fn main() {
 
 This prints `1103` and `1`. Run `./vela run examples/vectors.vel` for a [byte and word example](../examples/vectors.vel).
 
+## Lists of records
+
+Create a list with `rows = vector(Row)`. Pass it to a parameter of type
+`Row[]` for reading or `mut rows: Row[]` for writing. The standalone
+compiler checks the record name, even if another record has identical
+fields. Indexing, assignment, `push`, `pop`, `clear`, `.len` and
+`for row in rows` use the element type. Indexing an empty list traps.
+
+The list owns a snapshot of each row. To edit an entry, bind it to a
+local, edit the local and assign it back. Use a local before borrowing
+a vector inside the row. Mutable iteration, sorting, record lists as
+fields and returning a record list are unsupported. See
+[the draft example](../examples/drafts.vel).
+
+The optional planner used by `--with-gpu` cannot parse a `Row[]`
+parameter yet. A build with such a parameter can warn and fall back
+to the CPU. The example keeps the list local and passes a row's
+`stringVector` field directly to a helper.
+
 ## Checked operations
 
-- `push(mut v, x)` appends one element. `pop(mut v)` removes the last element and returns it as a `u64`. Check `v.len > 0` before popping if the vector might be empty.
+- `push(mut v, x)` appends one element. `pop(mut v)` removes the last element and returns it as a `u64`. Check `v.len > 0` before popping if the vector might be empty. Popping an empty vector stops a standalone program with `cannot pop an empty vector`.
 - Indexes start at zero and must be less than `v.len`. Reading and writing use `v[i]` and `v[i] = x`. Byte writes and appends require values from 0 to 255. An invalid constant is diagnosed when the compiler can prove the error. A failed runtime check or allocation exits with status 70.
 - `for x in v` borrows the vector for reading. `for mut x in v` gives exclusive access through the current element. Both prevent resizing during iteration.
 - Parameters of type `vector` and `byteVector` borrow the collection. Mark both sides of a mutable borrow with `mut`. Use `next = move v` in the declaring block to transfer ownership. The original name becomes invalid. Scope exit and early return free the current allocation once.
-- Vectors are distinct from fixed-length `u64[]` and `u8[]` buffers. The standalone compiler can store a [snapshot in a record](nested-records.md) and return that record. Direct vector returns and vector parameters at the native adapter boundary are unsupported.
+- Vectors are distinct from fixed-length `u64[]` and `u8[]` buffers. The standalone compiler can store a [snapshot in a record](nested-records.md) or return a vector directly. The native adapter boundary does not accept vectors.
 
 ## Code generation
 
-The stack holds a three-word header with the data pointer, length and capacity. Passing its address takes one ABI word. The payload grows geometrically and each size calculation is checked before allocation. The [ARM64 back end](../packages/vela/src/arm/vectors.rs) emits direct loads and stores for scalar operations and calls the [runtime](../packages/vela/src/runtime/vectors.c) only when capacity runs out.
+A three-word header holds the data pointer, length and capacity. A returned vector keeps its header in managed storage. Passing its address takes one ABI word. The payload grows geometrically and each size calculation is checked before allocation. The [ARM64 back end](../packages/vela/src/arm/vectors.rs) emits direct loads and stores for scalar operations and calls the [runtime](../packages/vela/src/runtime/vectors.c) only when capacity runs out.
 
 For a pure range of index appends, the [optimizer](../packages/vela/src/opt/vectors.rs) can check the combined extent once, reserve space and store every item. The same applies to a constant mask on the index when the mask proves byte values fit. A pure wrapping sum of popped values checks the count once and sums that suffix in forward order. Wrapping addition gives the same answer in either direction. A loop with other effects retains its ordinary checked operations.
 
@@ -83,6 +102,30 @@ fn main() {
 - `swapRow(mut table[i], mut v)` exchanges the row and a standalone vector of the same kind, including their lengths and capacities. No elements are copied. With an empty vector, this takes the payload and leaves an empty row.
 - Pass the entire table as `vectors` or `byteVectors` or transfer it with `move`. The table owns every row and releases all remaining allocations at scope exit. Rows cannot be copied, returned or held as local aliases.
 - For a zero-based loop containing a single append of a pure arithmetic expression, the compiler can reserve one suffix and store each value directly. If arithmetic might trap, a byte might exceed 255 or the loop accesses memory, it keeps the ordinary per-append checks.
+
+## Returning vectors
+
+The standalone compiler accepts `vector`, `stringVector` and `byteVector` as return types. Return a fresh vector directly or transfer a local with `return move`. A parameter is borrowed and cannot be moved out of the function.
+
+```vela
+fn names() -> stringVector {
+    return ["Pico", "Flores"]
+}
+
+fn lengths() -> vector {
+    sizes = vector()
+    for name in names() { push(mut sizes, name.len) }
+    return move sizes
+}
+
+fn main() {
+    for size in lengths() { print(size) }
+}
+```
+
+This prints `4` and `6`. A loop evaluates its source once. You can also write `for name in ["Pico", "Flores"]`. A nonempty list of strings creates a `stringVector`. A list of numbers creates a byte buffer. Use `array(n)` to hold values above 255.
+
+A [typed result](typed-results.md) can wrap any of these three vectors. `success(v)` saves an independent copy. Extracting the vector with `.value` or `?` gives the caller its own copy. A failed result has an empty vector.
 
 ## Storage reuse and checked fills
 

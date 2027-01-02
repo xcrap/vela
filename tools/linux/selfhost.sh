@@ -18,8 +18,8 @@ project_imports() (
         shift
         [ ! -L "$file" ] && [ -f "$file" ] || continue
         # The matches contain only the keyword, whitespace and an ASCII
-        # identifier. Match the loader's 128-module limit even on cycles.
-        imports=$(grep -aEo -m 128 '^[[:blank:]]*import[[:blank:]]+[a-zA-Z_][a-zA-Z_0-9]*' <"$file") || [ "$?" = 1 ] || exit 1
+        # identifier. Match the loader's 1024-module limit even on cycles.
+        imports=$(grep -aEo -m 1024 '^[[:blank:]]*import[[:blank:]]+[a-zA-Z_][a-zA-Z_0-9]*' <"$file") || [ "$?" = 1 ] || exit 1
         for name in $imports; do
             case "$name" in
                 import|net|json|linuxsys|ui|scan|builder|hex|modelcheck|taskgroup|fs|flate|regex|batch) continue ;;
@@ -27,7 +27,7 @@ project_imports() (
                 http) continue ;;
             esac
             case "$seen" in *" $name "*) continue ;; esac
-            [ "$count" -lt 128 ] && [ "${#name}" -le 251 ] || continue
+            [ "$count" -lt 1024 ] && [ "${#name}" -le 251 ] || continue
             seen="$seen$name "
             count=$((count + 1))
             # Match the loader's entry-root search. Never substitute a
@@ -254,6 +254,7 @@ vela 0.9.0-dev · standalone compiler
 
   vela run FILE [-- ARGS...]          Build and run a program
   vela build FILE --package ui -o EXE  Link the AppKit package on Apple Silicon
+  vela build|run FILE --native FILE.link  Link trusted adapters (Apple Silicon or Linux x86-64)
   vela build FILE --target wasm32-vela|x86_64-windows-gnu -o FILE  Build a resumable application
   vela build FILE [-o EXE]            Build an executable
   vela build|run FILE --with-gpu      Offer eligible loops to Metal (Apple Silicon)
@@ -326,9 +327,9 @@ HELP
                 echo "expected --package ui on Apple Silicon" >&2; exit 1 ;;
             --sqlite) exec sh "$core_dir/hosted.sh" "$@" ;;
             --native)
-                if [ "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" = Linux:x86_64:0 ]; then
-                    exec sh "$core_dir/hosted.sh" "$@"
-                fi
+                case "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" in
+                    Linux:x86_64:0|Darwin:arm64:*) exec sh "$core_dir/hosted.sh" "$@" ;;
+                esac
                 return 0 ;;
             ''|-o|--) ;;
             --no-foreign)

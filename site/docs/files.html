@@ -154,6 +154,23 @@
 </table></div>
 <p>A mapped file assumes that its bytes stay the same. See <a href="https://github.com/xcrap/vela/blob/main/docs/map.md#when-the-file-changes">when the file changes</a> before you map a file that other programs write.</p>
 <p>To <a href="https://github.com/xcrap/vela/blob/main/docs/streams.md#counting-lines">count lines</a>, use <code>fs.chunks</code> and add <code>scan.count(data, 0, data.len, '\n')</code> for each chunk. Add one more line if the file is nonempty and its last byte is not a line feed. A line can cross any number of chunks.</p>
+<h2 id="update-files"><a href="#update-files">Update files and remove entries</a></h2>
+<p><code>fs.createPrivate(path, data)</code> creates a new file with mode 0600 before the umask. <code>fs.writeAt(path, offset, data)</code> updates an existing regular file without truncating it. Both return the number of bytes written or report an error from writing or closing the file. A write error can leave partial content.</p>
+<p><code>fs.makeFolder(path)</code> creates one directory with mode 0700 before the umask. <code>fs.rename(from, to)</code> can replace an existing entry. <code>fs.info(path)</code> returns the kind, size, modification time, device and inode of the final name. Use trusted parent paths for these calls.</p>
+<p><code>fs.folder(path, use)</code> rejects <code>..</code>, opens each directory without following links and closes it when the callback returns. Inside the callback, use <code>fs.infoAt(fd, name)</code>, <code>fs.removeAt(fd, name)</code> for a file or link, or <code>fs.removeFolderAt(fd, name)</code> for an empty directory. Each takes a single child name. A concurrent rename can change which entry a later removal finds. See the <a href="https://github.com/xcrap/vela/blob/main/docs/streams.md#updating-files-and-removing-entries">file update guide</a>.</p>
+<h2 id="run-a-program"><a href="#run-a-program">Run a program</a></h2>
+<p>On Linux and Apple Silicon, the default compiler provides <code>import system</code>. A project's own <code>system.vel</code> or <code>packages/system/system.vel</code> takes precedence. Pass an executable path and one string per argument.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> system
+
+<span class="keyword">fn</span> main() {
+    args = stringVector()
+    push(<span class="keyword">mut</span> args, <span class="string">&quot;%s\n&quot;</span>)
+    push(<span class="keyword">mut</span> args, <span class="string">&quot;Hello, $USER&quot;</span>)
+    status = system.run(<span class="string">&quot;/usr/bin/printf&quot;</span>, args)?
+    system.exit(status)
+}</code></pre></div>
+<p>This prints <code>Hello, $USER</code> literally. Vela starts the child directly without shell expansion or a <code>PATH</code> search. <code>system.run</code> waits and returns the exit status, including a nonzero status. A failed launch or termination by a signal returns an error.</p>
+<p><code>system.env(name)</code> distinguishes an empty value from a missing variable. <code>system.stderr(line)?</code> writes a line and returns the byte count. <code>system.exit(status)</code> ends the program with a status from 0 through 255. See <a href="https://github.com/xcrap/vela/blob/main/docs/system.md">environment and child processes</a> for limits and error handling.</p>
 <h2 id="filter-a-large-file"><a href="#filter-a-large-file">Filter a large file</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> fs
 <span class="keyword">import</span> scan
@@ -188,6 +205,7 @@
     <span class="call">print</span>(<span class="call">text</span>(totals[<span class="number">0</span>]) + <span class="string">&quot; files, &quot;</span> + <span class="call">text</span>(totals[<span class="number">1</span>]) + <span class="string">&quot; bytes&quot;</span>)
 }</code></pre></div>
 <p>Files arrive in the order of their names. Links are never followed, and a tree that changes during the walk cannot lead outside its root. Use <code>fs.walk</code> for names without contents. The <a href="https://github.com/xcrap/vela/blob/main/docs/walk.md">walking guide</a> lists every filter.</p>
+<p>For strings, use <code>scan.starts</code> and <code>scan.ends</code> to check a prefix or suffix. <code>scan.findText(value, start, needle)</code> returns a byte offset or <code>value.len</code> on a miss. <code>scan.trim</code> removes ASCII whitespace at both ends and <code>scan.lower</code> changes only ASCII capitals. <code>scan.split(value, &quot;,&quot;, mut fields)</code> appends to a <code>stringVector</code> and keeps empty fields. See the <a href="https://github.com/xcrap/vela/blob/main/docs/search.md">search guide</a> for examples.</p>
 <h2 id="match-a-pattern"><a href="#match-a-pattern">Match a pattern</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> regex
 
@@ -259,6 +277,8 @@
 <p>Results arrive in the order of the items, whichever worker finishes first. A worker that crashes costs only its own item. Pass <code>0</code> for automatic scheduling. For long lists the pool starts with up to four workers and can grow to one per core, up to 16, when items take longer. If all the work takes less than about 15 ms, pass <code>1</code> to run it in the caller and save the time of starting processes. The <a href="https://github.com/xcrap/vela/blob/main/docs/batch.md">batch guide</a> covers limits, memory and large results.</p>
 </main>
 <aside><p>On this page</p><a href="#choose-how-to-read-a-file">Choose how to read a file</a>
+<a href="#update-files">Update files and remove entries</a>
+<a href="#run-a-program">Run a program</a>
 <a href="#filter-a-large-file">Filter a large file</a>
 <a href="#walk-a-source-tree">Walk a source tree</a>
 <a href="#match-a-pattern">Match a pattern</a>

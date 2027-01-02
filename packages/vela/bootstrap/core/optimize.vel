@@ -1583,6 +1583,8 @@ fn byteUpdate(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
     adjust = lines[i + 14]
     if !at(adjust, 0, "add x0, x0, #") && !at(adjust, 0, "sub x0, x0, #") { return 0 }
     for j in i..i+6 {
+        // The second access cannot fail once the first has succeeded.
+        if j == i+4 && at(lines[j], 0, "b.hs .LboundsSite") && at(lines[j+7], 0, "b.hs .LboundsSite") { continue }
         if lines[j] != lines[j + 7] { return 0 }
     }
     for j in i..i+6 { push(mut dst, lines[j]) }
@@ -1590,6 +1592,34 @@ fn byteUpdate(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
     for j in i+13..i+16 { push(mut dst, lines[j]) }
     push(mut dst, lines[i + 18])
     return i + 19
+}
+
+// In hosted builds the same vector update has three inline checks.
+// Retain the first position and address only when the index, header
+// and operation match exactly and the RHS cannot change the vector.
+fn locatedVectorUpdate(lines: stringVector, i: u64, mut dst: stringVector) -> bool {
+    if i+29 >= lines.len || lines[i+2] != "ldr x2, [x0]" || lines[i+3] != "cmp x1, x2" ||
+       !at(lines[i+4], 0, "b.hs .LboundsSite") || !at(lines[i+13], 0, "b.hs .LboundsSite") ||
+       lines[i+5] != "ldr x0, [x0, #16]" || lines[i+6] != "add x0, x0, x1, lsl #3" ||
+       lines[i+7] != "mov x0, x1" || lines[i+8] != "str x0, [sp, #-16]!" ||
+       lines[i+16] != "ldr x0, [x0]" || lines[i+19] != "ldr x1, [sp], #16" ||
+       lines[i+20] != lines[i+8] || lines[i+27] != "mov x1, x0" ||
+       lines[i+28] != "ldr x0, [sp], #16" || lines[i+29] != "str x0, [x1]" { return false }
+    for j in i..i+7 {
+        if j != i+4 && lines[j] != lines[j+9] { return false }
+        if j != i && lines[j] != lines[j+20] { return false }
+    }
+    if !at(lines[i], 0, "movz x1, #") && promotedSource(lines[i], "mov x1, x") == ~0 { return false }
+    operand = promotedSource(lines[i+17], "mov x1, x")
+    if promotedSource(lines[i+1], "mov x0, x") == ~0 || operand == ~0 { return false }
+    op = lines[i+18]
+    if op != "add x0, x0, x1" && op != "sub x0, x0, x1" && op != "eor x0, x0, x1" { return false }
+    for j in i..i+7 { push(mut dst, lines[j]) }
+    push(mut dst, "mov x1, x0")
+    push(mut dst, "ldr x0, [x1]")
+    push(mut dst, part(op, 0, op.len - 1) + text(operand))
+    push(mut dst, "str x0, [x1]")
+    return true
 }
 
 // A wrapping word-vector update can keep the first checked address.
@@ -1822,6 +1852,10 @@ fn emit(lines: stringVector) {
             continue
         }
         s = lines[i]
+        if i+2 < lines.len && lines[i+2] == "ldr x2, [x0]" && locatedVectorUpdate(lines, i, mut dst) {
+            skip = i+30
+            continue
+        }
         if i+3 < lines.len && lines[i+3] == "bl vc_vector_slot" && vectorUpdate(lines, i, mut dst) {
             skip = i+22
             continue

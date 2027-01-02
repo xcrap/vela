@@ -1,0 +1,28 @@
+const limits = [256, 4096]
+
+struct Draft {
+    subject: string
+    names: stringVector
+}
+
+fn add(mut draft: Draft, name: string) {
+    if name.len < limits[0] { push(mut draft.names, name) }
+}
+
+fn display(names: stringVector) {
+    for name in names { print(name) }
+}
+
+fn main() {
+    draft = Draft("Guests", ["Ada", "Sam"])
+    rows = vector(Draft)
+    push(mut rows, draft)
+    add(mut draft, "Luz")
+    original = rows[0]
+    print(original.names.len)
+    push(mut rows, draft)
+    for row in rows {
+        print(row.subject)
+        display(row.names)
+    }
+}

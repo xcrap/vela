@@ -194,3 +194,47 @@ comparisons with Rust and Blood. On Apple Silicon the line, output and copy
 loops have NEON or system kernels in `tools/darwin/native/stream.s`. Every other
 target runs the Vela code in `fs_stream.vel`, and
 `packages/vela/tests/io_stream.py` checks that both behave the same.
+
+## Updating files and removing entries
+
+The standalone compiler supports these operations with `import fs`. Each
+returns a `Result`. Propagate errors with `?` or check `.ok` before using
+the value.
+
+| Call | What happens on success |
+| --- | --- |
+| `fs.makeFolder(path)` | Creates one folder with mode 0700 before the process umask. Its parent must exist. Returns zero. |
+| `fs.createPrivate(path, data)` | Exclusively creates a file with mode 0600 before the umask and writes the bytes. Returns their count. |
+| `fs.writeAt(path, offset, data)` | Writes bytes into an existing regular file without truncating it or following a final link. Returns the count. |
+| `fs.rename(from, to)` | Renames a file or directory using the operating system's replacement rules. Returns zero. |
+| `fs.info(path)` | Reports the final entry itself. `Info` has `kind`, `size`, `modified` (Unix seconds), `nanoseconds`, `device` and `inode`. Links have kind `fs.Kind.Other`. |
+
+Both `writeAt` and `createPrivate` report errors from writing or closing
+the file. A failed write may have written a prefix. A failed private write may leave
+a new file. Use a temporary name and rename after success when partial
+content would be a problem. These path operations can traverse intermediate
+links. Use them with a trusted parent.
+
+`fs.folder(path, use)` opens each component without following links and
+rejects `..`. It closes the folder when `use` returns, including on failure.
+Use its descriptor only inside that call. The following example removes
+one file in a trusted cache. An absent file returns an error.
+
+```vela
+import fs
+
+fn prune(folder: u64) -> Result<u64> {
+    item = fs.infoAt(folder, "old.log")?
+    if item.kind != fs.Kind.File { return failure("expected a file") }
+    return fs.removeAt(folder, "old.log")
+}
+
+fn main() { print(fs.folder("cache", prune)?) }
+```
+
+`infoAt`, `removeAt` and `removeFolderAt` take a folder descriptor and a
+single name. Empty names, slashes, `.` and `..` fail. `removeAt` unlinks
+a file or the link itself. `removeFolderAt` removes only an empty directory.
+Both return zero on success. A lookup and a removal are two operations.
+Another writer can replace that name between the two calls. The open parent
+stays fixed, but removal acts on the entry at the time of the call.

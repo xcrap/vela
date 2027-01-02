@@ -4,15 +4,18 @@ import x86
 // Only Linux calls used by the bootstrap and hosted runtimes. Unlisted
 // AArch64 numbers must not accidentally invoke unrelated x86-64 calls.
 fn number(arm: u64) -> u64 {
+    if arm == 34 { return 258 }  // mkdirat
     if arm == 35 { return 263 }  // unlinkat
     if arm == 38 { return 264 }  // renameat
     if arm == 46 { return 77 }   // ftruncate
     if arm == 56 { return 257 }  // openat
     if arm == 57 { return 3 }    // close
+    if arm == 59 { return 293 }  // pipe2
     if arm == 61 { return 217 }  // getdents64
     if arm == 63 { return 0 }    // read
     if arm == 64 { return 1 }    // write
     if arm == 67 { return 17 }   // pread64
+    if arm == 68 { return 18 }   // pwrite64
     if arm == 73 { return 271 }  // ppoll
     if arm == 79 { return 262 }  // newfstatat
     if arm == 80 { return 5 }    // fstat
@@ -39,6 +42,7 @@ fn number(arm: u64) -> u64 {
     if arm == 210 { return 48 }  // shutdown
     if arm == 215 { return 11 }  // munmap
     if arm == 220 { return 56 }  // clone
+    if arm == 221 { return 59 }  // execve
     if arm == 222 { return 9 }   // mmap
     if arm == 242 { return 288 } // accept4
     if arm == 260 { return 61 }  // wait4

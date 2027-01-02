@@ -45,7 +45,7 @@ def setUpModule():
     (WORK / "src/main.vel").write_text(main)
     TOOL = WORK / "cases"
     proc = subprocess.run([ROOT / "vela", "build", WORK / "src/main.vel", "-o", TOOL], cwd=ROOT,
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=dict(os.environ, VELA_RUNTIME_LOCATIONS="1"))
     if proc.returncode:
         raise AssertionError(proc.stdout + proc.stderr)
     RUST = None
@@ -419,6 +419,14 @@ class Edges(Checks):
         self.assertEqual(same[0], same[1])
 
 
+    def compare_engines(self, actual, reference, case):
+        # The reference file is an exact copy of regex.vel. Every reported
+        # line, column, index and length must still agree.
+        if isinstance(reference, tuple) and reference[0] == 70 and reference[2].startswith("reference.vel:"):
+            self.assertRegex(reference[2], r"^reference\.vel:[1-9]\d*:[1-9]\d* index \d+, length \d+\n$")
+            reference = (70, reference[1], "regex.vel:" + reference[2].removeprefix("reference.vel:"))
+        self.assertEqual(actual, reference, case)
+
     def test_damaged_lanes(self):
         """A damaged row or column in any lane of the marking kernel must
         reach the Vela body, which reports it. It must never hang."""
@@ -434,7 +442,7 @@ class Edges(Checks):
             mine = list(pool.map(run, [("regex", n) for n in seeds]))
             reference = list(pool.map(run, [("reference", n) for n in seeds]))
         for seed, a, b in zip(seeds, mine, reference):
-            self.assertEqual(a, b, f"seed {seed}, kind {seed % 12}")
+            self.compare_engines(a, b, f"seed {seed}, kind {seed % 12}")
         for kind in range(12):
             # The Vela body skips a line whose row has any bit above 23, so
             # only the other kinds trap. Kind 8 has no damage.
@@ -452,7 +460,7 @@ class Edges(Checks):
             mine = list(pool.map(run, [("regex", n) for n in seeds]))
             reference = list(pool.map(run, [("reference", n) for n in seeds]))
         for seed, a, b in zip(seeds, mine, reference):
-            self.assertEqual(a, b, f"seed {seed}, kind {seed % 7}")
+            self.compare_engines(a, b, f"seed {seed}, kind {seed % 7}")
         for kind in range(7):
             self.assertIn(70 if kind != 1 else 0, {a[0] for a in reference[kind::7]}, f"kind {kind}")
 
@@ -468,7 +476,7 @@ class Edges(Checks):
             mine = list(pool.map(lambda job: run("regex", job), jobs))
             reference = list(pool.map(lambda job: run("reference", job), jobs))
         for job, a, b in zip(jobs, mine, reference):
-            self.assertEqual(a, b, job)
+            self.compare_engines(a, b, job)
         self.assertEqual({a[0] for a in mine[:10]}, {0})
         self.assertGreater(sum(a[0] == 70 for a in mine), 20)
 

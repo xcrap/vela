@@ -4,7 +4,7 @@ The default [Vela compiler](../packages/vela/bootstrap/core/compiler.vel) builds
 
 On Linux, Vela's assembler and ELF writer build static executables. The [x86-64 linker](../packages/vela/native/x86link.vel) translates the compiler's ARM64 dialect to native instructions and adapts [Linux calls and signal handling](../packages/vela/native/x86linux.vel) at link time. Apple Silicon uses the system assembler, linker and SDK.
 
-Set `VELA_DRIVER=self-hosted` to forbid a reference build. Alternatively, place `--self-hosted` immediately after the source filename. The launcher never retries a failed standalone compilation with the reference compiler. On Apple Silicon, the standalone tools link [SQLite](native.md#sqlite) from the macOS SDK. Linux x86-64 supports SQLite and [explicit native links](native.md#explicit-linking).
+Set `VELA_DRIVER=self-hosted` to forbid a reference build. Alternatively, place `--self-hosted` immediately after the source filename. The launcher never retries a failed standalone compilation with the reference compiler. On Apple Silicon and Linux x86-64, the standalone tools support [SQLite](native.md#sqlite) and [explicit native links](native.md#explicit-linking). On Apple Silicon, the driver selects SQLite from the macOS SDK and accepts `--native app.link` with `--package ui`.
 
 The [reference host](../packages/vela/bootstrap/reference/host.vel) runs in Vela. It links the 45 reference modules with the native compiler and uses [driver.vel](../packages/vela/bootstrap/driver.vel) to plan compilation. Both compiler profiles share the Vela parser, type checker, code generator, optimizer and native tools. The [legacy host](../tools/legacy.sh) is available explicitly for differential tests and features still awaiting a port.
 
@@ -100,7 +100,15 @@ Hosted programs on Apple Silicon use [NEON validation](../tools/darwin/utf8.s) f
 
 The compiler uses seven production parser modules, the shared [native type policy](../packages/vela/bootstrap/layout.vel), a Linux adapter signature table and a [decimal converter](../packages/vela/bootstrap/core/decimal.vel) that rounds binary64 literals to nearest with ties to even. The hosted loader resolves siblings and project-local package entries, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries, nested records, enum matches, scoped functions, floating-point arrays and process-owned sockets. The compiler emits ARM64 instructions for `sqrt` and `popcount`. It accepts hexadecimal byte escapes and checks the range of integer literals in signed contexts, including `Result<i64>` payloads. The runtime supports reactor tasks, timers, background jobs and reusable worker pools.
 
-The direct compiler interface below accepts explicit inputs without package search. Lowering errors can refer to byte offsets in the combined input. The launcher's JSON check uses the package loader to translate those offsets back to the original source location when available. Choose the commands for your host.
+The hosted loader accepts up to 1,024 modules, including the entry file and standard-library dependencies. A single import chain can contain up to 64 modules. A cycle points to the import that closes it. A standard module reserves its prefix followed by an underscore even in files that do not import it. For example, a local module named `batch_cell` conflicts with the `batch_` prefix.
+
+`check`, `check --json`, `build` and `run` map compiler errors back to the original file. Columns start at one and count Unicode characters. The loader replays the bundle with the same native options to reverse edits such as replacing `places.describe` with `places_describe`.
+
+`./vela run` includes source locations for direct array, vector, string and constant-table index checks. A failure such as `other.vel:5:11 index 4, length 3` names the first token of the index expression. Each failure branch selects a message in read-only data. Successful accesses do no location lookup. Checks inside runtime helpers, including borrowed byte views, can still fail without a location.
+
+Saved executables keep the compact runtime messages shared with other targets. Use `VELA_RUNTIME_LOCATIONS=1 ./vela build app.vel -o app` to include the same table as `run`. To get the compact output with `run`, set `VELA_RUNTIME_LOCATIONS=0`. The setting applies when compiling a hosted program. Freestanding and GPU builds omit the table. Compile errors use the original source positions with either setting.
+
+The direct compiler interface below accepts explicit inputs without package search. Lowering errors can refer to byte offsets in the combined input. Choose the commands for your host.
 
 ```sh
 # Linux x86-64

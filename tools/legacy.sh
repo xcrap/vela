@@ -65,7 +65,7 @@ compile_driver() {
     jobs=
     for package in core db server dbserver; do
         (
-            /usr/bin/clang -arch arm64 -O3 -mcpu=native -S -D"VX_${package}" "$source_dir/core.c" -o "$staging/$package.s" &&
+            /usr/bin/clang -arch arm64 -O3 -S -D"VX_${package}" "$source_dir/core.c" -o "$staging/$package.s" &&
             /usr/bin/clang -arch arm64 -c "$staging/$package.s" -o "$staging/$package.o"
         ) &
         jobs="$jobs $!"
@@ -88,6 +88,9 @@ compile_driver() {
 }
 # Clang embeds its Darwin target in every runtime variant. Bootstrap
 # must compare against a seed built with the same target and SDK.
+if [ "$(uname -s)" = Darwin ]; then
+    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+fi
 darwin_key="macos=${MACOSX_DEPLOYMENT_TARGET-} sdk=${SDKROOT-} developer=${DEVELOPER_DIR-}"
 compiler_stale() {
     [ -x "$build/vela" ] || return 0

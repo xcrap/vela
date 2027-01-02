@@ -149,6 +149,18 @@ fn expression(
         state[0] = state[0] + 1
         op = operatorAt(source, tokens, state[0], multiline)
     }
+    // The standalone emitter reads selectors from the original tokens.
+    // Only its validation pass can consume a selector on an expression
+    // here. Tree consumers still require a named base for each field.
+    if state.len == 9 {
+        while op == '.' {
+            if left.height >= 64 { return Parsed(report(mut state, 6, 0), 0) }
+            state[0] = state[0] + 1
+            if takeName(source, tokens, mut state) == 0 { return Parsed(0, 0) }
+            left.height = left.height + 1
+            op = operatorAt(source, tokens, state[0], multiline)
+        }
+    }
     level = precedence(op)
     while level != 0 && level >= minimum {
         if left.height >= 64 { return Parsed(report(mut state, 6, 0), 0) }
@@ -307,6 +319,13 @@ fn wordAtom(
     if suffix == '.' {
         member = takeName(source, tokens, mut state)
         if member == 0 { return Parsed(0, 0) }
+        if state.len == 9 && operatorAt(source, tokens, state[0], multiline) == '[' {
+            state[0] = state[0] + 1
+            inner = expression(source, tokens, mut nodes, mut text, mut state, 0, depth, true)
+            if inner.node == 0 || !needSymbol(source, tokens, mut state, ']') { return Parsed(0, 0) }
+            dotted = dottedName(source, name, member, mut text, mut state)
+            return Parsed(tree.addNode(mut nodes, mut state, tree.kindIndex(), pos, dotted, inner.node), inner.height)
+        }
         if operatorAt(source, tokens, state[0], multiline) == '(' {
             state[0] = state[0] + 1
             dotted = dottedName(source, name, member, mut text, mut state)
@@ -560,7 +579,10 @@ fn loopStatement(
         return tree.addNode(mut nodes, mut state, tree.kindRange(), pos, name, start)
     }
     from = nodes[start * 5 + 1]
-    if (nodes[start * 5] & 255) != tree.kindVar() { return report(mut state, 9, from) }
+    kind = nodes[start * 5] & 255
+    if kind != tree.kindVar() && state.len != 9 {
+        return report(mut state, 9, from)
+    }
     body = block(source, tokens, mut nodes, mut text, mut state, depth + 1)
     if body == 0 { return 0 }
     tree.chainNode(mut nodes, body, tree.retagNode(mut nodes, start, tree.kindSourceName(), from, 0))
@@ -689,6 +711,23 @@ fn vela_parse_syntax(
     constant: bool
 ) -> u64 {
     if state.len != 8 { return 0 }
+    return parseBody(source, tokens, mut nodes, mut text, mut state, constant)
+}
+
+// Standalone validation only. The scratch tree is discarded and the
+// emitter re-reads the source. Never expose this as a legacy flat tree.
+fn vela_check_syntax(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    constant: bool
+) -> bool {
+    if state.len != 9 { return false }
+    return parseBody(source, tokens, mut nodes, mut text, mut state, constant) != 0
+}
+
+fn parseBody(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    constant: bool
+) -> u64 {
     count = tokens.len / 2
     if tokens.len % 2 != 0 || state[0] >= count || tokens[count * 2 - 1] != 0 || source.len >> 31 != 0 {
         return report(mut state, 12, 0)

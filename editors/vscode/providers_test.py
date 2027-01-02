@@ -11,6 +11,15 @@ PATTERNS = GRAMMAR["patterns"]
 SNIPPETS = json.loads((HERE / "snippets/vela.json").read_text())
 
 
+class RecordLists(unittest.TestCase):
+    def test_examples(self):
+        lines = (EXAMPLE.parent / "drafts.vel").read_text().splitlines()
+        for keyword in ("table", "recordlist"):
+            template = next(s["body"] for s in SNIPPETS.values() if s["prefix"] == keyword)
+            text = re.sub(r"\$\{\d+:(\w+)\}|\$0", r"\1", template)
+            self.assertIn(text, [line.strip() for line in lines])
+
+
 class PackedNumbers(unittest.TestCase):
     def test_packed_types_and_calls(self):
         primitive = GRAMMAR["repository"]["primitive"]["match"]

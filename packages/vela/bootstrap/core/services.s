@@ -1,31 +1,61 @@
 // Linux service primitives for trusted runtime/services.vel and sockets.vel.
 // The common descriptor, span and slice guards are provided by linux.sh.
+.section .rodata
+.p2align 3
+    .quad 4
+.Shome_name:
+    .ascii "HOME"
+.p2align 3
+    .quad .Sabsent_end - .Sabsent
+.Sabsent:
+    .ascii "environment variable is not set"
+.Sabsent_end:
 .text
-vc_home:
+.Senvp:
     adrp x9, .Kargs
     ldr x9, [x9, :lo12:.Kargs]
     ldr x10, [x9]
     add x9, x9, x10, lsl #3
     add x9, x9, #16                // envp starts after argv[argc]
 .Shome:
+    ret
+
+vc_home:
+    stp x29, x30, [sp, #-16]!
+    adrp x0, .Shome_name
+    add x0, x0, :lo12:.Shome_name
+    bl vc_processEnvironment
+    ldr x0, [x0]                  // empty text on missing or invalid HOME
+    ldp x29, x30, [sp], #16
+    ret
+
+vc_processEnvironment:
+    stp x0, x30, [sp, #-16]!
+    bl .Senvp
+    ldp x1, x30, [sp], #16
+    ldur x2, [x1, #-8]
+.Senv_next:
     ldr x0, [x9], #8
-    cbz x0, vc_empty
-    ldrb w10, [x0]
-    cmp w10, #72
-    b.ne .Shome
-    ldrb w10, [x0, #1]
-    cmp w10, #79
-    b.ne .Shome
-    ldrb w10, [x0, #2]
-    cmp w10, #77
-    b.ne .Shome
-    ldrb w10, [x0, #3]
-    cmp w10, #69
-    b.ne .Shome
-    ldrb w10, [x0, #4]
-    cmp w10, #61
-    b.ne .Shome
-    add x0, x0, #5
+    cbz x0, .Senv_absent
+    mov x3, #0
+.Senv_compare:
+    cmp x3, x2
+    b.eq .Senv_equal
+    ldrb w4, [x0], #1
+    cbz w4, .Senv_next
+    ldrb w5, [x1, x3]
+    cmp w4, w5
+    b.ne .Senv_next
+    add x3, x3, #1
+    b .Senv_compare
+.Senv_absent:
+    adrp x0, .Sabsent
+    add x0, x0, :lo12:.Sabsent
+    b vc_failure
+.Senv_equal:
+    ldrb w4, [x0], #1
+    cmp w4, #61
+    b.ne .Senv_next
     mov x1, #0
 .Shome_length:
     ldrb w10, [x0, x1]
@@ -33,19 +63,69 @@ vc_home:
     add x1, x1, #1
     b .Shome_length
 .Shome_value:
-    // Validate before exposing the environment as text. Both missing
-    // and invalid HOME produce an empty string.
+    // Validate before exposing the environment as text.
     stp x1, x0, [sp, #-32]!
     str x30, [sp, #16]
     add x0, sp, #8
     orr x0, x0, #0x8000000000000000
     bl vc_as_text
-    ldr x0, [x0]
     ldr x30, [sp, #16]
     add sp, sp, #32
     ret
 
+// Receive one terminated byte string per word in argv, then a final
+// null pointer. Only this call may observe the private pointer table.
+vc_processSpawn:
+    core_length x0, x2
+    core_length x1, x3
+    cbz x2, .Linvalid
+    cmp x3, #2
+    b.lo .Linvalid
+    ldrb w4, [x0]
+    cbz w4, .Linvalid
+    sub x3, x3, #1
+    mov x4, x0
+    mov x5, #0
+.Sargv:
+    cmp x5, x3
+    b.hs .Linvalid
+    str x4, [x1, x5, lsl #3]
+    add x5, x5, #1
+.Sarg_byte:
+    cbz x2, .Linvalid
+    sub x2, x2, #1
+    ldrb w6, [x4], #1
+    cbnz w6, .Sarg_byte
+    cbnz x2, .Sargv
+    cmp x5, x3
+    b.ne .Linvalid
+    str xzr, [x1, x5, lsl #3]
+    stp x29, x30, [sp, #-48]!
+    bl .Senvp
+    mov x2, x9
+    bl .Slaunch
+    tbnz x0, #63, .Slaunch_done
+    // Reap the exact child even if execve failed in it.
+    stp x0, x1, [sp, #16]
+.Slaunch_wait:
+    ldr x0, [sp, #16]
+    add x1, sp, #32
+    mov x2, #0
+    mov x3, #0
+    mov x8, #260
+    svc #0
+    cmn x0, #4
+    b.eq .Slaunch_wait
+    tbnz x0, #63, .Slaunch_done
+    ldr x0, [sp, #24]
+    cbnz x0, .Slaunch_done
+    ldr w0, [sp, #32]
+.Slaunch_done:
+    ldp x29, x30, [sp], #48
+    ret
+
 vc_monotonicClock: b vc_osTime
+vc_fileClose: b vc_osClose
 vc_directoryClose: b vc_osClose
 vc_directoryError: b .Freport
 
@@ -70,7 +150,33 @@ vc_directoryError: b .Freport
 .Sempty_path:
     mov x0, #-2
     ret
+vc_directoryMake:
+    directory_path
+    mov x2, #448                   // mode 0700 before umask
+    invoke 34                      // mkdirat
+vc_directoryRemove:
+    nonnegative_int x0
+    cmp x2, #1
+    b.hi .Linvalid
+    directory_path
+    lsl x2, x2, #9                 // AT_REMOVEDIR or zero
+    invoke 35                      // unlinkat
+vc_fileWriteAt:
+    nonnegative_int x0
+    tbnz x2, #63, .Linvalid
+    mov x3, x2
+    core_source x1, x2
+    cmn x1, x2
+    b.cs .Linvalid
+    invoke 68                      // pwrite64
 vc_directoryOpen:
+    cmp x2, #4
+    b.ne .Sread_open
+    directory_path
+    mov x2, #0x8901                // WRONLY | NOFOLLOW | NONBLOCK | NOCTTY
+    movk x2, #8, lsl #16           // O_CLOEXEC, never create or truncate
+    b .Sopen
+.Sread_open:
     cmp x2, #2
     b.hi .Linvalid
     directory_path

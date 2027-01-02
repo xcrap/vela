@@ -209,16 +209,17 @@ class Primer(unittest.TestCase):
     def test_member_access_codes(self):
         paragraph = next(p for p in PAGE.read_text(encoding="utf-8").split("\n\n") if "`p.name.len`" in p)
         forms = re.findall(r"`([^`]+)`", paragraph)
-        self.assertEqual(forms, ["f().x", "v[0].len", "f()?.len", "syntax_error", "p.name.len", "nested_field"])
-        self.assertIn("standalone compiler accepts `p.name.len`", paragraph)
-        self.assertIn("legacy compiler reports `nested_field`", paragraph)
-        claims = dict.fromkeys(forms[:3], forms[3])
-        claims[forms[4]] = forms[5] if os.getenv("VELA_DRIVER") == "legacy" else None
+        self.assertEqual(forms, ["f().x", "v[0].len", "f()?.len", "p.name.len", "syntax_error", "nested_field"])
+        self.assertIn("standalone compiler accepts", paragraph)
+        self.assertIn("legacy compiler reports", paragraph)
+        legacy = os.getenv("VELA_DRIVER") == "legacy"
+        claims = dict.fromkeys(forms[:3], forms[4] if legacy else None)
+        claims[forms[3]] = forms[5] if legacy else None
         for form, code in claims.items():
             output = "Result" if "?" in form else "P"
             made = 'success("a")' if "?" in form else 'P("a", 1)'
             text = ("struct P { name: string, x: u64 }\n" f"fn f() -> {output} {{ return {made} }}\n"
-                    "fn main() {\np = P(\"a\", 1)\nv = vector()\npush(mut v, p.x)\n" f"print({form})\n}}\n")
+                    "fn main() {\np = P(\"a\", 1)\nv = stringVector()\npush(mut v, p.name)\n" f"print({form})\n}}\n")
             self.assertEqual(self.code(text), code, form)
 
     def test_page_stands_alone(self):

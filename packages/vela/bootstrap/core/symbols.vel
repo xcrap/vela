@@ -264,6 +264,9 @@ fn constant(id: u64, inputs: stringVector, labels: stringVector, meta: u64[], ed
     stop = meta[definition+2]
     begin = constantStart(definition, s, meta)
     i = begin
+    if i < stop && s[i] == '[' {
+        while i < stop && s[i] != ']' { i = skip(s, i+1) }
+    }
     while i < stop {
         if i+1 < stop && s[i] == '/' && s[i+1] == '/' { break }
         if s[i] == 34 || s[i] == 39 {
@@ -282,6 +285,17 @@ fn constant(id: u64, inputs: stringVector, labels: stringVector, meta: u64[], ed
     if raw.len != 0 {
         if raw[0] == 34 { ty = "string" }
         else if raw[0] == 39 { ty = "u64" }
+        else if raw[0] == '[' {
+            first = skip(raw, 1)
+            end = first
+            while end < raw.len && raw[end] > 32 && raw[end] != ',' && raw[end] != ']' && raw[end] != '/' {
+                end = end + 1
+            }
+            item = diagnostic.part(raw, first, end)
+            ty = "u64[]"
+            if contains(item, ".") || ((contains(item, "e") || contains(item, "E")) &&
+               !contains(item, "0x") && !contains(item, "0X")) { ty = "f64[]" }
+        }
         else if raw == "true" || raw == "false" { ty = "bool" }
         else if raw[0] - '0' <= 9 || raw[0] == '-' {
             ty = "u64"

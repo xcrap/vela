@@ -25,7 +25,7 @@ Run `./vela run examples/results/main.vel` to try the [example](../examples/resu
 - Use `.ok` to check a stored result before using `.value`. A successful result has an empty `.error`. On failure the inactive value contains zero numbers, false booleans, empty strings and the first case of an enum, including in struct fields. A call returning a result must be handled or explicitly propagated.
 - Result strings and struct fields follow ordinary Vela value semantics. Copying a result preserves its text even after reassigning the original. Propagation releases temporaries and locals before transferring the owned error. It never converts the success payload.
 - `./vela map examples/results/main.vel --json` shows imported record names in signatures and type dependencies. The index normalizes `Result<string>` to `Result`.
-- Standalone record payloads can hold [array and vector snapshots](nested-records.md). These fields are empty on failure. Direct mutable buffer and dictionary payloads, nested results and result fields inside a struct are unsupported. Native adapters use the [two-string Result ABI or a checked word](native.md) for `Result` and `Result<u64>` respectively.
+- The standalone compiler supports [vector payloads](vectors.md#returning-vectors) and [array and vector fields in records](nested-records.md). For `Result<vector>`, `Result<stringVector>` and `Result<byteVector>`, `success(v)` saves a snapshot and extraction gives the caller an independent vector. Failure leaves an empty vector. Direct array and dictionary payloads, nested results and result fields inside a struct are unsupported. Native adapters use the [two-string Result ABI or a checked word](native.md) for `Result` and `Result<u64>` respectively.
 
 ## Internal calling convention
 

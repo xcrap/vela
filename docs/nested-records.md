@@ -25,9 +25,36 @@ fn main() {
 
 ## Size and ownership
 
-Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. The standalone compiler accepts up to 32 words after counting the fields of any nested record. The inner record can contain numbers, booleans and enums. Use `box.point.x` to read or update a nested field.
+Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only by default. To change the caller's record, put `mut` on both the parameter and the argument.
 
-An outer field can own an array, `vector`, `stringVector` or `byteVector`. The constructor and field assignment save a private copy. Use `items = row.items` to get an independent buffer for editing, then `row.items = items` to replace the field. Read `row.items.len` without copying. A field can also store a string or an immutable `Blob`. A named inner record can contain only scalar values. Further nesting, dictionaries and tables of vectors are unsupported.
+The standalone compiler accepts up to 32 words including nested records. An inner record can contain numbers, booleans and enums. Use `box.point.x` to read or update a nested field. An outer field can also hold a string, an immutable `Blob`, an array, a `vector`, a `stringVector` or a `byteVector`. Further nesting, dictionaries and tables of vectors are unsupported.
+
+## Editing a record in place
+
+```vela
+struct Draft {
+    subject: string
+    names: stringVector
+}
+
+fn update(mut d: Draft, title: string) {
+    d.subject = title
+    push(mut d.names, "Rui")
+}
+
+fn main() {
+    draft = Draft("Notes", stringVector())
+    old = draft
+    update(mut draft, "Minutes")
+    print(draft.subject)
+    for name in draft.names { print(name) }
+    print(old.names.len)
+}
+```
+
+This prints `Minutes`, `Rui` and `0`. The call borrows `draft` exclusively. Appending through the field grows its existing vector. A constructor, assignment to a field or assignment such as `old = draft` saves an independent value. Likewise, `items = row.items` gives you a separate buffer.
+
+Read and write elements directly with `draft.names[0]` and `draft.names[0] = "Ana"`. You can also pass a field to a matching collection parameter, as in `add(mut draft.names, "Ana")`. A mutable loan reserves the whole record for that call. A loop over a field prevents changing the record until the loop ends. For numeric elements, `for mut x in row.items` allows changes through `x` during the loop. Replace strings by index outside the loop.
 
 ## A packed buffer in a record
 
@@ -63,4 +90,4 @@ To return arrays and vectors together with an error, use a record as the payload
 
 An array or vector field uses one word in the record. Its elements live separately. The standalone compiler counts each field in a nested record toward the 32-word limit. For example, two four-word points and an ID use nine words. The C interface has a separate [set of supported types](library.md).
 
-The legacy compiler uses an eight-word inline layout, requires scalar nested fields and does not support these buffer fields. The [standalone regression tests](https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/core/record_buffers_test.py) cover the 32-word boundary, independent copies, loans and invalid ranges.
+The legacy compiler uses an eight-word inline layout, requires scalar nested fields and does not support these buffer fields or mutable record parameters. The [standalone regression tests](https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/core/record_buffers_test.py) cover the 32-word boundary, independent copies, loans and invalid ranges.
