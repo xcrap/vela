@@ -87,7 +87,7 @@ def cases(ctx):
     rng = random.Random(11)
     log, tsv = rows(rng, 8 * MB if full else MB), table(rng, 8 * MB if full else MB)
     vela, rust, blood = (ctx.bin / f"stream_{n}" for n in ("vela", "rust", "blood"))
-    native = ("vela", "vela blocks", "vela print", "rust std", "rust tuned", "blood std", "blood tuned")
+    native = ("vela", "vela blocks", "vela chunks", "vela print", "rust std", "rust tuned", "blood std", "blood tuned")
     found = []
     tail = b"no newline at the end"
     for name, copies in (("50MB", 6), ("1GB", 128)) if full else (("2MB", 2),):
@@ -96,6 +96,7 @@ def cases(ctx):
         count = log.count(b"\n") * copies + 1
         found.append(Case(f"count lines {name}", {
             "vela": [vela, "count", path], "vela blocks": [vela, "countBlocks", path],
+            "vela chunks": [vela, "countChunks", path],
             "rust std": [rust, "std", "count", path], "rust tuned": [rust, "tuned", "count", path],
             "blood std": [blood, "std", "count", path], "blood tuned": [blood, "tuned", "count", path],
             "wc -l": ["/usr/bin/wc", "-l", path],

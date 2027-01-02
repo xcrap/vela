@@ -173,6 +173,38 @@ BODIES = {"findBytes": "modelFind", "findByte": "modelFindByte", "findLast": "mo
           "countByte": "modelCount", "lineLengths": "modelLineLengths", "equalBytes": "modelEqual"}
 
 
+class Count(unittest.TestCase):
+    def test_dense_views(self):
+        # Exercise every tail length around a reduction of 251 groups of
+        # 64 bytes. All lanes match, including just outside the view.
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "count.vel"
+            path.write_text("""import scan
+
+fn check(data: u8[]) {
+    n = data.len
+    if scan.count(data, 0, n, 10) != n { fail("dense") }
+    if scan.count(data, 0, n + 1, 10) != 0 { fail("past end") }
+    if scan.count(data, n, 0, 10) != 0 { fail("reversed") }
+    if scan.count(data, 0, n, 266) != 0 { fail("wide byte") }
+}
+
+fn main() {
+    data = heap(131072 + 80)
+    for i in 0..data.len { data[i] = 10 }
+    for n in 0..65 {
+        start = 1 + n % 15
+        check(view(data, start, n))
+        check(view(data, start, 251 * 64 - 1 + n))
+        check(view(data, start, 131072 - 1 + n))
+    }
+    print("ok")
+}
+""")
+            run = subprocess.run([ROOT / "vela", "run", path], cwd=ROOT, capture_output=True, timeout=120)
+            self.assertEqual((run.returncode, run.stdout), (0, b"ok\n"), run.stderr)
+
+
 @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64",
                      "requires native Apple Silicon")
 class Kernels(unittest.TestCase):

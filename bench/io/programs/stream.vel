@@ -31,6 +31,19 @@ fn countBlock(data: u8[], mut state: u64[]) -> Result<bool> {
     return success(true)
 }
 
+// A line can cross any number of chunks. Only the last byte of the file
+// tells us whether to add one more line to the number of line feeds.
+fn countChunks(path: string) -> Result<u64> {
+    state = array(2)
+    size = fs.chunks(path, 131072, mut state, fn[](data, mut totals) {
+        totals[0] = totals[0] + scan.count(data, 0, data.len, '\n')
+        totals[1] = data[data.len - 1]
+        return success(true)
+    })?
+    if size != 0 && state[1] != '\n' { return success(state[0] + 1) }
+    return success(state[0])
+}
+
 fn addBlock(data: u8[], mut state: u64[]) -> Result<bool> {
     sum = state[0]
     at = 0
@@ -99,6 +112,7 @@ fn main() {
     mode = arg(1)
     state = array(1)
     if mode == "count" { print(fs.lines(arg(2), mut state, nothing)?) }
+    else if mode == "countChunks" { print(countChunks(arg(2))?) }
     else if mode == "countBlocks" {
         fs.blocks(arg(2), 131072, mut state, countBlock)?
         print(state[0])

@@ -26,6 +26,8 @@ fn main() {
 
 `contains(value, needle)` answers the same question for two strings. The [byte guide](bytes.md) lists every `scan` function and what it returns for an empty or invalid range.
 
+For a count alone, `scan.count(data, 0, data.len, '\n')` counts line feeds in one pass. The [streaming example](streams.md#counting-lines) handles files of any size, including a final line without a line feed.
+
 ## How it works
 
 The Vela bodies in `packages/vela/src/runtime/managed.vel` define each result. They run on every platform. On Apple Silicon `tools/darwin/native/search.s` takes over at the first instruction of the same functions, and calls of `contains` go to the same search.

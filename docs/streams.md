@@ -52,6 +52,31 @@ array of any length.
 A line costs no allocation. Use `fs.blocks` if the work is a search or a sum
 over bytes, because one scan then covers many lines.
 
+### Counting lines
+
+When only the count matters, use `fs.chunks` and [`scan.count`](search.md).
+Count the line feeds in each chunk, then add one if the file ends with an
+unterminated line. A line can span any number of chunks. This keeps memory
+constant even when a single line is larger than 64 MiB.
+
+```vela
+import fs
+import scan
+
+fn main() {
+    state = array(2)
+    size = fs.chunks(arg(1), 131072, mut state, fn[](data, mut totals) {
+        totals[0] = totals[0] + scan.count(data, 0, data.len, '\n')
+        totals[1] = data[data.len - 1]
+        return success(true)
+    })?
+    if size != 0 && state[1] != '\n' { state[0] = state[0] + 1 }
+    print(state[0])
+}
+```
+
+Every chunk is nonempty. An empty file makes no calls and prints zero.
+
 ### Without a handler
 
 A closure captures text, numbers, booleans and enums. To search with a record

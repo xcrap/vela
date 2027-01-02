@@ -208,6 +208,26 @@ class Lines(Stream, unittest.TestCase):
         self.run_all("busy", self.file(data))
 
 
+class CountLines(Stream, unittest.TestCase):
+    """Run the chunk counter with and without the scan.count kernel."""
+    source, kernel, label = ROOT / "bench/io/programs/stream.vel", "search.s", b"Ncount"
+
+    def test_count_chunks(self):
+        for data in (b"", b"\n", b"a", b"\n\n", b"a\r\nb\0\xff", b"\xff\n\x80\n",
+                     b"\n" * (2 * WINDOW + 63), b"z" * (3 * WINDOW + 1)):
+            self.check_count(data)
+        for n in (WINDOW - 1, WINDOW, WINDOW + 1):
+            self.check_count(b"x" * n)
+            self.check_count(b"x" * (n - 1) + b"\n")
+            self.check_count(b"x" * n + b"\n\ntail")
+
+    def check_count(self, data):
+        with self.subTest(length=len(data), tail=data[-8:]):
+            expected = b"%d\n" % len(lines(data))
+            self.assertEqual(self.run_all("countChunks", self.file(data))[1], expected)
+            self.assertEqual(self.run_all("countChunks", "/dev/stdin", input=data)[1], expected)
+
+
 class Files(Stream, unittest.TestCase):
     def test_stop_and_failure(self):
         data = b"one\ntwo\nthree\nfour"

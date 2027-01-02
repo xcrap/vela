@@ -140,7 +140,7 @@
 </tr>
 <tr>
 <td><code>fs.chunks(path, size, mut state, each)</code></td>
-<td>Pieces of exactly <code>size</code> bytes.</td>
+<td>Pieces of <code>size</code> bytes, with a shorter final piece if needed.</td>
 </tr>
 <tr>
 <td><code>fs.map(path)</code></td>
@@ -153,6 +153,7 @@
 </tbody>
 </table></div>
 <p>A mapped file assumes that its bytes stay the same. See <a href="https://github.com/xcrap/vela/blob/main/docs/map.md#when-the-file-changes">when the file changes</a> before you map a file that other programs write.</p>
+<p>To <a href="https://github.com/xcrap/vela/blob/main/docs/streams.md#counting-lines">count lines</a>, use <code>fs.chunks</code> and add <code>scan.count(data, 0, data.len, '\n')</code> for each chunk. Add one more line if the file is nonempty and its last byte is not a line feed. A line can cross any number of chunks.</p>
 <h2 id="filter-a-large-file"><a href="#filter-a-large-file">Filter a large file</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> fs
 <span class="keyword">import</span> scan
