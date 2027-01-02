@@ -321,9 +321,11 @@ def find_work(options, built, folder):
         tried.append({"work_before_ms": length, "unequal": reason, "runs": runs})
         ready, used = report.middles(runs, lambda run: run["ready_ghz"]), report.middles(runs, report.cpu_clock)
         loops = report.middles(runs, lambda run: run["samples"][0]["wall_ns"])
+        starts = sorted(run["ready_ghz"] for run in runs)
         print(f"{length} ms of work, {turn.REST} s of rest against none: {ready['rested']:.2f} and {ready['direct']:.2f} GHz "
               f"before the start, {used['rested']:.2f} and {used['direct']:.2f} GHz in the program, its loop took "
-              f"{loops['rested'] / 1e6:.3f} and {loops['direct'] / 1e6:.3f} ms, load average {os.getloadavg()[0]:.1f}: " +
+              f"{loops['rested'] / 1e6:.3f} and {loops['direct'] / 1e6:.3f} ms, all starts at {starts[0]:.2f} to "
+              f"{starts[-1]:.2f} GHz, load average {os.getloadavg()[0]:.1f}: " +
               (f"not enough, {reason}" if reason else "enough"))
         if not reason:
             enough = length
