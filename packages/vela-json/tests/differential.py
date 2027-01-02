@@ -272,6 +272,14 @@ PLANTED = [
     ("word_of_the_caller", "portableStreamBytes", "ldur x9, [x1, #-8]; cmp x9, #17; b.lo 1f; str xzr, [x1, #128]; 1:", r"state\[16\]"),
 ]
 
+# The end of stream_number_near in stream.s. If a number begins where the kernel
+# expects it, the kernel goes on from there and does not wait for the offset.
+SHORTCUT = """    cmp x10, x14
+    b.ne 9f
+    mov x10, x14
+9:  ldrb w11, [x0, x10]
+"""
+
 # u64 call(fn, args[8], result[2]). The record at sp is the process entry that
 # the collector expects, then the caller's registers. Every register that a
 # Vela function must preserve holds a known value during the call.
@@ -1078,11 +1086,13 @@ class Differential(unittest.TestCase):
         if sys.platform != "darwin" or os.uname().machine != "arm64":
             raise unittest.SkipTest("the kernels need Apple Silicon")
         if cls.built:
+            cls.work = cls.built.resolve()
             cls.probe = Probe(cls.built / "probe", *json.loads((cls.built / "names.json").read_text()))
             return
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
-        cls.probe = Probe(*build(cls.root, work.name))
+        cls.work = Path(work.name).resolve()
+        cls.probe = Probe(*build(cls.root, cls.work))
 
     def setUp(self):
         self.problems = []
@@ -1172,6 +1182,49 @@ class Differential(unittest.TestCase):
                 with self.subTest(name):
                     run = subprocess.run([program, "fuzz", "1", "0", "300", name], capture_output=True, text=True)
                     self.assertRegex(run.stdout, rf"(?m)^FAIL {name} .*\n  .*({report})")
+
+    def beside(self, new=None, *arguments):
+        """Link beside.c to the kernels of the probe and run it. With new text,
+        put that in the place of SHORTCUT first."""
+        clang = ["/usr/bin/clang", "-arch", "arm64"]
+        with tempfile.TemporaryDirectory() as temp:
+            temp, kernels = Path(temp).resolve(), self.work / "k.o"
+            if new:
+                text = (self.work / "k.s").read_text()
+                if text.count(SHORTCUT) != 1:
+                    if self.root != ROOT:
+                        self.skipTest("no stream_number_near in this tree")
+                    self.fail("stream_number_near in stream.s has changed, bring SHORTCUT in line with it")
+                (temp / "k.s").write_text(text.replace(SHORTCUT, new))
+                kernels = temp / "k.o"
+                subprocess.run([*clang, "-c", temp / "k.s", "-o", temp / "k0.o"], check=True)
+                subprocess.run([*clang, "-r", "-nostdlib", f"-Wl,-exported_symbols_list,{self.work / 'k.exports'}",
+                                temp / "k0.o", self.work / "abi.o", "-o", kernels], check=True)
+            subprocess.run([*clang, "-O2", "-Wall", "-Wextra", "-Werror", "-I", self.work, HERE / "beside.c",
+                            kernels, self.work / "v.o", "-o", temp / "beside"], check=True)
+            return subprocess.run([temp / "beside", *arguments], capture_output=True, text=True, errors="replace")
+
+    def test_text_beside_the_stack(self):
+        """Texts next to the stack of a kernel and 2^32 bytes away from it. No
+        other test notices if only 32 bits are compared."""
+        if not {"portableStream", "portableStreamBytes", "streamBytes"} <= set(self.probe.names):
+            self.skipTest("no json.streamBytes in this tree")
+        run = self.beside()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        calls, accepted = map(int, re.search(r"^calls=(\d+) accepted=(\d+)$", run.stdout, re.M).groups())
+        self.assertGreater(accepted, calls // 2)
+        for old, new in ("cmp x10, x14", "cmp w10, w14"), ("[x0, x10]", "[x0, x14]"):
+            with self.subTest(new):
+                run = self.beside(SHORTCUT.replace(old, new))
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, "^different: ")
+
+    def test_first_number_shortcut(self):
+        """The kernel still goes on from where it expects the first number of a
+        short text, as a document and in an array. Otherwise only the time
+        would show it."""
+        run = self.beside(SHORTCUT.replace("    mov x10", "    brk #(1248 + \\skip)\n    mov x10"), "taken")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_stream(self):
         """Columns of one item, and every token as the place to resume.
