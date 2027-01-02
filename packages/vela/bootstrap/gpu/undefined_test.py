@@ -125,7 +125,8 @@ class Reader(unittest.TestCase):
         for line in ("int(long(v_a[at]) >> 63)", "int(long(v_a[at]) >> 32)", "int(long(v_a[at]) % 2147483648l)", "int(long(v_a[at]) / 4294967296l)", "-int(v_a[at] >> 33)"):
             with self.subTest(line):
                 self.assertEqual(read(f"v_a[at] = ulong({line});").problems, [])
-        for lines in ((end, size, positive.replace("1ul", "0ul"), "v_a[at] = 7ul / end_i;"), (end, positive, "v_a[at] = 7ul / uint(end_i);"), ("v_a[at] = ulong(int(long(v_a[at]) >> 31));",), ("v_a[at] = ulong(int(long(v_a[at]) / 4294967295l));",), ("v_a[at] = ulong(int(v_a[at] >> 32));",), (s,), (s, small), (small, "v_a[at] = ulong(-long(args[3]));"), (small, s, "v_a[at] = ulong(v_s * 2048);"), (small, s, "v_a[at] = ulong(v_s * v_s);"), (small.replace("1048576", "2147483648"), s, "v_a[at] = ulong(-v_s);"),
+        for lines in ((end, "v_a[at] = ulong(uint(end_i));"), (end, size.replace("1073741824", "4294967296"), "v_a[at] = ulong(uint(end_i));"),
+                      (end, size, positive.replace("1ul", "0ul"), "v_a[at] = 7ul / end_i;"), ("v_a[at] = ulong(int(long(v_a[at]) >> 31));",), ("v_a[at] = ulong(int(long(v_a[at]) / 4294967295l));",), ("v_a[at] = ulong(int(v_a[at] >> 32));",), (s,), (s, small), (small, "v_a[at] = ulong(-long(args[3]));"), (small, s, "v_a[at] = ulong(v_s * 2048);"), (small, s, "v_a[at] = ulong(v_s * v_s);"), (small.replace("1048576", "2147483648"), s, "v_a[at] = ulong(-v_s);"),
                       (small, s, "v_a[at] = ulong(7 / v_s);"), (small, s, "v_a[at] = 7ul / ulong(v_s + 1048577 - 1);"), (end, "v_a[at] = 7ul / (end_i + 1ul);"),
                       (end, size, "v_a[at] = 7ul / (end_i - 1ul);"), (end, size, "if (at > 3u) {", "const ulong end_i = v_a[at];", "v_a[at] = 7ul / (end_i + 1ul);", "}"),
                       (end, "if (at > 3u) {", size, "}", "v_a[at] = 7ul / (end_i + 1ul);")):

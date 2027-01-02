@@ -49,6 +49,8 @@ LIMITS = {"vela_near": (-2**16, 2**16)}
 # or x + a is, which leaves a signed number between -a and b - a. Others say
 # what a word is at least.
 START = re.compile(r"if \((args\[\d+\]|\w+)(?: \+ (?P<a>\d+)ul)? (?P<op>[<>]) (?P<b>\d+)ul\) return false;")
+# The length of an array or the end of a loop, as the quick version names them.
+SIZE = re.compile(r"(len|end|from)_\w")
 BUILTIN = {"popcount": None, "min": None, "max": None, "subsat": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
 
 
@@ -516,12 +518,16 @@ class Reader:
 
     def call(self, name, inputs):
         if name in TYPES:
+            size = self.tokens[self.at - 1][1] == ")" and SIZE.match(self.tokens[self.at - 2][1]) and self.tokens[self.at - 3][1] == "("
             if len(inputs) != 1:
                 raise Unknown(f"{self.name}: unknown conversion: {self.line()}")
             self.becomes(name, inputs[0])
             if self.quick and name == "int" and WIDTH.get(inputs[0].type) == 64:
                 # Metal defines this, but the number would be another one.
                 self.signed("cuts a number off", Value(name, range=inputs[0].range, changes=inputs[0].changes))
+            if self.quick and name == "uint" and size and (inputs[0].range is None or not holds("uint", inputs[0].range)):
+                # No array on a Mac for tests is long enough to show this.
+                self.complain("cuts a size off")
             # The literal inside ulong(5u), if the type holds it as well.
             word = inputs[0].literal
             return Value(name, word if word is not None and name in WIDTH and 0 <= word < 1 << (WIDTH[name] - 1) else None,

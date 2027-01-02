@@ -11,7 +11,10 @@ exactly its length, and lengths, limits, scalars and elements are often at the
 edge of their type. It needs no GPU.
 
 A kernel with a quick version also runs without it on the same values, and both
-must store the same. The programs are those of order_test.py.
+must store the same. The quick version trusts one test at its start instead of
+testing each index. So in many runs an array is as short as this test accepts.
+If a bound there is too low by one, the kernel reads behind this array. The
+programs are those of order_test.py.
 """
 from pathlib import Path
 import os
@@ -21,7 +24,6 @@ import tempfile
 import unittest
 
 import order_test
-import undefined
 import undefined_test
 
 LIBRARY = undefined_test.LIBRARY.replace("#include <cmath>\n", """#include <cmath>
@@ -65,12 +67,13 @@ static ulong below(ulong n) { return any() % n; }
 static ulong turns;
 static void tick() { if (++turns > 20000) throw 0; }
 static bool wild, checked_only;
-static ulong extent, quick;
+static ulong extent, quick, shortest;
 // The largest numbers that some quick version accepts, see edges below.
 static const ulong edges[] = {EDGES};
 static ulong number(int width) {
     if (!wild || below(2)) return below(2) ? below(4) : extent + below(3) - (extent != 0);
-    const ulong near = (below(3) ? 1ul << below(width) : edges[below(sizeof edges / sizeof *edges)]) + below(3) - 1;
+    const ulong kind = below(4);
+    const ulong near = (kind > 1 ? 1ul << below(width) : kind ? below(16) : edges[below(sizeof edges / sizeof *edges)]) + below(3) - 1;
     const ulong x = below(3) ? near : 0ul - near;
     return width == 64 ? x : x & ((1ul << width) - 1);
 }
@@ -106,6 +109,9 @@ template <typename T> struct Array {
 KERNEL = re.compile(r"^// (\w+)\nkernel void (vela_k(\d+))\((.*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 ARRAY = re.compile(r"^ *(const )?device (\w+) \*(v_\w+) \[\[buffer", re.M)
 MANY = 400  # runs for each kernel
+LONGEST = 400  # elements of an array whose shortest length is looked for
+# What a quick version tests before it does anything else.
+QUICK = r"^static bool quick_%s\(.*\)\n\{\n((?:    const ulong \w+ = args\[\d+\];\n|    if \(.*\) return false;\n)+)"
 
 
 def scalar(body, n):
@@ -137,7 +143,7 @@ def limits_of(vela, number, grid):
     return split(vela[call.end():])[1:5 if grid else 3]
 
 
-def driver(kernel, vela):
+def driver(kernel, vela, source):
     """A function that runs one kernel on new values, with and without its quick version."""
     place, name, number, head, body = kernel.groups()
     grid = "uint2 at" in head
@@ -153,24 +159,49 @@ def driver(kernel, vela):
     else:
         limits = limits_of(vela, number, grid)
     limits = dict(enumerate(limits, 1))
-    text = [f"static int run_{name}() {{", "    ulong args[40] = {};"]
+    tests = re.search(QUICK % name.removeprefix("vela_"), source, re.M)
+    text = [f"static bool starts_{name}(const ulong *args)\n{{\n{tests[1] if tests else ''}    return true;\n}}",
+            f"static int run_{name}() {{", "    ulong args[40] = {};"]
     for n in sorted({int(n) for n in re.findall(r"args\[(\d+)\]", body)} - set(limits)):
         if not re.search(rf"len_\w+ = args\[{n}\]", body):
             text.append(f"    args[{n}] = {scalar(body, n)};")
-    for metal, v, _ in arrays:
+    measured, elements = {}, {}
+    for _, v, _ in arrays:
         # The program makes one slot for each total, and the kernel relies on it.
-        text.append(f"    Array<{metal}> {v}({'8' if 'gpuTotals' in v else 'extent' if fitting else 'size()'});")
+        # If the kernel uses nothing but the length of an array, it may be any
+        # length. Such an array has no elements here.
+        unread = not fitting and not re.search(rf"\b{v}\b", re.sub(r"if \(quick_.*", "", body))
+        elements[v] = "0" if unread else f"n{v}"
+        text.append(f"    ulong n{v} = {'8' if 'gpuTotals' in v else 'extent' if fitting else 'size()'};")
+        if unread:
+            text.append(f"    if (wild && below(2)) n{v} = edges[below(sizeof edges / sizeof *edges)] + below(3) - 1;")
         found = re.search(rf"len_{v[2:]} = args\[(\d+)\]", body)
         if found:
-            text.append(f"    args[{found[1]}] = {v}.count;")
+            if not unread:
+                measured[v] = found[1]
+            text.append(f"    args[{found[1]}] = n{v};")
     for low in sorted(limits)[::2]:
         named = re.fullmatch(r"(\w+)\.len", limits[low + 1])
         known = named and f"v_{named[1]}" in [v for _, v, _ in arrays]
         first = f"{limits[low]}ul" if limits[low].isdecimal() else "0"
-        text += [f"    args[{low + 1}] = {f'v_{named[1]}.count' if known else 'extent' if fitting else 'limit()'};",
+        text += [f"    args[{low + 1}] = {f'nv_{named[1]}' if known else 'extent' if fitting else 'limit()'};",
                  # A piece of a loop starts later than the loop, but never earlier.
                  f"    args[{low}] = {'0' if limits[low] == '0' else f'{first} + (below(3) ? 0 : below(extent + 1))'};",
                  f"    if (args[{low}] >= args[{low + 1}]) return 0;"]
+        if known:
+            measured.pop(f"v_{named[1]}", None)
+    if tests and not fitting:
+        # Find the shortest arrays that the quick version accepts.
+        text += ["    if (below(4)) {"]
+        for v, at in measured.items():
+            text += [f"        const ulong old{v} = args[{at}];", f"        args[{at}] = {LONGEST};"]
+        text += [f"        if (starts_{name}(args)) {{"]
+        for v, at in measured.items():
+            text += [f"            if (below(8)) for (args[{at}] = 0; !starts_{name}(args);) args[{at}]++;",
+                     f"            shortest += args[{at}] != 0 && args[{at}] != {LONGEST};"]
+        text += ["        } else {", *(f"            args[{at}] = old{v};" for v, at in measured.items()), "        }"]
+        text += [f"        n{v} = args[{at}];" for v, at in measured.items()] + ["    }"]
+    text += [f"    Array<{metal}> {v}({elements[v]});" for metal, v, _ in arrays]
     call = f"{name}(args, &fault, {''.join(v + '.data, ' for _, v, _ in arrays)}{'uint2(x, y)' if grid else 'x'});"
     row, column = ("args[2] - args[1]", "args[4] - args[3]") if grid else ("1ul", "args[2] - args[1]")
     text += ["    atomic_uint fault{0}, other{0};", "    const auto all = [&](atomic_uint &fault) {", "        turns = 0;",
@@ -204,12 +235,12 @@ def program(source, vela):
     main = ["int main() {"]
     for kernel in kernels:
         name = kernel[2]
-        main += ["    {", "        int found[4] = {};", "        quick = 0;", f"        for (int i = 0; i < {MANY}; i++) {{",
+        main += ["    {", "        int found[4] = {};", "        quick = shortest = 0;", f"        for (int i = 0; i < {MANY}; i++) {{",
                  "            wild = i & 1;", "            extent = i % 7 ? below(12) : below(70);", f"            const int got = run_{name}();",
                  f'            if (got < 0) {{ printf("{name} quick version differs in run %d\\n", i); return 1; }}', "            found[got]++;", "        }",
-                 f'        printf("{name} %d %d %d %lu\\n", found[1], found[2], found[3], quick);', "    }"]
+                 f'        printf("{name} %d %d %d %lu %lu\\n", found[1], found[2], found[3], quick, shortest);', "    }"]
     frame = FRAME.replace("EDGES", ", ".join(f"{x}ul" for x in edges(source)))
-    return text[:at] + frame + text[at:] + "\n".join(driver(kernel, vela) for kernel in kernels) + "\n".join([*main, "}\n"]), [kernel[2] for kernel in kernels]
+    return text[:at] + frame + text[at:] + "\n".join(driver(kernel, vela, source) for kernel in kernels) + "\n".join([*main, "}\n"]), [kernel[2] for kernel in kernels]
 
 
 def execute(work, source, vela):
@@ -244,60 +275,12 @@ REMOVED = {
     "division": (r"vela_divide\((long\(v_w\[\w+\]\)), v_s, zero, trap\)", r"\1 / v_s", "division by zero"),
     "shift": (r"\(v_k & 63ul\)", "v_k", "shift exponent"),
 }
-# A failed operation gives zero, or a number that was cut off. Here such a
-# number meets an index whose range the quick version knows, a count that may
-# wrap, or a signed number close to its limits.
-RANGES = """fn divide(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 1000) / k
- out[i] = a[t - 10] } }
-fn divideLoaded(a: u32[], w: u64[], mut out: u32[]) { for i in 0..out.len { t = (i + 1000) / (w[i] & 3)
- out[i] = a[t - 10] } }
-fn divideByte(a: u32[], b: u8[], mut out: u32[]) { for i in 0..b.len { t = (i + 1000) / b[i]
- out[i] = a[t - 2] } }
-fn divideRow(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 1000) / (k & 7)
- out[i] = a[t - 100] } }
-fn narrowed(a: u32[], w: u64[], mut out: u32[]) { for i in 0..out.len { t = u64(u32((w[i] & 1) << 32 | 5))
- out[i] = a[t - 5] } }
-fn signedDivide(a: u32[], s: i64, mut out: u32[]) { for i in 0..out.len { t = (i64(i) + 1000) / s
- if t > 10 { out[i] = a[u64(t - 10)] } } }
-fn remainder(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 7) % k
- out[i] = a[t] } }
-fn remainderLast(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = k - 1 - i % k
- out[i] = a[t] } }
-fn shifted(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 64) >> k
- out[i] = a[t - 1] } }
-fn nearby(a: u32[], w: u64[], mut out: u32[]) { for i in 0..out.len { t = i64(w[i]) + i64(i)
- if t >= 3 && t < i64(a.len) { out[i] = a[u64(t - 3)] } } }
-fn loaded(a: u32[], w: u64[], k: u64, mut out: u32[]) { for i in 0..out.len { t = 5
- if w[i + k] > 3 { t = 2 }
- out[i] = a[t + i - 2] } }
-fn backwards(a: u32[], n: u64, mut out: u32[]) { for i in 0..n { out[i] = a[n - 1 - i] } }
-fn folded(a: u32[], n: u64, mut out: u32[]) { for i in 0..out.len { t = 0
- for j in i..n { t = t + u64(a[n - 1 - j]) }
- out[i] = u32(t & 65535) } }
-fn clamped(x: u64, n: u64) -> u64 { if x >= n { return n - 1 }
- return x }
-fn edge(a: u32[], n: u64, mut out: u32[]) { for i in 0..out.len { out[i] = a[clamped(i + 3, n)] } }
-fn window(a: u32[], n: u64, r: u64, mut out: u32[]) { for i in r..n - r { t = u32(0)
- for j in 0..2 * r + 1 { t = t + a[i + j - r] }
- out[i] = t } }
-fn counted(a: u32[], n: u64, mut out: u32[]) { for i in 0..out.len { t = 3
- for j in 0..n { if a[j] > u32(9) { t = t - 1 } else { t = t + 1 } }
- out[i] = a[t] } }
-fn grown(w: u64[], s: i64, n: u64, mut big: u64[]) { for i in 0..w.len { t = i64(0)
- for j in 0..n { t = t + i64(w[i]) * s }
- big[i] = u64(t) } }
-fn twice(w: u64[], s: i64, mut big: u64[]) { for i in 0..w.len { t = i64(w[i])
- for j in 0..40 { t = t + t }
- big[i] = u64(t) + u64(s) } }
-fn forward(w: u64[], mut big: u64[]) { for i in 0..w.len { big[i] = w[i] + 1
- big[i] = big[i] * 3 } }
-fn skips(w: u64[], k: u64, mut big: u64[]) { for i in 0..w.len { t = 0
- for j in 0..w[i] % 9 { if j * 3 == k { continue }
-  if t > 40 { break }
-  t = t + j * k }
- big[i] = t } }
-fn main() {}
-"""
+# The loops of bound_program.vel whose quick version never finishes. In the
+# first one each iteration traps. In the others the bound is higher than needed.
+NEVER = {"throughFour", "limits2", "limits3"}
+# Sizes of arrays and loops, iterations of a loop that counts, what fits a uint,
+# and arguments of type i64, with 1048576 added.
+LIMITS = {"1073741824", "16777216", "0xffffffff", "2097152"}
 
 
 @undefined_test.NEEDED
@@ -318,22 +301,32 @@ class Kernels(order_test.Generated):
         _, kernels = program(source, self.programs[source])
         with self.subTest(name):
             done = execute(self.work, source, self.programs[source])
+            # What Clang or the comparison of both versions says, before all the rest.
+            reports = re.findall(r"ERROR: (AddressSanitizer: .*)|(runtime error: .*)|(.* quick version differs .*)", done.stderr + done.stdout)
+            self.assertEqual(["".join(report)[:200] for report in reports], [], re.sub(r"(?m)^vela_k.*\n", "", done.stdout) + done.stderr[:3000])
             self.assertEqual((done.returncode, done.stderr[:3000]), (0, ""), done.stdout[-300:])
             lines = [line.split() for line in done.stdout.splitlines()]
             self.assertEqual([line[0] for line in lines], kernels)
             self.seen["kernels"] += len(kernels)
-            for column, kind in enumerate(("runs that took too long", "runs with a fault", "complete runs", "threads that a quick version finished"), 1):
+            for column, kind in enumerate(("runs that took too long", "runs with a fault", "complete runs", "threads that a quick version finished", "arrays of the shortest length"), 1):
                 self.seen[kind] += sum(int(line[column]) for line in lines)
             self.assertTrue(any(line[3] != "0" for line in lines))
             self.seen["kernels that never completed"] += sum(line[3] == "0" for line in lines)
+            if str(name).endswith("bound_program.vel"):
+                self.bounds(source, lines)
         return len(kernels)
 
-    def test_failed_operations_and_known_ranges(self):
-        path = self.work / "ranges.vel"
-        path.write_text(RANGES)
-        source = self.source(path)
-        self.assertEqual(self.read("ranges", source), RANGES.count("for i in"))
-        self.assertEqual(undefined.problems(source), [])
+    def bounds(self, source, lines):
+        """Each loop has to take its quick version, and with the shortest arrays if this tests a length."""
+        names = {kernel[2]: kernel[1] for kernel in KERNEL.finditer(source)}
+        self.assertEqual({names[line[0]] for line in lines if line[4] == "0"} - NEVER, set())
+        for line in lines:
+            tests = re.search(QUICK % line[0].removeprefix("vela_"), source, re.M)[1]
+            if ">= len_" in tests and names[line[0]] not in NEVER:
+                self.assertNotEqual(line[5], "0", names[line[0]])
+        # No test has arrays that reach these.
+        self.assertEqual(set(re.findall(r" > (\w+)ul\) return false;", source)), LIMITS)
+        self.assertEqual(set(re.findall(r" \+ (\d+)ul > 2097152ul\)", source)), {"1048576"})
 
     def test_a_missing_check_is_noticed(self):
         path = self.work / "guarded.vel"

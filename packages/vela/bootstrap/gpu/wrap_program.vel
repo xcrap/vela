@@ -1,0 +1,276 @@
+// Loops in which a number wraps and then meets a comparison. After
+// x + p < a.len the sum is small, but x and p need not be, so nothing may be
+// concluded about them. sanitizer_test.py runs these kernels with numbers close
+// to the ends of each type.
+
+fn sumThenLeft(a: u32[], c: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = c[a.len - p]
+        x = w[i]
+        if x + p < a.len { t = t + c[a.len - (x + p)] }
+        out[i] = t
+    }
+}
+
+fn sumThenParts(a: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x + p < a.len { out[i] = a[x + p] + a[x] }
+    }
+}
+
+fn sumThenLess(a: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x + p < a.len { out[i] = a[x + p - p] + a[x + p - 1] }
+    }
+}
+
+fn sumFixed(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x + 3 < a.len { out[i] = a[x + 3 - 3] + a[x + 1] }
+    }
+}
+
+fn sumNamed(a: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        y = x + p
+        if y < a.len { out[i] = a[y - p] + a[a.len - 1 - y] + a[y] }
+    }
+}
+
+fn sumAtMost(a: u32[], c: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = c[a.len - p]
+        y = w[i] + p
+        if y <= a.len { t = t + c[a.len - y] }
+        out[i] = t
+    }
+}
+
+fn sumFromTheRight(a: u32[], c: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = c[a.len - p]
+        x = w[i]
+        if a.len > p + x { t = t + c[a.len - (p + x)] }
+        out[i] = t
+    }
+}
+
+fn sumOtherwise(a: u32[], c: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = c[a.len - p]
+        x = w[i]
+        if x + p >= a.len {
+            t = t + u32(1)
+        } else {
+            t = t + c[a.len - (x + p)]
+        }
+        out[i] = t
+    }
+}
+
+fn sumOfArguments(a: u32[], c: u32[], k: u64, p: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = c[a.len - p]
+        if k + p < a.len { t = t + c[a.len - (k + p)] + a[k + p] }
+        out[i] = t
+    }
+}
+
+fn sumOfThree(a: u32[], c: u32[], w: u64[], k: u64, p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = c[a.len - p] + c[a.len - k]
+        x = w[i]
+        if x + p + k < a.len { t = t + c[a.len - (x + p + k)] }
+        out[i] = t
+    }
+}
+
+fn sumInWhile(a: u32[], c: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = c[a.len - p]
+        x = w[i]
+        j = 0
+        while j < 2 && x + p < a.len {
+            t = t + c[a.len - (x + p)]
+            j = j + 1
+        }
+        out[i] = t
+    }
+}
+
+fn leftOver(x: u64, p: u64, n: u64) -> u64 {
+    if x + p < n { return n - (x + p) }
+    return n - p
+}
+
+fn sumInFunction(c: u32[], w: u64[], p: u64, n: u64, mut out: u32[]) {
+    for i in 0..w.len { out[i] = c[leftOver(w[i], p, n)] }
+}
+
+fn sumAsIndex(a: u32[], w: u64[], k: u64, mut out: u32[]) {
+    for i in 0..w.len { out[i] = a[w[i] + k] + a[i + k] }
+}
+
+fn sumAsIndexBelow(a: u32[], e: u32[], w: u64[], k: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        if w[i] + k < 9 { out[i] = a[w[i] + k] + e[k] }
+    }
+}
+
+fn productThenLeft(a: u32[], c: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = c[a.len - p]
+        x = w[i]
+        if x * p < a.len && x > 0 { t = t + c[a.len - x * p] }
+        out[i] = t
+    }
+}
+
+fn productThenParts(a: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x * 8 < a.len { out[i] = a[x] + a[x * 8] }
+    }
+}
+
+fn productOfArguments(a: u32[], k: u64, c: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[k * c] + a[i * k] }
+}
+
+fn shiftThenParts(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x << 3 < a.len { out[i] = a[x] + a[x << 3] }
+    }
+}
+
+fn shiftAsIndex(a: u32[], w: u64[], k: u64, mut out: u32[]) {
+    for i in 0..w.len { out[i] = a[(i + 1) << k] + a[i << 62] }
+}
+
+fn lessThenSum(a: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x - p < a.len { out[i] = a[x - p] + a[x] }
+    }
+}
+
+fn lessThenLeft(a: u32[], c: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x - p < a.len { out[i] = c[a.len - 1 - (x - p)] + a[i - p] }
+    }
+}
+
+fn lessOfArguments(a: u32[], k: u64, p: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[k - p] + a[k - 1 - i] }
+}
+
+fn lessOne(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[k - 1] + a[i - 1] }
+}
+
+fn lessAsEnd(a: u32[], n: u64, k: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = u32(0)
+        for j in 0..n - k { t = t + a[j + k] }
+        out[i] = t
+    }
+}
+
+fn sumAsEnd(a: u32[], n: u64, k: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = u32(0)
+        for j in 0..n + k { t = t + a[j] }
+        out[i] = t
+    }
+}
+
+fn sumAsStart(a: u32[], n: u64, k: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = u32(0)
+        for j in i + k..n { t = t + a[j - k] + a[j] }
+        out[i] = t
+    }
+}
+
+fn shortSum(a: u32[], e: u32[], b: u8[], q: u32, mut out: u32[]) {
+    for i in 0..out.len {
+        x = e[i]
+        if x + q < u32(9) { out[i] = a[u64(x + q)] + a[u64(u32(9) - (x + q))] + a[u64(x)] }
+    }
+}
+
+fn shortLess(a: u32[], e: u32[], mut out: u32[]) {
+    for i in 0..out.len {
+        x = e[i]
+        if x - u32(3) < u32(9) { out[i] = a[u64(x - u32(3))] + a[u64(x)] }
+    }
+}
+
+fn shortProduct(a: u32[], e: u32[], mut out: u32[]) {
+    for i in 0..out.len {
+        x = e[i]
+        if x * u32(3) < u32(9) { out[i] = a[u64(x * u32(3))] + a[u64(x)] }
+    }
+}
+
+fn signedSum(a: u32[], w: u64[], s: i64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = i64(w[i])
+        if x + s < i64(9) && x + s >= i64(0) { out[i] = a[u64(x + s)] + a[u64(i64(9) - (x + s))] + a[u64(x)] }
+    }
+}
+
+fn signedAsWord(a: u32[], w: u64[], s: i64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = i64(i) - s
+        if u64(x) < a.len {
+            out[i] = a[u64(x)] + a[a.len - 1 - u64(x)]
+        } else {
+            out[i] = a[u64(s + i64(3))]
+        }
+    }
+}
+
+fn signedWord(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = i64(w[i])
+        if x < i64(9) { out[i] = a[u64(x)] }
+    }
+}
+
+fn nearLess(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = i64(w[i])
+        if x - i64(3) < 9 && x - i64(3) > 0 { out[i] = a[u64(x - i64(3))] + a[u64(x - i64(4))] }
+    }
+}
+
+fn narrowSum(a: u32[], w: u64[], k: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        if i + 4294967290 > w[i] { out[i] = a[(i + 4294967290) & 7] + a[(i + k) * 8 & 15] }
+    }
+}
+
+fn stepsBelow(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = 3
+        for j in 0..n { t = t - 1 }
+        if t < a.len { out[i] = a[t] + a[a.len - 1 - t] }
+    }
+}
+
+fn stepsGrow(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = 3
+        for j in 0..n { t = t + w[i] }
+        if t < a.len { out[i] = a[t] + a[t - 3] }
+    }
+}
+
+fn main() {}
