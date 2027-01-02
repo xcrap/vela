@@ -67,17 +67,18 @@ MOST = 1 << 24  # no Vela array is longer
 
 # The ladders with the place of the present value, and the gain of a step. The
 # bridge has no value of its own for idle. If that one moves, the estimate of an
-# update in cost.vel is too low.
+# update in cost.vel is too low. wait is no ladder: each choice has the wait for
+# one operation and the least wait, in nanoseconds.
 LADDERS = {
     "single": ([1e6, 2e6, 4e6, 8e6, 16e6], 2, 0.1),
     "batch base": ([2e6, 4e6, 8e6, 16e6, 32e6], 2, 0.1),
     "batch step": ([8192, 16384, 32768, 65536, 131072], 2, 0.1),
-    "wait": ([0.0625, 0.125, 0.25, 0.5, 1.0], 2, 0.1),
+    "wait": ([*((rate, 20e6) for rate in (0.0625, 0.125, 0.25, 0.5, 1.0)), (0.25, 10e6), (0.25, 40e6)], 2, 0.05),
     "idle": ([4e6, 8e6, 16e6, 32e6], 0, 0.1),
     "groups": ([64, 128, 256, 512, 1024], 2, 0.05),
 }
 # The same values in the sources. Another one there makes the ladders wrong.
-PRESENT = {"bridge.m": ("if (work < 4000000 ", "work >= 8000000 + steps * 32768", "return work / 4.0;"),
+PRESENT = {"bridge.m": ("if (work < 4000000 ", "work >= 8000000 + steps * 32768", "return work / 4.0;", "return cpu < 20e6 ? 0 :"),
            "encode.m": ("return 256;",)}
 
 
@@ -333,16 +334,18 @@ def parts(runs, rounds):
     both = (first, warm)
 
     def wait():
-        rates, place, _ = LADDERS["wait"]
+        choices, place, _ = LADDERS["wait"]
+        names = {(rate, least): f"{rate:g} from {least / 1e6:g} ms" for rate, least in choices}
+        now = choices[place]
         ready = setups(runs, rounds)
         for state, times in ready.items():
             print(f"{state} shaders after {min(times) / 1e6:.1f} to {max(times) / 1e6:.1f} ms, "
                   f"median {statistics.median(times) / 1e6:.1f}")
-        chosen, rows = rules.patience(waits(runs, ready, rounds), rates, rates[place])
-        for rate, row in rows.items():
-            print(f"wait {rate:g}: {row['ratio']:.2f} times as long as with {rates[place]:g}, a gain of 5% in {row['wins']} of {rounds} "
+        chosen, rows = rules.patience(waits(runs, ready, rounds), choices, now)
+        for choice, row in rows.items():
+            print(f"wait {names[choice]}: {row['ratio']:.2f} times as long as with {names[now]}, a gain of 5% in {row['wins']} of {rounds} "
                   f"rounds, worst loop {row['worst']:.2f} times its better choice, {'PASSES' if row['passes'] else 'fails'}")
-        print(f"RESULT wait: {rates[place]:g} " + ("stays" if chosen == rates[place] else f"becomes {chosen:g}"), flush=True)
+        print(f"RESULT wait: {names[now]} " + ("stays" if chosen == now else f"becomes {names[chosen]}"), flush=True)
 
     def base():
         ladder("batch base", functools.partial(least_work, runs, "batch base", STEPPED, 10, lambda base: base + 10 * 32768,

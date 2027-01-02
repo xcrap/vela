@@ -61,19 +61,23 @@ def walk(values, now, down, up):
     return values[now] if lower and higher else values[now - lower + higher]
 
 
-def waited(rate, work, setup, cpu, device):
+def waited(choice, work, setup, cpu, device):
     """The time of a loop that waits rate * work for its shader and then runs
-    on the device, or on the CPU if the shader is still not ready."""
+    on the device, or on the CPU if the shader is still not ready. A loop that
+    would wait for less than the second number of the choice does not wait."""
+    rate, least = choice
     patience = rate * work
+    if patience < least:
+        return cpu
     return setup + device if setup <= patience else patience + cpu
 
 
-def patience(costs, rates, now):
+def patience(costs, choices, now):
     """Choose how long a loop waits. costs maps each loop to its work, setup
     time, CPU time and device time in every round. An earlier rule looked only
     at the loops that a longer wait helps, so it always favored one.
 
-    Each rate is compared with the present one over all loops. It passes if
+    Each choice is compared with the present one over all loops. It passes if
 
     - the first runs of all loops together get 5% faster, as the geometric
       mean, in enough rounds for a sign test, and
@@ -83,15 +87,15 @@ def patience(costs, rates, now):
     Of several that pass, the fastest wins."""
     rounds = min(len(times) for times in costs.values())
 
-    def worst(rate):
-        return max(statistics.median(waited(rate, work, setup, cpu, device) / min(cpu, setup + device)
+    def worst(choice):
+        return max(statistics.median(waited(choice, work, setup, cpu, device) / min(cpu, setup + device)
                                      for work, setup, cpu, device in times) for times in costs.values())
     rows = {}
-    for rate in rates:
-        means = [math.exp(statistics.fmean(math.log(waited(rate, *times[r]) / waited(now, *times[r])) for times in costs.values()))
+    for choice in choices:
+        means = [math.exp(statistics.fmean(math.log(waited(choice, *times[r]) / waited(now, *times[r])) for times in costs.values()))
                  for r in range(rounds)]
         wins = sum(mean <= 0.95 for mean in means)
-        rows[rate] = {"ratio": statistics.median(means), "wins": wins, "worst": worst(rate),
-                      "passes": rounds >= ROUNDS and wins >= needed(rounds) and worst(rate) <= worst(now)}
-    passed = [rate for rate in rates if rows[rate]["passes"]]
-    return min(passed, key=lambda rate: rows[rate]["ratio"], default=now), rows
+        rows[choice] = {"ratio": statistics.median(means), "wins": wins, "worst": worst(choice),
+                        "passes": rounds >= ROUNDS and wins >= needed(rounds) and worst(choice) <= worst(now)}
+    passed = [choice for choice in choices if rows[choice]["passes"]]
+    return min(passed, key=lambda choice: rows[choice]["ratio"], default=now), rows

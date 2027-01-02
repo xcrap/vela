@@ -72,12 +72,12 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.results(Invented(0.2, 2.4e6, 0.0001), "single"), ["single: 4,000,000 becomes 8,000,000"])
 
     def test_waiting(self):
-        # It never pays if the device is no faster. If the CPU is very slow,
-        # it always does.
-        for cpu, device, wanted in ((0.2, 0.2, "0.0625"), (10, 0, "1")):
+        # It costs the most where the CPU is fast and the device no faster. If
+        # the CPU is very slow, it always pays.
+        for cpu, device, wanted in ((0.02, 0.02, "becomes 0.0625 from 20 ms"), (0.2, 0.2, "stays"), (10, 0, "becomes 1 from 20 ms")):
             with self.subTest(wanted):
                 self.setUp()
-                self.assertEqual(self.results(Invented(cpu, 0, device), "wait"), [f"wait: 0.25 becomes {wanted}"])
+                self.assertEqual(self.results(Invented(cpu, 0, device), "wait"), [f"wait: 0.25 from 20 ms {wanted}"])
 
     def test_groups(self):
         better = Invented(1, 0, 1, group=lambda most: {128: 0.8, 64: 0.79}.get(most, 1))
