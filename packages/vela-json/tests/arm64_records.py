@@ -22,7 +22,7 @@ class Arm64Records(unittest.TestCase):
             result = subprocess.run([program, *arguments], capture_output=True, text=True, errors="replace")
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             print(result.stdout, end="")
-            rows, slow, refused, scans, whole, _ = (int(word) for word in result.stdout.split() if word.isdigit())
+            rows, slow, refused, scans, whole, _, _ = (int(word) for word in result.stdout.split() if word.isdigit())
             # Most records must stay in the kernel, and some of each other kind.
             self.assertGreater(rows, 3 * slow)
             self.assertGreater(whole, scans // 4)

@@ -108,6 +108,7 @@ fn main() {
     fields["a"] = 0
     offsets = array(64)
     print(json.rows(doc, "items", mut fields, mut offsets))
+    print(json.numericRows(doc, "items", 1, mut fields, mut offsets))
 }
 """)
         # The first records differ in their layout, so the last one is read by
@@ -120,7 +121,7 @@ fn main() {
                     for size in (4096, 1 << 20, (1 << 20) + 4096):
                         with self.subTest(head=head, byte=byte, size=size):
                             path.write_bytes((start + head).ljust(size, bytes([byte])))
-                            self.assertEqual(self.run_cmd(exe, path).stdout, "0\n")
+                            self.assertEqual(self.run_cmd(exe, path).stdout, "0\n0\n")
 
     def test_repeated_layout(self):
         exe = self.build("""

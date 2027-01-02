@@ -255,13 +255,54 @@ static u64 windows(void) {
     return cases;
 }
 
+// Texts that break off in a record and go on with one byte, or two in turns,
+// up to the unreadable page. A loop of the kernel that only such a byte can
+// end, and not the end of the text, runs into the page. A crash names the
+// case: 1000000 * start of the record + 1000 * byte + length, with 999 for
+// all lengths from there.
+static int tail(int start, int byte, int other, int length, int last) {
+    static const char *starts[] = {
+        "", "{", "{ ", "{\"b\"", "{\"b\" ", "{\"b\":", "{\"b\": ", "{\"b\":1,", "{\"b\":1, ", "{\"b",
+        "{\"b\":1", "{\"b\":-", "{\"b\":1.", "{\"b\":1e", "{\"b\":12345678901", "{\"b\":t", "{\"b\":true",
+        "{\"b\":\"", "{\"b\":\"x\"", "{\"b\":\"\\", "{\"b\":\"\\n", "{\"b\":\"\\u00", "{\"b\":\"\\u0041",
+        "{\"b\":[", "{\"b\":[1", "{\"b\":[1,", "{\"b\":[]", "{\"b\":{", "{\"b\":{\"b\":", "{\"b\":{\"b\":1,", "{\"b\":{}",
+        "{\"b\":1}", "{\"b\":1},", "{\"b\":1} ,",
+    };
+    if (start == sizeof starts / sizeof *starts) return 0;
+    memset(text, ' ', 16);
+    // The kernel takes only texts of 192 bytes from the first record on.
+    int n = 16;
+    for (int k = 0; k < 14; ++k) n += sprintf(text + n, "{\"id\":1,\"b\":2},");
+    n += sprintf(text + n, "%s", starts[start]);
+    for (int k = 0; k < length; ++k) text[n++] = k % 2 ? other : byte;
+    if (last) text[n++] = last;
+    current = start * 1000000ull + byte * 1000 + (length < 999 ? length : 999);
+    return window("with a tail", current, n, 1, 20, EITHER) ? 1 : -1;
+}
+static u64 tails(void) {
+    static const int others[] = {0, 1, ' ', '\n', '"', '\\', ',', ':', '[', '{', '0', 255}, ends[] = {'}', ']', '"', ',', ':', '0', 'x', '\\'};
+    u64 cases = 0;
+    for (int start = 0;; ++start) for (int byte = 0; byte < 256; ++byte) {
+        int seen = 1;
+        for (int length = 0; length <= 300 && seen > 0; ++length) seen = tail(start, byte, byte, length, 0), ++cases;
+        if (!seen) return cases - 1;
+        for (int length = 1000; length <= 64000 && seen > 0; length *= 8) seen = tail(start, byte, byte, length, 0), ++cases;
+        // Every length again for a few values, in turns over the bytes.
+        for (int length = byte % 12; length <= 300 && seen > 0; length += 12) {
+            for (int k = 0; k < 12 && seen > 0; ++k) seen = tail(start, byte, others[k], length + k, 0), ++cases;
+            for (int k = 0; k < 8 && seen > 0; ++k) seen = tail(start, byte, byte, length + k, ends[k]), ++cases;
+        }
+        if (seen < 0) return 0;
+    }
+}
+
 int main(int argc, char **argv) {
     catch_crashes();
     u64 rounds = argc > 1 ? strtoull(argv[1], NULL, 10) : 1000, total = 0, slow = 0, refused = 0, scans = 0, whole = 0;
     u64 seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
     docs = region(8), layouts = region(1), rowend = region(1), outs = region(8), cursors = region(1);
-    u64 want_row[40], want_cursor[3], crossed = windows();
-    if (!crossed) return 1;
+    u64 want_row[40], want_cursor[3], crossed = windows(), ended = crossed ? tails() : 0;
+    if (!ended) return 1;
     for (u64 round = 0; round < rounds; ++round) {
         current = round;
         kernel = 0;
@@ -431,5 +472,5 @@ int main(int argc, char **argv) {
             whole += want != 0;
         }
     }
-    printf("%llu rows, %llu through the single-row body, %llu calls refused, %llu values, %llu of them whole, %llu window cases\n", total, slow, refused, scans, whole, crossed);
+    printf("%llu rows, %llu through the single-row body, %llu calls refused, %llu values, %llu of them whole, %llu window cases, %llu tails\n", total, slow, refused, scans, whole, crossed, ended);
 }
