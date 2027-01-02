@@ -151,7 +151,7 @@ fn main() {
                 strings.append((len(doc), len(body) * 2 + (b"\\" in body), value.encode()))
                 doc += body + b'",' + b" " * rng.randrange(16)
         batches = []
-        # Batches below eight strings always run the portable body.
+        # Batches below eight strings take a loop instead of the lanes.
         for count in list(range(20)) + [63, 64, 65, 129, len(strings)]:
             batches.append((rng.sample(strings, count), BASIS, PRIME))
         for seed in (0, 1, BASIS, MASK):
@@ -227,7 +227,7 @@ fn main() {
             self.assertEqual(self.run_cmd(exe, text, str(seed), str(factor)).stdout.splitlines(), expected)
 
     def test_bad_calls_fail_like_the_portable_body(self):
-        """Fewer than eight strings always run the Vela body."""
+        """Up to seven strings take a loop, and more of them the lanes."""
         exe = self.build("""
 import json
 import scan

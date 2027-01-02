@@ -97,11 +97,15 @@ static u64 reference(const u8 *s, u64 n, int escaped, u64 h, u64 p, u64 *size) {
     return h;
 }
 
+// Set where the last span ends behind a backslash, which the body refuses.
+static int cut_off;
+
 // Stands in for the Vela body, including its checks. A failure leaves the
 // totals alone and ends the call.
 static void spans_body(const u8 *doc, u64 *spans, u64 used, u64 seed, u64 factor, u64 *out) {
     u64 hashes = 0, size = 0;
     ++delegated;
+    if (cut_off) longjmp(trap, 5);
     if (used > length(spans) || used % 2 || length(out) < 2) longjmp(trap, 1);
     for (u64 i = 0; i < used; i += 2) {
         u64 start = spans[i], n = spans[i + 1] >> 1;
@@ -128,9 +132,12 @@ static const void *as_view(const u8 *data) {
 static u64 unsure, byte_calls;
 // Each entry has to continue in its own body.
 static int in_bytes;
+// The body has to get the very argument of the call, so a view as a view.
+static const void *given;
+static const void *give(const void *argument) { return given = argument; }
 void body_hashSpansBytes(const void *bytes, u64 *spans, u64 used, u64 seed, u64 factor, u64 *out) {
     const u8 *data = bytes;
-    assert(in_bytes);
+    assert(in_bytes && bytes == given);
     if ((u64)bytes >> 63) {
         const u64 *at = (const u64 *)((u64)bytes << 1 >> 1);
         assert(at == descriptor + 1);
@@ -238,7 +245,7 @@ static void check(const u64 *list, u64 count, u64 seed, u64 factor) {
     out[1] = second;
     if (setjmp(trap)) assert(!"valid spans of bytes were rejected");
     in_bytes = 1;
-    checked_hashSpansBytes(++turn % 2 ? as_view(doc) : doc, spans, used, seed, factor, out);
+    checked_hashSpansBytes(give(++turn % 2 ? as_view(doc) : doc), spans, used, seed, factor, out);
     in_bytes = 0;
     damaged = changed;
     if (damaged || out[0] - first != hashes || out[1] - second != size || unsure != doubtful) {
@@ -260,7 +267,7 @@ static void reject(u64 *spans, u64 used, u64 factor, u64 *out, int kind) {
         int got = setjmp(trap);
         if (!got) {
             if (form == 0) checked_hashSpans(doc, spans, used, BASIS, factor, out);
-            else checked_hashSpansBytes(form == 1 ? doc : as_view(doc), spans, used, BASIS, factor, out);
+            else checked_hashSpansBytes(give(form == 1 ? doc : as_view(doc)), spans, used, BASIS, factor, out);
             assert(!"invalid call was accepted");
         }
         in_bytes = 0;
@@ -281,6 +288,80 @@ static u64 pick(int mix) {
     case 4: return rnd(50) ? rnd(200) : rnd(9000);
     case 5: return 16 * rnd(8) + rnd(3);
     default: return 17 + rnd(16);
+    }
+}
+
+// A few strings in a small text against a page. Only \u may reach the body, and
+// for bytes also an escape next to a byte that may not be text.
+static void few(void) {
+    static u8 bytes[4096];
+    for (int round = 0; round < 400000; ++round) {
+        u64 n = 0, count = rnd(8), unicode = 0, unsure_strings = 0;
+        for (u64 i = 0; i < count; ++i) {
+            u64 from = n, left = rnd(round % 9 ? 20 : 200);
+            int escapes = rnd(3) == 0, kind = (int)rnd(4), six = 0, odd = 0;
+            for (u64 j = 0; j < left; ++j) {
+                if (escapes && !rnd(5)) {
+                    bytes[n++] = '\\';
+                    if (rnd(40)) {
+                        bytes[n++] = (u8)"\"\\/bfnrt"[rnd(8)];
+                    } else {
+                        memcpy(bytes + n, "u00e9", 5);
+                        n += 5;
+                        six = 1;
+                    }
+                    continue;
+                }
+                u8 c = (u8)(kind ? 1 + rnd(127) : rnd(256));
+                if (escapes && c == '\\') c = '/';
+                odd |= !c || c > 127;
+                bytes[n++] = c;
+            }
+            // The mark for escapes is allowed on a string without one.
+            escapes |= !rnd(20) && !memchr(bytes + from, '\\', n - from);
+            list[2 * i] = from;
+            list[2 * i + 1] = 2 * (n - from) + (u64)escapes;
+            unicode += six;
+            unsure_strings += escapes && odd;
+        }
+        document(bytes, n, round & 1);
+        delegated = 0;
+        check(list, count, rnd(3) ? BASIS : rnd(~0ull), rnd(3) ? PRIME : rnd(~0ull));
+        assert(delegated == (unicode > 0) && byte_calls == (unicode || unsure_strings));
+    }
+    // A bad span behind good ones, with and without escapes.
+    for (int round = 0; round < 20000; ++round) {
+        u64 n = 40 + rnd(40), count = 1 + rnd(7), at = rnd(count), used = 2 * count;
+        for (u64 i = 0; i < n; ++i) bytes[i] = (u8)(i % 2 ? 'n' : '\\');
+        document(bytes, n, round & 1);
+        u64 *spans = value((u8 *)(spans_high - used), used), *out = value((u8 *)(out_high - 2), 2);
+        for (u64 i = 0; i < count; ++i) {
+            spans[2 * i] = 2 * rnd(10);
+            spans[2 * i + 1] = 4 * rnd(10) + rnd(2);
+        }
+        const u64 wild[][2] = {{n + 1, 0}, {n + 1, 1}, {n, 2}, {n - 2, 7}, {0, 2 * n + 3}, {1ull << 40, 5}, {~0ull, 2}, {4, ~0ull}};
+        u64 pick = rnd(8);
+        spans[2 * at] = wild[pick][0];
+        spans[2 * at + 1] = wild[pick][1];
+        out[0] = out[1] = (u64)round;
+        reject(spans, used, PRIME, out, 2);
+    }
+    // An escape that the span or the document cuts off belongs to the body.
+    memcpy(bytes, "ab\\", 3);
+    for (u64 size = 1; size <= 3; ++size) {
+        document(bytes, 3, 0);
+        u64 *spans = value((u8 *)(spans_high - 2), 2), *out = value((u8 *)(out_high - 2), 2);
+        spans[0] = 3 - size;
+        spans[1] = 2 * size + 1;
+        out[0] = out[1] = 9;
+        delegated = 0;
+        if (!setjmp(trap)) {
+            cut_off = 1;
+            checked_hashSpans(doc, spans, 2, BASIS, PRIME, out);
+            assert(!"no trap");
+        }
+        cut_off = 0;
+        assert(delegated == 1 && out[0] == 9 && out[1] == 9);
     }
 }
 
@@ -365,6 +446,7 @@ int main(void) {
     const u64 factors[] = {PRIME, 0, 1, 2, 3, 256, ~0ull, ~0ull - 1, 0x93, 1ull << 63, (1ull << 63) | 1, 0xff01};
 
     runs(seeds, factors);
+    few();
     for (u64 i = 0; i < ROOM; ++i) bytes[i] = (u8)(1 + rnd(255));
     // Every length up to 300 at every alignment, in batches of one length.
     for (u64 n = 0; n <= 300; ++n)
