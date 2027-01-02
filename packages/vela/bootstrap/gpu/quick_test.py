@@ -1130,6 +1130,57 @@ fn main() {
 """
 
 
+def spelled(r):
+    """One of three elements of an iteration, under one of its many names."""
+    c = r.randrange(3)
+    return r.choice((f"3 * i + {c}", f"i * 3 + {c}", f"{c} + 3 * i", f"at + {c}", f"{c} + at", f"at + {c} + 0", f"i + i + i + {c}",
+                     f"3 * i + (w[i] + {c}) % 3", f"at + (w[i] & 1)", f"at + {c} - (w[i] >> 8)"))
+
+
+def renamed(name, seed):
+    """A loop that stores to few elements and reads them, each time with another
+    spelling of the index."""
+    r = random.Random(f"renamed {seed}")
+    array = r.choice(("o", "o", "h", "z"))
+    def load(): return f"u64({array}[{spelled(r)}])" if array != "o" else f"o[{spelled(r)}]"
+    def store(value):
+        value = {"o": value, "h": f"u32(({value}) & 65535)", "z": f"({value}) & 255"}[array]
+        return f"{array}[{spelled(r)}] = {value}"
+    lines = ["at = 3 * i", "t = w[i]"]
+    for k in range(r.randrange(5, 11)):
+        value = f"t * {2 * k + 3} + {r.randrange(100)}"
+        pick = r.randrange(10)
+        if pick < 5: lines.append(store(value))
+        elif pick < 7: lines.append(f"t = t * 31 + {load()}")
+        elif pick == 7: lines.append(store(f"{load()} + {load()} * 5 + t"))
+        elif pick == 8: lines.append(f"if t & 1 == 0 {{ t = t + {load()} }}")
+        else: lines.append(f"for j{k} in 0..3 {{ t = t * 7 + {load()} + j{k} }}")
+    lines.append(f"out[i] = t * 31 + {load()}")
+    return (f"fn {name}(w: u8[], mut o: u64[], mut h: u32[], mut z: u8[], mut out: u64[]) {{\n    for i in 0..out.len {{\n"
+            + "".join(f"        {line}\n" for line in lines) + "    }\n}\n")
+
+
+@needs_device()
+class Names(Comparison):
+    def test_the_last_store_counts(self):
+        """Two spellings of an index may name one element. Here a value that
+        waits for its store must not be taken for a newer one."""
+        wanted, n, quick = int(os.environ.get("NAMES", 60)), 64, 0
+        for start in range(0, wanted, 30):
+            seeds = range(start, min(start + 30, wanted))
+            program = Program("\n".join(renamed(f"c_{seed}", seed) for seed in seeds))
+            for seed in seeds:
+                with self.subTest(seed):
+                    values = [[rng.randrange(256) for _ in range(n)], *([7] * (3 * n) for _ in range(3)), [0] * n]
+                    want = program.on_cpu(f"c_{seed}", values)
+                    for version in (None, "checked"):
+                        faults, got = program.on_device(f"c_{seed}", values, n, version=version)
+                        self.assertEqual(set(faults), {0})
+                        self.assertEqual(got, want)
+                    quick += program.unfinished(f"c_{seed}", values, n) < n
+        self.assertGreater(quick, wanted // 2)
+
+
 class Text(unittest.TestCase):
     """What can be seen in the Metal text without a device."""
     def test_every_store_follows_its_test(self):

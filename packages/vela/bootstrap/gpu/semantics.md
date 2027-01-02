@@ -212,6 +212,10 @@ A thread only reports a trap at the next store or loop. Until then it goes on wi
 | `i64` that should have been small | 0 | Zero lies within 2^16 of zero. The number itself may not | `nearThenUsed` |
 | Empty budget, or a trap in a loop | The value of that moment | See the two rows about loops above | None, `afterTrappedLoop` and `afterLongLoop` keep their tests |
 
+**A value that waits for its store**
+
+Stores at the top level of a loop wait for the last test, and a later read of the same element gets the value directly. If the newest waiting store into the array has the same index expression, without variables that change, its value is the right one. Any other expression may name the same element, as `i` and `i + 0` do, or another one. Then all waiting stores happen first and the thread reads the array. The loops in [alias_program.vel](alias_program.vel) store to one element under two spellings.
+
 ## Divisions that Metal's compiler gets wrong
 
 Metal's compiler makes two mistakes with `/` and `%` of integers. All numbers here are from an M4 Pro with macOS 27.2.

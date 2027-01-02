@@ -150,14 +150,18 @@ fn prepare(
     }
 }
 
-// A store that waits for the end of the kernel, see quick.vel. Gives one more
-// than its place, or zero.
+// The waiting store that an element was last written by, see quick.vel. Gives
+// one more than its place, or zero. Another index may still name the same
+// element, as i and i + 0 do, so the search ends at the newest store into the
+// array. Without an answer the stores happen before the element is read.
 fn forwarded(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], q: u64[], n: u64) -> u64 {
     i = q[13]
     while i > 0 {
         i = i - 1
         at = 2048 + 8*i
-        if q[at] == links[n] && ranges.same(words, nodes, kinds, links, b, q[at+1], nodes[5*n+3]) { return i + 1 }
+        if q[at] != links[n] { continue }
+        if ranges.same(words, nodes, kinds, links, b, q[at+1], nodes[5*n+3]) { return i + 1 }
+        return 0
     }
     return 0
 }

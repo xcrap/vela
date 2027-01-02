@@ -1,0 +1,132 @@
+// Loops that store to one element twice, under two spellings of its index, and
+// then read it. The last store counts. The quick version lets stores wait and
+// hands their values on, so it must not hand on the older one.
+// sanitizer_test.py compares both versions of these kernels on the CPU.
+
+fn twoNames(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        j = i
+        o[i] = w[i]
+        o[j] = w[i] + 1
+        out[i] = o[i]
+    }
+}
+
+fn plusZero(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        o[i] = w[i]
+        o[i + 0] = w[i] + 1
+        out[i] = o[i]
+    }
+}
+
+fn turnedProduct(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        o[2 * i] = w[i]
+        o[i * 2] = w[i] + 1
+        out[i] = o[2 * i]
+    }
+}
+
+fn namedProduct(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        k = 2 * i
+        o[2 * i + 1] = w[i]
+        o[k + 1] = w[i] + 1
+        out[i] = o[2 * i + 1] * 3
+    }
+}
+
+// The value decides where the thread reads next.
+fn asIndex(a: u32[], w: u64[], mut o: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        j = i
+        o[i] = 1
+        o[j] = w[i] & 7
+        out[i] = a[o[i]]
+    }
+}
+
+fn inBytes(w: u64[], mut o: u8[], mut out: u64[]) {
+    for i in 0..w.len {
+        j = i
+        o[i] = w[i] & 255
+        o[j] = (w[i] + 1) & 255
+        out[i] = u64(o[i])
+    }
+}
+
+fn inHalves(w: u64[], mut o: u32[], mut out: u64[]) {
+    for i in 0..w.len {
+        j = i
+        o[i] = u32(w[i] & 65535)
+        o[j] = u32(w[i] & 255)
+        out[i] = u64(o[i])
+    }
+}
+
+// Read under the second name, then under the first one again.
+fn inTurns(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        j = i
+        o[i] = w[i]
+        y = o[i]
+        o[j] = y * 3
+        o[i] = o[i] + o[j]
+        out[i] = o[j]
+    }
+}
+
+fn inGrid(w: u64[], rows: u64, width: u64, mut o: u64[], mut out: u64[]) {
+    for y in 0..rows {
+        for x in 0..width {
+            o[y * width + x] = w[y * width + x]
+            o[x + y * width] = w[y * width + x] + 1
+            out[y * width + x] = o[y * width + x]
+        }
+    }
+}
+
+// The reads come in a branch and in a loop of their own.
+fn readInBranch(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        j = i
+        t = 0
+        o[i] = w[i]
+        o[j] = w[i] + 1
+        if w[i] & 1 == 0 { t = o[i] }
+        out[i] = t
+    }
+}
+
+fn readInLoop(w: u64[], n: u64, mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        j = i
+        t = 0
+        o[i] = w[i]
+        o[j] = w[i] + 1
+        for k in 0..n & 7 { t = t * 3 + o[i] + k }
+        out[i] = t
+    }
+}
+
+// Neighbours that are right to hand on a value: one name alone, and the second
+// array does not matter to the first.
+fn oneName(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        o[i] = w[i]
+        o[i] = w[i] + 1
+        out[i] = o[i]
+    }
+}
+
+fn twoArrays(w: u64[], mut o: u64[], mut p: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        j = i
+        o[i] = w[i]
+        p[j] = w[i] + 1
+        out[i] = o[i]
+    }
+}
+
+fn main() {}
