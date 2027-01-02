@@ -9,8 +9,9 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <dlfcn.h>
+#include <unistd.h>
 
-enum { Inputs = 4, Batch = 32 };
+enum { Inputs = 4, Batch = 32, Seconds = 20 };
 typedef void (*Reference)(const void *x, const void *y, const void *w, const void *v, const uint64_t *args, uint64_t *out, uint32_t *traps, uint32_t i);
 // How many threads went wrong, the first of them and what the CPU has there.
 typedef struct { uint32_t many, first, stop; uint64_t want; } Wrong;
@@ -107,8 +108,15 @@ int main(int count, char **words) { @autoreleasepool {
             [encoder dispatchThreadgroups:MTLSizeMake(threads / width, 1, 1) threadsPerThreadgroup:MTLSizeMake(width, 1, 1)];
         }
         [encoder endEncoding];
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [commands addCompletedHandler:^(id<MTLCommandBuffer> ended) { (void)ended; dispatch_semaphore_signal(done); }];
         [commands commit];
-        [commands waitUntilCompleted];
+        // A kernel that goes wrong may not end. Only the end of this process
+        // takes the device away from it.
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, Seconds * NSEC_PER_SEC))) {
+            fprintf(stderr, "kernels k%u to k%u take longer than %d s\n", at, at + many - 1, Seconds);
+            _exit(2);
+        }
         if (commands.status != MTLCommandBufferStatusCompleted) return failed("the device failed", commands.error);
         // A block cannot capture arrays.
         Wrong found[Batch], *wrong = found;
