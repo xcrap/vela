@@ -6,7 +6,8 @@ analysis belong outside the lock. It is advisory, so it only keeps out the
 programs that ask for it. An interrupted holder releases it on exit.
 
 Call `refuse_held_back()` before timing anything. It stops a program that was
-started with a lowered priority.
+started with a lowered priority. `refuse_taken()` stops one that should only
+start on a quiet machine, instead of waiting for the lock.
 """
 import atexit
 import contextlib
@@ -107,6 +108,16 @@ def refuse_held_back():
         print("not timing anything: " + reason, file=sys.stderr)
         raise SystemExit(3)
     atexit.register(lambda: print(f"waited {waited:.0f} s for the benchmark lock", flush=True))
+
+
+def refuse_taken(path=None):
+    """Leave with status 4 if another program holds the lock right now."""
+    with open(os.path.realpath(path or PATH), "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("not timing anything: another program holds the benchmark lock", file=sys.stderr)
+            raise SystemExit(4) from None
 
 
 if __name__ == "__main__":

@@ -1138,7 +1138,7 @@ class Rerun(unittest.TestCase):
                 raise KeyboardInterrupt
 
         with mock.patch.multiple(rerun, python=python, revision=lambda: "r", hashes=lambda _: {}, rivals=lambda _: 0), \
-                mock.patch.object(run.lock, "refuse_held_back"), \
+                mock.patch.object(run.lock, "refuse_held_back"), mock.patch.object(run.lock, "PATH", str(out / "lock")), \
                 mock.patch.object(rerun.time, "monotonic", lambda: clock[0]), contextlib.redirect_stdout(io.StringIO()) as said:
             rerun.measure(out, folder, minutes)
         return said.getvalue()
@@ -1163,6 +1163,48 @@ class Rerun(unittest.TestCase):
             self.assertEqual(set(short.load(folder)), set(short.TURNS))
             self.measure(folder, out, commands)
             self.assertEqual(len(commands), 9)
+
+    def test_taken_lock(self):
+        """Nothing starts while another program holds the lock, and no start is noted."""
+        with tempfile.TemporaryDirectory() as d:
+            out, commands, path = Path(d), [], str(Path(d) / "lock")
+            (out / "rerun.json").write_text('{"revision": "r", "binaries_sha256": {}}')
+            (out / "broken.json").write_text("{}")
+            hold = "import fcntl, sys; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); sys.stdin.read()"
+            with subprocess.Popen([sys.executable, "-c", hold, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as other:
+                other.stdout.readline()
+                with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stopped:
+                    self.measure(out / "folder", out, commands)
+                other.stdin.close()
+            self.assertEqual((stopped.exception.code, commands, (out / "folder").exists()), (4, [], False))
+            self.assertIn("another program holds the benchmark lock", said.getvalue())
+            self.assertIn("all done", self.measure(out / "folder", out, commands))
+
+    def test_clean_checkout(self):
+        """A change, a staged change and a new file all stop the runs. Only new results may lie around."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(build, "ROOT", Path(d)):
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=d, check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q")
+            source, results_ = Path(d) / "docs/a.md", Path(d) / "bench/results/new/one.json"
+            for path in (source, results_):
+                path.parent.mkdir(parents=True)
+            source.write_text("a")
+            git("add", ".")
+            git("commit", "-qm", "a")
+            results_.write_text("{}")
+            self.assertEqual(rerun.revision(), git("rev-parse", "HEAD"))
+            source.write_text("b")
+            with self.assertRaisesRegex(SystemExit, "docs/a.md"):
+                rerun.revision()
+            git("add", "docs")
+            with self.assertRaisesRegex(SystemExit, "docs/a.md"):
+                rerun.revision()
+            git("commit", "-qm", "b")
+            (Path(d) / "docs/new.vel").write_text("")
+            with self.assertRaisesRegex(SystemExit, "docs/new.vel"):
+                rerun.revision()
 
     def test_too_little_time(self):
         """The last groups of the fixed order go first, and both runs of a group have to fit."""

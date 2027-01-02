@@ -15,6 +15,9 @@ stopped moves to DIR and starts again from the beginning, and conditions.txt
 keeps a trace of it. With --minutes, a group only starts if both of its runs
 are expected to end in time, whatever the results so far. No results appear on
 the screen. They go to DIR/run.log.
+
+Neither starts in a checkout with changes or new files. run also refuses to
+start while another program holds the benchmark lock.
 """
 import argparse
 import json
@@ -43,9 +46,10 @@ def python(*args, **more):
 
 
 def revision():
-    """Return the commit of this checkout, without changes to anything that matters."""
-    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", "bench", "packages", "tools", "vela"], cwd=build.ROOT).returncode:
-        sys.exit("this checkout has changes that are not committed")
+    """Return the commit of this checkout. Refuse any change and any new file, except for the results of these runs."""
+    found = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=build.ROOT, check=True, capture_output=True, text=True).stdout
+    if changed := [line for line in found.splitlines() if not line.startswith("?? bench/results/")]:
+        sys.exit("this checkout is not clean:\n" + "\n".join(changed[:10]))
     return subprocess.run(["git", "rev-parse", "HEAD"], cwd=build.ROOT, check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -183,6 +187,7 @@ def measure(out, folder, minutes):
     if state["revision"] != revision() or state.get("binaries_sha256") != hashes(out):
         sys.exit("these programs are not the ones that build has checked for this checkout")
     rivals(out)
+    run.lock.refuse_taken()
     run.lock.refuse_held_back()
     folder.mkdir(parents=True, exist_ok=True)
     if not (folder / "broken.json").exists():
