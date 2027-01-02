@@ -132,7 +132,7 @@ Whole budgets took these times on an M4 Pro with 4,096 threads, the longest of t
 | Remainders, 40 in a turn | 0.12 |
 | Loads that jump, 8 in a turn | 0.13 |
 | Divisions and loads that jump | 0.11 |
-| 64-bit divisions | 0.13 to 0.17 |
+| 64-bit divisions, also signed ones by a power of two | 0.12 to 0.17 |
 | `u64` to `f32` for numbers that may be above 2^53, 100 in a turn | 0.21 to 0.22 |
 
 The last line is above the budget, because [weights.vel](weights.vel) gives these conversions too little time.
@@ -242,3 +242,17 @@ The same happens in these shapes, where `j` counts a loop and `k` does not chang
 `sums` in [facts.vel](facts.vel) finds them by their form. It treats loop variables as counters, and every name whose assignment reads a counter or the name itself. Inside a loop, each assignment to a 64-bit name and each store to a `u64[]` whose value reads a counter is marked. A counter inside an index does not count, because the loaded value follows no formula. The shader wraps a marked value in `vela_apart`, which takes the number apart into two halves of 32 bits and puts it together again. The optimizer does not see through that, so the sum stays a loop. The rule marks more than necessary, for example a plain copy of a counter. It does not cover sums that Metal's compiler could build without such an assignment, and none are known.
 
 A sum cannot be in a field of a record, because the planner refuses kernels that assign one. A field can be a factor. The class `Sums` in [shader_test.py](shader_test.py) runs every shape on the device and compares it with the CPU.
+
+## Two measured ideas that nobody has built
+
+**Signed divisions by a power of two as shifts.** Metal's compiler leaves `t / 256l` as a real division. In chains of 4,096 threads on an M4 Pro, one took about 2,970 ns with large numbers and 1,230 with small ones, and one by 2 took 3,300 and 2,010. The same quotient written as `(t + ((t >> 63) & 255)) >> 8` took 53 in both cases, each with an addition. An unsigned division by 256 took 13. So [expressions.vel](expressions.vel) could write the shift itself. [weights.vel](weights.vel) would then need a time for it, and the remainder a form of its own.
+
+**Several Metal libraries instead of one.** The bridge compiles the whole source at once and only then the kernels side by side. Metal also compiles libraries side by side. A small program of its own, not the bridge, compiled the sources of the three benchmark programs twelve times each with an empty shader cache, and these are the medians of the whole process in milliseconds:
+
+| Source | One library | Four at once | One for each kernel |
+| --- | --- | --- | --- |
+| Image, 17 kernels | 140 | 108 | 101 |
+| Particles, 9 kernels | 115 | 88 | 84 |
+| Matrix, 15 kernels | 89 | 79 | 84 |
+
+Each library repeats the helpers that its kernels need. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing. This only helps the first start of a program on a Mac. Nobody has measured it with a filled cache or on busy cores.
