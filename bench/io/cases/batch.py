@@ -3,7 +3,8 @@
 Every implementation does the same work per file, so the differences come from
 file access, scheduling and moving results. All of them get as many workers as
 there are performance cores, which is Vela's default. rayon and Blood would use
-every core, which cost rayon more CPU time and saved no wall time. Copies also
+every core, which took more CPU time and more wall time. Lists with many small
+files also run with FEW workers, which was better for Rust. Copies also
 run in windows of 64 files, which needs less CPU time and more wall time on many
 small files, so both forms are rivals."""
 import os
@@ -14,7 +15,8 @@ import shutil
 from harness import Case, performance_cores
 
 HERE = Path(__file__).resolve().parents[1] / "programs"
-SIZES = (1, 4, 10)
+FEW = 6
+SIZES = (1, 4, FEW, 10)
 WINDOW = 64
 WRAP = (1 << 64) - 1
 
@@ -122,7 +124,8 @@ def same_lines(folder, word):
 def cases(ctx):
     workers = performance_cores()
     vela, rust, blood = (ctx.bin / f"batch_{n}" for n in ("vela", "rust", "blood"))
-    native = ("vela", "vela one", "blood pool", "blood windows", "rust one", "rust rayon", "rust windows")
+    fewer = {f"{name} {FEW} workers": program for name, program in (("vela", vela), ("rust", rust), ("blood", blood))}
+    native = ("vela", "vela one", "blood pool", "blood windows", "rust one", "rust rayon", "rust windows", *fewer)
     found = []
     lists = fixtures(ctx)
     for mode, name in (("hash", "few"), ("hash", "tiny"), ("hash", "mixed"), ("copy", "tiny"), ("copy", "large")):
@@ -134,13 +137,15 @@ def cases(ctx):
         found.append(Case(f"{mode} {name}", {
             "vela": [vela, mode, file, workers], "rust rayon": [rust, mode, file, workers],
             "blood pool": [blood, mode, file, workers], "vela one": [vela, mode, file, "1"],
-            "rust one": [rust, mode, file, "1"]} | windows, want, size, native))
+            "rust one": [rust, mode, file, "1"]} | windows | (
+            {n: [program, mode, file, FEW] for n, program in fewer.items()} if name in ("tiny", "mixed") else {}), want, size, native))
     for name in ("tiny", "mixed"):
         file = lists[name]
         want = expected(ctx, "hash", file)
         for count in SIZES:
             found.append(Case(f"scale {name} {count}", {
-                "vela": [vela, "hash", file, count], "rust rayon": [rust, "hash", file, count]}, want, 0, native))
+                "vela": [vela, "hash", file, count], "rust rayon": [rust, "hash", file, count],
+                "blood pool": [blood, "hash", file, count]}, want, 0, native))
     rg = shutil.which("rg", path=ctx.env["PATH"])
     folder = ctx.data / "batch" / ctx.scale / "mixed"
     word = needle(max(folder.rglob("*.txt"), key=lambda p: p.stat().st_size))

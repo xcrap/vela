@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import sys
 
-from harness import Case, ROOT, homepage, performance_cores
+from harness import Case, ROOT, homepage
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bench/homepage"))
@@ -80,7 +80,7 @@ def size(path):
 
 def cases(ctx):
     bin, home = ctx.bin, ctx.data / f"homepage-{ctx.scale}"
-    workers = performance_cores()
+    workers = 6  # Took Rust less CPU time and less wall time than 10 or 14.
     log, rows, events, tree = (home / n for n in ("log50m.txt", "rows.tsv", "array.json", "tree"))
     # The real compiler tree, when present, makes a better search corpus.
     tools = homepage("bin")

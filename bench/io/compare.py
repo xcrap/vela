@@ -68,6 +68,9 @@ RIVALS = {
 LIBRARIES = {"libdeflate", "apple-zlib", "C libc"}
 TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_find", "wc -l", "cat", "gzip", "libdeflate-gzip",
          "blood bawk2", "blood bjq"}
+# The same Vela program as "vela" with another number of workers. The tables show
+# these forms, but they win no case. Otherwise Vela would get one try per form.
+OPTIONS = {"vela one", "vela 6 workers"}
 KINDS = {"native": "Native programs", "library": "Libraries in another language", "tool": "Whole tools"}
 # What cannot be measured on this machine, and how to tell.
 MISSING = (
@@ -284,11 +287,12 @@ def tally(entries, clock="cpu"):
 
 
 def swept(entries, kinds):
-    """In how many cases one Vela program beats every rival of these kinds. Some
-    cases have several Vela programs, so wins alone would count them twice."""
+    """In how many cases one Vela program beats every rival of these kinds, in
+    every form that the rival has. Some cases have several Vela programs, so wins
+    alone would count them twice."""
     cases = {}
     for e in entries:
-        if e["kind"] in kinds:
+        if e["kind"] in kinds and e["ours"] not in OPTIONS:
             cases.setdefault((e["section"], e["case"]), {}).setdefault(e["ours"], []).append(e["cpu"]["verdict"] == "win")
     return f"{sum(any(map(all, ours.values())) for ours in cases.values())} of {len(cases)}"
 
@@ -323,7 +327,8 @@ def summary(report, wrong, missing):
             "| Rivals | CPU time | Wall time |", "| --- | --- | --- |",
             *[f"| {KINDS[k]} | {tally(v)} | {tally(v, 'wall')} |" for k, v in by_kind.items() if v], "",
             f"In **{swept(entries, ['native'])} cases** one Vela program wins on CPU time against every native rival. Counting libraries and "
-            f"whole tools too, it is {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs.", "",
+            f"whole tools too, it is {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs. "
+            "Where a case has several numbers of workers, a rival counts with each of them and Vela only with its default.", "",
             f"A win needs a median CPU time at least {100 * verdict.MARGIN:.0f}% lower and a paired sign test that holds after dividing "
             f"{report['rule']['alpha']} by {report['family']} comparisons, in both passes. A loss is the reverse. A tie is a gap below "
             f"{100 * verdict.MARGIN:.0f}% in both. Passes that disagree leave a row undecided, and the rest is inconclusive.", "",

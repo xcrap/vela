@@ -545,8 +545,8 @@ def standalone(found):
 
 
 def performance_cores():
-    """How many workers a parallel program gets. Efficiency cores cost rayon more
-    CPU time and saved no wall time, and Vela does not use them either."""
+    """Vela's default number of workers. With efficiency cores as well, all three
+    languages took more CPU time and more wall time on small files."""
     return int(text_of("sysctl", "-n", "hw.perflevel0.physicalcpu") or os.cpu_count())
 
 

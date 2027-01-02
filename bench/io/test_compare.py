@@ -120,6 +120,8 @@ class Verdicts(Base):
         split = [entry("vela", "native", "win"), entry("vela", "native", "loss"),
                  entry("vela two", "native", "loss"), entry("vela two", "native", "win")]
         self.assertEqual(compare.swept(split, ["native"]), "0 of 1")
+        options = [entry("vela", "native", "loss"), *(entry(name, "native", "win") for name in sorted(compare.OPTIONS))]
+        self.assertEqual(compare.swept(options, ["native"]), "0 of 1")
         mixed = [entry("vela", "native", "win"), entry("vela", "tool", "tie"), entry("vela", "native", "undecided", "b")]
         self.assertEqual(compare.swept(mixed, ["native"]), "1 of 2")
         self.assertEqual(compare.swept(mixed, compare.KINDS), "0 of 2")
