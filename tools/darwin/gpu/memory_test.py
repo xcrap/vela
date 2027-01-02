@@ -100,7 +100,7 @@ class Memory(unittest.TestCase):
 # "unannounced" breaks the rules on purpose, to show that "announced" would
 # notice stale pages.
 for name in ("unaligned", "partial", "sizes", "overlapping", "reuse", "eviction", "announced",
-             "unannounced", "rollback", "replay", "failures", "literals", "pressure",
+             "unannounced", "rollback", "limit", "replay", "failures", "literals", "pressure",
              "footprint", "leaks", "sliding", "forked"):
     setattr(Memory, "test_" + name, lambda self, name=name: self.run_case(name))
 for name in "steps", "rollback", "find", "proof", "vanished", "refused":
