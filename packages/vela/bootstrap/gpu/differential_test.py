@@ -353,12 +353,18 @@ class Differential(unittest.TestCase):
     def test_numbers_that_wrap_and_become_an_index(self):
         self.often(range(340, 344), whole=True, wrapping=0.5)
 
-    def often(self, seeds, **features):
+    @needs_device()
+    def test_constants_near_powers_of_two(self):
+        """These programs got wrong numbers where a condition told Metal's
+        compiler the lengths, see divide_test.py."""
+        self.often((10005, 10022), least=30, whole=True, limits=0.6)
+
+    def often(self, seeds, least=50, **features):
         """Run programs in which most loops use a part of the language that is rare in the others."""
         with mock.patch.multiple(fuzz_program.Generator, **features):
             failed, total = sweep(seeds, ("gpu",), report=lambda text: None)
         self.assertEqual(failed, [])
-        self.assertGreater(total["dispatches"], 50)
+        self.assertGreater(total["dispatches"], least)
 
 
 # What the device runs of hostile_program.vel, by function. A smaller number

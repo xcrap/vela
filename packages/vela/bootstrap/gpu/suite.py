@@ -35,15 +35,17 @@ LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
 # These take longest and start first, so that none of them is left to run alone.
 SLOW = ["edge_test.py", "failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
 # These say most about a device and start first in a trial.
-TELLING = ["divide_test.py", "helpers_test.py", "operand_test.py", "combine_test.py", "budget_test.py", "updates_test.py", "numeric_test.py", "shader_test.py",
-           "differential_test.py", "batch_test.py", "legality_test.py", "trap_test.py", "failure_test.py", "matrix_test.py",
+TELLING = ["divide_test.py", "constant_test.py", "helpers_test.py", "operand_test.py", "combine_test.py", "budget_test.py", "updates_test.py",
+           "numeric_test.py", "shader_test.py", "differential_test.py", "batch_test.py", "legality_test.py", "trap_test.py", "failure_test.py",
+           "matrix_test.py",
            "worker_test.py", "plan_test.py", "bridge_test.py", "memory_test.py"]
 # A trial has no time for these. They mostly keep the CPU busy, wait for the
 # default mode or repeat what a shorter test shows.
 LEFT_OUT = {
     "batch_test.py": {"test_default_mode"},
     "budget_test.py": {"test_long_loops_end_on_the_cpu"},
-    "differential_test.py": {"test_fixed_programs", "test_bytes_of_strings", "test_inner_loops_of_unknown_length"},
+    "constant_test.py": {"test_zero_divisors_in_the_default_mode"},
+    "differential_test.py": {"test_fixed_programs", "test_bytes_of_strings", "test_inner_loops_of_unknown_length", "test_constants_near_powers_of_two"},
     "edge_test.py": {"test_both_sides_of_the_budget"},
     "failure_test.py": {"test_batches_without_a_failure", "test_lost_copies_in_batches"},
     "legality_test.py": {"test_lost_trap_in_the_default_mode"},
