@@ -245,6 +245,35 @@ A thread whose numbers fail a test runs the checked version, which decides betwe
 
 [range_test.py](range_test.py) runs the functions of `ranges.vel` on numbers that fulfil each pair of claims as tightly as possible, looks for a result outside on the CPU, and has to notice ten planted mistakes. `Reals` in [quick_test.py](quick_test.py) runs the kernels named here on the device with all pairs of numbers at an edge and compares the bits with the CPU. It does the same with formulas that a compiler likes to rewrite, such as `x < y || x > y` or `x - x`, and puts a mistake into at least one kernel of each row, for example `0 - x` for `-x`, and fails unless the result then differs.
 
+## What the quick version of `f32` gains
+
+That depends on how much of its time a loop waits for memory. These are the kernels of [bench/gpu/matrix](../../../../bench/gpu/matrix) on an M4 Pro with macOS 27.2, as device time in milliseconds without and with the quick version. Each number is the median of 4 to 12 processes, which ran in turns, and of the second half of their 50 to 800 repetitions:
+
+| Kernel | Size | Checked | Quick | Gain |
+| --- | --- | --- | --- | --- |
+| `product` | 256 | 0.382 | 0.089 | 4.29 |
+| `product` | 512 | 2.906 | 0.636 | 4.57 |
+| `product` | 1,024 | 23.126 | 5.029 | 4.60 |
+| `timesVector` | 1,024 | 0.204 | 0.093 | 2.21 |
+| `timesVector` | 2,048 | 0.412 | 0.196 | 2.11 |
+| `scaleAdd` | 1,048,576 | 0.058 | 0.052 | 1.11 |
+| `scaleAdd` | 8,388,608 | 0.477 | 0.479 | 0.99 |
+| `multiply` | 1,048,576 | 0.025 | 0.023 | 1.08 |
+| `multiply` | 8,388,608 | 0.416 | 0.420 | 0.99 |
+| `transpose` | 1,024 | 0.022 | 0.021 | 1.08 |
+| `transpose` | 2,048 | 0.132 | 0.133 | 0.99 |
+
+Short processes swing much more, because the GPU changes its clock. In one series of 30 pairs with 30 repetitions each, `multiply` with 8,388,608 elements took a third longer with the quick version, although the fastest runs of both were equal. So 100 new pairs of `multiply` and 36 of `scaleAdd` recorded the clock. For `multiply`, the slowest process of each version ran at 681 and 536 MHz on average and the fastest one at 908 and 789 MHz:
+
+| Kernel | Size | Checked | Quick | Quick / checked, time | Time and clock multiplied |
+| --- | --- | --- | --- | --- | --- |
+| `multiply` | 8,388,608 | 0.422 | 0.426 | 1.009 | 1.004 |
+| `scaleAdd` | 8,388,608 | 0.450 | 0.449 | 0.999 | 0.990 |
+
+An earlier series does not count, because random kernels ran on the same GPU meanwhile. It gave 1.170 for `multiply`, and 0.983 with the clock.
+
+The longer source costs nothing that could be measured. The first start of the matrix example took 95 instead of 97 ms with an empty shader cache, and 39 instead of 40 ms with a filled one, as the median of 20 starts.
+
 ## Divisions that Metal's compiler gets wrong
 
 Metal's compiler makes two mistakes with `/` and `%` of integers. All numbers here are from an M4 Pro with macOS 27.2.
