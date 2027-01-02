@@ -2,6 +2,8 @@
 
 Vela, Rust's serde_json, Blood and simdjson write JSON from strings, from selected fields and from whole documents. Every output has to equal Python's answer byte for byte. We made two separate runs of {{turns}} turns, a number fixed beforehand, at Vela revision `{{revision}}`. The [stream results](../v0.9-mac-json-streams/README.md) name the Mac and the versions of all tools.
 
+Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
+
 {{headline}}
 
 Times are medians of user and system CPU time for one pass over the document, for run one and run two. Each sample is the difference between a process with many passes and one with a single pass, so startup and reading the file cancel out. A win needs at least 3% less median CPU time and a repeatable lead over paired turns, in both runs. If a rival has several ways to do the same work, Vela has to beat each of them.
@@ -33,7 +35,8 @@ simdjson On-Demand skips the contents of fields it does not read, and `simdjson:
 ## Limits
 
 - {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every sample.
-- The rivals use the build settings that were fastest on the stream documents. We did not search for better ones on this work.
+- The two runs followed each other directly on the same Mac, so they show repeatability only.
+- The rivals use the build settings that were fastest on the stream documents. We did not search for better ones on this work. {{doubts}}
 - The [harness guide](../../homepage/json/README.md) describes the inputs, the work of each program and how to repeat the runs.
 
 [transforms-one.json](transforms-one.json) and [transforms-two.json](transforms-two.json) hold every sample and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py transforms {{folder}} --check`.

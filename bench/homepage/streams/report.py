@@ -95,6 +95,15 @@ def single(cell):
     return " and ".join(found)
 
 
+def one_sided(cell):
+    """Put a result into words that one run shows alone, if both runs point the same way."""
+    ratios = cell["ratios"]
+    if not single(cell) or min(ratios) < 1 < max(ratios):
+        return ""
+    ends = [f"{'a ' if run['verdict'] != 'inconclusive' else ''}{run['verdict']} in run {n}" for n, run in zip(("one", "two"), cell["runs"])]
+    return f"was about {percent(ratios)} {'ahead' if ratios[0] > 1 else 'behind'} in both runs, {listed(ends)}"
+
+
 def headline(reports, judged, files, rivals=RIVALS, partial=None):
     """Judge Vela against the fastest rival of every file.
 
@@ -108,12 +117,13 @@ def headline(reports, judged, files, rivals=RIVALS, partial=None):
         fastest = min(cells, key=lambda r: sum(medians(reports, file, r, "cpu_ns")))
         lost = [f"{rivals[r]} ({times(c['ratios'])} the CPU time)" for r, c in cells.items() if c["verdict"] == "loss"]
         open_ = [f"{rivals[r]} ({times(c['ratios'])} the CPU time{', a ' + single(c) if single(c) else ''})"
-                 for r, c in cells.items() if c["verdict"] == "inconclusive"]
+                 for r, c in cells.items() if c["verdict"] == "inconclusive" and not one_sided(c)]
+        apart = [f"{rivals[r]} {one_sided(c)}." for r, c in cells.items() if c["verdict"] == "inconclusive" and one_sided(c)]
         less = (partial or {}).get(file, {})
         words = {"win": "wins against", "loss": "loses to", "inconclusive": "has no clear lead over"}
         before = "".join(f"Vela {words[c['verdict']]} {name} ({times(c['ratios'])} the CPU time), which {gap}. "
                          for (name, gap), c in less.items())
-        if not lost and not open_:
+        if not lost and not open_ and not apart:
             count = ("none", "the rival", "both", "all three", "all four", "all five")[len(cells)]
             lines.append(f"- **{title}:** {before}{'It' if before else 'Vela'} wins against {count}"
                          f"{' that validate the whole document' if before else ''}. It uses {percent(cells[fastest]['ratios'])} "
@@ -121,7 +131,7 @@ def headline(reports, judged, files, rivals=RIVALS, partial=None):
         else:
             parts = ([f"loses to {listed(lost)}"] if lost else []) + \
                     ([f"has no clear lead over {listed(open_)}"] if open_ else [])
-            lines.append(f"- **{title}:** {before}Vela {' and '.join(parts)}.")
+            lines.append(f"- **{title}:** " + " ".join(filter(None, [before.strip(), f"Vela {' and '.join(parts)}." if parts else "", *apart])))
     return "\n".join(lines)
 
 
@@ -159,6 +169,18 @@ def small_rows(reports, judge):
                               for file, title in titles.items()]),
         "small_passes": f"{min(passes):,} to {max(passes):,}",
     }
+
+
+def hash_note(whole, public):
+    """Say how much of a lead on GSoC is left if every program hashes with the same code."""
+    if any(c["verdict"] != "win" for c in public.values()):
+        return ""
+    if any(c["verdict"] != "win" for c in whole.values()):
+        return " This lead comes from the way Vela computes the sum of the hashes. With the same hash code and a UTF-8 check on every pass, Vela does not win."
+    lead, left = (min(1 / max(c["ratios"]) - 1 for c in cells.values()) for cells in (public, whole))
+    closest = max(whole, key=lambda r: max(whole[r]["ratios"]))
+    return (f" {'Most' if left < lead / 2 else 'Part'} of this lead comes from the way Vela computes the sum of the hashes. With the same hash code "
+            f"and a UTF-8 check on every pass, it uses {percent(whole[closest]['ratios'])} less than {NAMES[closest].split(' + ')[0]}, then the closest rival.")
 
 
 def claim(whole, parse, public):
@@ -255,6 +277,15 @@ def searched(search, used):
                 text.append(f"- {RIVALS[lang]}: {listed(f'`{n}`' for n in names)} contain the same machine code, so the difference "
                             "between them is noise.")
     return text[0] + "\n\n" + "\n".join(text[1:]) + "\n\n" + grid(["Build", *FILES.values(), "Relative"], rows)
+
+
+def doubts(search):
+    """Say how far the search for rival builds can be trusted."""
+    loads = [n for found in search.values() for row in found["rows"].values() for n in row["load_1m"]]
+    settled = [found["lead"]["settled"] for found in search.values()]
+    order = "was not stable for any rival" if not any(settled) else "was stable" if all(settled) else "was not stable for every rival"
+    return (f"The search for the rival builds ran at loads of {min(loads):.0f} to {max(loads):.0f}, and the order it found {order}. "
+            "Profile-guided builds were not tried.")
 
 
 def normal(state):
@@ -387,6 +418,8 @@ def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, contro
                                 *(pair(medians(data, GSOC, r, "cpu_ns")) for r in cells), *map(describe, cells.values())]
                                for title, data, ours, cells in groups])
         values["claim"] = claim(whole, parse, public[GSOC])
+        first, *others = values["headline"].split("\n")
+        values["headline"] = "\n".join([first + hash_note(whole, public[GSOC]), *others])
         values["utf8"] = grid(["Document, cycles in millions", "Checked once", "Checked every pass", "Added"],
                               [[title, pair(a), pair(b), pair([(y / x - 1) * 100 for x, y in zip(a, b)], 0) + "%"]
                                for file, title in FILES.items()
@@ -450,5 +483,6 @@ if __name__ == "__main__":
 
     found = fill(load("one.json"), load("two.json"), both("extended"), load("variants.json"),
                  f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small"), load("broken.json"))
+    found["doubts"] = doubts(load("variants.json"))
     found["background"] = background((args.folder / "conditions.txt").read_text(), load("one.json")["machine"])
     finish(args.folder, render(found), args.check)

@@ -2,6 +2,8 @@
 
 Vela, Blood, Rust's serde_json and simdjson each read one document, validate it, visit every value and print 13 counters. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of {{turns}} turns, a number fixed beforehand, on {{machine}}, with {{tools}}, at Vela revision `{{revision}}`.
 
+Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
+
 On the three files of the public benchmark:
 
 {{headline}}
@@ -92,11 +94,11 @@ Every rival has the fastest compiler and settings of our search, even where the 
 
 {{search}}
 
-Profile-guided builds were not tried.
-
 ## Limits
 
 - {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn. Turns keep the programs of one file next to each other, so they share most of the noise that is left.
+- The two runs followed each other directly on the same Mac, so they show repeatability only.
+- {{doubts}}
 - A process includes startup, reading the file and printing.
 - We did not measure branch misses. macOS gives these counters only to privileged tools.
 - These results are for Apple Silicon. [Linux x86-64](../v0.9-linux-streaming/public/README.md) runs a different Vela program and has its own results.

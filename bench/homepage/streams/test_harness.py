@@ -355,7 +355,35 @@ class Report(unittest.TestCase):
         self.assertEqual(results.describe({**cell, "runs": [runs[1]] * 2}), "inconclusive, 1.03× / 1.03×")
         report = [{"rows": {"f": {"median": {"rust": {"cpu_ns": 5}}}}}] * 2
         self.assertEqual(results.headline(report, {"f": {"rust": cell}}, {"f": "F"}),
-                         "- **F:** Vela has no clear lead over Rust (1.03× / 1.03× the CPU time, a loss in run one).")
+                         "- **F:** Rust was about 3% ahead in both runs, a loss in run one and inconclusive in run two.")
+        report[0]["rows"]["f"]["median"]["blood"] = {"cpu_ns": 6}
+        level = {"verdict": "inconclusive", "ratios": [1.01, 0.99], "runs": [runs[1]] * 2}
+        self.assertEqual(results.headline(report, {"f": {"rust": cell, "blood": level}}, {"f": "F"}),
+                         "- **F:** Vela has no clear lead over Blood (1.01× / 0.99× the CPU time). "
+                         "Rust was about 3% ahead in both runs, a loss in run one and inconclusive in run two.")
+        apart = {"verdict": "inconclusive", "ratios": [0.96, 1.01], "runs": [{"verdict": "win"}, runs[1]]}
+        self.assertEqual(results.headline(report, {"f": {"rust": apart}}, {"f": "F"}),
+                         "- **F:** Vela has no clear lead over Rust (0.96× / 1.01× the CPU time, a win in run one).")
+
+    def test_hash_note(self):
+        """The top of the page says how much of the GSoC lead is the hash."""
+        def cells(ratio, verdict="win", suffix=""):
+            return {name + suffix: {"verdict": verdict, "ratios": [ratio + n / 10] * 2} for n, name in enumerate(results.RIVALS)}
+
+        self.assertEqual(results.hash_note(cells(0.5, suffix="-kernel"), cells(0.1)),
+                         " Most of this lead comes from the way Vela computes the sum of the hashes. With the same hash code and a "
+                         "UTF-8 check on every pass, it uses 30% less than simdjson, then the closest rival.")
+        self.assertIn(" Part of this lead", results.hash_note(cells(0.5, suffix="-kernel"), cells(0.45)))
+        self.assertIn("Vela does not win.", results.hash_note(cells(0.99, "inconclusive", "-kernel"), cells(0.1)))
+        self.assertEqual(results.hash_note(cells(0.5, suffix="-kernel"), cells(1.2, "loss")), "")
+
+    def test_doubts(self):
+        search = self.search("a", "b", b=1.009)
+        for row in search["blood"]["rows"].values():
+            row["load_1m"] = [42.2, 253.3]
+        self.assertIn("ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided", results.doubts(search))
+        search["blood"]["lead"]["settled"] = True
+        self.assertIn("found was stable.", results.doubts(search))
 
     def test_background(self):
         text = """== before run one
@@ -412,7 +440,7 @@ Sat Jan  2 04:16:53 -01 2027
     def test_page(self):
         page = results.render(self.fill())
         self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {
-            "background", "broken", "broken_count", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
+            "background", "doubts", "broken", "broken_count", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
             "small", "small_cycles", "small_headline", "small_passes"})
         self.assertIn(f"- Blood: `BLOOD_CPU={build.DARWIN['blood_cpu']} --release --opt 3 --lto full`", page)
         self.assertIn("do not claim that they are the best", page)
@@ -436,7 +464,7 @@ Sat Jan  2 04:16:53 -01 2027
         rest = {"documents": 2, "seconds": 20, "failed": [], "found": {"stream": {"vela": {"refused": [1, 2]}}},
                 "binaries_sha256": {"stream": dict.fromkeys(results.NAMES, "same")}}
         found = results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny, rest)
-        page = results.render({**found, "background": "Quiet."})
+        page = results.render({**found, "background": "Quiet.", "doubts": "Some."})
         self.assertNotIn("{{", page)
         self.assertIn("| mixed, 0.0 MB | cannot read it |", page)
         self.assertIn("loses that row to all three", page)
@@ -652,7 +680,7 @@ class Pages(unittest.TestCase):
 
     def test_filter(self):
         one, two = self.filter(10), self.filter(11)
-        page = results.render({**pages.filter_values([one, two]), "folder": "F", "background": "Quiet."}, "filter.md")
+        page = results.render({**pages.filter_values([one, two]), "folder": "F", "background": "Quiet.", "doubts": "Some."}, "filter.md")
         self.assertNotIn("{{", page)
         self.assertIn("- **`array`:** Vela wins against all four. It uses 50% less CPU time than Rust, the fastest rival.", page)
         self.assertIn("only finds where values end.** It never checks UTF-8. It accepts 2 of our 3 malformed documents: x and y.", page)
@@ -687,7 +715,7 @@ class Pages(unittest.TestCase):
     def test_transforms(self):
         fast = {"simdjson minify": 10}
         values = pages.transform_values([self.transforms(10, **fast), self.transforms(11, **fast)])
-        page = results.render({**values, "folder": "F", "background": "Quiet."}, "transforms.md")
+        page = results.render({**values, "folder": "F", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
         self.assertNotIn("{{", page)
         # A program that checks less decides nothing, but the list names it with what it leaves out.
         self.assertIn("- **quote a:** Vela wins against all four. It uses", page)

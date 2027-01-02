@@ -2,11 +2,13 @@
 
 Each program reads an array of records and prints the `id` of every record with a `status` of at least 500. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of {{turns}} turns, a number fixed beforehand, on {{machine}}, with {{rust}} and {{blood}}, at Vela revision `{{revision}}`.
 
+Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
+
 {{headline}}
 
 This suite has no simdjson program, so this page says nothing about simdjson. [Filter records](../v0.9-mac-json-transforms/README.md#filter-records) on the transforms page has two.
 
-Rust checks less than Vela here, as listed below, and still counts. Every rival in this suite accepts malformed documents that Vela rejects, so nobody would be left without them. The transforms page also has programs that validate the whole document. There, only those decide whether Vela wins, and the list at the top names the result against each of the others.
+Rust counts here although it checks less than Vela, because every rival in this suite accepts malformed documents that Vela rejects and nobody would be left without them.
 
 ## Times
 
@@ -49,6 +51,8 @@ All five programs were built from source before the first turn. The source hash 
 ## Limits
 
 - {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn.
+- The two runs followed each other directly on the same Mac, so they show repeatability only.
+- {{doubts}} The search used the stream documents, not this work.
 - A process includes startup, reading the file and printing.
 
 [filter-one.json](filter-one.json) and [filter-two.json](filter-two.json) hold every sample, with the order of the programs and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py filter {{folder}} --check`. The [harness guide](../../homepage/streams/README.md) explains how to repeat the runs.

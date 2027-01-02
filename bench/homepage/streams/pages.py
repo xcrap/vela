@@ -134,7 +134,9 @@ if __name__ == "__main__":
     runs = [json.loads((args.folder / f"{args.page}-{n}.json").read_text()) for n in ("one", "two")]
     found = {"filter": filter_values, "transforms": transform_values}[args.page](runs)
     # The transform reports leave the Mac to the stream report beside them.
-    machine = runs[0].get("machine") or json.loads((args.folder.resolve().parent / "v0.9-mac-json-streams/one.json").read_text())["machine"]
+    streams = args.folder.resolve().parent / "v0.9-mac-json-streams"
+    machine = runs[0].get("machine") or json.loads((streams / "one.json").read_text())["machine"]
+    found["doubts"] = report.doubts(json.loads((streams / "variants.json").read_text()))
     found["background"] = report.background((args.folder / "conditions.txt").read_text(), machine)
     found["folder"] = f"bench/results/{args.folder.resolve().name}"
     report.finish(args.folder, report.render(found, f"{args.page}.md"), args.check)
