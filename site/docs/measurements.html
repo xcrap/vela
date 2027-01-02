@@ -364,6 +364,23 @@
 <tr><td>Vector push</td><td>Elapsed</td><td>26.565</td><td>5.177</td><td>22.725</td></tr>
 <tr><td>Byte push</td><td>Elapsed</td><td>3.674</td><td>2.582</td><td>3.812</td></tr>
 </tbody></table></div>
+<h2 id="apple-files"><a href="#apple-files">Apple Silicon · files, search and compression</a></h2>
+<p>Measured on an M4 Pro with macOS 27.2.1, Rust 1.98.1 and Blood 0.0.24, in two passes of at least 24 rounds. A case is won if one Vela program uses at least 3% less CPU time than every native Rust, Blood and C program in both passes. It is lost if every Vela program loses to at least one of them. The rest are ties or unclear. Vela won 52 of 190 cases and lost 92.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Area</th><th>Cases</th><th>Won</th><th>Lost</th></tr></thead><tbody>
+<tr><td>Regular expressions over a log</td><td>21</td><td>18</td><td>1</td></tr>
+<tr><td>CRC-32 and Adler-32</td><td>2</td><td>2</td><td>0</td></tr>
+<tr><td>Byte and substring search</td><td>27</td><td>11</td><td>11</td></tr>
+<tr><td>DEFLATE decompression</td><td>29</td><td>7</td><td>17</td></tr>
+<tr><td>gzip and gunzip as programs</td><td>12</td><td>5</td><td>5</td></tr>
+<tr><td>Startup and homepage tasks</td><td>6</td><td>2</td><td>3</td></tr>
+<tr><td>Whole files and reads at a position</td><td>21</td><td>2</td><td>1</td></tr>
+<tr><td>DEFLATE compression</td><td>30</td><td>2</td><td>27</td></tr>
+<tr><td>Lines, blocks and output</td><td>8</td><td>1</td><td>5</td></tr>
+<tr><td>Mapped files</td><td>16</td><td>1</td><td>9</td></tr>
+<tr><td>Parallel work over many files</td><td>13</td><td>1</td><td>11</td></tr>
+<tr><td>Folders and source search</td><td>5</td><td>0</td><td>2</td></tr>
+</tbody></table></div>
+<p>All files came from the page cache, and a macOS service kept one of the 14 cores busy throughout. GNU grep and the Silesia corpus were not available. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-mac-io/README.md">full report</a> lists every time and every loss, and also compares libdeflate, Apple’s zlib, ripgrep and BSD grep. The <a href="https://github.com/xcrap/vela/blob/main/bench/io/README.md">benchmark guide</a> explains the programs and how to repeat them.</p>
 <h2 id="apple-archive"><a href="#apple-archive">Apple Silicon · 0.6 archive</a></h2>
 <p>The <a href="../benchmarks/archive.html">archived dashboard</a> compares the 20-module compiler build with Rust and Blood. It includes all four elapsed-time runs, both CPU runs, compiler timings and a JSON download. Select “Only unresolved” to find workloads where Vela missed a win in any run.</p>
 <p>The historical tables and CSV downloads below cover the earlier <code>v0.6-parallel</code> build. The Vela 0.6.0-dev medians were measured on Apple M4 Pro, macOS 27.2.1, with Blood 0.0.24 and Rust 1.98.1. The <a href="../#benchmarks">homepage charts</a> cover a separate Linux x86-64 preview. All times are in milliseconds. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">full 0.6.0-dev report</a> includes the other suites and raw data.</p>
@@ -479,6 +496,7 @@
 <a href="#write-json">Writing JSON</a>
 <a href="#paired-cpu">Paired Vela builds</a>
 <a href="#linux-comparisons">Vela, Blood and Rust</a>
+<a href="#apple-files">Apple Silicon · files and search</a>
 <a href="#apple-archive">Apple Silicon · 0.6</a>
 <a href="#elapsed">Elapsed time</a>
 <a href="#cpu">Application CPU time</a>

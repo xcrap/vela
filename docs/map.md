@@ -60,12 +60,12 @@ The table gives the median CPU time to open a cached file and look at one byte i
 | 256 KiB | 49 µs | 53 µs | 38 µs | 36 µs | 39 µs | 42 µs |
 | 1 MiB | 108 µs | 112 µs | 85 µs | 84 µs | 86 µs | 73 µs |
 | 16 MiB | 1.1 ms | 1.6 ms | 1.7 ms | 1.2 ms | 1.3 ms | 0.8 ms |
-| 256 MiB | 18 ms | 25 ms | 64 ms | 21 ms | 22 ms | 15 ms |
-| 1 GiB | 69 ms | 91 ms | 267 ms | 76 ms | 82 ms | 52 ms |
+| 256 MiB | 11 ms | 18 ms | 28 ms | 16 ms | 17 ms | 10 ms |
+| 1 GiB | 44 ms | 70 ms | 110 ms | 60 ms | 64 ms | 38 ms |
 
-These are medians of 8 rounds on an M4 Pro with a load average near 100. That is enough to choose a method, but not to call a winner when two numbers are close.
+The two largest rows come from the [full comparison](../bench/results/v0.9-mac-io/README.md#mapped-files) on a quiet M4 Pro and include process startup. The others are medians of 8 rounds with a load average near 100. That is enough to choose a method, but not to call a winner when two numbers are close.
 
-- **One byte of a large file:** use `fs.mapSparse`. At 1 GiB it needs 8 ms, `fs.map` 42 ms and Rust `fs::read` 132 ms. Plain memmap2 needs 2 ms. Its shared mapping follows later writes to the file. Vela's private mapping costs about 4 ms per GiB of cached pages.
+- **One byte of a large file:** use `fs.mapSparse`. At 1 GiB it needs 2.5 ms, `fs.map` 23 ms and Rust `fs::read` 100 ms. Plain memmap2 needs 1.2 ms. Its shared mapping follows later writes to the file, and Vela's private mapping does not.
 - **A file that is not cached:** `fs.map` starts reading the whole file at once. At 256 MiB it took 62 ms, as long as a Rust stream or `fs::read`. `fs.mapSparse` took 536 ms, because it loads pages only as the program reaches them.
 - **A 1 GiB file that is not cached:** reading through a small buffer is better. In 18 paired runs on a busy Mac `fs.map` took 562 ms and a Rust stream 215 ms, for the same CPU time. Most of the difference is not the SSD. While a C program touched the mapped pages, it ran for 17 ms and waited 147 ms for a processor core, and it waited even longer when the file was cached. Filling the cache with reads before mapping was slower.
 - **Memory:** dead mappings stay until a collection. A loop over 1 MiB files peaked at 108 MB, against 3 to 5 MB in Rust and Blood. These are clean pages that macOS can drop.

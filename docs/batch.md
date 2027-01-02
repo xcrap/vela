@@ -50,7 +50,9 @@ Pass the number of worker processes, up to 16.
 
 Worker processes start one after another and stop being added once every item is taken. Each worker takes the next item when it is free, so a large file occupies one worker while the others continue with small ones.
 
-Starting processes has a cost. On a busy M4 Pro, hashing 100 files of about 2 KB was faster with one worker, 200 to 300 files took about the same time either way, and 600 files were a little faster with the default. 10,000 files took about a fifth of the time. As a rule of thumb, pass `1` when all the items together need less than about 15 ms. Also pass `1` when the results are about as large as the inputs and cost little to make. Copying them back takes longer than reading the files directly.
+Starting processes has a cost. On a busy M4 Pro, hashing 100 files of about 2 KB was faster with one worker, 200 to 300 files took about the same time either way, and 600 files were a little faster with the default. As a rule of thumb, pass `1` when all the items together need less than about 15 ms. Also pass `1` when the results are about as large as the inputs and cost little to make. Copying them back takes longer than reading the files directly.
+
+For thousands of tiny files on a Mac, pass `4` instead of `0`. On a quiet M4 Pro, hashing 10,000 of them took 167 ms with one worker, 86 ms with four and 219 ms with the default of ten. Ten workers also used six times the CPU time of four. Rust and Blood slowed down in the same way, so this does not come from Vela's pool. Files that need more work each do gain from the default. The [results](../bench/results/v0.9-mac-io/README.md) list 1, 4, 6 and 10 workers for all three languages.
 
 macOS gives worker processes much less time than threads when the program itself runs at a lower priority on a busy machine. In zsh that includes every command started with `&`. Run `setopt no_bg_nice` before you time a batch that way.
 
