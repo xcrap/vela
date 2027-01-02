@@ -32,6 +32,7 @@ LOOPS = {
     # Metal gets such an address wrong if it sees the subtraction, see semantics.md.
     "backwards": "for i in 0..n { for k in 0..w[i] & 7 { j = (w[i] % m + m - 1 - k % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i] } }",
     "backwards in 32 bits": "for i in 0..n { k = u32(0)\n while k < a[i] & u32(7) { j = (w[i] % m + m - 1 - u64(k) % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i]\n k = k + u32(1) } }",
+    "backwards in known steps": "for i in 0..n { x = w[i] % m\n for k in 0..6 { j = (x + m - 1 - k % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i] } }",
     "grid": "for y in 0..n / 50 { for x in 0..50 { j = w[y * 50 + x] % m\n bins[j] = bins[j] + a[y * 50 + x] } }",
     "flat grid": "for y in 0..3 { for x in 0..n / 3 { j = w[y * (n / 3) + x] % m\n bins[j] = bins[j] + a[y * (n / 3) + x] } }",
     "many updates": "for i in 0..n { " + "\n ".join(f"bins[(w[i] + {k}) % m] = bins[(w[i] + {k}) % m] + a[i]" for k in range(40)) + " }",
@@ -68,7 +69,7 @@ LOOPS = {
     "set of bits": "for i in 0..n { x = w[i] % (m * 64)\n wide[x >> 6] = wide[x >> 6] | (1 << (x & 63)) }",
 }
 # These get no tables, most because the steps of their inner loops are not known.
-UNKNOWN = ("inner loop", "read in an inner loop", "too many updates")
+UNKNOWN = ("inner loop", "backwards", "backwards in 32 bits", "read in an inner loop", "too many updates")
 SIZES = (300007, 1, 2, 31, 32, 33, 64, 1000, 4103)
 ELEMENTS = (1, 2, 3, 5, 16, 256, 2047, 5003)
 
@@ -177,15 +178,16 @@ class Updated(combine_test.Programs):
             trace = self.same(programs, VELA_GPU_TABLES=tables)
             self.assertNotIn("reason=", trace)
             for at, name in enumerate(LOOPS):
-                # Short arrays make no row. Only the longest loop is worth tables, and
-                # not if it is one over 6,000 rows.
+                # Short arrays make no row.
                 sizes = [size for size in SIZES if size >= {"grid": 50, "before an inner loop": 50, "flat grid": 3}.get(name, 1)]
-                bytes = {"two arrays": 8, "three arrays": 16}.get(name, 8 if "wide" in LOOPS[name] else 4)
-                fitting = 0 if tables == "no" or name in UNKNOWN else sum(m * bytes <= 32768 for m in ELEMENTS)
+                bytes = {"backwards in known steps": 12, "two arrays": 8, "three arrays": 16}.get(name, 8 if "wide" in LOOPS[name] else 4)
+                # Only long loops are worth tables. One of these has two dimensions.
+                steps = {"before an inner loop": 1 / 50, "backwards in known steps": 6}.get(name, 1)
+                counted = sum(m * bytes <= 32768 and (tables == "yes" or size * steps >= max(16384, 8 * m * bytes))
+                              for size in sizes for m in ELEMENTS) if tables != "no" and name not in UNKNOWN else 0
                 with self.subTest(name, tables=tables):
                     ran = re.findall(rf"^vela-gpu: dispatch kernel=vela_k\d+(\w*) place=work{at} ", trace, re.M)
-                    self.assertEqual((len(ran), ran.count("_table")),
-                                     (len(sizes) * len(ELEMENTS), fitting * (len(sizes) if tables else name != "before an inner loop")))
+                    self.assertEqual((len(ran), ran.count("_table")), (len(sizes) * len(ELEMENTS), counted))
             self.assertRegex(trace, r"n=300007 .* pieces=([2-9]|\d\d)")
 
     def test_pieces_with_tables(self):

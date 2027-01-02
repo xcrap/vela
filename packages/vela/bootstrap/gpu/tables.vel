@@ -27,6 +27,10 @@
 // thread behind the zero that follows the arguments. The grid consists of
 // whole groups, so the kernel itself looks for the end of its range.
 //
+// Every index ends in ^ zero, as in the other versions, see semantics.md. Six
+// loops that subtract a counter were right without it, with tables and without,
+// so it is not known whether the memory of a group needs it at all.
+//
 // p[15] is one more than the updates so far, or zero in every other text. Each
 // of them has a word from p[16] on: its operation, 8 if it changes u64, and
 // the name of the array above that.
@@ -126,17 +130,17 @@ fn kernel(words: stringVector, plans: u64[], r: u64, p: u64[], mut out: byteVect
         none = scatter.identity(op, 24)
         all = size
         if wide { all = "2 * " + size }
-        clear = clear + "    for (uint k = own; k < " + all + "; k += group) atomic_store_explicit(t_" + name + " + k, " + none + ", memory_order_relaxed);\n"
+        clear = clear + "    for (uint k = own; k < " + all + "; k += group) atomic_store_explicit(t_" + name + " + (k ^ zero), " + none + ", memory_order_relaxed);\n"
         load = "atomic_load_explicit(t_" + name + " + "
         if wide && op == 1 {
             merge = merge + "    for (uint k = own; k < " + size + "; k += group) {\n" +
-                "        const uint low = " + load + "2 * k, memory_order_relaxed), high = " + load + "2 * k + 1, memory_order_relaxed);\n" +
-                "        vela_change_halves((device atomic_uint *)(v_" + name + " + k), ulong(low) | (ulong(high) << 32));\n    }\n"
+                "        const uint low = " + load + "(2 * k ^ zero), memory_order_relaxed), high = " + load + "(2 * k + 1 ^ zero), memory_order_relaxed);\n" +
+                "        vela_change_halves((device atomic_uint *)(v_" + name + " + (k ^ zero)), ulong(low) | (ulong(high) << 32));\n    }\n"
         } else {
             merge = merge + "    for (uint k = own; k < " + all + "; k += group) {\n" +
-                "        const uint all = " + load + "k, memory_order_relaxed);\n" +
+                "        const uint all = " + load + "(k ^ zero), memory_order_relaxed);\n" +
                 "        if (all != " + none + ") atomic_fetch_" + scatter.nameOf(op) +
-                "_explicit((device atomic_uint *)v_" + name + " + k, all, memory_order_relaxed);\n    }\n"
+                "_explicit((device atomic_uint *)v_" + name + " + (k ^ zero), all, memory_order_relaxed);\n    }\n"
         }
         j = j + 1
     }
@@ -155,7 +159,8 @@ fn kernel(words: stringVector, plans: u64[], r: u64, p: u64[], mut out: byteVect
     whole = "group"
     if plans[r+4] == 2 { whole = "whole" }
     spelling.add(mut out, ",\n    " + at + " at [[thread_position_in_grid]],\n    uint own [[thread_index_in_threadgroup]],\n" +
-        "    " + at + " " + whole + " [[threads_per_threadgroup]])\n{\n" + size + clear +
+        "    " + at + " " + whole + " [[threads_per_threadgroup]])\n{\n" + size +
+        "    const uint zero = uint(args[" + text(leading+free) + "]);\n" + clear +
         "    threadgroup_barrier(mem_flags::mem_threadgroup);\n    vela_held" + id + " held;\n" +
         "    const ulong share = args[" + text(leading+free+1) + "];\n" +
         "    for (ulong i = " + x + " * share, end = min(i + share, " + ends + "); i < end; i++) held_k" + id + "(" + passed + "held, " + names + next + ");\n")

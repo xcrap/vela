@@ -668,7 +668,7 @@ class Reader:
                    for a, b, value in zip(filled, kinds, inputs)):
                 self.note(f"{name} {kinds[0]}" if kinds else name)
                 changes = not name.startswith("vela_") or any(x.changes for x in inputs)
-                if hides(name):
+                if name == "vela_load" or name.startswith(("vela_change_", "vela_table_")):
                     self.address(inputs[1])
                 if any(wanted == "zero" and not value.zero for wanted, value in zip(function.names, inputs)):
                     self.complain("gives a function another word than the zero")
@@ -689,10 +689,11 @@ class Reader:
 def held(source):
     """Leave out what tables.vel puts around the body of a loop, which takes
     nothing from the program but the lengths of its arrays. trap_order.py knows
-    its form. In the body, an update that waits counts as one that happens."""
+    its form. In the body, an update that waits counts as one that happens, and
+    its index is cut to 32 bits only after it was hidden."""
     source = re.sub(r"^struct vela_held\d+ \{\n.*?^\};\n|^// \w+, with tables\nkernel void vela_k\d+_table\(.*?^\}\n", "", source, flags=re.M | re.S)
     source = re.sub(r"thread vela_held\d+ &held, ", "", source)
-    return re.sub(r"vela_hold_(\w+)\((t_\w+), held\.last\d+, held\.change\d+, ", r"vela_table_\1(\2, ", source)
+    return re.sub(r"vela_hold_(\w+)\((t_\w+), held\.last\d+, held\.change\d+, uint\((at\d+)\), ", r"vela_table_\1(\2, \3, ", source)
 
 
 def body(source):

@@ -39,7 +39,8 @@ STORED = re.compile(r"v_\w+\[.*\] = .*;|vela_join_(add|or|xor|and|min|max)\(v_\w
 # reader takes for a kernel. Nothing around that may leave before a barrier.
 TABLES = re.compile(r"^kernel void vela_(k\d+)_table\(\n(.*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 AROUND = re.compile(r"""(    const uint group = whole\.x \* whole\.y;
-)?(    for \(uint k = own; .*; k \+= group\) atomic_store_explicit\(t_.*\);
+)?    const uint zero = uint\(args\[\d+\]\);
+(    for \(uint k = own; .*; k \+= group\) atomic_store_explicit\(t_\w+ \+ \(k \^ zero\), .*\);
 )+    threadgroup_barrier\(mem_flags::mem_threadgroup\);
     vela_held\d+ held;
     const ulong share = args\[\d+\];
