@@ -143,7 +143,11 @@ class StreamEnds(unittest.TestCase):
     def test_just_below_four_gigabytes(self):
         """Offsets have 32 bits, and so have those of the space behind the
         text. Only the last bytes of these views are mapped. An offset that
-        wraps around points four gigabytes in front of the copy."""
+        wraps around points four gigabytes in front of the copy.
+
+        The copy is made from the bytes behind the cursor alone. Only a longer
+        rest may be read from up to 32 bytes in front of it, which are part of
+        the text as well."""
         rows = (b"[[1]]", b"[[1,2,3],[1]]", b"[[1],[2,3]]", b"[[1.5,2.5],[3.5,4.5]]", b"[[1.5,2.5,3.5],[4.5,5.5,6.5]]", b"[1,2,3]", b"[1.5, 2.5, 3.5]",
                 b"[" + b"[1.5,2.5]," * 60 + b"[1]]", b"[" + b"1," * 300 + b"1]")
         calls = []
@@ -154,7 +158,8 @@ class StreamEnds(unittest.TestCase):
                 want = int(events(whole[:end]) != "0")
                 for below in (1, 2, 3, 5, 9, 15, 16, 17, 5000):
                     calls.append((whole[1:end], new, below, want))
-        requests = [self.probe.request("portableStreamBytes", text, [2 ** 32 - below - len(text), *new] + [0] * 13, 64, 64, 400,
+        front = b"[6.5,7.5]," * 4
+        requests = [self.probe.request("portableStreamBytes", front * (len(text) >= SHORT) + text, [2 ** 32 - below - len(text), *new] + [0] * 13, 64, 64, 400,
                                        mode=at % 3, salt=at * 0x9E3779B97F4A7C15 % (1 << 64), counts={1: 0, 2: 0, 3: 0}, below=below)
                     for at, (text, new, below, _) in enumerate(calls)]
         for (text, new, below, want), (kernel, _, reason) in zip(calls, self.probe.call(requests), strict=True):
