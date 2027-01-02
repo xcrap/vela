@@ -1,0 +1,229 @@
+"""Measure a newer Vela against the unchanged rivals of the first official runs.
+
+usage: rerun.py build DIR FROM [FROM_TRANSFORMS]
+       rerun.py run DIR FOLDER [--minutes N]
+
+build copies the rivals, the documents and the controls of the earlier build
+FROM, refuses any that is not the program of the published reports, builds all
+Vela programs from this checkout and compares the answers of every program with
+Python. It times nothing. run measures each group of short.py twice and writes
+the reports for its page to FOLDER.
+
+Both can be stopped and started again with the same command. build goes on
+after its last finished step. run keeps every finished report. One that was
+stopped moves to DIR and starts again from the beginning, and conditions.txt
+keeps a trace of it. With --minutes, a group only starts if both of its runs
+are expected to end in time, whatever the results so far. No results appear on
+the screen. They go to DIR/run.log.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+import broken
+import build
+import controls
+import filters
+import run
+import short
+
+PUBLISHED = build.ROOT / "bench/results" / short.FIRST
+# Expected seconds of one run, from the first official runs and the number of turns.
+EXPECTED = {"small": 36, "public": 15, "numbers": 13, "values": 24, "extended": 75, "controls": 95}
+
+
+def python(*args, **more):
+    subprocess.run([sys.executable, "-B", *map(str, args)], cwd=build.ROOT, check=True, **more)
+
+
+def revision():
+    """Return the commit of this checkout, without changes to anything that matters."""
+    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", "bench", "packages", "tools", "vela"], cwd=build.ROOT).returncode:
+        sys.exit("this checkout has changes that are not committed")
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=build.ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def transforms(out):
+    return out.with_name(out.name + "-transform")
+
+
+def published():
+    """Return {(group, program): hash} of every program in the first official runs."""
+    wanted = {}
+    for kind in ("controls", "small"):
+        wanted.update({("stream", n): digest for n, digest in json.loads((PUBLISHED / f"{kind}-one.json").read_text())["binaries_sha256"].items()})
+    for group, programs in json.loads((PUBLISHED / "broken.json").read_text())["binaries_sha256"].items():
+        wanted.update({(group, n): digest for n, digest in programs.items()})
+    return wanted
+
+
+def programs(out):
+    """Return {(group, program): path} of everything that is measured or checked."""
+    found = {(group, n): Path(command[0]) for group, (_, table) in broken.programs(out, transforms(out)).items() for n, command in table.items()}
+    for changes in controls.CONTROLS.values():
+        for lang, change in changes.items():
+            found["stream", controls.binary(lang, change)] = out / controls.binary(lang, change)
+    return found
+
+
+def rivals(out):
+    """Refuse a rival that is not the program of the published reports."""
+    wanted = published()
+    found = {key: path for key, path in programs(out).items() if not key[1].startswith("vela")}
+    for key, path in found.items():
+        if build.digest(path) != wanted[key]:
+            sys.exit(f"{path} is not the program of the first official runs")
+    if build.digest(out / short.BEFORE) != wanted["stream", "vela-small"]:
+        sys.exit("the small Vela program is not the one of the first official runs")
+    if controls.assembly() != (out / "kernel.c").read_text():
+        sys.exit("hash.s has changed, so the rivals with it need another build")
+    return len(found)
+
+
+def copy(out, source, source_transforms):
+    for old, new in ((source, out), (source_transforms, transforms(out))):
+        new.mkdir(parents=True, exist_ok=True)
+        # Clones take no space, and nothing here writes to the originals.
+        for path in old.iterdir():
+            if path.is_file() and not path.name.startswith("vela"):
+                subprocess.run(["cp", "-c", path, new / path.name], check=True)
+    subprocess.run(["cp", "-c", source / "vela-small", out / short.BEFORE], check=True)
+
+
+def vela(out):
+    build.build_vela(out)
+    build.build_vela(out, build.HERE / "stream.vel", "vela-stream")
+    for change in dict.fromkeys(changes["vela"] for changes in controls.CONTROLS.values() if "vela" in changes):
+        controls.build_control(out, "vela", change)
+    build.build_vela(out, build.HERE / "small.vel", "vela-small")
+    filters.build_vela(out)
+    python("bench/homepage/json/build.py", transforms(out), out, "--vela-only")
+
+
+def steps(out, source, source_transforms):
+    """Return {name: work} in order."""
+    here = build.HERE
+
+    def malformed():
+        (out / "broken.json").unlink(missing_ok=True)
+        python(here / "broken.py", out, transforms(out), "--json", out / "broken.json")
+
+    return {
+        "copy the rivals and documents": lambda: copy(out, source, source_transforms),
+        "compare the rivals with the published hashes": lambda: rivals(out),
+        "build Vela": lambda: vela(out),
+        "check the public files": lambda: python(here / "run.py", out),
+        "check the number files": lambda: python(here / "run.py", out, "--numbers"),
+        "check the small documents": lambda: python(here / "small.py", out),
+        "check the single values": lambda: python(here / "small.py", out, "--values", "--also", f"{short.BEFORE}={short.BEFORE}"),
+        "check the other documents": lambda: python(here / "run.py", out, "--extended"),
+        "check the controls": lambda: python(here / "controls.py", out, "--no-build"),
+        "check the filters": lambda: python(here / "filters.py", out),
+        "check boundary cases": lambda: python(here / "test_streams.py", out),
+        "check long malformed documents": malformed,
+        "compare the rivals once more": lambda: rivals(out)}
+
+
+def hashes(out):
+    return {"/".join(key): build.digest(path) for key, path in programs(out).items()} | {short.BEFORE: build.digest(out / short.BEFORE)}
+
+
+def prepare(out, source, source_transforms):
+    out.mkdir(parents=True, exist_ok=True)
+    state, now = out / "rerun.json", revision()
+    found = json.loads(state.read_text()) if state.exists() else {"revision": now, "done": []}
+    if found["revision"] != now:
+        sys.exit(f"{out} belongs to {found['revision'][:8]}. Use a fresh directory for {now[:8]}")
+    for name, work in steps(out, source, source_transforms).items():
+        if name not in found["done"]:
+            print("==", name, flush=True)
+            work()
+            found["done"].append(name)
+            state.write_text(json.dumps(found, indent=1) + "\n")
+    found["binaries_sha256"] = hashes(out)
+    state.write_text(json.dumps(found, indent=1) + "\n")
+    print(f"ready: {len(found['binaries_sha256'])} programs for {now[:8]}, and {rivals(out)} rivals as published")
+
+
+def command(kind, out, path):
+    here, turns = build.HERE, ["--repeat", short.TURNS[kind]]
+    table = [here / "controls.py", out, "--no-build", "--table"]
+    return {"small": [here / "small.py", out, *turns, "--json", path],
+            "values": [here / "small.py", out, "--values", "--also", f"{short.BEFORE}={short.BEFORE}", *turns, "--json", path],
+            "public": [*table, "--only", ",".join(run.DRIVERS), *turns, "--json", path],
+            "numbers": [*table, "--numbers", *turns, "--json", path],
+            "extended": [here / "run.py", out, "--extended", *turns, "--wall", path],
+            "controls": [*table, *turns, "--json", path]}[kind]
+
+
+def note(folder, when, name):
+    """Add the time, the CPU time of fseventsd and the load to conditions.txt."""
+    service = subprocess.run(["pgrep", "-x", "fseventsd"], check=True, capture_output=True, text=True).stdout.split()[0]
+    used = subprocess.run(["ps", "-o", "time=", "-p", service], check=True, capture_output=True, text=True).stdout.strip()
+    with (folder / "conditions.txt").open("a") as f:
+        f.write(f"{when} {name} {run.now()} fseventsd {used} load {' '.join(f'{n:.2f}' for n in os.getloadavg())}\n")
+
+
+def put_away(path):
+    """Move the samples of a stopped run out of the way."""
+    n = 1
+    while (to := path.with_name(f"{path.stem}-stopped-{n}.json")).exists():
+        n += 1
+    path.rename(to)
+
+
+def measure(out, folder, minutes):
+    state = json.loads((out / "rerun.json").read_text())
+    if state["revision"] != revision() or state.get("binaries_sha256") != hashes(out):
+        sys.exit("these programs are not the ones that build has checked for this checkout")
+    rivals(out)
+    run.lock.refuse_held_back()
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (folder / "broken.json").exists():
+        shutil.copyfile(out / "broken.json", folder / "broken.json")
+    began = time.monotonic()
+    left = []
+    for kind in short.TURNS:
+        todo = [n for n in ("one", "two") if not (folder / short.name(kind, n)).exists()]
+        if todo and (left or minutes and time.monotonic() - began + EXPECTED[kind] * len(todo) > 60 * minutes):
+            left.append(kind)
+            continue
+        for n in todo:
+            part = out / f"measured-{kind}-{n}.json"
+            if part.exists():
+                put_away(part)
+            start = time.monotonic()
+            print(f"== {kind}, run {n}", flush=True)
+            note(folder, "before", f"{kind}-{n}")
+            with (out / "run.log").open("a") as log:
+                python(*command(kind, out, part), stdout=log, stderr=log)
+            note(folder, "after", f"{kind}-{n}")
+            part.rename(folder / short.name(kind, n))
+            print(f"   {time.monotonic() - start:.0f} s", flush=True)
+    print(f"all done after {(time.monotonic() - began) / 60:.1f} minutes" if not left else
+          f"no time for {', '.join(left)}. The same command measures what is left", flush=True)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="what", required=True)
+    one = sub.add_parser("build")
+    one.add_argument("out", type=Path)
+    one.add_argument("source", type=Path)
+    one.add_argument("transforms", type=Path, nargs="?")
+    two = sub.add_parser("run")
+    two.add_argument("out", type=Path)
+    two.add_argument("folder", type=Path)
+    two.add_argument("--minutes", type=float)
+    args = ap.parse_args()
+    if not build.APPLE:
+        ap.error("the reports come from Apple Silicon")
+    if args.what == "build":
+        prepare(args.out.resolve(), args.source.resolve(), (args.transforms or transforms(args.source)).resolve())
+    else:
+        measure(args.out.resolve(), args.folder.resolve(), args.minutes)

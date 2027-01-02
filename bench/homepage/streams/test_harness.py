@@ -23,6 +23,8 @@ import malformed
 import pages
 import report as results
 import run
+import rerun
+import short
 import small
 import verdict
 
@@ -1003,6 +1005,176 @@ class Small(unittest.TestCase):
         calls = [re.findall(r"json\.\w+\([^)]*\)", text) for text in texts]
         self.assertEqual([c.replace("streamBytes(source", "stream(doc") for c in calls[0]], calls[1])
         self.assertIn("for pass in 0..times {\n        state = array(17)\n", texts[0])
+
+
+class Short(unittest.TestCase):
+    """The second official runs, beside the first ones."""
+
+    def report(self, kind, hour, minute, new=True, **cpu):
+        programs = {"small": ["vela-small", "vela", *results.RIVALS], "values": ["vela-small", "vela", *results.RIVALS, short.BEFORE],
+                    "controls": [n for n in results.NAMES if n not in ("blood-once", "blood-kernel-once")]}.get(kind, ["vela", *results.RIVALS])
+        files = {"small": ["small-decimal.json", "small-point.json"], "values": ["value-true.json"], "numbers": ["doubles.json"],
+                 "extended": ["twitter.json", "mixed.json"]}.get(kind, list(results.FILES))
+        turns = short.TURNS[kind] if new else results.TURNS
+        unit = 1 if kind in short.OURS else 1e6
+        base = {n: {"vela": 50, "vela-small": 50, short.BEFORE: 45}.get(n, 50 if n.startswith("vela") else 100) for n in programs}
+        base.update({n: v for n, v in cpu.items() if n in base})
+        row = {"bytes": 5, "passes": dict.fromkeys(programs, 1000) if kind in short.OURS else 2,
+               **run.summary({n: {key: [v * unit + turn / 1000 for turn in range(turns)] for key in counters.KEYS} for n, v in base.items()},
+                             [3.0] * turns, [f"2027-01-02T{hour:02}:{minute:02}:{n:02}Z" for n in range(turns)])}
+        hashes = {n: ("new" if new and n != short.BEFORE else "old") if n.startswith("vela") else "same" for n in programs}
+        data = Report.data(Report(), hour)
+        data.update(rows={file: {**row, "counters": dict(row["counters"]), "median": dict(row["median"])} for file in files}, rounds=turns,
+                    order=run.schedule(programs, turns), commands=dict.fromkeys(programs, []), revision=("b" if new else "a") * 40, binaries_sha256=hashes,
+                    inputs_sha256=dict.fromkeys(files, "input"))
+        return data
+
+    def sets(self, kinds=tuple(short.TURNS), **cpu):
+        first = {kind: [self.report(kind, 5, 2 * n + k, False) for k in (0, 1)] for n, kind in enumerate(short.TURNS) if kind != "values"}
+        now = {kind: [self.report(kind, 10, 2 * n + k, **cpu.get(kind, {})) for k in (0, 1)] for n, kind in enumerate(short.TURNS) if kind in kinds}
+        lines = []
+        for n, kind in enumerate(short.TURNS):
+            for k, word in enumerate(("one", "two")):
+                if kind in kinds:
+                    lines += [f"{when} {kind}-{word} 2027-01-02T10:{2 * n + k:02}:{at}Z fseventsd 1719:{2 * n + k:02}.{part} load 2.85 3.39 3.15"
+                              for when, at, part in (("before", "00", "00"), ("after", "50", "50"))]
+        broken_ = {"documents": 2, "valid": 4, "seconds": 20, "failed": [], "unread": [], "found": {"stream": {"vela": {"refused": [1, 2]}}},
+                   "binaries_sha256": {"stream": {n: "new" if n.startswith("vela") else "same" for n in results.NAMES}}}
+        return first, now, "\n".join(lines) + "\n", broken_, None, "folder"
+
+    def page(self, *args):
+        return results.render(short.fill(*args), "short.md")
+
+    def test_page(self):
+        page = self.page(*self.sets())
+        self.assertNotIn("{{", page)
+        self.assertIn("- **Small documents:** Vela wins 6 of 6 comparisons. In the first runs, it won 6 of 6.", page)
+        self.assertIn("- **Single values:** Vela wins 3 of 3 comparisons. These were not in the first runs.", page)
+        self.assertIn("- **Worse:** none.\n- **Better:** none.", page)
+        self.assertIn("No run was stopped or repeated.", page)
+        self.assertIn("fseventsd, a macOS service, used 1% of one core while they ran.", page)
+        self.assertIn("| `true` | 50 / 50 | 100 / 100 | 100 / 100 | 100 / 100 | 45 / 45 | win, 50% less | win, 50% less | win, 50% less | +11% / +11% |", page)
+        self.assertIn("The first runs used Vela at `aaaaaaa` and these use `bbbbbbb`.", page)
+        self.assertNotIn("We did not run these groups", page)
+        self.assertIn("differs between the two sets by 0.0% in the median and by at most 0.0%.", page)
+        # The turns that the text names are those of the runs.
+        self.assertEqual([short.TURNS[k] for k in ("small", "values", "public", "numbers", "extended", "controls")], [30, 30, 24, 24, 24, 42])
+        self.assertIn("30 for the small documents and the single values, 24 for the other files and 42 for the controls", page)
+
+    def test_losses_come_first(self):
+        """A loss against one rival stands in the first lines, and a verdict that got worse before the better ones."""
+        page = self.page(*self.sets(small={"blood": 40, "rust": 50}))
+        self.assertIn("- **Small documents:** Vela loses 2, has no clear lead in 2 and wins 2 of 6 comparisons. It does not win `[0.1]`, 5 bytes "
+                      "against Blood (loss, 1.25× / 1.25×), Two coordinates, 5 bytes against Blood (loss, 1.25× / 1.25×), `[0.1]`, 5 bytes against Rust "
+                      "(inconclusive, 1.00× / 1.00×)", page)
+        self.assertIn("- **Worse:** `[0.1]`, 5 bytes against Blood: loss, 1.25× / 1.25×, before win, 50% less;", page)
+        # Vela against itself is never a verdict, however large the change.
+        page = self.page(*self.sets(small={"vela-small": 10}))
+        self.assertIn("| -80% / -80% |", page)
+        self.assertIn("- **Better:** none.", page)
+
+    def test_groups_left_out(self):
+        first, now, text, *rest = self.sets(("small", "public", "numbers"))
+        page = self.page(first, now, text, *rest)
+        self.assertNotIn("{{", page)
+        self.assertIn("We did not run these groups again: single values, more documents and controls.", page)
+        self.assertIn("We have no two new runs of the controls.", page)
+        now["numbers"].pop()
+        page = self.page(first, now, "\n".join(line for line in text.splitlines() if "numbers-two" not in line), *rest)
+        self.assertIn("These have only one run, which is not enough for a verdict: number files.", page)
+        self.assertNotIn("- **Number files:**", page)
+        for kind in ("small", "public"):
+            with self.assertRaisesRegex(ValueError, "both runs of the small documents"):
+                self.page(first, {k: v for k, v in now.items() if k != kind}, text, *rest)
+
+    def test_only_vela_may_differ(self):
+        def change(kind, key, name, value):
+            args = self.sets()
+            for r in args[1][kind]:
+                r[key] = {**r[key], name: value} if name else value
+            return args
+
+        for args, text in ((change("numbers", "binaries_sha256", "rust", "other"), "a rival is another program"),
+                           (change("controls", "binaries_sha256", "vela-each", "old"), "newer Vela"),
+                           (change("values", "binaries_sha256", short.BEFORE, "new"), "both versions"),
+                           (change("public", "inputs_sha256", "canada.json", "other"), "documents and the programs"),
+                           (change("extended", "revision", "", "c" * 40), "one revision"),
+                           (change("small", "order", "", run.schedule(["vela", "vela-small", *results.RIVALS], 30)), "order of small")):
+            with self.assertRaisesRegex(ValueError, text):
+                self.page(*args)
+        args = self.sets()
+        for r in args[1]["controls"]:
+            r["rounds"] = 24
+        with self.assertRaisesRegex(ValueError, "42 complete turns"):
+            self.page(*args)
+
+    def test_conditions(self):
+        first, now, text, *rest = self.sets()
+        lines = text.splitlines()
+        # A run that stopped leaves its start behind.
+        page = self.page(first, now, "\n".join([lines[0].replace("10:00:00", "09:59:00"), *lines]), *rest)
+        self.assertIn("1 of the runs stopped early and started again from the beginning: small-one. The samples", page)
+        for wrong in ([*lines, *lines[:2]], lines[1:], lines[2:], [*lines[:1], "something"], [lines[0].replace("10:00:00", "10:00:01"), *lines[1:]]):
+            with self.assertRaises(ValueError, msg=wrong[:3]):
+                self.page(first, now, "\n".join(wrong), *rest)
+
+
+class Rerun(unittest.TestCase):
+    def measure(self, folder, out, commands, minutes=None, stop=None):
+        """Run the real loop with programs that only write their report, and take the expected time."""
+        clock = [0]
+
+        def python(*args, **_):
+            path = Path(args[-1])
+            commands.append(path.name)
+            clock[0] += rerun.EXPECTED[path.name.split("-")[1]]
+            path.write_text("{}")
+            if path.name == stop:
+                raise KeyboardInterrupt
+
+        with mock.patch.multiple(rerun, python=python, revision=lambda: "r", hashes=lambda _: {}, rivals=lambda _: 0), \
+                mock.patch.object(run.lock, "refuse_held_back"), \
+                mock.patch.object(rerun.time, "monotonic", lambda: clock[0]), contextlib.redirect_stdout(io.StringIO()) as said:
+            rerun.measure(out, folder, minutes)
+        return said.getvalue()
+
+    def test_resume(self):
+        """Finished runs stay, and a stopped one starts again and leaves a trace."""
+        with tempfile.TemporaryDirectory() as d:
+            out, folder, commands = Path(d) / "out", Path(d) / "folder", []
+            out.mkdir()
+            (out / "rerun.json").write_text('{"revision": "r", "binaries_sha256": {}}')
+            (out / "broken.json").write_text("{}")
+            with self.assertRaises(KeyboardInterrupt):
+                self.measure(folder, out, commands, stop="measured-public-two.json")
+            self.assertEqual(sorted(p.name for p in folder.glob("*.json")), ["broken.json", "one.json", "small-one.json", "small-two.json"])
+            commands.clear()
+            self.assertIn("all done", self.measure(folder, out, commands))
+            self.assertEqual(commands[0], "measured-public-two.json")
+            self.assertEqual(len(commands), 2 * len(short.TURNS) - 3)
+            self.assertTrue((out / "measured-public-two-stopped-1.json").exists())
+            done, stopped = short.spans((folder / "conditions.txt").read_text())
+            self.assertEqual((len(done), stopped), (12, ["public-two"]))
+            self.assertEqual(set(short.load(folder)), set(short.TURNS))
+            self.measure(folder, out, commands)
+            self.assertEqual(len(commands), 9)
+
+    def test_too_little_time(self):
+        """The last groups of the fixed order go first, and both runs of a group have to fit."""
+        with tempfile.TemporaryDirectory() as d:
+            out, commands = Path(d), []
+            (out / "rerun.json").write_text('{"revision": "r", "binaries_sha256": {}}')
+            (out / "broken.json").write_text("{}")
+            self.assertIn("no time for extended, controls.", self.measure(out / "folder", out, commands, minutes=4))
+            self.assertEqual(len(commands), 8)
+        self.assertLess(2 * sum(rerun.EXPECTED.values()), 10 * 60)
+        self.assertEqual(list(rerun.EXPECTED), list(short.TURNS))
+
+    def test_commands(self):
+        for kind, turns in short.TURNS.items():
+            words = list(map(str, rerun.command(kind, Path("o"), Path("p"))))
+            self.assertEqual(words[words.index("--repeat") + 1], str(turns))
+            self.assertEqual(words[-1], "p")
 
 
 class Priority(unittest.TestCase):
