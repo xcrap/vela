@@ -137,6 +137,81 @@ Whole budgets took these times on an M4 Pro with 4,096 threads, the longest of t
 
 The last line is above the budget, because [weights.vel](weights.vel) gives these conversions too little time.
 
+## Bounds in the quick version
+
+The quick version of a kernel leaves out the test of an index if it knows a bound for it. Numbers of 64 bits wrap in Vela, so a bound is only worth something if a wrapped value cannot lie above it. This is each place in [bounds.vel](bounds.vel) and [ranges.vel](ranges.vel) where a bound comes from arithmetic. *New* marks a rule that `top` in [indices.vel](indices.vel), which the checked version uses, does not have. The loops are in [bound_program.vel](bound_program.vel) and [wrap_program.vel](wrap_program.vel), and [sanitizer_test.py](sanitizer_test.py) runs them on the CPU with values at the ends of each type. Those named here read at least one element without a test of its own, unless the line says otherwise.
+
+Four things hold for all of them:
+
+- A bound is only used in a test at the start, in 64 bits. It is compared with a length, with 2^32 - 1 if a number is to be computed in 32 bits, or with the largest number of steps of an inner loop. Every argument and length in it is at most 2^30 there. Otherwise the thread runs the checked version.
+- With each bound goes a number that it cannot exceed. Where these numbers could wrap in a sum or product, there is no bound. So the text of a bound never wraps, except in `n - 1` for `n = 0`. Then the loop has no iterations and the access does not happen.
+- Where a rule gives no bound, the access keeps its test.
+- A name that changes has no bound, and no comparison with it is remembered. Only its range between two numbers follows its assignments. What a condition shows ends with its branch or loop.
+
+**Upper bounds**
+
+| Expression | Bound, and why a wrapped value cannot lie above it | New | Loops |
+| --- | --- | --- | --- |
+| Literal, `a.len` | Itself | `a.len` | `fixedPlaces`, `lengthAsIndex` |
+| `u64` argument | Itself. It is tested to be at most 2^30 | Yes | `offset`, `awayFixed` |
+| `j` in `for j in s..e` | Bound of `e`, less one. `j` counts up from `s` and stops before `e`, so it cannot wrap | No | `inner`, `triangle`, `lessAsEnd`, `sumAsEnd` |
+| Name that is never assigned again | Bound of its value. No name in that value may change either | Yes | `remainder`, `changedEnd` |
+| `x + y`, `x * y`, `x << literal` | Sum or product of the bounds. Wrapping only makes the result smaller | `<<` | `stride`, `strideFixed`, `sumAsIndex`. The numbers in `productWithLargeNumber` and `shiftAsIndex` could wrap, so these keep their tests |
+| `x - y` | Bound of `x`, less a lower bound of `y`. A difference that wraps is large, so this needs `x >= y`. Either the ranges show it, or a test at the start compares a lower bound of `x` with the bound of `y`. Under a condition there is no such test and no bound | Yes | `away`, `fromEnd`, `beforeStart`. `window` and `lessThenSum` keep their tests |
+| `x / y` | Bound of `x`, divided by `y` if that is a literal | Variable `y` | `halves` |
+| `x % y` | Bound of `y`, less one. If `y` may be zero, `max(y, 1) - 1`, see below | Variable `y` | `rest`, `restOfLength`, `zeroDivisor` |
+| `x & y` | Bound of either side | No | `mask`, `maskOnTheLeft` |
+| `popcount(x)` | 64 | No | `ones` |
+| `x >> literal` | Bound of `x`, shifted. A count takes its lower 6 bits, as in Vela | No | `halvesShifted` |
+| `u64(x)`, `u32(x)` | Bound of `x`. What `u32` cuts off only makes it smaller | No | `shortLarge` |
+| `x` after `x < y` | Bound of `y`, less one. `x` is the same expression over names that do not change, so a wrapped sum has the same value in the comparison and in the index | Yes | `limits`, `changedName`. `sumThenParts` keeps its tests |
+| Call of a function | The highest bound of all values that it returns. A function with a loop has none | Yes | `edge`, `picked`, `sumInFunction` |
+
+**Lower bounds**, which only differences need
+
+| Expression | Bound, and why a wrapped value cannot lie below it | New | Loops |
+| --- | --- | --- | --- |
+| Literal, `a.len`, `u64` argument, name that is never assigned again | Itself, or that of its value | Yes | `lengthAway`, `awayFixed` |
+| `x + y` | None. This was a mistake: `x + p < a.len` says that the sum is small, but not that `x` and `p` are. A sum that wrapped lies below both | | `sumThenLeft` and the nine after it |
+| Everything else | The lower end of its range, see below. If a difference needs a `u64` argument to be at least some number, the start tests that too, and the range of the argument begins there | Yes | `lessSum`, `awayFixed` |
+
+**Ranges between two numbers**
+
+[range_test.py](range_test.py) tries each arithmetic rule with every pair of ranges between numbers where a type or a rule changes, and looks for a result outside.
+
+| Rule | Why a wrapped value cannot lie outside | New |
+| --- | --- | --- |
+| `+`, `*`, `<<` without sign | Only if the two upper ends do not wrap. Otherwise every number of the type is possible | Lower ends, `<<` |
+| `-` without sign | Only if the lowest `x` is at least the highest `y`, or if the program has just compared the two | Yes |
+| `/`, `%`, `&`, `|`, `^`, `>>` without sign | They never wrap. A divisor whose range contains zero also gives zero | `/` and `%` by a variable, lower ends |
+| `+`, `-` with sign | Only if both sides lie within 2^61 of zero | Yes |
+| `*` with sign | Only if both sides fit into 32 bits | Yes |
+| `/` with sign | No further from zero than `x`. The smallest `i64` divided by -1 wraps to itself, which is inside | Yes |
+| Other operations with sign | Every number of the type | |
+| `u64` and `i64` of each other | Only if no number in the range has the top bit | Yes |
+| `u32(x)` | The range of `x` if all of it fits. Otherwise every `u32`, see below | Lower end |
+| After a comparison with a variable | That side of its range moves. Nothing is concluded about the parts of a sum | Yes |
+| A variable with `t = t + x` in a loop | The steps of all iterations, added up in `i64`. An inner loop has at most 2^24 iterations, or 2^16 if the sum needs it, tested at the start. Each step has to lie within 2^61 of zero, and the product of steps and iterations below 2^60. Otherwise every number of the type. A loop that stops early has made fewer of these steps, which is inside | Yes |
+| A variable that a `while` changes | Every number of its type, also after the loop. The condition does not count, because the loop may have stopped for another reason | |
+| Element of a `u8[]` or a string | 0 to 255 | No |
+| Parameter and result of a function | All arguments and all returned values together | Yes |
+| `i64` argument | Within 2^20 of zero, tested at the start | Yes |
+| `i64` from a `u64[]` that should be small | Within 2^16 of zero, tested at the load, see below | Yes |
+
+**A value whose check has failed**
+
+A thread only reports a trap at the next store or loop. Until then it goes on with a value that should not exist, and may use it as an index. So every bound has to hold for that value as well. The checked version does not depend on this, because each of its loads tests its own index.
+
+| Failed check | Value after it | Why it is inside the bound | Loops |
+| --- | --- | --- | --- |
+| Division by zero | 0 | The range of a quotient starts at zero if its divisor can be zero | `halves` |
+| Remainder by zero | 0 | *Was lost:* the bound `k - 1` wraps for `k = 0`. In `a[(i % k) * w + w]` the thread read behind the array. Now it is `max(k, 1) - 1` | `zeroDivisor` |
+| Byte above 255 | The whole number | *Was lost:* after `b[i] = w[i]` the store waits for the end of the thread, and `a[u64(b[i])]` used the number as it was. Now the lower 8 bits, as in memory | `byteReadBack` |
+| `u32(x)` above 2^32 - 1 | The lower 32 bits | *Was wrong by reading:* they can lie below a number that `x` exceeds. Now nothing is concluded. No program was found that read outside because of it, and `narrowAfterComparison` keeps its test, so it passed before as well | None |
+| Load outside of its array | 0 | No range of an element excludes zero | None, `stepsOfWords` keeps its test |
+| `i64` that should have been small | 0 | Zero lies within 2^16 of zero | None, `nearby` and `nearLess` keep their tests |
+| Empty budget, or a trap in a loop | The value of that moment | See the two rows about loops above | None, `afterTrappedLoop` and `afterLongLoop` keep their tests |
+
 ## Divisions that Metal's compiler gets wrong
 
 Metal's compiler makes two mistakes with `/` and `%` of integers. All numbers here are from an M4 Pro with macOS 27.2.
