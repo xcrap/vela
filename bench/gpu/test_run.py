@@ -126,8 +126,8 @@ class Workers(unittest.TestCase):
         # The workers use no GPU. Nothing has to rest, there are no clocks, and no
         # test may wait for the lock of the machine or touch a cache of macOS.
         self.caches = self.tmp / "caches"
-        for patch in (mock.patch.object(measure.Turn, "REST", 0), mock.patch.object(protocol.Ready, "WARM", 0),
-                      mock.patch.object(protocol.Ready, "LAST", 0), mock.patch.object(protocol, "library", lambda: None),
+        for patch in (mock.patch.object(measure.Turn, "REST", 0), mock.patch.object(protocol.Ready, "__call__", lambda _: None),
+                      mock.patch.object(protocol.Ready, "WARM", 0), mock.patch.object(protocol, "library", lambda: None),
                       mock.patch.object(measure, "LOCK", self.lock), mock.patch.object(build, "caches", lambda: self.caches),
                       mock.patch.object(clock, "shared", lambda: Readings([]))):
             patch.start()
@@ -149,7 +149,9 @@ class Workers(unittest.TestCase):
         return measure.measure(programs, "fill", size, plan, self.options(**changes), self.turn())
 
     def report(self, *rows, workload="fill"):
-        return {"kind": "k", "format": 5, "rest_for_all": True, "shader_caches": {"matrix/metal": 2000000}, "machine": {"cpu": "M", "cores": 1, "os": "1"}, "rounds": 6, "large_rounds": 6,
+        return {"kind": "k", "format": 6, "rest_for_all": True, "work_before_ms": 50, "shader_caches": {"matrix/metal": 2000000},
+                "lock_s": 1, "lock_periods": 1, "longest_lock_s": 1,
+                "machine": {"cpu": "M", "cores": 1, "os": "1"}, "rounds": 6, "large_rounds": 6,
                 "revision": {"commit": "c" * 40, "clean": True}, "load_before": [1.0], "load_after": [2.0],
                 "domains": {"matrix": {"missing": {}, "sha256": {"vela": "ab"}, "workloads": [
                     {"workload": workload, "about": "", "reps": 3, "rows": list(rows)}]}}}
@@ -507,13 +509,13 @@ def counted(ready=4.0, rounds=6, **programs):
     return [{"program": name.replace("_", "-"), "round": number, "load": 1.0, "process_ns": 10 ** 7,
              "ready_ghz": ready if name != "blood" else ready * 0.98, "refused": refused,
              "cpu": {"ghz": ghz, "fast_ghz": fast, "fast_share": 1 if ghz == fast else 0.5},
-             "samples": [{"wall_ns": ms * 10 ** 6, "gpu_ns": 0, "places": {}}]}
+             "samples": [{"wall_ns": ms * 10 ** 6, "gpu_ns": 0, "places": {}}] * 2}
             for name, (ghz, fast, ms, *refused) in programs.items() for number in range(rounds)]
 
 
 class EqualStarts(Workers):
     def reason(self, *more, kind="complete", **programs):
-        return report.unequal({kind: counted(**programs) + list(more)})
+        return report.unequal(counted(**programs) + list(more), kind)
 
     def test_equal_clocks(self):
         self.assertIsNone(self.reason(vela=(4.0, 4.0, 2), blood=(4.05, 4.05, 2), vela_gpu=(3.2, 3.9, 1)))
@@ -522,7 +524,7 @@ class EqualStarts(Workers):
 
     def test_unequal_clocks(self):
         self.assertRegex(self.reason(vela=(4.0, 4.0, 2), rust_1=(3.7, 3.7, 2)),
-                         "complete: unequal clock of the CPU, 3.70 GHz in rust-1 and 4.00 GHz in vela")
+                         "^unequal clock of the CPU, 3.70 GHz in rust-1 and 4.00 GHz in vela")
         # A CPU program on a slow core has a normal clock on its fast ones.
         self.assertIn("2.60 GHz in rust-1", self.reason(vela=(4.0, 4.0, 2), rust_1=(2.6, 4.0, 2)))
         self.assertIn("3.20 GHz in metal", self.reason(vela=(4.0, 4.0, 2), metal=(2.9, 3.2, 1), kind="warm"))
@@ -530,8 +532,9 @@ class EqualStarts(Workers):
         self.assertIn("3.00 GHz before the start of rust-14", self.reason(*late, vela=(4.0, 4.0, 2)))
 
     def test_too_few_rounds_say_nothing(self):
-        self.assertIsNone(report.unequal({"warm": counted(rounds=5, vela=(4.0, 4.0, 2), rust_1=(2.0, 2.0, 2))}))
-        self.assertIsNone(report.unequal({"complete": runs(vela=[1] * 6, rust_1=[2] * 6)}))
+        few = counted(rounds=5, vela=(4.0, 4.0, 2), metal=(2.0, 2.0, 2))
+        self.assertEqual([bool(report.unequal(few, kind)) for kind in report.KINDS], [True, False, False])
+        self.assertIsNone(report.unequal(runs(vela=[1] * 6, rust_1=[2] * 6), "complete"))
 
     def test_both_builds_run_the_same_code_on_the_cpu(self):
         self.assertIsNone(self.reason(vela=(4.0, 4.0, 2), vela_auto=(4.0, 4.0, 2.1, "cost")))
@@ -541,28 +544,126 @@ class EqualStarts(Workers):
         self.assertIsNone(self.reason(vela=(4.0, 4.0, 2), vela_auto=(4.0, 4.0, 5, "compiling")))
         self.assertIsNone(self.reason(vela=(4.0, 4.0, 0.02), vela_auto=(4.0, 4.0, 0.05, "cost")))
 
-    def test_an_unequal_size_keeps_its_samples_but_has_no_verdict(self):
-        row = {"size": 8, "large": True, "small": False, "omitted": {}, "checksum": 1}
-        half = lambda first: {**row, "complete": [r for r in counted(vela_gpu=(4, 4, 1), rust_1=(2, 2, 9), vela=(4, 4, 9))
-                                                  if (r["round"] < 3) == first]}
-        joined = report.combine([self.report(half(True)), self.report(half(False))])
-        found = joined["domains"]["matrix"]["workloads"][0]["rows"][0]
-        self.assertEqual(len(found["complete"]), 18)
+    SLOW, FAIR = {"rust_1": (2, 2, 9)}, {"rust_1": (4, 4, 9)}
+
+    def case(self, rust, keep=lambda run: True, **changes):
+        """A report with one unequal case if rust-1 ran at a lower clock."""
+        ran = lambda clock: [r for r in counted(vela_gpu=(4, 4, 1), vela=(4, 4, 9), **clock) if keep(r)]
+        return self.report({"size": 8, "large": False, "small": False, "omitted": {}, "checksum": 1,
+                            "complete": ran(rust), "warm": ran(self.FAIR), **changes})
+
+    def again(self, rust, kinds=("complete",), **changes):
+        found = self.case(rust, **changes)
+        row = found["domains"]["matrix"]["workloads"][0]["rows"][0]
+        for kind in {"complete", "warm"} - set(kinds):
+            row.pop(kind, None)
+        return {**found, "again": [["matrix", "fill", 8, kind] for kind in kinds]}
+
+    def test_an_unequal_case_keeps_its_samples_but_has_no_verdict(self):
+        halves = [self.case(self.SLOW, lambda run: (run["round"] < 3) == first) for first in (True, False)]
+        self.assertEqual([report.beyond(report.combine([half])) for half in halves], [[], []])
+        joined = report.combine(halves)
+        reason = "unequal clock of the CPU, 2.00 GHz in rust-1 and 4.00 GHz in vela"
+        self.assertEqual(report.beyond(joined), [("matrix", "fill", 8, "complete", reason)])
+        self.assertEqual(len(joined["domains"]["matrix"]["workloads"][0]["rows"][0]["complete"]), 18)
         text = report.render(joined)
-        self.assertIn("- matrix/fill at 8 REJECTED: complete: unequal clock of the CPU, 2.00 GHz in rust-1", text)
-        self.assertNotIn("Complete process", text)
+        self.assertIn(f"- matrix/fill at 8, complete, NOT USABLE: {reason}. It was not repeated yet", text)
+        # The other kind of measurement at the same size is not affected.
+        self.assertNotIn("## Complete process", text)
+        self.assertIn("## One warm repetition, vela-gpu", text)
         self.assertRegex(text, r"\| matrix/fill \| +8 \| complete \| +4.00 to 4.00 \|")
         self.assertIn("matrix/metal 2.0.", text)
 
-    def test_the_default_mode_that_waited_is_listed(self):
-        rows = {"size": 8, "large": True, "omitted": {}, "checksum": 1,
-                "complete": counted(vela=(4, 4, 2), vela_auto=(4, 4, 5, "compiling"))}
-        self.assertIn("- matrix/fill at 8: 6 of 6 processes, the loop took 5 ms against 2 ms", report.render(self.report(rows)))
+    def test_a_repeat_takes_the_place_of_an_unequal_case(self):
+        joined = report.combine([self.case(self.SLOW), self.again(self.FAIR)])
+        self.assertEqual(report.beyond(joined), [])
+        row = joined["domains"]["matrix"]["workloads"][0]["rows"][0]
+        self.assertEqual({r["cpu"]["ghz"] for r in row["repeated"]["complete"]["runs"] if r["program"] == "rust-1"}, {2})
+        text = report.render(joined)
+        self.assertIn("- matrix/fill at 8, complete: unequal clock of the CPU, 2.00 GHz in rust-1", text)
+        self.assertIn("## Complete process with one repetition, vela-gpu", text)
+        # The joined report can be written and read again.
+        self.assertEqual(report.render(report.combine([json.loads(json.dumps(joined))])), text)
+
+    def test_a_case_beyond_a_limit_twice_is_not_usable(self):
+        text = report.render(report.combine([self.case(self.SLOW), self.again({"rust_1": (3, 3, 9)})]))
+        self.assertRegex(text, "fill at 8, complete, NOT USABLE: .*3.00 GHz in rust-1.*The first measurement: .*2.00 GHz in rust-1")
+        self.assertNotIn("## Complete process", text)
+        failed = self.again(self.FAIR)
+        failed["domains"]["matrix"]["workloads"][0]["rows"] = [{"size": 8, "rejected": "crashed"}]
+        self.assertRegex(report.render(report.combine([self.case(self.SLOW), failed])), "NOT USABLE: .*The repeat failed: crashed")
+
+    def test_only_an_unequal_case_is_repeated_and_only_once(self):
+        for reports, reason in (([self.case(self.FAIR), self.again(self.FAIR)], "complete was repeated without a reason"),
+                                ([self.case(self.SLOW), self.again(self.FAIR, ("warm",))], "warm was repeated without a reason"),
+                                ([self.case(self.SLOW)] + [self.again(self.SLOW)] * 2, "was repeated more than once"),
+                                ([self.case(self.SLOW), self.again(self.FAIR, checksum=2)], "different checksum in its repeat"),
+                                ([self.again(self.FAIR)], "without the parts before it")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                report.combine(reports)
+
+    def test_an_unequal_size_ends_a_series_of_wins(self):
+        rows = [{"size": size, "large": True, "omitted": {}, "checksum": 1, "complete":
+                 counted(vela_gpu=(4, 4, 1), rust_1=(clock, clock, 9), vela=(4, 4, 9))} for size, clock in ((8, 4), (16, 2))]
+        for run_ in rows[0]["complete"] + rows[1]["complete"]:
+            run_["process_ns"] //= 1 + 4 * (run_["program"] == "vela-gpu")
+        wins = lambda *found: report.first_wins(report.combine([self.report(*found)])["domains"]["matrix"]["workloads"][0],
+                                                "complete", "vela-gpu")
+        self.assertEqual((wins(rows[0])["rust-1"][0], wins(*rows)["rust-1"][0]), (8, None))
+
+    def test_the_first_loop_that_waited_in_vain(self):
+        row = {"size": 8, "large": True, "omitted": {}, "checksum": 1}
+        shown = lambda auto, kind="complete": report.waiting(self.report({**row, kind: counted(vela=(4, 4, 2), vela_auto=auto)}))
+        for kind in ("complete", "warm"):
+            self.assertRegex(shown((4, 4, 5, "compiling"), kind)[2], r"\| matrix/fill \| +8 \| +6 of 6 \| +5 \| +2 \| +2.5 \|")
+        self.assertEqual(shown((4, 4, 5, "cost")), [])
+        self.assertEqual(shown((4, 4, 5)), [])
+        text = report.render(self.report({**row, "complete": counted(vela=(4, 4, 2), vela_auto=(4, 4, 5, "compiling"))}))
+        self.assertIn("## First loop of a process in the default mode", text)
 
     def test_every_refusal_of_a_process_is_kept(self):
         fallback = "vela-gpu: fallback kernel=k place=fill reason={} code=0"
         found = parse(text(fallback.format("compiling"), "begin", fallback.format("cost"), "sample 200", "checksum 1"), 1, "auto")
         self.assertEqual((found["refused"], found["samples"][0]["fallbacks"]), (["compiling", "cost"], ["cost"]))
+
+
+class WorkBefore(Workers):
+    """The step that chooses how long to work before every start."""
+
+    def found(self, needed):
+        """Run it on a machine that needs so many milliseconds of work."""
+        vela, target = self.fake("vela"), self.tmp / "clock.json"
+        vela.workload = "fill"  # the only one that the worker knows
+        target.unlink(missing_ok=True)
+        slept = []
+        def ready(_):
+            rested = bool(slept) and slept.pop()
+            return 3.0 if rested and protocol.Ready.WARM * 1000 < needed else 4.0
+        options = self.options(json=target)
+        with mock.patch.object(protocol.Ready, "__call__", ready), mock.patch.object(protocol.Ready, "WARM", 0), \
+                mock.patch.object(measure.time, "sleep", lambda _: slept.append(True)), \
+                mock.patch.object(run, "listing", lambda _: {"mandelbrot": {}}), \
+                mock.patch.object(build, "programs", lambda *_: [vela]), \
+                mock.patch.object(report, "cpu_clock", lambda _: 4.0), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = run.find_work(options, {"revision": {}, "domains": {"image": {"sha256": {}}}}, self.tmp)
+        return code, json.loads(target.read_text()), out.getvalue()
+
+    def test_the_first_length_that_is_enough(self):
+        for needed, chosen, tried in ((0, 50, 1), (80, 100, 2), (200, 200, 3)):
+            code, kept, out = self.found(needed)
+            self.assertEqual((code, kept["work_before_ms"], len(kept["tried"])), (0, chosen, tried))
+            self.assertEqual([len(t["runs"]) for t in kept["tried"]], [18] * tried)
+            self.assertEqual([t["unequal"] is None for t in kept["tried"]], [False] * (tried - 1) + [True])
+
+    def test_no_length_is_enough(self):
+        code, kept, out = self.found(1000)
+        self.assertEqual((code, kept["work_before_ms"], len(kept["tried"])), (1, None, 3))
+        self.assertIn("3.00 and 4.00 GHz before the start", out)
+        self.assertIn("no length is enough", out)
+
+    def test_without_counters_nothing_is_chosen(self):
+        with self.assertRaisesRegex(Rejected, "the clock of the CPU cannot be read"):
+            measure.rested(self.fake("vela"), "fill", 8, self.turn(), 1)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "the counters need macOS")
@@ -974,6 +1075,37 @@ class Commands(Workers):
         with mock.patch.object(build, "digest", lambda _: "cd"), contextlib.redirect_stderr(io.StringIO()) as problem:
             self.assertEqual(self.run_main("--binaries", binaries, "--parts", plan, "--json", self.tmp / "new")[0], 1)
         self.assertIn("changed since it was built", problem.getvalue())
+
+    def test_cases_beyond_a_limit_are_repeated_once(self):
+        binaries, plan, parts = self.tmp / "bin", self.tmp / "plan.json", self.tmp / "parts"
+        self.run_main("--binaries", binaries, "--plan", plan, "--rounds", 6, "--cold", 0)
+        again = lambda: self.run_main("--binaries", binaries, "--parts", plan, "--json", parts, "--again")
+        with contextlib.redirect_stderr(io.StringIO()) as problem:
+            self.assertEqual(again()[0], 1)
+        self.assertIn("part-01.json is missing", problem.getvalue())
+        self.run_main("--binaries", binaries, "--parts", plan, "--json", parts)
+        self.assertIn("0 cases were beyond a limit, 0 of them twice", again()[1])
+        self.assertFalse((parts / "again.json").exists())
+        # The clock of one program was low in all rounds of two cases.
+        changed = json.loads((parts / "part-01.json").read_text())
+        for row in changed["domains"]["matrix"]["workloads"][0]["rows"][:2]:
+            for run_ in row["warm"]:
+                run_["ready_ghz"] = 2 if run_["program"] == "vela" else 4
+        (parts / "part-01.json").write_text(json.dumps(changed))
+        code, out = again()
+        self.assertIn("matrix/fill at 8, warm, once more: unequal clock of the CPU, 2.00 GHz before the start of vela", out)
+        self.assertIn("2 cases were beyond a limit, 0 of them twice", out)
+        second = json.loads((parts / "again.json").read_text())
+        self.assertEqual(second["again"], [["matrix", "fill", size, "warm"] for size in (8, 64)])
+        rows = second["domains"]["matrix"]["workloads"][0]["rows"]
+        self.assertEqual([({r["round"] for r in row["warm"]}, "complete" in row) for row in rows], [(set(range(6)), False)] * 2)
+        # The same command measures nothing more, whatever came out.
+        for run_ in rows[0]["warm"]:
+            run_["ready_ghz"] = 3 if run_["program"] == "vela" else 4
+        (parts / "again.json").write_text(json.dumps(second))
+        kept = self.log.read_text()
+        self.assertRegex(again()[1], "2 cases were beyond a limit, 1 of them twice\nmatrix/fill at 8, warm, NOT USABLE: .*3.00 GHz")
+        self.assertEqual(self.log.read_text(), kept)
 
     def test_the_estimate_ignores_waiting(self):
         ran = lambda name, cpu, gpu: {"program": name, "process_ns": 80 * 10 ** 9, "process_cpu_ns": cpu * 10 ** 9,

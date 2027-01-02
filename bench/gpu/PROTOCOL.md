@@ -69,11 +69,21 @@ metal: dispatch kernel=blur place=blur n=1048576 gpu_ns=210000 wall_ns=480000 ze
 
 Two mistakes once spoiled a whole night of measurements here. **Only the device programs started after a pause, so the clock of the CPU had fallen for them alone and their CPU code looked about 2.5 times slower than the same code in the ordinary build. All programs also shared the one shader cache of macOS, which thousands of test shaders had filled to 3.5 GB, so that starting Metal took 115 ms instead of 10 to 15.** The runner now prevents both and checks the result.
 
-- **The same start for every program.** The runner waits for half a second, so that the GPU returns to its lowest clock. Then it works on one core for 50 ms, which lifts the clock of the CPU again, and starts the program. `--rest-device-only` leaves out the wait, but not the work, for programs that never use the GPU. `--clock` shows within seconds which clock one core reaches with and without the pause and the work. Run it first on a quiet Mac.
+- **The same start for every program.** The runner waits for half a second, so that the GPU returns to its lowest clock. Then it works on one core for 50 ms, which lifts the clock of the CPU again, and starts the program. `--rest-device-only` leaves out the wait, but not the work, for programs that never use the GPU.
 - **A shader cache for each program.** The two device programs of a domain lie in a folder like that of an app, `vela-gpu.app/Contents/MacOS/vela-gpu`, with an `Info.plist` that names an identifier made from their path. macOS then keeps their compiled shaders in a cache folder with that name. The report gives its size. For a cold start the runner deletes the folder `com.apple.metal` in it. It leaves `com.apple.metalfe`, the prepared standard library of Metal, because a shader that includes it would need another 600 ms that no user pays twice. The runner deletes nothing outside folders with such an identifier. The caches of a temporary build go with it, and those of a `--binaries` folder stay.
 - **The clock of every process.** After a program has ended, the runner reads its cycles and its CPU time from the kernel with [counters.py](../counters.py). The tables show the median clock of each program in GHz.
 
-A size is rejected, with its samples kept, if one of these limits is exceeded:
+### Is the work long enough?
+
+```sh
+python3 -B bench/gpu/run.py --clock --binaries .build/gpu --json .build/gpu-clock.json
+```
+
+Run this first on a quiet Mac, always before a comparison with `--rest-device-only`. It starts the same short CPU program in turn with and without the wait, nine times each. The work is enough if the median clocks of both differ by at most 5%, before the start and in the program. It tries 50, 100 and 200 ms in this order and ends at the first length that is enough. Pass that length to the comparison with `--work-before`. If none is enough, it exits with 1. Then measure without `--rest-device-only`. A busy Mac keeps the clock up, so there this step proves nothing.
+
+### Limits
+
+A case is one workload at one size in one kind of measurement. The limits apply to the medians of its programs.
 
 | What | Limit |
 | --- | --- |
@@ -82,7 +92,9 @@ A size is rejected, with its samples kept, if one of these limits is exceeded:
 | The same between a device program and any other one, on fast cores only, since the clock falls while it waits for the GPU | 15% |
 | Loops of the default mode against the ordinary build, in processes that never offered a loop to the GPU, if a loop takes at least 0.1 ms | 10% |
 
-Programs with a thread on every core are shown but not judged, because their clock is lower by design. Where the default mode waited for a shader before it used the CPU, its loop takes longer for a real reason. The report lists those sizes on their own.
+A case beyond a limit is measured once more with all of its rounds. If it is beyond a limit again, it is not usable. The report lists it with both reasons and leaves it out of the other tables. It also lists the cases whose repeat was fine. The samples of both measurements are kept. A case within the limits cannot be repeated this way, so nobody can replace a result only because they do not like it.
+
+Programs with a thread on every core are shown but not judged, because their clock is lower by design. Where the default mode waited for a shader in vain before it used the CPU, its first loop takes longer for a real reason. The report has a table of its own for these sizes.
 
 ## Clock in Vela
 
@@ -120,10 +132,11 @@ The full comparison is split into parts of about 90 seconds under the lock that 
 ```sh
 python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/gpu-plan.json
 python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/gpu-plan.json --json .build/gpu-parts
+python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/gpu-plan.json --json .build/gpu-parts --again
 python3 -B bench/gpu/report.py .build/gpu-parts/*.json
 ```
 
-A part that already has a report is skipped, so the second command continues after an interruption. `--part 7` measures only that part.
+A part that already has a report is skipped, so the second command continues after an interruption. `--part 7` measures only that part. The third command, with `--again`, repeats the cases beyond a [limit](#limits) after the last part. Run a second time, it only reports. Without parts, the runner does this at the end by itself.
 
 The load average is recorded before every process. It says nothing about the clock. A busy machine keeps that up, and a quiet one lets it fall. The tables list each size that was measured while it was above the number of cores. `--repeat-above LOAD` measures the parts again in which it was higher than `LOAD` and keeps the old samples in a `.disturbed-1` file, which the tables do not read.
 

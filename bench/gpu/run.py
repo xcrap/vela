@@ -29,9 +29,7 @@ import json
 import os
 from pathlib import Path
 import re
-import statistics
 import sys
-import time
 
 import build
 import measure
@@ -57,10 +55,10 @@ def units(options):
 
 def blank(options, built):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    return {"kind": "vela-gpu-comparison", "format": 5, "started": now, "machine": build.machine(),
+    return {"kind": "vela-gpu-comparison", "format": 6, "started": now, "machine": build.machine(),
             "toolchains": built["toolchains"], "revision": built["revision"], "rounds": options.rounds,
             "large_rounds": options.large_rounds, "cold_starts": options.cold, "rest_for_all": measure.Turn.EVERY,
-            "load_before": os.getloadavg(), "domains": {}}
+            "work_before_ms": round(Ready.WARM * 1000), "load_before": os.getloadavg(), "domains": {}}
 
 
 def collect(options, built, folder, chosen, turn=None):
@@ -81,7 +79,8 @@ def collect(options, built, folder, chosen, turn=None):
             row = measure.check(programs, name, size, plan)
         entry["workloads"][-1]["rows"].append(row)
         print(f"{domain}/{name} at {size}: " + (f"REJECTED, {row['rejected']}" if "rejected" in row else
-              "same checksum in " + ", ".join(sorted({r["program"] for r in report.runs_of(row)}))))
+              "same checksum in " + ", ".join(sorted({r["program"] for r in report.runs_of(row)}))) +
+              "".join(f". {kind} is beyond a limit, {reason}" for kind, reason in row.get("unequal", {}).items()))
     if turn:
         turn.close()
     held = turn.held if turn else []
@@ -155,24 +154,31 @@ def options_from(arguments):
     parser.add_argument("--cold", type=int, default=5, help="cold starts per device program")
     parser.add_argument("--rest-device-only", action="store_true",
                         help="start programs that never use the GPU without half a second of rest")
-    parser.add_argument("--clock", action="store_true", help="show how fast the clock of the CPU rises after a pause")
+    parser.add_argument("--work-before", type=int, default=50, metavar="MS",
+                        help="work on one core before every start, in milliseconds")
+    parser.add_argument("--clock", action="store_true", help="find the shortest work that is enough, and measure nothing else")
     parser.add_argument("--binaries", type=Path, help="build here once and reuse the programs afterwards")
     parser.add_argument("--check", action="store_true", help="build and compare checksums without timing")
     parser.add_argument("--plan", type=Path, metavar="FILE", help="estimate the time and write the parts")
     parser.add_argument("--part-seconds", type=int, default=90, help="longest planned time of a part")
     parser.add_argument("--parts", type=Path, metavar="FILE", help="measure the parts that have no report yet")
     parser.add_argument("--part", action="append", type=int, help="measure only this part, counted from 1")
+    parser.add_argument("--again", action="store_true",
+                        help="with --parts, after the last one: measure the cases beyond a limit once more")
     parser.add_argument("--repeat-above", type=float, metavar="LOAD",
                         help="also repeat the parts in which the load average was higher")
     parser.add_argument("--json", type=Path, help="a new report file, or a folder with --parts")
     parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
     measure.Turn.UNTIL, measure.Turn.EVERY = options.until, not options.rest_device_only
+    Ready.WARM = options.work_before / 1000
     # Six wins in six rounds is the smallest run that can pass the sign test.
     # Nine rounds allow one exception.
     if min(options.rounds, options.large_rounds) < 6 or options.cold < 0 or \
-            (options.reps is not None and options.reps < 2):
-        parser.error("use at least 6 rounds, 2 repetitions and no negative cold count")
+            (options.reps is not None and options.reps < 2) or options.work_before < 20:
+        parser.error("use at least 6 rounds, 2 repetitions, 20 ms of work and no negative cold count")
+    if options.again and not options.parts:
+        parser.error("--again needs --parts")
     if options.parts and not (options.binaries and options.json):
         parser.error("--parts needs --binaries and --json FOLDER")
     for target in (options.plan, None if options.parts else options.json):
@@ -245,7 +251,7 @@ def run_parts(options, built, folder):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Rejected(f"another run is writing its parts to {options.json}") from None
-        return measured_parts(options, built, folder, plan["parts"])
+        return (repeat_parts if options.again else measured_parts)(options, built, folder, plan["parts"])
 
 
 def measured_parts(options, built, folder, parts):
@@ -272,44 +278,85 @@ def measured_parts(options, built, folder, parts):
     return 1 if bad else 0
 
 
-def show_clock(turn):
-    """The clock that one core reaches with and without the work before a start."""
-    class Shorter(Ready):
-        pass
-    for rest, work in ((0, 0), (0, 50), (turn.REST, 0), (turn.REST, 20), (turn.REST, 50), (turn.REST, 100)):
-        found = []
-        for _ in range(8):
-            with turn:
-                Shorter.WARM = Shorter.LAST + work / 1000
-                time.sleep(rest)
-                found.append(Shorter()())
-        if None in found:
-            raise Rejected("the clock of the CPU cannot be read here")
-        print(f"{rest} s of rest and {work} ms of work: {statistics.median(found):.2f} GHz in the next 10 ms, "
-              f"{min(found):.2f} to {max(found):.2f}, load average {os.getloadavg()[0]:.1f}")
-    turn.close()
+def repeat(options, built, folder, found):
+    """Measure every case beyond a limit once more, with all of its rounds."""
+    pieces = []
+    for domain, name, size, kind, reason in report.beyond(found):
+        count = {k: rounds for k, _, rounds in measure.pieces(listing(domain)[name], size, options)}[kind]
+        pieces.append([domain, name, size, kind, 0, count])
+        print(f"{domain}/{name} at {size}, {kind}, once more: {reason}")
+    second = collect(options, built, folder, grouped(pieces), measure.Turn(measure.LOCK, held=[]))
+    return {**second, "again": [piece[:4] for piece in pieces]}
+
+
+def repeat_parts(options, built, folder, parts):
+    """Repeat what is beyond a limit after the last part, and only once."""
+    target = options.json / "again.json"
+    files = [options.json / f"part-{number:02}.json" for number in range(1, len(parts) + 1)]
+    missing = [file.name for file in files if not file.exists()]
+    if missing:
+        raise Rejected(f"measure every part before the repeat, {', '.join(missing)} is missing")
+    found = report.combine([json.loads(file.read_text()) for file in files])
+    if not target.exists() and report.beyond(found):
+        write(target, repeat(options, built, folder, found))
+    if target.exists():
+        found = report.combine([found, json.loads(target.read_text())])
+    bad = report.beyond(found)
+    print(f"{len(report.repeats(found)) + len(bad)} cases were beyond a limit, {len(bad)} of them twice")
+    for domain, name, size, kind, reason in bad:
+        print(f"{domain}/{name} at {size}, {kind}, NOT USABLE: {reason}")
     return 0
+
+
+def find_work(options, built, folder):
+    """Find the shortest work that lifts the clock of the CPU after a rest."""
+    plan = listing("image")["mandelbrot"]
+    programs = build.programs(folder / "image", built["domains"]["image"]["sha256"], os.cpu_count(), plan)
+    vela = next(program for program in programs if program.name == "vela")
+    turn, tried, enough = measure.Turn(measure.LOCK, held=[]), [], None
+    for length in measure.LENGTHS:
+        Ready.WARM = length / 1000
+        # The shortest loop of all sizes, because it suffers most from a low clock.
+        runs, reason = measure.rested(vela, "mandelbrot", 64, turn)
+        tried.append({"work_before_ms": length, "unequal": reason, "runs": runs})
+        ready, used = report.middles(runs, lambda run: run["ready_ghz"]), report.middles(runs, report.cpu_clock)
+        loops = report.middles(runs, lambda run: run["samples"][0]["wall_ns"])
+        print(f"{length} ms of work, {turn.REST} s of rest against none: {ready['rested']:.2f} and {ready['direct']:.2f} GHz "
+              f"before the start, {used['rested']:.2f} and {used['direct']:.2f} GHz in the program, its loop took "
+              f"{loops['rested'] / 1e6:.3f} and {loops['direct'] / 1e6:.3f} ms, load average {os.getloadavg()[0]:.1f}: " +
+              (f"not enough, {reason}" if reason else "enough"))
+        if not reason:
+            enough = length
+            break
+    turn.close()
+    if options.json:
+        write(options.json, {"kind": "vela-gpu-work-before", "machine": build.machine(), "revision": built["revision"],
+                             "limit": report.CLOCK, "work_before_ms": enough, "tried": tried})
+    if enough is None:
+        print("no length is enough. Do not measure with --rest-device-only")
+    return 1 if enough is None else 0
 
 
 def main(arguments=None):
     options = options_from(arguments)
-    if options.clock:
-        try:
-            return show_clock(measure.Turn(measure.LOCK, held=[]))
-        except (Rejected, measure.Busy) as error:
-            print(error, file=sys.stderr)
-            return 1
     with build.workspace("vela-gpu-bench-") as work:
         folder = (options.binaries or work / "binaries").resolve()
         folder.mkdir(parents=True, exist_ok=True)
         try:
-            built = build.prepare(folder, options.domain or DOMAINS)
+            built = build.prepare(folder, ["image"] if options.clock else options.domain or DOMAINS)
+            if options.clock:
+                return find_work(options, built, folder)
             if options.parts:
                 return run_parts(options, built, folder)
             if options.plan:
                 return plan_parts(options, built, folder)
             turn = None if options.check else measure.Turn(measure.LOCK, held=[])
             found = collect(options, built, folder, [(*unit, None) for unit in units(options)], turn)
+            if report.beyond(found):
+                try:
+                    found = report.combine([found, repeat(options, built, folder, found)])
+                except measure.Busy as error:
+                    print(f"{error}, so the cases beyond a limit were not repeated", file=sys.stderr)
         except (Rejected, measure.Busy) as error:
             print(error, file=sys.stderr)
             return 1
@@ -322,7 +369,7 @@ def main(arguments=None):
         print("\n" + report.render(found))
         print(f"lock held for {found['lock_s']:.0f} s in {found['lock_periods']} periods, "
               f"at most {found['longest_lock_s']:.1f} s at once")
-    return 1 if failed(found) else 0
+    return 1 if failed(found) or report.beyond(found) else 0
 
 
 if __name__ == "__main__":

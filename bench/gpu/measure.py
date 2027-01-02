@@ -215,6 +215,31 @@ def cold_starts(programs, workload, size, numbers, agreement, turn):
     return runs
 
 
+# The work before every start in milliseconds, tried in this order. The first
+# one that is enough holds for the whole run.
+LENGTHS = (50, 100, 200)
+
+
+def rested(program, workload, size, turn, count=9):
+    """Does the work before a start hide whether the machine rested before it?
+
+    Alternate one CPU program with and without the rest. Return the runs, and
+    why they are not equal. The limit is that of the comparison itself.
+    """
+    runs, agreement = [], Agreement()
+    for number in range(count):
+        with turn:
+            for name in order(["rested", "direct"], f"rest {Ready.WARM}", number):
+                if name == "rested":
+                    time.sleep(turn.REST)
+                reached = turn.ready()
+                runs.append({"program": name, "round": number, "load": os.getloadavg()[0], "ready_ghz": reached,
+                             **agreement.run(program, workload, size, 1, timeout=LONGEST)})
+    if any(value is None for run in runs for value in (run["ready_ghz"], report.cpu_clock(run))):
+        raise Rejected("the clock of the CPU cannot be read here")
+    return runs, report.unequal(runs, "complete")
+
+
 def chosen(programs, omitted):
     """Split off the programs that workloads.json leaves out at this size."""
     left = {p.name: omitted[p.family] for p in programs if p.family in omitted}
@@ -251,9 +276,7 @@ def measure(programs, workload, size, plan, options, turn, wanted=None):
         turn.close()
         return {"size": size, "rejected": str(error)}
     row["checksum"] = agreement.first[1]
-    # Keep the samples of unequal starts, since they show what went wrong.
-    reason = report.unequal(row)
-    return {**row, "rejected": reason} if reason else row
+    return report.judge(row)
 
 
 def check(programs, workload, size, plan):
