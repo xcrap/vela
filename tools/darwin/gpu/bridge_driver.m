@@ -62,6 +62,9 @@ SPARE(few, 5) SPARE(many, 32) SPARE(most, 511)
 );
 #endif
 const uint64_t vela_gpu_source_size = sizeof vela_gpu_source - 1;
+// Both libraries hold every kernel, and the bridge may take any of the two.
+const struct vela_gpu_piece vela_gpu_pieces[] = {{ sizeof vela_gpu_source - 1, 3 }};
+const uint64_t vela_gpu_piece_count = 1;
 
 enum { U8 = 0 << VELA_GPU_SIZE_SHIFT, U32 = 2 << VELA_GPU_SIZE_SHIFT, U64 = 3 << VELA_GPU_SIZE_SHIFT };
 static const uint8_t scale_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };

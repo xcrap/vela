@@ -1,5 +1,7 @@
-// The assembly half of vela_gpu.h: the Metal source as bytes, one record per
-// kernel and the two counts. Apple's assembler reads the result directly.
+// The assembly half of vela_gpu.h: the Metal source as bytes, its pieces, one
+// record per kernel and the counts. Apple's assembler reads the result directly.
+import libraries
+
 fn add(mut out: byteVector, s: string) {
     for c in s { push(mut out, c) }
 }
@@ -32,8 +34,9 @@ fn string0(mut out: byteVector, s: string) {
     add(mut out, "\"\n")
 }
 
-// source is the output of shader.vel, which has also set the flags in plans.
-fn assembly(words: stringVector, plans: u64[], source: byteVector, mut out: byteVector) {
+// source and pieces are the output of shader.vel, which has also set the flags
+// in plans.
+fn assembly(words: stringVector, plans: u64[], source: byteVector, pieces: u64[], mut out: byteVector) {
     add(mut out, ".section __TEXT,__const\n")
     symbol(mut out, "source")
     i = 0
@@ -69,6 +72,10 @@ fn assembly(words: stringVector, plans: u64[], source: byteVector, mut out: byte
     add(mut out, "    .quad " + text(source.len) + "\n")
     symbol(mut out, "kernel_count")
     add(mut out, "    .quad " + text(plans[0]) + "\n")
+    symbol(mut out, "piece_count")
+    add(mut out, "    .quad " + text(pieces[0]) + "\n")
+    symbol(mut out, "pieces")
+    for k in 0..pieces[0] { add(mut out, "    .quad " + text(libraries.size(pieces, k, source.len)) + ", " + text(pieces[4+3*k]) + "\n") }
     add(mut out, ".section __DATA,__const\n.p2align 3\n")
     symbol(mut out, "kernels")
     r = 8

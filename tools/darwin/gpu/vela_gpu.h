@@ -74,6 +74,15 @@ extern const uint64_t vela_gpu_kernel_count;
 extern const char vela_gpu_source[]; // NUL terminated Metal source
 extern const uint64_t vela_gpu_source_size;
 
+// The source divides into libraries, which the bridge compiles at the same
+// time. Its pieces follow one another without a gap, and each begins a line. Bit
+// i of libraries says that library i needs the piece. Each kernel is in one of
+// them, together with everything that it uses.
+enum { VELA_GPU_LIBRARIES = 4 }; // at most, without a gap from the first one
+struct vela_gpu_piece { uint64_t size, libraries; };
+extern const struct vela_gpu_piece vela_gpu_pieces[];
+extern const uint64_t vela_gpu_piece_count;
+
 // Argument i is at args[-2 * i], because the compiler saves one word per
 // 16-byte stack slot. Argument 0 is an estimate of the scalar operations in
 // the whole loop. Arguments 1 and 2 are the first index and the end of the

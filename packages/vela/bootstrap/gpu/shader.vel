@@ -9,6 +9,7 @@
 import budget
 import combine
 import facts
+import libraries
 import prelude
 import quick
 import scatter
@@ -273,8 +274,10 @@ fn kernel(
 }
 
 // Write one Metal source for every plan. Each helper and function appears
-// once, before its first use.
-fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut plans: u64[], mut out: byteVector) {
+// once, before its first use. pieces gets its division, see libraries.vel.
+fn source(
+    words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut plans: u64[], mut out: byteVector, mut pieces: u64[]
+) {
     facts.prove(words, d, nodes, mut kinds, links, b)
     info = array(d.len)
     p = array(4096 + 2*words.len)
@@ -285,6 +288,7 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
     quick.parameters(d, nodes, links, b, mut fast)
     quick.marks(words, d, nodes, kinds, links, b, mut v, fast)
     body = byteVector()
+    libraries.cut(mut pieces, 0, 0)
     r = 8
     for i in 0..plans[0] {
         // A record that opens or closes a batch has no loop.
@@ -295,8 +299,12 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
         free = plans[r+7]
         for j in 0..plans[r+8] {
             f = plans[r+9+3*free+j]
-            if info[f] & 1 == 0 { function(words, d, nodes, mut kinds, mut info, mut p, mut body, f) }
+            if info[f] & 1 == 0 {
+                libraries.cut(mut pieces, body.len, f)
+                function(words, d, nodes, mut kinds, mut info, mut p, mut body, f)
+            }
         }
+        libraries.cut(mut pieces, body.len, r | libraries.kernelMark())
         quickly = 0
         if quick.kernel(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut body, plans, r,
             arguments(words, plans, r, false)) { quickly = 1 | q[9] & 4 | q[15] << 1 | q[28] << 3 }
@@ -310,5 +318,7 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
     }
     combine.helpers(plans, mut out)
     scatter.helpers(p[13], mut out)
+    for i in 1..pieces[0] { pieces[2+3*i] = pieces[2+3*i] + out.len }
     spelling.append(mut out, body)
+    libraries.assign(d, plans, mut pieces, out.len)
 }

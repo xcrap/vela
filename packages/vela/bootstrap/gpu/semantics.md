@@ -271,9 +271,11 @@ Each row is one operation and an addition on an M4 Pro, in nanoseconds, in chain
 
 A division by 1 or -1 costs nothing. Negative powers stay real divisions, and so does a divisor with a name, as in `m = 4096`, because the helpers hide it. File constants are literals here. In the quick version, a dividend and a divisor that fit in 32 bits are divided as `int`. [divide_test.py](divide_test.py) compares every power of both signs with the CPU in both versions. It does the same for dividends of which the compiler knows a range, a sign or some bits, for constants on the left, and for results that go into an index, a branch or another division.
 
-## A measured idea that nobody has built
+## Several Metal libraries
 
-**Several Metal libraries instead of one.** The bridge compiles the whole source at once and only then the kernels side by side. Metal also compiles libraries side by side. A small program of its own, not the bridge, compiled the sources of the three benchmark programs twelve times each with an empty shader cache, and these are the medians of the whole process in milliseconds:
+Metal reads the text of a library on a single core, and it compiles several libraries side by side. So [libraries.vel](libraries.vel) divides the source of a program into up to four, one for each 6,000 bytes, and the bridge compiles them at the same time and then all kernels side by side as before. Each library has the helpers and one or more kernels, with the functions that they call. This shortens the first start of a program on a Mac, before Metal's shader cache knows it.
+
+Before the bridge did this, a small program of its own compiled the sources of the three benchmark programs twelve times each with an empty cache. These are the medians of the whole process in milliseconds:
 
 | Source | One library | Four at once | One for each kernel |
 | --- | --- | --- | --- |
@@ -281,4 +283,6 @@ A division by 1 or -1 costs nothing. Negative powers stay real divisions, and so
 | Particles, 9 kernels | 115 | 88 | 84 |
 | Matrix, 15 kernels | 89 | 79 | 84 |
 
-Each library repeats the helpers that its kernels need. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing. This only helps the first start of a program on a Mac. Nobody has measured it with a filled cache or on busy cores.
+One for each kernel needs up to four times as much work on all cores and gains little. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing.
+
+An error in one library refuses every kernel, as with a single one, and names the line of the whole source. [libraries_test.py](libraries_test.py) checks that, and that each library has all that its kernels need.
