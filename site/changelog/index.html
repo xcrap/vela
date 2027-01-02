@@ -172,6 +172,12 @@
      <h4><a href="#change-65b66a0">Rounding long decimals and reading JSON in batches</a></h4>
      <p>On Linux x86-64, Vela checks the trailing digits of a long decimal against the rounding boundary. The JSON reader can process several object fields or strings at once. Compare both runs on 21 files, including the full 119 MB document.</p><a href="../docs/measurements.html#long-decimals" class="under">See the decimal and JSON results <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
+    <article id="change-b2dd4e2" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/b2dd4e29c86353cc61e2914c12d5746a1c325f06">b2dd4e2 ↗</a></div>
+     <h4><a href="#change-b2dd4e2">Read, filter and write JSON faster on Apple Silicon</a></h4>
+     <p>New hand-written ARM64 assembly reads strings, escapes, numbers and repeated records, and writes JSON. Vela checks every value as before. On an M4 Pro it used less CPU time than Blood, Rust and simdjson on all 21 documents of 65 KB and more, in both runs. It is still slower than all three on most documents below about 800 bytes.</p>
+     <p><code>json.streamBytes</code> reads a document in windows that can end anywhere, so a large file needs little memory.</p><a href="../docs/measurements.html#apple-json" class="under">See both runs and the losses <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-9168eea" data-area="language">
      <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/9168eeae00df148fde2a61f249c1c0de931dc060">9168eea ↗</a></div>
      <h4><a href="#change-9168eea">Limit the work of every regular expression</a></h4>

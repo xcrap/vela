@@ -14,6 +14,8 @@ Linux x86-64 comparisons use the standalone Vela compiler by default. Use `VELA_
 
 Use the [Darwin benchmark runners](darwin/README.md) for standalone builds. The [first standalone Mac snapshot](results/v0.9-mac-standalone/README.md) covers two runs each of 13 kernels, three upstream CPU rows, Particles and four apps, plus an isolated scalar and NEON UTF-8 comparison. Two apps needed a SQLite adapter unavailable on that revision.
 
+The JSON comparison against Blood, Rust and simdjson has three parts: [reading whole streams](results/v0.9-mac-json-streams/README.md), from 2 bytes to 119 MB, [writing JSON](results/v0.9-mac-json-transforms/README.md) and [filtering records](results/v0.9-mac-json-filter/README.md). The [stream guide](homepage/streams/README.md) explains how to repeat them.
+
 The [file, search and compression comparison](results/v0.9-mac-io/README.md) covers 191 cases against Rust, Blood, C libraries and command-line tools. The [guide](io/README.md) explains the programs and how to repeat it.
 
 In GitHub Actions, select [Apple Silicon comparisons](https://github.com/xcrap/vela/actions/workflows/apple-comparisons.yml) and choose **Run workflow**. The [workflow](../.github/workflows/apple-comparisons.yml) runs on macOS. The `apple-reports` artifact contains standalone results for the kernels, upstream CPU workloads, apps, Particles and UTF-8. The Web reports use the legacy compiler with one and four workers. Keep those reports separate from the standalone runs and from Linux measurements.

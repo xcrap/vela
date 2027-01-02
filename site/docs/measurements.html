@@ -364,6 +364,32 @@
 <tr><td>Vector push</td><td>Elapsed</td><td>26.565</td><td>5.177</td><td>22.725</td></tr>
 <tr><td>Byte push</td><td>Elapsed</td><td>3.674</td><td>2.582</td><td>3.812</td></tr>
 </tbody></table></div>
+<h2 id="apple-json"><a href="#apple-json">Apple Silicon · JSON</a></h2>
+<p>We read 21 documents, from 65 KB to 119 MB, in two runs on an M4 Pro. Vela used less CPU time than Blood, Rust’s serde_json and simdjson on every one of them in both runs. The closest was a file of scientific numbers, where it needed 30% less than simdjson. On nine short documents it lost eight times to Blood and simdjson, and lost to Rust seven times. Vela’s JSON code for Apple Silicon is largely hand-written assembly.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>File</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
+<tr><td>CITM catalog</td><td>9.6 / 9.6</td><td>23.7 / 23.7</td><td>30.6 / 30.7</td><td>16.3 / 16.3</td></tr>
+<tr><td>Canada</td><td>11.8 / 11.8</td><td>29.2 / 29.5</td><td>68.6 / 69.7</td><td>32.9 / 33.0</td></tr>
+<tr><td>GSoC 2018</td><td>14.2 / 14.3</td><td>61.7 / 61.9</td><td>71.7 / 71.8</td><td>65.1 / 65.3</td></tr>
+<tr><td>Mixed, 119 MB</td><td>54.4 / 54.3</td><td>110.0 / 110.1</td><td>143.0 / 143.1</td><td>120.5 / 120.6</td></tr>
+<tr><td>Twitter</td><td>13.6 / 13.5</td><td>32.9 / 32.8</td><td>47.1 / 46.9</td><td>30.3 / 30.3</td></tr>
+<tr><td>Instruments</td><td>13.8 / 13.8</td><td>27.4 / 27.4</td><td>38.2 / 38.2</td><td>21.8 / 21.7</td></tr>
+<tr><td>Scientific numbers</td><td>13.3 / 13.3</td><td>21.5 / 21.6</td><td>27.8 / 27.9</td><td>19.0 / 19.0</td></tr>
+</tbody></table></div>
+<p>Cells show median CPU milliseconds of a whole process for both runs, over 24 turns each. Every program validates the document, decodes each key, string and number, and has to print the same 13 counters as an independent check.</p>
+<p>Much of the lead on GSoC 2018 comes from the checksum and not from parsing. The task prints only the sum of all string hashes, and Vela computes that sum with less work than hashing one string after another. It also checks UTF-8 once per process, while the others check it on every pass. With the same hash code for all and a UTF-8 check on every pass, Vela still used 26% less CPU time than simdjson. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-mac-json-streams/README.md#where-the-gsoc-result-comes-from">full report</a> shows these controls.</p>
+<h3 id="apple-json-small"><a href="#apple-json-small">Short documents</a></h3>
+<div class="table" tabindex="0"><table><thead><tr><th>Document</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
+<tr><td><code>[]</code>, 2 bytes</td><td>90 / 91</td><td>7 / 7</td><td>3 / 3</td><td>12 / 12</td></tr>
+<tr><td>Chat message, 149 bytes</td><td>588 / 589</td><td>162 / 162</td><td>250 / 249</td><td>140 / 139</td></tr>
+<tr><td>Order, 602 bytes</td><td>753 / 749</td><td>606 / 604</td><td>745 / 748</td><td>479 / 477</td></tr>
+<tr><td>Decimals, 793 bytes</td><td>984 / 984</td><td>628 / 623</td><td>812 / 811</td><td>575 / 574</td></tr>
+<tr><td>Decimals, 3,193 bytes</td><td>1945 / 1945</td><td>2382 / 2391</td><td>3222 / 3224</td><td>2254 / 2255</td></tr>
+</tbody></table></div>
+<p>Cells show CPU nanoseconds for one document, for both runs. For many small messages, the other three are the better choice today.</p>
+<h3 id="apple-json-write"><a href="#apple-json-write">Writing and filtering</a></h3>
+<p>Vela wrote strings, selected fields and documents without whitespace with 21 to 88% less CPU time than every program that validates its whole input. <code>simdjson::minify</code>, which accepts invalid documents, was 2.8 to 7.4 times faster than Vela at removing whitespace. simdjson On-Demand, which skips the contents of fields it does not read, was level with it at filtering. See <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-mac-json-transforms/README.md">all ten tasks</a>.</p>
+<p>A second comparison filters records in seven layouts against Rust and Blood. Vela won six with 17 to 44% less CPU time than the fastest rival. On mixed records Rust with LTO was about 3% ahead, too little for a clear verdict. That Rust program does not validate the values it skips. See <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-mac-json-filter/README.md">every layout and what each program accepts</a>.</p>
+<p>The two runs followed each other directly, and a macOS service kept one of the 14 cores busy the whole time.</p>
 <h2 id="apple-files"><a href="#apple-files">Apple Silicon · files, search and compression</a></h2>
 <p>Measured on an M4 Pro with macOS 27.2.1, Rust 1.98.1 and Blood 0.0.24, in two passes of at least 24 rounds. A case is won if one Vela program uses at least 3% less CPU time than every native Rust, Blood and C program in both passes. It is lost if every Vela program loses to at least one of them. The rest are ties or unclear. Vela won 52 of 190 cases and lost 92.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Area</th><th>Cases</th><th>Won</th><th>Lost</th></tr></thead><tbody>
@@ -496,6 +522,7 @@
 <a href="#write-json">Writing JSON</a>
 <a href="#paired-cpu">Paired Vela builds</a>
 <a href="#linux-comparisons">Vela, Blood and Rust</a>
+<a href="#apple-json">Apple Silicon · JSON</a>
 <a href="#apple-files">Apple Silicon · files and search</a>
 <a href="#apple-archive">Apple Silicon · 0.6</a>
 <a href="#elapsed">Elapsed time</a>
