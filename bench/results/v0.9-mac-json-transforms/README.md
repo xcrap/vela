@@ -1,5 +1,7 @@
 # Writing JSON on Apple Silicon
 
+**[Later runs](../v0.9-mac-json-third/README.md) measured a newer Vela against the same rivals.** This page keeps the results of the first official runs.
+
 Vela, Rust's serde_json, Blood and simdjson write JSON from strings, from selected fields and from whole documents. Every output has to equal Python's answer byte for byte. We made two separate runs of 20 turns, a number fixed beforehand, at Vela revision `be71a81`. The [stream results](../v0.9-mac-json-streams/README.md) name the Mac and the versions of all tools.
 
 Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
