@@ -173,7 +173,11 @@ class Semantics(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, want + "\n", ""))
 
     def test_table_names_every_case(self):
-        named = re.findall(r"^\| `(\w+)` \|", (HERE / "semantics.md").read_text(), re.M)
+        # The tables of these three sections. Later ones may name kernels and their times.
+        sections = re.split(r"^## (.+)\n", (HERE / "semantics.md").read_text(), flags=re.M)
+        titles = sections[1::2]
+        self.assertEqual(titles[:3], ["Values", "Traps", "Loops"])
+        named = re.findall(r"^\| `(\w+)` \|", "".join(sections[2:7:2]), re.M)
         self.assertEqual(named, [row[0] for row in VALUES + TRAPS + LOOPS])
 
 
