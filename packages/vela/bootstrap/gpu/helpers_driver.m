@@ -88,8 +88,9 @@ int main(int count, char **words) { @autoreleasepool {
         traps[k] = [device newBufferWithLength:threads * 4ul options:MTLResourceStorageModeShared];
     }
     // As in a generated kernel: the start and the end of the loop, then the
-    // length of every array and a number that the program passes.
-    const uint64_t args[] = {0, 0, threads, threads, threads};
+    // length of every array, a number that the program passes and the zero that
+    // the bridge adds.
+    const uint64_t args[] = {0, 0, threads, threads, threads, 0};
 
     id<MTLCommandQueue> queue = [device newCommandQueue];
     uint32_t bad = 0;

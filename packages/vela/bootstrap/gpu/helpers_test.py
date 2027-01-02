@@ -197,7 +197,7 @@ class QuickWriter(Writer):
                 f"turns != 0u && trap == 0 && low >= vela_enough && {k} < end_{k}; {k}++, turns--")
 
     def start(self, first):
-        # What the quick version asks at its start tells Metal's compiler something about the numbers that make the zero.
+        # As at the start of the quick version. Nothing that Metal's compiler learns from it may tell it the zero.
         return (f"if (args[2] > 1073741824ul) {AGAIN} if (n > 1073741824ul) {AGAIN} uint low = ~0u, left = 300u, turns = uint(m >> 6); {first}"
                 "int d0 = vela_near((x[i] & 131071ul) - 65536ul, low), d1 = vela_near(ulong(v[i] & 1023u), low); ")
 
@@ -246,15 +246,14 @@ class Helpers(unittest.TestCase):
         # Ask the module that vela-gpu uses for the text of every helper.
         (cls.work / "prelude.vel").write_text((HERE / "prelude.vel").read_text())
         printer = cls.work / "print.vel"
-        printer.write_text("import prelude\nfn main() {\n    print(prelude.header())\n    print(\"// helpers\")\n"
-                           "    for id in 0..prelude.count() { print(prelude.code(id)) }\n}\n")
+        printer.write_text("import prelude\nfn main() {\n    print(prelude.header())\n    print(\"// part\")\n    print(prelude.zero(5))\n"
+                           "    print(\"// part\")\n    for id in 0..prelude.count() { print(prelude.code(id)) }\n}\n")
         printed = subprocess.run([ROOT / "vela", "run", printer], cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=240)
         if printed.returncode:
             raise AssertionError(printed.stderr)
-        cls.header, cls.helpers = printed.stdout.split("// helpers\n")
-        # The kernels make their zero as shader.vel spells it. The first three
-        # words of args mean the same here.
-        cls.zero, = re.findall(r'"(const uint zero = .*?;)"', (HERE / "shader.vel").read_text())
+        # The kernels have five arguments, and the word behind them is zero.
+        cls.header, zero, cls.helpers = printed.stdout.split("// part\n")
+        cls.zero = zero.strip()
 
     def run_all(self, bodies, helpers=None):
         """Run the bodies and return what the driver says about each wrong one."""
