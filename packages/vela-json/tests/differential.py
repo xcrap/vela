@@ -7,7 +7,7 @@ inaccessible pages and compares results, outputs and preserved registers.
 Two readers written from RFC 8259 alone, one here and one in probe.c, decide
 which documents are valid and what they contain.
 
-    python3 differential.py                     the bounded regression suite
+    python3 differential.py [TEST ...]          the bounded regression suite, or some of its tests
     python3 differential.py --long CALLS --seed N [--jobs J] [--only NAME]
     python3 differential.py --root CHECKOUT     test the kernels of another tree
 """
@@ -22,7 +22,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -33,7 +35,8 @@ FNV, PRIME = 14695981039346656037, 1099511628211
 # One line for each function: name, argument layout, number of results (3 is a
 # text). A name missing from the sources under test is left out. probe.c
 # makes up the arguments, and bends some of them out of their contract:
-#   T text   B the same text as a Blob   L a view of it
+#   T text   B the same text as a Blob   L a view of it,
+#   or an array with it
 #   P position, near the given byte class
 #   Q end of the string at P, Qe of its contents   E end of the value at P
 #   Pi sets the top bit for a start inside a string   K key text   W literal
@@ -86,9 +89,10 @@ TABLE = [
     ("hashEscaped", "T Ps Qe H F", 2),
     ("portableNumber", "T P0", 2),
     ("hashSpans", "T S Nu H F O2", 0),
-    ("hashSpansBytes", "B S Nu H F O2", 0),
+    ("hashSpansBytes", "L S Nu H F O2", 0),
     ("stream", "T X Ok Ok On", 1),
     ("portableStream", "T X Ok Ok On", 1),
+    ("streamBytes", "L Xb Ok Ok On", 1),
     ("portableStreamBytes", "L Xb Ok Ok On", 1),
     # Whole operations, written in Vela below.
     ("x_parse", "T", 1),
@@ -100,6 +104,7 @@ TABLE = [
     ("x_array", "T M Ox", 1),
     ("x_repeat", "T P{ P{ M", 3),
     ("x_mixed", "T P{ M N", 3),
+    ("x_named", "T K P{ M Ol O Oo Oc", 1),
     ("x_walk", "T Ot", 1),
 ]
 # Kernels that take a dictionary. An operation above reaches them instead, and
@@ -206,6 +211,30 @@ fn x_mixed(doc: string, start: u64, count: u64, most: u64) -> string {
     return text(end) + " " + text(cursor[0]) + " " + text(cursor[1]) + " " + text(sum)
 }
 
+// The same with any names, one per line, and buffers of the caller's.
+fn x_named(doc: string, names: string, start: u64, count: u64, mut layout: u64[], mut row: u64[], mut out: u64[], mut cursor: u64[]) -> u64 {
+    fields = dict()
+    from = 0
+    if names.len != 0 {
+        for i in 0..names.len + 1 {
+            if i < names.len && names[i] != '\\n' { continue }
+            name = slice(names, from, i)
+            if name.ok { fields[name.value] = 0 }
+            from = i + 1
+        }
+    }
+    // Number them as portableProjection does.
+    for i in 0..fields.len {
+        name = keyAt(fields, i)
+        fields[name] = i + 1
+    }
+    if layout.len >= 201 {
+        for i in 160..201 { layout[i] = 0 }
+        json.portableNames(fields, mut layout, 160)
+    }
+    return json.portableMixedRows(doc, start, count, fields, mut layout, mut row, mut out, mut cursor)
+}
+
 fn x_walk(doc: string, mut stats: u64[]) -> u64 {
     walk(doc, mut stats)
     return 1
@@ -240,6 +269,18 @@ PLANTED = [
 # u64 call(fn, args[8], result[2]). The record at sp is the process entry that
 # the collector expects, then the caller's registers. Every register that a
 # Vela function must preserve holds a known value during the call.
+# Keep state[0], the first argument behind the text, if nothing is there yet.
+TAKEN = """    ldur x17, [x1, #-8]
+    cbz x17, .Ntaken{0}
+    adrp x16, _k_taken@PAGE
+    add x16, x16, _k_taken@PAGEOFF
+    ldr x17, [x16, #8 * {0}]
+    cmn x17, #1
+    b.ne .Ntaken{0}
+    ldr x17, [x1]
+    str x17, [x16, #8 * {0}]
+.Ntaken{0}:
+"""
 CALL = """
 .text
 .p2align 2
@@ -342,8 +383,15 @@ def build(root, work, planted=()):
     sources = (package / "json.vel").read_text() + (package / "portable.vel").read_text()
     defined = set(re.findall(r"^fn (\w+)\(", sources, re.M))
     stream = (root / "bench/homepage/streams/stream.vel").read_text()
-    program = stream[:stream.index("\nfn main()")] + "\n" + HELPERS
-    helpers = set(re.findall(r"^fn (x_\w+)\(", HELPERS, re.M))
+    # An older tree may lack functions that an operation needs.
+    parts = re.split(r"(?m)^(?=(?://.*\n)*fn x_)", HELPERS)
+    operations = "".join(x for x in parts if not set(re.findall(r"json\.(portable\w+)\(", x)) - defined)
+    if re.search(r"^fn walk\(\w+: string, data: ", stream, re.M):
+        # An older tree passes the same text a second time, as bytes.
+        operations = operations.replace("    walk(doc, mut stats)\n", "    data = scan.asBytes(doc)\n    if !data.ok { return 2 }\n"
+                                        "    walk(doc, data.value, mut stats)\n")
+    program = stream[:stream.index("\nfn main()")] + "\n" + operations
+    helpers = set(re.findall(r"^fn (x_\w+)\(", operations, re.M))
     table = [e for e in TABLE if e[0] in defined or e[0] in helpers]
     kernels = "".join(p.read_text() for p in sorted((package / "arm64").glob("*.s")))
     hooked = set(re.findall(r"^// hook user_9600_json_(\w+) ", kernels, re.M))
@@ -377,6 +425,12 @@ def build(root, work, planted=()):
         attached = set(re.findall(r"^user_9600_json_(\w+):\n    b \.N", text, re.M))
         if attached != (hooked if prefix == "k" else set()):
             raise SystemExit(f"{prefix}: expected kernels {sorted(hooked)}, found {sorted(attached)}")
+        if prefix == "k":
+            # Note where the Vela body first takes over, see kept_mode in probe.c.
+            for slot, name in enumerate(("portableStream", "portableStreamBytes")):
+                label = f".Njson_{name}_body:\n"
+                text = text.replace(label, label + TAKEN.format(slot))
+            text += "\n.data\n.p2align 3\n.globl _k_taken\n_k_taken:\n    .quad 0, 0\n"
         text += CALL.format(prefix)
         entry = {name: f"user_9600_{name if name in helpers else 'json_' + name}" for name, _, _ in table}
         text += "".join(f"    .quad {prefix == 'k' and 'Lplanted_' + name or entry[on]}\n" for name, on, _, _ in planted)
@@ -385,7 +439,7 @@ def build(root, work, planted=()):
             text += ".text\n.p2align 2\n" + "".join(
                 f"Lplanted_{name}:\n{code.replace('; ', chr(10))}\n    b {entry[on]}\n" for name, on, code, _ in planted)
         (work / f"{prefix}.s").write_text(text)
-        (work / f"{prefix}.exports").write_text(f"_{prefix}_call\n_{prefix}_table\n")
+        (work / f"{prefix}.exports").write_text(f"_{prefix}_call\n_{prefix}_table\n" + "_k_taken\n" * (prefix == "k"))
         subprocess.run([*clang, "-c", f"{prefix}.s", "-o", f"{prefix}0.o"], cwd=work, check=True)
         subprocess.run([*clang, "-r", "-nostdlib", f"-Wl,-exported_symbols_list,{prefix}.exports",
                         f"{prefix}0.o", "abi.o", "-o", f"{prefix}.o"], cwd=work, check=True)
@@ -764,6 +818,10 @@ def escapes():
         for byte in range(1, 128):
             yield b'"' + fill + b"\\" + bytes([byte]) + b'"'
             yield b'"' + fill + bytes([byte]) + b'yz"'
+        for lead in range(0xC2, 0xF5):
+            # A character that shares its low bits with a letter.
+            rest = b"\xa0\x80" if lead == 0xE0 else b"\x90\x80\x80" if lead == 0xF0 else b"\x80" * (1 + (lead > 0xDF) + (lead > 0xEF))
+            yield b'"' + fill + b"\\" + bytes([lead]) + rest + b'"'
         for pair in pairs:
             yield b'"' + fill + pair + b'"'
             yield b'{"' + fill + pair + b'":"' + pair + fill + b'"}'
@@ -822,6 +880,70 @@ def midpoint(rng):
     return digits[:-places] + "." + digits[-places:]
 
 
+def rounded(n, q):
+    """The bits of n * 10^q, ties to even, from integer arithmetic alone."""
+    if n == 0:
+        return 0
+    a, b = (n * 10 ** q, 1) if q >= 0 else (n, 10 ** -q)
+    e = a.bit_length() - b.bit_length()
+    if a << max(-e, 0) < b << max(e, 0):
+        e -= 1  # 2^e <= value < 2^(e + 1)
+    unit = max(e - 52, -1074)
+    m, rest = divmod(a << max(-unit, 0), b << max(unit, 0))
+    half = b << max(unit, 0)
+    m += 2 * rest > half or (2 * rest == half and m & 1)
+    # A carry out of the fraction raises the exponent as it should.
+    return min(m + (unit + 1074 << 52), 0x7FF << 52)
+
+
+def middles(seed, count):
+    """Numbers at and beside middles of two doubles, each with its bits.
+    Coefficients of 54 bits times a power of five are middles exactly."""
+    rng = random.Random(seed)
+
+    def written(n, q):
+        digits, way = str(n), rng.randrange(5)
+        k = rng.randrange(1, len(digits)) if len(digits) > 1 else 0
+        if way == 0 or not k:
+            return f"{digits}e{q}"
+        if way == 1:
+            return f"{digits[:k]}.{digits[k:]}E{q + len(digits) - k:+d}"
+        if way == 2 and -60 < q < 0:
+            digits = digits.rjust(1 - q, "0")
+            return digits[:q] + "." + digits[q:]
+        if way == 3 and 0 <= q < 30:
+            return digits + "0" * q
+        return f"{digits}{'0' * k}e{q - k}"
+
+    for _ in range(count):
+        kind = rng.randrange(8)
+        if kind < 2:
+            q = rng.randrange(24)
+            odd = rng.randrange((1 << 53) // 5 ** q, (1 << 54) // 5 ** q) | 1
+            n = odd << rng.randrange(64 - odd.bit_length())
+        elif kind < 4:
+            q = -rng.randrange(1, 8)
+            n = (rng.randrange(1 << 53, 1 << 54) | 1) * 5 ** -q << rng.choice((0, 0, 1, 3, 9))
+        elif kind == 4:
+            q = -rng.randrange(28)
+            n = rng.randrange(1, 1 << rng.randrange(1, 55)) * 5 ** -q
+        else:
+            # The largest and the smallest values, and middles anywhere.
+            e = rng.randrange(-1074, 970)
+            n = (rng.randrange(1 << 53, 1 << 54) | 1) if kind == 5 else rng.choice(((1 << 54) - 1, (1 << 53) - 1))
+            if kind == 6:
+                e = 970
+            if kind == 7:
+                n, e = rng.choice((1, 2, 3, (1 << 53) - 1, 1 << 53, rng.randrange(1, 1 << 54))), -1075
+            n, q = (n << e, 0) if e >= 0 else (n * 5 ** -e, e)
+            cut = max(len(str(n)) - rng.randrange(15, 26), 0) if rng.random() < 0.8 else 0
+            n, q = n // 10 ** cut + rng.randrange(-1, 2), q + cut
+        more = rng.choice((1, 2, 5, 20))
+        for n, q in ((n, q), (n - 1, q), (n + 1, q), (n * 10 ** more - 1, q - more), (n * 10 ** more + 1, q - more)):
+            if n > 0:
+                yield written(n, q), rounded(n, q)
+
+
 def numbers(seed, count):
     rng = random.Random(seed)
     yield from (b"[%s]" % n for n in (b"1.7976931348623157e308", b"1.7976931348623158e308", b"1.7976931348623159e308",
@@ -846,16 +968,21 @@ REGRESSIONS = [
     ("x_mixed", b" " * 16 + b'{"k":[[[{"k":{"k":[{"k":[[[{"k":[[[[{"k":{"k":[[[[[{"k":{"k":{}}}]]]]]}}' + b" " * 13 + b"]]]]}]]]}]}}  ]\\" + b" " * 16 + b"]]]]]" + b" " * 70,
      (16, 3, 20), "a stray backslash after a nested value read from a wild address"),
     ("x_mixed", b" " * 16 + b'{"k":  \x00["a"],"b"],"n":1},{"n":2}' + b" " * 180, (16, 0, 20), "a control byte after spaces stood for an opening bracket"),
+    ("x_mixed", b" " * 16 + b"{" + b"\x01" * 191, (16, 2, 5), "control bytes up to the end led past the text"),
+    ("x_mixed", b" " * 16 + b'{"k":' + b"\x01" * 187, (16, 2, 5), "the same in front of a value"),
 ]
 
 
 class Differential(unittest.TestCase):
-    root, seed, documents, calls = ROOT, 1, 25000, 12_000_000
+    root, seed, documents, calls, jobs, built = ROOT, 1, 25000, 12_000_000, 4, None
 
     @classmethod
     def setUpClass(cls):
         if sys.platform != "darwin" or os.uname().machine != "arm64":
             raise unittest.SkipTest("the kernels need Apple Silicon")
+        if cls.built:
+            cls.probe = Probe(cls.built / "probe", *json.loads((cls.built / "names.json").read_text()))
+            return
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
         cls.probe = Probe(*build(cls.root, work.name))
@@ -925,6 +1052,13 @@ class Differential(unittest.TestCase):
     def test_rounding(self):
         self.check(numbers(self.seed, self.documents // 5))
 
+    def test_middles(self):
+        """Every number alone and in documents, in both forms."""
+        lines = [f"{text} {bits:016x}\n" for text, bits in middles(self.seed, self.documents // 5)]
+        run = subprocess.run([self.probe.program, "numbers"], input="".join(lines), capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout[-4000:] + run.stderr[-1000:])
+        self.assertIn(f"numbers={len(lines)} ", run.stdout)
+
     def test_planted_defects(self):
         with tempfile.TemporaryDirectory() as work:
             program = build(self.root, work, PLANTED)[0]
@@ -968,11 +1102,20 @@ class Differential(unittest.TestCase):
                 self.problems.append(f"stream {doc!r} {how}: {reason} {kernel[:2]} {portable[:2]}, expected {want}")
 
     def test_sweep(self):
-        run = subprocess.run([self.probe.program, "sweep"], capture_output=True, text=True)
-        self.assertEqual(run.returncode, 0, run.stdout[-4000:] + run.stderr[-1000:])
+        names = subprocess.run([self.probe.program, "swept"], capture_output=True, text=True, check=True).stdout.split()
+        self.assertLessEqual(set(self.probe.hooked) - set(WITHIN), set(names), "kernels that no sweep calls")
+        ran, calls, failures, text = sweep(self.probe, names, self.jobs)
+        self.assertEqual(failures, 0, text[-4000:])
+        self.assertEqual({name for name in ran if ran[name]}, set(names), "functions without a single call")
+
+    def test_kernels_read_to_the_end(self):
+        """A kernel that gives up early returns the right results, only later."""
+        ran = subprocess.run([self.probe.program, "kept"], capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout[-6000:] + ran.stderr)
+        self.assertIn("portableStream ", ran.stdout)
 
     def test_fuzz(self):
-        calls, failures, text = fuzz(self.probe, self.seed, self.calls, jobs=4)
+        calls, failures, text = fuzz(self.probe, self.seed, self.calls, self.jobs)
         self.assertEqual(failures, 0, text[-4000:])
         self.assertGreater(calls, self.calls * 0.8)
 
@@ -987,20 +1130,84 @@ class Differential(unittest.TestCase):
 CALLS_PER_DOCUMENT = 43
 
 
+def start(probe, *arguments):
+    """Start the probe. It ends by itself when this process is gone. Refused
+    calls print a line each, so it writes to a file: with a full pipe it would
+    wait until the processes before it have ended."""
+    output = tempfile.TemporaryFile("w+", errors="replace")
+    process = subprocess.Popen([probe.program, *map(str, arguments)], env=dict(os.environ, PROBE_PARENT=str(os.getpid())),
+                               stdout=output, stderr=subprocess.STDOUT)
+    return process, output
+
+
+def finish(processes):
+    """Yield the output, calls and failures of each, and leave none behind."""
+    try:
+        for process, output in processes:
+            process.wait()
+            output.seek(0)
+            text = output.read()
+            total = re.search(r"^total .*calls=(\d+).* failures=(\d+)$", text, re.M)
+            good = total and (process.returncode == 0) == (total[2] == "0")
+            yield text, int(total[1]) if total else 0, int(total[2]) if good else 1
+    finally:
+        for process, output in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            output.close()
+
+
+def sweep(probe, names, jobs):
+    """Sweep each function in a process of its own, at most `jobs` at a time.
+    Return the calls of each, their sum, the failures and the reports."""
+    def one(name):
+        for text, calls, failures in finish([start(probe, "sweep", name)]):
+            return name, calls, failures, text
+    # json.stream takes longest.
+    order = sorted(names, key=lambda name: "tream" not in name)
+    with ThreadPoolExecutor(jobs) as pool:
+        done = list(pool.map(one, order))
+    return ({name: calls for name, calls, _, _ in done}, sum(d[1] for d in done), sum(d[2] for d in done),
+            "".join(f"{name}: {text}" for name, _, failures, text in done if failures))
+
+
 def fuzz(probe, seed, calls, jobs, only=None):
     """Run about this many calls in parallel processes on disjoint documents."""
     documents = calls // CALLS_PER_DOCUMENT // jobs + 1
-    started = [subprocess.Popen([probe.program, "fuzz", str(seed), str(j * documents), str(documents), *([only] if only else [])],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for j in range(jobs)]
+    started = [start(probe, "fuzz", seed, j * documents, documents, *([only] if only else [])) for j in range(jobs)]
     done = failures = 0
     report = []
-    for process in started:
-        text = process.communicate()[0]
-        total = re.search(r"^total .*calls=(\d+).* failures=(\d+)$", text, re.M)
-        done += int(total[1]) if total else 0
-        failures += int(total[2]) if total else 1
-        report += [line for line in text.splitlines() if not line.startswith("calls ")]
+    for text, calls_, failed in finish(started):
+        done += calls_
+        failures += failed
+        if failed:
+            report += [line for line in text.splitlines() if not line.startswith("calls ")]
     return done, failures, "\n".join(report)
+
+
+def run_tests(names, root, seed, jobs):
+    """Build once and run each test in a process of its own, at most `jobs` at
+    a time. Those that start as many themselves run alone. Return whether all
+    of them passed."""
+    with tempfile.TemporaryDirectory() as temp:
+        _, functions, hooked = build(root, Path(temp).resolve())
+        (Path(temp) / "names.json").write_text(json.dumps([functions, hooked]))
+
+        def one(name):
+            begin = time.monotonic()
+            ran = subprocess.run([sys.executable, "-B", __file__, "--built", temp, "--root", root, "--seed", str(seed), "--jobs", str(jobs), name],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            good = ran.returncode == 0 and "Ran 1 test in" in ran.stdout
+            skipped = "OK (skipped" in ran.stdout
+            print(f"{name}: {'skipped' if good and skipped else 'ok' if good else 'FAILED'}, {time.monotonic() - begin:.1f} s" + ("" if good else "\n" + ran.stdout), flush=True)
+            return good
+        wide = [name for name in names if name in ("test_sweep", "test_fuzz")]
+        done = [one(name) for name in wide]
+        with ThreadPoolExecutor(jobs) as pool:
+            done += pool.map(one, [name for name in names if name not in wide])
+    print(f"{sum(done)} of {len(done)} tests passed")
+    return all(done)
 
 
 def main():
@@ -1010,13 +1217,22 @@ def main():
     parser.add_argument("--long", type=int, metavar="CALLS", help="fuzz with about this many calls instead of the suite")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--only", help="one function of the table")
+    parser.add_argument("tests", nargs="*", metavar="TEST", help="names of tests, by default all of them")
+    parser.add_argument("--built", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--keep", type=Path, help="build the probe here and keep it")
     args = parser.parse_args()
-    if not args.long:
-        Differential.root, Differential.seed = args.root.resolve(), args.seed
-        result = unittest.TextTestRunner(verbosity=2).run(
-            unittest.defaultTestLoader.loadTestsFromTestCase(Differential))
+    known = unittest.defaultTestLoader.getTestCaseNames(Differential)
+    if set(args.tests) - set(known):
+        parser.error(f"unknown tests {sorted(set(args.tests) - set(known))}, known are {', '.join(known)}")
+    if args.built:
+        Differential.root, Differential.seed, Differential.jobs, Differential.built = args.root.resolve(), args.seed, args.jobs, args.built
+        result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(map(Differential, args.tests)))
         sys.exit(not result.wasSuccessful())
+    if not args.long:
+        if sys.platform != "darwin" or os.uname().machine != "arm64":
+            print("skipped, the kernels need Apple Silicon")
+            sys.exit(0)
+        sys.exit(not run_tests(args.tests or known, args.root.resolve(), args.seed, args.jobs))
     with tempfile.TemporaryDirectory() as temp:
         work = (args.keep or Path(temp)).resolve()
         work.mkdir(parents=True, exist_ok=True)
