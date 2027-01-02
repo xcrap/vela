@@ -131,11 +131,9 @@ READ = ((".Fread_start:\n    mov x1, #0\n", ".Fread_start:\n    b Lread_file\n  
 # services.s adds long runs of bytes with vector instructions.
 SUM = ((".Ksum_bytes:\n", ".Ksum_bytes:\n    cmp x1, #16\n    b.lo .Ksum_bytes_tail\n    b Lsum_bytes\n.Ksum_bytes_tail:\n"),)
 # The loader reserves this name for scan.utf8. Its Vela body still handles
-# short and invalid ranges, as it does in the x86-64 linker.
+# ranges outside the data, as it does in the x86-64 linker.
 SCAN_UTF8 = "\nuser_9600_scan_utf8:\n"
 SCAN_UTF8_ENTRY = SCAN_UTF8 + """    sub x11, x2, x1
-    cmp x11, #19
-    b.lo .Uscan_body
     mov x14, x30
     bl .Uscan
     mov x30, x14

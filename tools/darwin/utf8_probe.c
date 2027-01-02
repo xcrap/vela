@@ -112,13 +112,16 @@ static void parallel(int count, void (*job)(int)) {
     pool.next = 0;
     pool.count = count;
     pool.job = job;
-    for (int i = 0; i < 8; ++i) if (pthread_create(&threads[i], 0, worker, 0)) abort();
-    for (int i = 0; i < 8; ++i) pthread_join(threads[i], 0);
+    // A busy machine may want fewer than eight.
+    const char *some = getenv("UTF8_THREADS");
+    int n = some && *some >= '1' && *some <= '8' ? *some - '0' : 8;
+    for (int i = 0; i < n; ++i) if (pthread_create(&threads[i], 0, worker, 0)) abort();
+    for (int i = 0; i < n; ++i) pthread_join(threads[i], 0);
 }
 
 // One bit per sequence, set when Python's strict decoder accepts it.
 static uint8_t *verdicts;
-enum { TWO = 1 << 8, THREE = TWO + (1 << 16), FOUR = THREE + (1 << 24) };
+enum { TWO = 1 << 8, THREE = TWO + (1 << 16), FOUR = THREE + (1 << 24), WHOLE = FOUR + 8192 * NEDGES * NEDGES, PAIRS = 256 };
 static int accepted(size_t i) { return verdicts[i / 8] >> i % 8 & 1; }
 
 static int has_nul(bytes p, int n) {
@@ -185,6 +188,106 @@ static void exhaustive(int a) {
             embed(seq, 4, ok);
         }
     }
+}
+
+// scan.utf8 has its own path for the shortest ranges. Put a sequence at
+// every place of each of them. turn moves the range between the end of a
+// page, the start of one and every alignment in the middle. An unreadable
+// page follows or precedes the first two, and the bytes around the others
+// would complete or spoil a character.
+static void everywhere(uint8_t *page, bytes seq, size_t width, int plain, unsigned turn, int both) {
+    static const uint8_t outside[] = {0x80, 0xbf, 0xc3, 0xe2, 0xf0, 0xff, 0x00, 'a'};
+    uint64_t count = 0;
+    for (size_t n = width; n < SHORTEST; ++n) for (size_t at = 0; at + width <= n; ++at) for (int k = 0; k <= both; ++k) {
+        int wide = (int)((turn + at + (unsigned)k) & 1);
+        unsigned way = (turn + (unsigned)at + (unsigned)k) % 3;
+        uint8_t *p = way == 0 ? page + ROOM - n : way == 1 ? page : page + 1024 + (turn + n) % 64;
+        if (way == 2) { memset(p - 8, outside[turn % 8], 8); memset(p + n, outside[(turn + n) % 8], 8); }
+        around(p, n, at, width, wide);
+        memcpy(p + at, seq, width);
+        uint64_t view[2] = {n, (uint64_t)p};
+        if ((int)new_scan((uint64_t)&view[1] | VIEW, 0, n) != plain) fail("short range", p, n, plain);
+        ++count;
+    }
+    atomic_fetch_add_explicit(&checks, count, memory_order_relaxed);
+}
+
+static void places(int a) {
+    uint8_t *page = guarded(), seq[4] = {(uint8_t)a};
+    unsigned turn = (unsigned)a * 7;
+    everywhere(page, seq, 1, accepted((size_t)a), turn, 1);
+    for (int b = 0; b < 256; ++b) {
+        seq[1] = (uint8_t)b;
+        size_t two = (size_t)a << 8 | (size_t)b;
+        everywhere(page, seq, 2, accepted(TWO + two), ++turn, 1);
+        for (int c = 0; c < 256; ++c) {
+            seq[2] = (uint8_t)c;
+            everywhere(page, seq, 3, accepted(THREE + (two << 8 | (size_t)c)), ++turn, 0);
+        }
+    }
+    munmap(page - PAGE, ROOM + 2 * PAGE);
+}
+
+// Python decoded every sequence of four bytes that starts with one of the
+// 256 pairs which a character of that length can have. They come first.
+static void fours(int i) {
+    uint8_t *page = guarded(), seq[4];
+    unsigned turn = (unsigned)i;
+    seq[0] = (uint8_t)(i < 48 ? 0xf0 : 0xf1 + (i - 48) / 64);
+    seq[1] = (uint8_t)(i < 48 ? 0x90 + i : 0x80 + (i - 48) % 64);
+    for (int rest = 0; rest < 1 << 16; ++rest) {
+        seq[2] = (uint8_t)(rest >> 8);
+        seq[3] = (uint8_t)rest;
+        everywhere(page, seq, 4, accepted(WHOLE + ((size_t)i << 16 | (size_t)rest)), ++turn, 0);
+    }
+    munmap(page - PAGE, ROOM + 2 * PAGE);
+}
+
+// Any four boundary bytes, which may also be parts of two or three characters.
+static void edges(int i) {
+    uint8_t *page = guarded(), seq[4] = {EDGES[i]};
+    unsigned turn = (unsigned)i;
+    for (int k = 0; k < NEDGES * NEDGES * NEDGES; ++k) {
+        seq[1] = EDGES[k / NEDGES / NEDGES];
+        seq[2] = EDGES[k / NEDGES % NEDGES];
+        seq[3] = EDGES[k % NEDGES];
+        everywhere(page, seq, 4, model(seq, 4, 1), ++turn, 1);
+    }
+    munmap(page - PAGE, ROOM + 2 * PAGE);
+}
+
+// Python's verdict on any four bytes: one character, or shorter texts that
+// it accepted by themselves.
+static int four(size_t s) {
+    size_t a = s >> 24, pair = s >> 16;
+    if (pair >= 0xf090 && pair < 0xf490 && (pair & 0xc0) == 0x80) {
+        size_t i = pair < 0xf100 ? pair - 0xf090 : 48 + 64 * (a - 0xf1) + (pair & 63);
+        return accepted(WHOLE + (i << 16 | (s & 0xffff)));
+    }
+    return (accepted(a) && accepted(THREE + (s & 0xffffff))) ||
+           (accepted(TWO + pair) && accepted(TWO + (s & 0xffff))) ||
+           (accepted(THREE + (s >> 8)) && accepted(s & 255));
+}
+
+// All 2^32 sequences of four bytes, each at one of the 120 places that the
+// ranges of 4 to 18 bytes have. UTF8_ALL=1 asks for this longer run.
+static void all(int a) {
+    uint8_t *page = guarded();
+    size_t length[120], place[120], count = 0;
+    for (size_t n = 4; n < SHORTEST; ++n) for (size_t at = 0; at + 4 <= n; ++at) { length[count] = n; place[count++] = at; }
+    if (count != 120) abort();
+    for (size_t k = 0; k < 1 << 24; ++k) {
+        size_t s = (size_t)a << 24 | k, n = length[s % 120], at = place[s % 120];
+        uint32_t seq = __builtin_bswap32((uint32_t)s);
+        uint8_t *p = k >> 8 & 1 ? page : page + ROOM - n;
+        around(p, n, at, 4, k >> 9 & 1);
+        memcpy(p + at, &seq, 4);
+        uint64_t view[2] = {n, (uint64_t)p};
+        int plain = four(s);
+        if ((int)new_scan((uint64_t)&view[1] | VIEW, 0, n) != plain) fail("any four bytes", p, n, plain);
+    }
+    atomic_fetch_add_explicit(&checks, 1 << 24, memory_order_relaxed);
+    munmap(page - PAGE, ROOM + 2 * PAGE);
 }
 
 // The same boundary sequences across the 64-byte and 256-byte loops, with
@@ -439,14 +542,16 @@ static void registers(void) {
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     FILE *file = fopen(argv[1], "rb");
-    size_t size = (FOUR + 8192 * (size_t)NEDGES * NEDGES + 7) / 8;
+    size_t size = (WHOLE + ((size_t)PAIRS << 16) + 7) / 8;
     verdicts = malloc(size);
     if (!file || fread(verdicts, 1, size, file) != size) return 2;
     fclose(file);
     struct { const char *name; int count; void (*job)(int); void (*whole)(void); } groups[] = {
-        {"exhaustive", 256, exhaustive, 0}, {"loops", 600, loops, 0}, {"truncated", 0, 0, truncated},
-        {"bounds", 0, 0, bounds}, {"nul", 0, 0, nuls}, {"switches", 256, switches, 0}, {"fuzz", 16, fuzz, 0},
+        {"truncated", 0, 0, truncated}, {"bounds", 0, 0, bounds}, {"nul", 0, 0, nuls},
+        {"places", 256, places, 0}, {"fours", PAIRS, fours, 0}, {"edges", NEDGES, edges, 0},
+        {"exhaustive", 256, exhaustive, 0}, {"loops", 600, loops, 0}, {"switches", 256, switches, 0}, {"fuzz", 16, fuzz, 0},
     };
+    if (getenv("UTF8_ALL")) { parallel(256, all); printf("all %llu\n", (unsigned long long)checks); fflush(stdout); }
     for (size_t i = 0; i < sizeof groups / sizeof *groups; ++i) {
         checks = 0;
         if (groups[i].job) parallel(groups[i].count, groups[i].job);

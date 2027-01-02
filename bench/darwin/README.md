@@ -73,7 +73,7 @@ Rust tools are shadowed during the Vela build, and an attempt to run one fails i
 
 ## Vector UTF-8 validation
 
-[utf8.s](../../tools/darwin/utf8.s) validates ranges of 19 bytes or more for `readFile`, `scan.asText`, `scan.utf8` and `arg` in programs built on macOS. It gives the same answers as the scalar loops, which still handle shorter ranges. The [Vela runtime builder](../../tools/darwin/assembly.vel) adds it and stops the build if the shared runtime code it replaces has changed. The bootstrap tools do not use it. A source package without `utf8.s` keeps the scalar loops.
+[utf8.s](../../tools/darwin/utf8.s) validates ranges of 19 bytes or more for `readFile`, `scan.asText`, `scan.utf8` and `arg` in programs built on macOS. It gives the same answers as the scalar loops, which still handle shorter ranges. In `scan.utf8`, up to three overlapping loads check a shorter range for ASCII, and other text goes through the same vector code. The [Vela runtime builder](../../tools/darwin/assembly.vel) adds it and stops the build if the shared runtime code it replaces has changed. The bootstrap tools do not use it. A source package without `utf8.s` keeps the scalar loops.
 
 ## Known gaps
 
