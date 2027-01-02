@@ -286,18 +286,20 @@ jobs:
         id: changes
         env:
           BEFORE: ${{ github.event.before }}
+          # Last published main before automatic workers, chunk counting and short-message changes.
+          BASELINE: 82e4deabd1946f4b85cddc5ea6eb275b8c6681b6
         run: |
-          if [[ -z "$BEFORE" || "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
-            echo "check=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ -n "$BEFORE" && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+            if git diff --quiet "$BEFORE" HEAD -- bench/io tools/measure-io.sh .github/workflows/self-hosted.yml \
+                packages/vela/src/runtime tools/darwin/native 'packages/vela/tests/io_*'; then
+              exit 0
+            fi
           fi
-          git fetch --no-tags --depth=1 origin "$BEFORE"
-          if ! git diff --quiet "$BEFORE" HEAD -- bench/io tools/measure-io.sh .github/workflows/self-hosted.yml \
-              packages/vela/src/runtime tools/darwin/native 'packages/vela/tests/io_*'; then
-            echo "check=true" >> "$GITHUB_OUTPUT"
-            git worktree add --detach "$RUNNER_TEMP/previous" "$BEFORE"
-            echo "paired=true" >> "$GITHUB_OUTPUT"
-          fi
+          git fetch --no-tags --depth=1 origin "$BASELINE"
+          git worktree add --detach "$RUNNER_TEMP/previous" "$BASELINE"
+          echo "check=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Initial runner priority (parent, child) $(python3 -B bench/io/runner_priority.py --probe)"
       - name: Prepare pinned rivals and verify every full-size case
         if: steps.changes.outputs.check == 'true'
         run: |
@@ -318,17 +320,20 @@ jobs:
           echo "::notice::$(tail -1 "$log")"
 
       - name: Measure both Vela revisions together and audit both passes
-        if: steps.changes.outputs.paired == 'true'
+        if: steps.changes.outputs.check == 'true'
         run: |
           # These are VM diagnostics. Keep all samples and timings local to this job.
           compiler=$(find "$PWD/.build/io-tools/blood-0.0.24" -type f -name blood -print | head -n 1)
           test -x "$compiler"
           export PATH="$(dirname "$compiler"):$PATH"
           report="$RUNNER_TEMP/paired.json"
-          python3.12 -B bench/io/harness.py batch stream compress --paired "$RUNNER_TEMP/previous" \
+          python3.12 -B bench/io/runner_priority.py batch stream compress --paired "$RUNNER_TEMP/previous" \
             --work .build/io-compare/pinned/full --scale full --rounds 24 --repeat 2 --json "$report" \
             > "$RUNNER_TEMP/paired.log"
-          python3.12 -B bench/io/harness.py --audit "$report" > "$RUNNER_TEMP/paired-audit.log"
+          if ! python3.12 -B bench/io/harness.py --audit "$report" > "$RUNNER_TEMP/paired-audit.log"; then
+            echo "::error::$(head -1 "$RUNNER_TEMP/paired-audit.log" | cut -c1-500)"
+            exit 1
+          fi
           python3.12 - "$report" <<'PY'
           import json, sys
           report = json.load(open(sys.argv[1]))

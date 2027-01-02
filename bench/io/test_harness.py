@@ -23,6 +23,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
 import verdict  # noqa: E402
+import runner_priority  # noqa: E402
 from harness import Case, Context, Lock, Runner, measure, sample  # noqa: E402
 
 PY = sys.executable
@@ -570,6 +571,24 @@ class Priority(Base):
         done = subprocess.run([*prefix, PY, "-B", "-c", ask], cwd=Path(harness.__file__).parent, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
+
+    def test_runner_checks_both_parent_and_sampled_child(self):
+        def answer(parent, child):
+            return subprocess.CompletedProcess([], 0, json.dumps([parent, child]), "")
+        slow = dict(NORMAL, disk="throttle")
+        with mock.patch.object(harness, "DARWIN", True), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(subprocess, "run") as run:
+            run.side_effect = [answer(slow, NORMAL), answer(NORMAL, slow), answer(NORMAL, NORMAL)]
+            self.assertEqual(runner_priority.launch(), ["taskpolicy", "-B"])
+            run.side_effect = None
+            run.return_value = answer(NORMAL, slow)
+            with self.assertRaisesRegex(SystemExit, "No foreground launch"):
+                runner_priority.launch()
+
+    def test_runner_uses_a_real_sample(self):
+        parent, child = runner_priority.probe()
+        self.assertEqual(parent["nice"], os.nice(0))
+        self.assertEqual(child["nice"], parent["nice"])
 
     def test_nice_is_seen_and_inherited(self):
         for inherited in (False, True):
