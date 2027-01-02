@@ -17,8 +17,9 @@ work=$(mktemp -d "$bin/prepare.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 sdk_path=
-minimum=
-assemble() { /usr/bin/as -arch arm64 ${minimum:+"$minimum"} -o "$2" "$1"; }
+# Match the object version to ld's deployment target, even on a newer SDK.
+minimum=-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+assemble() { /usr/bin/as -arch arm64 "$minimum" -o "$2" "$1"; }
 find_sdk() {
     if [ -z "$sdk_path" ]; then
         sdk_path=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
@@ -133,7 +134,7 @@ if [ "$action" = link ]; then
     case "$package" in
         --package-ui|--darwin-native|--darwin-native-ui)
             find_sdk
-            /usr/bin/clang -arch arm64 ${minimum:+"$minimum"} -isysroot "$sdk_path" \
+            /usr/bin/clang -arch arm64 "$minimum" -isysroot "$sdk_path" \
                 -Wl,-stack_size,0x2000000 "$work/app.o" "$work/abi.o" "$@" -o "$dest/program" ;;
         *) link "$dest/program" "$work/app.o" "$work/abi.o" "$@" ;;
     esac
