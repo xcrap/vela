@@ -1302,7 +1302,7 @@ class Fourth(Invented, unittest.TestCase):
         self.assertIn("- **Single values:** Vela loses 12 of 12 comparisons. In the published runs, it lost 12 of 12.", page)
         self.assertIn("In the same turns, the small program of the third runs took:", page)
         self.assertIn("| Document | vs Blood, third runs | vs Blood, now |", page)
-        for text in ("The hash of up to seven strings has a loop of its own.", "hash code from before this change.", "is not the one of the published runs.**", "above 79,691,756 bytes",
+        for text in ("Up to seven strings have a loop of their own.", "hash code from before this change.", "is not the one of the published runs.**", "above 79,691,756 bytes",
                      "[Its section](#record-filter)", "`small`, `values`, `filter` and `numbers` each have"):
             self.assertIn(text, page)
         self.assertNotIn("**Transforms:** Vela", page)
@@ -1336,7 +1336,7 @@ class Fourth(Invented, unittest.TestCase):
 
     def test_published_hash(self):
         page = self.page(*self.sets(code=fourth.HASH))
-        self.assertNotIn("Few strings", page)
+        self.assertNotIn("Hash of keys and strings", page)
         self.assertIn("This code has not changed since.", page)
         args = self.sets()
         args[1]["small"][0]["source_sha256"]["hash.s"] = "other"

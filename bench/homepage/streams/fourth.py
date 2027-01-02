@@ -111,8 +111,8 @@ def fill(before, now, text, broken, search, folder, transform):
         files=listed([f"`{kind}`" for kind in now if kind != "public"]),
         transforms="Their Vela program is byte for byte that of the third runs." if broken["binaries_sha256"]["minify"]["vela"] == transform else
         "Their Vela program has changed as well, because it shares code with the others. So the results of the third runs are those of an older program.",
-        hash_change="\n- **Few strings:** The hash of up to seven strings has a loop of its own. For more short strings, Vela only computes as many groups of 16 as there "
-                    "are. Before, it always computed four." if newer["hash"] else "",
+        hash_change="\n- **Hash of keys and strings:** Up to seven strings have a loop of their own. For more short strings, Vela only computes as many groups of 16 "
+        "as there are, and before it always computed four. It also builds its tables in fewer steps after each other." if newer["hash"] else "",
         hash_control="They use Vela's hash code from before this change." if newer["hash"] else "This code has not changed since.",
         filter_change="\n- **Record filter:** We changed the Vela program itself. [Its section](#record-filter) says how." if newer["filter"] else "")
     if full:
@@ -120,9 +120,13 @@ def fill(before, now, text, broken, search, folder, transform):
             values["checks"], "Losses to a program that checks less still count as losses.",
             "The largest memory of a whole process in MB, the median of each run. It decides nothing:", memory(before["filter"], now["filter"])])
     values["filter_program"] = (
-        "**The Vela program is not the one of the published runs.** It now reads the records in batches into a buffer of a fixed size, with the new function "
-        "`json.streamRows`, and keeps only the `id` of each match. The published program reserved room for as many records as a document of this size can hold, and "
-        "it fails without a message on documents above 79,691,756 bytes. Both print nothing before they have checked the whole document. The rivals are unchanged."
+        "**The Vela program is not the one of the published runs.** Two things are new:\n\n"
+        "- It reads up to 4,096 records at a time into one buffer, with the new function `json.streamRows`. The published program reserved room for as many "
+        "records as a document of this size can hold, and it fails without a message on documents above 79,691,756 bytes.\n"
+        "- It puts the digits of every match into one buffer and writes that once. The published program made a string for each match and wrote up to 128 "
+        "lines at a time.\n\n"
+        "Both check the whole document before they print anything, and the output is the same. So a difference between the two sets comes from the program as "
+        "well as from the JSON library. The rivals are unchanged."
         if newer["filter"] else
         "A new version of the Vela program was not ready before these runs, so we left this group out before the first of them.")
     return values
