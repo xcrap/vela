@@ -185,7 +185,7 @@
 <ol>
 <li><strong>Numbers.</strong> Add constant tables and shortest round-trip decimal formatting. The compiler inlines small nontrapping floating-point functions. Its <a href="../benchmarks/#floats">decimal reader</a> checks ranges of bytes and compares up to 16 digits at a time against the rounding midpoint. It can round many long fractions from the exact remainder of an integer division. The rounding step compares 16-digit blocks with the exact remainder using smaller integer products. The full parser handles ambiguous numbers.</li>
 <li><strong>Data types.</strong> Extend nested records to managed fields and check mutable record parameters.</li>
-<li><strong>Parallel code.</strong> Check disjoint mutable ranges for parallel loops. The <a href="https://github.com/xcrap/vela/blob/main/docs/gpu.md">GPU proposal</a> would require an explicit <code>--with-gpu</code> flag. The first proposed test compares packed pixels on the CPU and Apple Silicon Metal. The flag is not available yet.</li>
+<li><strong>Parallel code.</strong> Check disjoint mutable ranges for parallel loops. The experimental <a href="https://github.com/xcrap/vela/blob/main/docs/gpu.md"><code>--with-gpu</code> flag</a> already runs independent loops over packed arrays on Apple GPUs.</li>
 </ol>
 <h2 id="language-requests-from-http-and-web"><a href="#language-requests-from-http-and-web">Language requests from HTTP and Web</a></h2>
 <ul>
