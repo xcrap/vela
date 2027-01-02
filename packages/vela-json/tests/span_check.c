@@ -318,6 +318,7 @@ static u64 count_of(void) {
 
 // Make one call in now. Its text, its spans and its totals end at a blocked
 // page, or begin after one.
+static int wild;
 static void make(int count_given, int poison) {
     static u8 made[TEXT];
     static u64 list[WORDS];
@@ -345,6 +346,20 @@ static void make(int count_given, int poison) {
         if (rnd(3) == 0 && n < limit - 30) for (u64 gap = rnd(20); gap; --gap) made[n++] = (u8)(rnd(2) ? '\\' : rnd(256));
     }
     if (rnd(3) == 0) for (u64 gap = rnd(40); gap && n < limit; --gap) made[n++] = (u8)rnd(256);
+    // Cut escapes off at the end of a string, also of the last one in the text,
+    // and put bad ones at any place.
+    if (wild) for (u64 i = 0; i < count; ++i) {
+        static const char *bad[] = {"\\", "\\u", "\\u0", "\\u00", "\\u00e", "\\ud83c", "\\ud83c\\", "\\ud83c\\u", "\\ud83c\\udf0",
+                                    "\\x", "\\uzzzz", "\\udf0a", "\\N", "\\\xff", "\\ud83c\\n", "\\u12g4"};
+        u64 from = list[2 * i], size = list[2 * i + 1] / 2;
+        const char *t = bad[rnd(16)];
+        u64 m = strlen(t);
+        if (size >= m && (i + 1 == count || rnd(3))) {
+            memcpy(made + from + (rnd(3) ? size - m : rnd(size - m + 1)), t, m);
+            list[2 * i + 1] |= 1;
+        }
+        if (i + 1 == count && rnd(4)) n = from + size;
+    }
     now.size = n;
     // The marks may stand on any plain string and the spans in any order.
     for (u64 i = 0; i < count; ++i) {
@@ -525,6 +540,63 @@ static void compiled(int count, int poison) {
     k == RETURNED ? ++both : ++both_refused;
 }
 
+// Escapes that JSON does not have, for the compiled kernel and for the compiled
+// body. The sum is then unspecified, but no byte outside of the text may be
+// read: the text ends at a blocked page or begins after one, and on the other
+// side other bytes have to give the same end and the same sums. The length of
+// a string lies between a blocked page and its first byte.
+static u64 kept_in[3][2][2], sums_of_body, other_stack;
+static void escapes(u64 cases) {
+    wild = 1;
+    for (; case_number < cases; ++case_number) {
+        u64 sums[2], value = 0;
+        do {
+            make(case_number < 131 * 10 ? (int)(case_number % 131) : -1, 0);
+            reference(now.bytes, now.data, now.size, now.spans, now.words, now.used, now.seed, now.factor, now.sums, sums);
+        } while (!loose && now.used);
+        keep();
+        if (!loose) continue;
+        int high = now.data + now.size == text_area + TEXT;
+        u8 *low = now.data - (now.view ? 0 : 8);
+        static char ends[3][400];
+        int got[3], status[3];
+        u64 totals[3][8], saved[8];
+        memcpy(saved, now.out, 8 * now.sums);
+        for (int body = 0; body < 2; ++body) {
+            running = body ? "Vela body, bad escape" : "compiled kernel, bad escape";
+            for (int turn = 0; turn < 3; ++turn) {
+                static const char *around[] = {"\\u00e9\\n", "0123456789abcdefABCDEF\"", "\\u00e9\\n"};
+                u64 m = strlen(around[turn]);
+                for (u8 *p = low - 72 > text_area ? low - 72 : text_area; p < low; ++p) *p = (u8)around[turn][(u64)p % m];
+                for (u8 *p = now.data + now.size; p < text_area + TEXT && p < now.data + now.size + 64; ++p) *p = (u8)around[turn][(u64)p % m];
+                memcpy(now.out, saved, 8 * now.sums);
+                dirty(turn == 2 ? 2 : 1);
+                got[turn] = run((body ? v_table : k_table)[now.bytes], &value);
+                status[turn] = exit_status;
+                memcpy(ends[turn], said, sizeof said);
+                memcpy(totals[turn], now.out, 8 * now.sums);
+                if (got[turn] == FAULT) failed("fault by signal", (u64)exit_status, 0);
+                if (memcmp(copy_spans, now.spans - 1, 8 * (now.words + 1))) failed("the spans changed", 0, 0);
+                if (memcmp(copy_text, now.data, now.size)) failed("the text changed", 0, 0);
+                if (now.out[-1] != now.sums || memcmp(now.out + 2, saved + 2, 8 * (now.sums - 2))) failed("more than the totals changed", 0, 0);
+            }
+            for (int turn = 1; turn < 3; ++turn) {
+                int same = got[0] == got[turn] && status[0] == status[turn] && !strcmp(ends[0], ends[turn]) &&
+                           (got[0] != RETURNED || !memcmp(totals[0], totals[turn], 8 * now.sums));
+                if (!same && turn == 1) failed("bytes outside of the text count", totals[1][0], totals[0][0]);
+                if (!same) ++other_stack;
+            }
+            if (body) sums_of_body += got[0] == RETURNED;
+        }
+        ++kept_in[now.view ? 2 : now.bytes][high][now.used > 14];
+    }
+    static const char *what[] = {"string", "bytes", "view"};
+    for (int i = 0; i < 3; ++i)
+        printf("   %s: text before a blocked page %llu calls up to seven strings, %llu above; behind one %llu and %llu\n", what[i], kept_in[i][1][0],
+               kept_in[i][1][1], kept_in[i][0][0], kept_in[i][0][1]);
+    printf("   the body returned a sum %llu times; the stack below changed the end %llu times\n", sums_of_body, other_stack);
+}
+
 // One call of up to 9 strings, of which one holds an item at a given place.
 static void placed(const char *item, u64 m, u64 n, u64 at) {
     u64 count = 1 + rnd(9), which = rnd(count), sums[2], value = 0, size = 0, t = tails;
@@ -673,7 +745,7 @@ static void tables(void) {
     }
 }
 
-// usage: span_check alone|letters|tables|far|compiled|sequences SEED CASES
+// usage: span_check alone|letters|tables|far|compiled|escapes|sequences SEED CASES
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
     run_seed = strtoull(argv[2], NULL, 10);
@@ -694,6 +766,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "letters")) letters();
     else if (!strcmp(argv[1], "tables")) tables();
     else if (!strcmp(argv[1], "far")) far(cases);
+    else if (!strcmp(argv[1], "escapes")) escapes(cases);
     else for (case_number = 0; case_number < cases; ++case_number) {
         int poison = rnd(6) == 0;
         if (*argv[1] == 'a') alone(case_number < 131 * 40 ? (int)(case_number % 131) : -1, poison, 1 + (int)rnd(3));

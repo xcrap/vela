@@ -357,7 +357,7 @@ def main():
         if o.planted:
             raise SystemExit(0 if plant(work, o.kernel, o.calls, o.seed) else 1)
         check = build(work, o.kernel, o.alone)
-        parts = [("letters", 0), ("tables", 0), ("far", o.calls // 10), ("alone", o.calls), ("sequences", o.calls)] + ([] if o.alone else [("compiled", o.calls // 4)])
+        parts = [("letters", 0), ("tables", 0), ("far", o.calls // 10), ("alone", o.calls), ("sequences", o.calls)] + ([] if o.alone else [("compiled", o.calls // 4), ("escapes", o.calls // 4)])
         todo = [(name, o.seed + job, calls) for job in range(o.jobs) for name, calls in parts if job == 0 or name not in ("letters", "tables", "far")]
         running, bad = [], 0
         while todo or running:

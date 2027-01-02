@@ -39,11 +39,11 @@ fn main() {
 
 ## Hash strings in batches
 
-`json.hashSpans(doc, mut spans, used, seed, factor, mut out)` hashes many strings of one document. Each string takes two words in `spans`: the source offset after its opening quote, then twice the length of its raw text, plus one if it contains escapes. `used` counts words. Every string starts from `seed` and applies `h = (h ^ byte) * factor` to its decoded bytes. The call adds the wrapping sum of all hashes to `out[0]` and the decoded size to `out[1]`. It returns no hash of a single string. Validate the document first, since the call trusts escapes. A span outside the document fails before `out` changes.
+`json.hashSpans(doc, mut spans, used, seed, factor, mut out)` hashes many strings of one document. Each string takes two words in `spans`: the source offset after its opening quote, then twice the length of its raw text, plus one if it contains escapes. `used` counts words. Every string starts from `seed` and applies `h = (h ^ byte) * factor` to its decoded bytes. The call adds the wrapping sum of all hashes to `out[0]` and the decoded size to `out[1]`. It returns no hash of a single string. Every span has to be a whole string of a document that `json.stream` accepted: with other escapes the sum is unspecified or the program stops, but the call never reads outside of the text. A span outside the document fails before `out` changes.
 
 A hash of this kind takes several cycles per byte when strings are folded one after another. Collect up to 1,024 spans before each call, so that the [Apple Silicon kernel](src/arm64/hash.s) can work on up to 64 strings at once. It needs an odd factor and at least eight spans. Other calls and other targets fold each string in turn.
 
-After changing it, run `python3.12 packages/vela-json/tests/hash_kernels.py`. Run `key_kernels.py` in the same folder after changing how keys are compared.
+After changing it, run `python3.12 packages/vela-json/tests/hash_kernels.py` and `span_check.py` in the same folder. Run `key_kernels.py` after changing how keys are compared.
 
 ## Single lookups
 
