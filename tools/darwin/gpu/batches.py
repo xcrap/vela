@@ -128,6 +128,7 @@ def main():
         if options.trial:
             (folder / "trial.jsonl").unlink(missing_ok=True)
         runs = thresholds.Runs(folder, name="trial.jsonl" if options.trial else "runs.jsonl")
+        thresholds.own_shaders(runs, "tumble")
         judge(runs, 2 if options.trial else 12)
     except (thresholds.Stopped, measure.Busy, measure.Rejected) as error:
         print(f"{error}. The finished runs are kept, and the same command goes on.", file=sys.stderr)

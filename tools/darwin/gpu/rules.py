@@ -11,6 +11,9 @@ the choice. One step along the ladder needs all of this:
 - No kind of loop would take more than WORST times as long, by its median.
 - There are at least ROUNDS rounds.
 
+The wait for a shader has a rule of its own, patience(), because every loop
+whose shader is not ready depends on it and not just those between two values.
+
 Otherwise the value stays as it is. A second step in the same direction needs
 the same of the next gap. If steps in both directions pass, the measurement
 contradicts itself and the value stays. No round is left out afterwards.
@@ -63,3 +66,32 @@ def waited(rate, work, setup, cpu, device):
     on the device, or on the CPU if the shader is still not ready."""
     patience = rate * work
     return setup + device if setup <= patience else patience + cpu
+
+
+def patience(costs, rates, now):
+    """Choose how long a loop waits. costs maps each loop to its work, setup
+    time, CPU time and device time in every round. An earlier rule looked only
+    at the loops that a longer wait helps, so it always favored one.
+
+    Each rate is compared with the present one over all loops. It passes if
+
+    - the first runs of all loops together get 5% faster, as the geometric
+      mean, in enough rounds for a sign test, and
+    - the worst loop is no worse than the worst one now. Worse means the time
+      over that of the better choice for this loop, by the median of its rounds.
+
+    Of several that pass, the fastest wins."""
+    rounds = min(len(times) for times in costs.values())
+
+    def worst(rate):
+        return max(statistics.median(waited(rate, work, setup, cpu, device) / min(cpu, setup + device)
+                                     for work, setup, cpu, device in times) for times in costs.values())
+    rows = {}
+    for rate in rates:
+        means = [math.exp(statistics.fmean(math.log(waited(rate, *times[r]) / waited(now, *times[r])) for times in costs.values()))
+                 for r in range(rounds)]
+        wins = sum(mean <= 0.95 for mean in means)
+        rows[rate] = {"ratio": statistics.median(means), "wins": wins, "worst": worst(rate),
+                      "passes": rounds >= ROUNDS and wins >= needed(rounds) and worst(rate) <= worst(now)}
+    passed = [rate for rate in rates if rows[rate]["passes"]]
+    return min(passed, key=lambda rate: rows[rate]["ratio"], default=now), rows

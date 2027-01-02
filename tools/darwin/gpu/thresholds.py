@@ -4,10 +4,9 @@
     python3 -B tools/darwin/gpu/thresholds.py FOLDER [PART...]
 
 single  the least work of one loop, not_worth() in bridge.m
-batch   the least work of a step loop, worth_batch()
-wait    how long a loop waits for its shader, patience(). The step sees only
-        loops whose shader gets ready because of the longer wait. All smaller
-        ones then wait longer for nothing, so RESULT favors long waits.
+base    the least work of a step loop, worth_batch(). batches.py decides it.
+step    how much each step adds to that
+wait    how long a loop waits for its shader, patience()
 idle    the least work of a loop that counts, like a histogram. An image in
         one color makes all threads meet at three counters.
 groups  the most threads in a group, in encode.m
@@ -18,9 +17,12 @@ neighbours of the present value and goes on only in a direction that passed.
 Each process runs one loop on the CPU or the device. Its first time counts for
 a program that runs a loop once: the GPU rested for half a second and has its
 lowest clock. The median of the others counts for a program that repeats it.
-single and batch need a gain in both cases, so the worse of the two ratios
+single, base and step need a gain in both cases, so the worse of the two ratios
 counts. wait and idle look at the first time only. groups compares the device
 time of the repetitions, multiplied by the clock.
+
+The CPU computes before each timed run, because its clock is low after a pause.
+The shaders go to a cache of their own, which metal.py removes at the end.
 
 The FOLDER keeps the program and every process as one line of runs.jsonl. The
 same command goes on after an interruption. Nothing starts under the timing
@@ -46,9 +48,10 @@ import rules
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path.insert(0, str(ROOT / "bench/gpu"))
+sys.path[:0] = [str(ROOT / "bench/gpu"), str(ROOT / "packages/vela/bootstrap/gpu")]
 import build as workers  # noqa: E402
 import measure  # noqa: E402
+import metal  # noqa: E402
 
 LONGEST = 20  # seconds for one process, which usually needs less than one
 REST = 500  # milliseconds after which the GPU is back at its lowest clock
@@ -57,7 +60,8 @@ PLACES = {"one": "count", "many": "count"}
 SINGLE = ("add", "roots", "blend", "mix", "lookup", "divide")
 STEPPED = ("walk", "hash")
 BATCHES = set(STEPPED)  # the kinds that run as one batch, batches.py adds more
-LONG = ("mix", "series", "roots", "divide")
+LONG = (*SINGLE, "series")
+WAITING = [5.7e6 * 2**k for k in range(7)]  # the work of the loops that wait
 GROUPED = {"mix": 1000000, "lookup": 8000000, "turn": 4000000, "dust": 262144}
 MOST = 1 << 24  # no Vela array is longer
 
@@ -256,25 +260,20 @@ def setups(runs, rounds):
     return found
 
 
-def waits(runs, ready, rounds, low, high, up):
-    loops = {}
-    for state, times in ready.items():
-        work = statistics.median(times) / math.sqrt(low * high)
-        for kind in LONG:
-            size = round(work / runs.each(kind))
-            # A shorter loop never waits, and a longer one cannot exist.
-            if work >= 4e6 and size < MOST:
-                loops[state, kind] = (kind, size, 1)
-    if not loops:
-        return {}
-    found = sides(runs, f"wait {shown(low)} to {shown(high)}", rounds, list(dict.fromkeys(loops.values())), 1)
-    now, then = (low, high) if up else (high, low)
-    rows = {}
-    for (state, kind), loop in loops.items():
-        rows[f"{kind}, {state} shader"] = [
-            rules.waited(then, d["work"], setup, first(c), first(d)) / rules.waited(now, d["work"], setup, first(c), first(d))
-            for setup, c, d in zip(ready[state], *found[loop])]
-    return rows
+def waits(runs, ready, rounds):
+    """The work, setup, CPU and device time of many loops in every round. Each
+    kind runs with little and with much work, and both times of the loops
+    between them lie on a line."""
+    ends = {kind: [(kind, min(round(work / runs.each(kind)), MOST - 1), 1) for work in (WAITING[0], WAITING[-1])]
+            for kind in LONG}
+    found = sides(runs, "wait", rounds, [loop for pair in ends.values() for loop in pair], 1)
+
+    def between(work, side, number, pair):
+        (w0, t0), (w1, t1) = ((found[loop][1][number]["work"], first(found[loop][side][number])) for loop in pair)
+        return t0 + (t1 - t0) * (work - w0) / (w1 - w0)
+    return {(state, kind, work): [(work, times[r], between(work, 0, r, pair), between(work, 1, r, pair)) for r in range(rounds)]
+            for state, times in ready.items() for kind, pair in ends.items() for work in WAITING
+            if work <= 1.01 * found[pair[1]][1][0]["work"]}
 
 
 def cycles(run):
@@ -334,24 +333,41 @@ def parts(runs, rounds):
     both = (first, warm)
 
     def wait():
+        rates, place, _ = LADDERS["wait"]
         ready = setups(runs, rounds)
         for state, times in ready.items():
             print(f"{state} shaders after {min(times) / 1e6:.1f} to {max(times) / 1e6:.1f} ms, "
                   f"median {statistics.median(times) / 1e6:.1f}")
-        ladder("wait", functools.partial(waits, runs, ready, rounds))
+        chosen, rows = rules.patience(waits(runs, ready, rounds), rates, rates[place])
+        for rate, row in rows.items():
+            print(f"wait {rate:g}: {row['ratio']:.2f} times as long as with {rates[place]:g}, a gain of 5% in {row['wins']} of {rounds} "
+                  f"rounds, worst loop {row['worst']:.2f} times its better choice, {'PASSES' if row['passes'] else 'fails'}")
+        print(f"RESULT wait: {rates[place]:g} " + ("stays" if chosen == rates[place] else f"becomes {chosen:g}"), flush=True)
 
-    def batch():
+    def base():
         ladder("batch base", functools.partial(least_work, runs, "batch base", STEPPED, 10, lambda base: base + 10 * 32768,
                                                both, rounds))
+
+    def step():
         ladder("batch step", functools.partial(least_work, runs, "batch step", STEPPED, 1000, lambda each: 8e6 + 1000 * each,
                                                both, rounds))
     return {
         "single": lambda: ladder("single", functools.partial(least_work, runs, "single", SINGLE, 1, float, both, rounds)),
-        "batch": batch,
+        "base": base,
+        "step": step,
         "wait": wait,
         "idle": lambda: ladder("idle", functools.partial(least_work, runs, "idle", ("one", "many"), 1, float, (first,), rounds)),
         "groups": lambda: ladder("groups", functools.partial(group_sizes, runs, rounds)),
     }
+
+
+def own_shaders(runs, kind):
+    """Run a loop on the device and see that its shaders went to our cache."""
+    with runs.turn:
+        runs.launch(runs.program, kind, 64, 1, 1, 0, VELA_GPU="force")
+    folder = metal.caches() / os.environ[metal.CACHE]
+    if not [*folder.glob("com.apple.metal/*/*.data")]:
+        raise Stopped(f"{folder} has no shaders, so they went to the cache of all other programs")
 
 
 def prepare(folder, text=HERE / "thresholds.vel"):
@@ -395,6 +411,7 @@ def main():
         if options.trial:
             (options.folder / "trial.jsonl").unlink(missing_ok=True)
         runs = Runs(options.folder, name="trial.jsonl" if options.trial else "runs.jsonl")
+        own_shaders(runs, "mix")
         every = parts(runs, options.rounds)
         if unknown := set(options.parts) - set(every):
             parser.error(f"no such part: {', '.join(sorted(unknown))}")

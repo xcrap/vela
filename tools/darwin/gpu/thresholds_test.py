@@ -54,7 +54,7 @@ class Flow(unittest.TestCase):
         return [line.removeprefix("RESULT ") for line in said.getvalue().splitlines() if line.startswith("RESULT")]
 
     def test_equal_times_change_nothing(self):
-        found = self.results(Invented(0.2, 0, 0.2), "single", "batch", "idle", "groups")
+        found = self.results(Invented(0.2, 0, 0.2), "single", "base", "step", "idle", "groups")
         self.assertEqual(len(found), len(thresholds.LADDERS) - 1)
         self.assertTrue(all(line.endswith("stays") for line in found), found)
 
@@ -64,7 +64,7 @@ class Flow(unittest.TestCase):
                                     (2e7, "32,000,000", "16,000,000")):
             with self.subTest(fixed):
                 self.setUp()
-                found = self.results(Invented(0.2, fixed, 0.0001), "single", "batch")
+                found = self.results(Invented(0.2, fixed, 0.0001), "single", "base")
                 self.assertEqual(found[:2], [f"single: 4,000,000 becomes {single}", f"batch base: 8,000,000 becomes {base}"])
 
     def test_a_gain_below_the_limit_changes_nothing(self):
@@ -72,8 +72,9 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.results(Invented(0.2, 2.4e6, 0.0001), "single"), ["single: 4,000,000 becomes 8,000,000"])
 
     def test_waiting(self):
-        # It never pays if the device is no faster, and always if it costs nothing.
-        for cpu, device, wanted in ((0.2, 0.2, "0.125"), (1, 0, "1")):
+        # It never pays if the device is no faster. If the CPU is very slow,
+        # it always does.
+        for cpu, device, wanted in ((0.2, 0.2, "0.0625"), (10, 0, "1")):
             with self.subTest(wanted):
                 self.setUp()
                 self.assertEqual(self.results(Invented(cpu, 0, device), "wait"), [f"wait: 0.25 becomes {wanted}"])

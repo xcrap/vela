@@ -13,6 +13,10 @@ import pixels
 import scan
 import scene
 
+// The clock of a CPU that had a pause is low and rises slowly. So the program
+// computes for this many milliseconds before its first loop.
+const awake = 100
+
 fn nanos() -> u64 {
     clock = heap(16)
     if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
@@ -79,6 +83,7 @@ fn floatLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
     ax = f32s(n)
     ay = f32s(n)
     az = f32s(n)
+    wait(awake)
     // The first loop that is offered waits for the device to get ready.
     start = nanos()
     if kind == "bodies" {
@@ -110,6 +115,7 @@ fn wordLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
     y = u32s(n)
     vx = u32s(n)
     vy = u32s(n)
+    wait(awake)
     start = nanos()
     scene.spread(mut x, mut y, mut vx, mut vy)
     if kind == "layers" {

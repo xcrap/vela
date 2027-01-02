@@ -5,8 +5,13 @@
 //
 // The first run of a loop waits for its shader and belongs to the setup. Then
 // the program leaves the GPU alone for REST milliseconds, so that the next run
-// meets the clock of an idle device and the others that of a busy one.
+// meets the clock of an idle device and the others that of a busy one. The CPU
+// computes in all pauses, which keeps its own clock up.
 import linuxsys
+
+// The clock of a CPU that had a pause is low and rises slowly. So the program
+// computes for this many milliseconds before its first loop.
+const awake = 100
 
 fn nanos() -> u64 {
     clock = heap(16)
@@ -145,6 +150,7 @@ fn floatLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
     a = f32s(n)
     b = f32s(n)
     out = f32s(n)
+    wait(awake)
     // The first loop that is offered waits for the device to get ready.
     start = nanos()
     for i in 0..n {
@@ -173,6 +179,7 @@ fn wordLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
     side = 0
     while (side + 1) * (side + 1) <= n { side = side + 1 }
     scale = f32(3.0 / f64(side))
+    wait(awake)
     // The first loop that is offered waits for the device to get ready.
     start = nanos()
     for i in 0..n {
