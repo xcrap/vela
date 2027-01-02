@@ -1,0 +1,152 @@
+namespace bloodui
+
+pub extern service SampleClock {
+    fn now(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    fn init() = "frame_init"
+    fn add(x: u64, y: u64, w: u64, h: u64, rgb: u64) = "frame_add"
+    fn draw() = "frame_draw"
+    fn save() = "frame_save"
+    fn end() = "frame_end"
+}
+
+priv fn frames() needs { SampleClock, std.sys.Stdio } fails { LayoutError } {
+    let tree = LayoutTree.new()
+    let cells: Vec<LayoutId> = []
+    let lines: Vec<LayoutId> = []
+    for i in 0..24 {
+        let row: Vec<LayoutId> = []
+        for j in 0..32 {
+            let item = tree.add_leaf(LayoutStyle { box_size: size<Length>(.Percent(0.03125), .Px(16.0)) })
+            row.push(item)
+            cells.push(item)
+        }
+        let line = tree.add_node(LayoutStyle { box_size: size<Length>(.Percent(1.0), .Px(16.0)) }, move row)?
+        lines.push(line)
+    }
+    let root = tree.add_node(LayoutStyle { flex_direction: .Column }, lines.clone())?
+    SampleClock.init()
+    for mode in 0..3 {
+        let kind = if mode == 0 { "gpu" } else if mode == 1 { "seats" } else { "editor" }
+        let anchor = 0u64
+        let width = 640u64
+        let occupied: Vec<bool> = []
+        let boxes: Vec<Bounds<Pixels>> = []
+        let _ = tree.compute_layout(root, size<AvailableSpace>(.Definite(width.to_f32()), .Definite(384.0)))?
+        for id in cells {
+            let .Some(b) = tree.bounds(id) else { fail .MissingNode }
+            boxes.push(b)
+            occupied.push(false)
+        }
+        for step in 0..24 {
+            let x = ((step*107+37)%width).to_f32()
+            let y = ((step*53+7)%384).to_f32()
+            let start = SampleClock.now(8)
+            let begin = SampleClock.now(16)
+            if mode != 0 {
+                for i in 0..768 {
+                    let b = boxes[i]
+                    if x >= b.position.x.value && y >= b.position.y.value && x < b.position.x.value+b.extent.width.value && y < b.position.y.value+b.extent.height.value {
+                        if mode == 1 {
+                            occupied[i] = !occupied[i]
+                        } else {
+                            let x1 = if anchor%32 < i%32 { anchor%32 } else { i%32 }
+                            let x2 = anchor%32 + i%32 - x1 + 1
+                            let y1 = if anchor/32 < i/32 { anchor/32 } else { i/32 }
+                            let y2 = anchor/32 + i/32 - y1 + 1
+                            for row in y1..y2 {
+                                for col in x1..x2 {
+                                    let cell = row*32+col
+                                    occupied[cell] = !occupied[cell]
+                                }
+                            }
+                            anchor = i
+                        }
+                        break
+                    }
+                }
+                width = if width == 640 { 512 } else { 640 }
+                let space = size<AvailableSpace>(.Definite(width.to_f32()), .Definite(384.0))
+                let _ = tree.compute_layout(root, space)?
+                for i in 0..768 {
+                    let .Some(b) = tree.bounds(cells[i]) else { fail .MissingNode }
+                    boxes[i] = b
+                }
+            }
+            let invert = mode == 0 && step%2 == 1
+            SampleClock.add(0,0,640,384,0)
+            for i in 0..768 {
+                let b = boxes[i]
+                let on = (i+i/32)%2 == 1
+                let color = if occupied[i] { 65280u64 } else if on != invert { 16777215u64 } else { 0u64 }
+                SampleClock.add(b.position.x.value.to_u64(), b.position.y.value.to_u64(), b.extent.width.value.to_u64(), b.extent.height.value.to_u64(), color)
+            }
+            SampleClock.draw()
+            let elapsed = SampleClock.now(16) - begin
+            let total = SampleClock.now(8) - start
+            SampleClock.save()
+            std.sys.Stdio.eprintln("FRAME $kind $step $elapsed $total")
+        }
+    }
+    SampleClock.end()
+}
+
+priv fn labels(kind: str, stem: str) needs { SampleClock, std.sys.Stdio, std.sys.Fs } fails { FontError } {
+    let system = TextSystem.new()
+    let _ = system.load_font_file("Arial", .Normal, .Normal, "Arial.ttf")?
+    let a: Vec<str> = ["Porto", "Pico", "São Jorge", "Horta", "Faial", "Lisboa", "Évora", "Faro"]
+    let b: Vec<str> = ["Κως", "Ρόδος", "Νάξος", "Πάρος", "Σάμος", "Κρήτη", "Χίος", "Θήρα"]
+    let c: Vec<str> = ["بيروت", "دمشق", "عمان", "الدوحة", "القاهرة", "دبي", "الرياض", "جدة", "بغداد", "تونس", "مسقط", "الرباط"]
+    let runs: Vec<FontRun> = [FontRun { len: stem.len()+7, font: Font { family: "Arial" } }]
+    for step in 0..24 {
+        let input: Vec<str> = []
+        for k in 0..32 {
+            let id = 1000000+step*32+k
+            if kind == "routes" {
+                let i = step*32+k
+                let first = a[i%8]
+                let mid = b[i/8%8]
+                let last = c[i/64]
+                input.push("$first / $mid / $last")
+            } else { input.push("$stem$id") }
+        }
+        let start = SampleClock.now(8)
+        let begin = SampleClock.now(16)
+        let output: Vec<ShapedLine> = Vec.with_capacity<ShapedLine>(input.len())
+        for k in 0..32 {
+            runs[0].len = input[k].len()
+            output.push(system.shape_line(input[k], px(20.0), runs))
+        }
+        let elapsed = SampleClock.now(16) - begin
+        let total = SampleClock.now(8) - start
+        for line in output {
+            for run in line.runs {
+                for g in run.glyphs {
+                    let id = g.id.value
+                    let x = g.position.x.value
+                    let y = g.position.y.value
+                    std.sys.Stdio.eprintln("GL $id $x $y")
+                }
+            }
+            std.sys.Stdio.eprintln("END")
+        }
+        std.sys.Stdio.eprintln("FRAME $kind $step $elapsed $total")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, SampleClock } {
+        let result: Option<u8> = try {
+            frames()?
+            labels("latin", "Café Αθήνα Мир ")?
+            labels("marks", "Café ä ñ ")?
+            labels("hebrew", "שלום עולם ")?
+            labels("arabic", "سلام عليكم ")?
+            labels("routes", "")?
+            0u8
+        }
+        match result {
+            .Some(code) => code
+            .None => 1
+        }
+    }
+}

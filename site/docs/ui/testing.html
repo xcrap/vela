@@ -134,6 +134,7 @@ packages/vela-ui/ui audit .build/admin.json --pixels --strict</code></pre></div>
 <h2 id="accessibility" tabindex="-1"><a href="#accessibility">Review keyboard and screen reader behavior</a></h2>
 <p>Use <code>desktop.semantics</code> for meaningful labels on custom controls. Give icon buttons a name, verify that Tab stays in an open dialog and confirm that Escape returns focus. Test text composition and zoom. A pixel audit cannot replace a screen reader walkthrough.</p><div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run packages/vela-ui/desktop/parity.vel
 python3 -B packages/vela-ui/tests/desktop.py -v</code></pre></div>
+<p>The <a href="https://github.com/xcrap/vela/tree/main/bench/ui/frames">offscreen comparison</a> checks every pixel of three frame workloads and every positioned glyph of five text workloads. Read both the thread CPU and elapsed-time columns in the <a href="https://github.com/xcrap/vela/tree/main/bench/results/ui-m4-pro-offscreen-2">measurement report</a>. A mismatch with the macOS reference leaves that pair unranked. These tests stop at CPU-readable pixels, before display presentation.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="platforms.html">← Platforms and packaging</a><a href="./">Get started →</a></nav></main>
 <aside><p>On this page</p><a href="#replay">Replay a state</a>
 <a href="#snapshot">Inspect a native frame</a>
