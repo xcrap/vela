@@ -49,6 +49,8 @@ LIMITS = {"vela_near": (-2**16, 2**16)}
 # or x + a is, which leaves a signed number between -a and b - a. Others say
 # what a word is at least.
 START = re.compile(r"if \((args\[\d+\]|\w+)(?: \+ (?P<a>\d+)ul)? (?P<op>[<>]) (?P<b>\d+)ul\) return false;")
+# A branch that only runs if an unsigned constant is above a number.
+INSIDE = re.compile(r"if \((\w+) (?P<op>>|!=) (?P<n>\d+)ul?\) ")
 # The length of an array or the end of a loop, as the quick version names them.
 SIZE = re.compile(r"(len|end|from)_\w")
 BUILTIN = {"popcount": None, "min": None, "max": None, "subsat": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
@@ -65,6 +67,7 @@ class Value(NamedTuple):
     # this leaves out multiples of 2^32 or 2^64, so -1 stands for the largest.
     range: Optional[tuple] = None
     changes: bool = False  # whether it comes from a variable, a parameter or a function
+    fixed: bool = False    # whether it is the value of a constant
 
 
 class Function(NamedTuple):
@@ -248,6 +251,28 @@ class Reader:
         self.names.pop()
         return over
 
+    def learned(self, line, truth):
+        """What a branch may take for granted about a constant in its condition."""
+        found = INSIDE.match(line)
+        value = found and next((names[found[1]] for names in reversed(self.names) if found[1] in names), None)
+        if not self.quick or not value or not value.fixed or value.type not in ("uint", "ulong"):
+            return {}
+        low, high = value.range or (-1, 0)
+        if low < 0:
+            low, high = whole(value.type)
+        n = int(found["n"])
+        if found["op"] == "!=" and n != 0:
+            return {}
+        low, high = (max(low, n + 1), high) if truth else (low, min(high, n))
+        # A branch that never runs says nothing.
+        return {found[1]: value._replace(range=(low, high))} if low <= high else {}
+
+    def branch(self, line, truth):
+        self.names.append(self.learned(line, truth))
+        over = self.statement()
+        self.names.pop()
+        return over
+
     def statement(self):
         if self.take("{"):
             return self.block()
@@ -261,7 +286,7 @@ class Reader:
             self.expect("(")
             self.value()
             self.expect(")")
-            over = self.statement()
+            over = self.branch(line, True)
             start = START.fullmatch(line)
             if start and outer and self.quick:
                 word, below = start[1], int(start["a"] or 0)
@@ -276,7 +301,7 @@ class Reader:
                     self.known[word] = limits
                 elif word in self.fixed:
                     self.names[2][word] = self.names[2][word]._replace(range=limits)
-            return self.take("else") and self.statement() and over
+            return self.take("else") and self.branch(line, False) and over
         if self.take("while"):
             self.expect("(")
             self.value()
@@ -314,7 +339,7 @@ class Reader:
                 self.expect("=")
                 value = self.value()
                 self.becomes(kind, value)
-                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes) if fixed else Value(kind, changes=True)
+                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True) if fixed else Value(kind, changes=True)
                 if fixed and len(self.names) == 3:
                     self.fixed.add(name)
                 if not self.take(","):

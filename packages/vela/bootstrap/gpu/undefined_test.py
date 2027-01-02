@@ -132,6 +132,16 @@ class Reader(unittest.TestCase):
                       (end, "if (at > 3u) {", size, "}", "v_a[at] = 7ul / (end_i + 1ul);")):
             with self.subTest(lines):
                 self.assertEqual(len(read(*lines).problems), 1)
+        # A condition helps inside of its branch and nowhere else.
+        n, division = "const uint v_n = uint(end_i);", "v_a[at] = 7ul / ulong(v_n);"
+        for lines, whole in ((("if (v_n > 0u) {", division, "}"), True), (("if (v_n != 0u) {", division, "}"), True), (("if (v_n > 3u) {", "if (at > 5u) {", division, "}", "}"), True),
+                             (("if (v_n > 0u) {", "v_a[at] = 1ul;", "} else {", division, "}"), False), (("if (v_n > 0u) {", "v_a[at] = 1ul;", "}", division), False),
+                             (("if (at > 0u) {", division, "}"), False), (("if (v_n != 1u) {", division, "}"), False), (("if (v_n > 0u || at > 3u) {", division, "}"), False),
+                             (("if (v_n > 0u) {", "const uint v_n = uint(v_a[at]) & 3u;", division, "}"), False), (("while (v_n > 0u) {", division, "}"), False)):
+            with self.subTest(lines):
+                found = read(end, size, n, *lines)
+                self.assertEqual(len(found.problems), 0 if whole else 1)
+                self.assertNotEqual(read(end, size, n, *lines, name="other").problems, [])
         # The reader does not follow what changes.
         for lines in ((small, s, "int v_t = 0;", "for (uint v_j = 0u; v_j < 3u; v_j++) {", "v_t = v_t + v_s;", "}"),
                       ("ulong v_x = args[2];", size.replace("end_i", "v_x"), "v_x = v_a[at];", "v_a[at] = 7ul / (v_x + 1ul);"),
