@@ -203,8 +203,8 @@ def cpu_lines(runs):
 
 def same_code(runs):
     """How long the loops of the default mode took against the ordinary build,
-    over the processes that never offered a loop to the GPU. Where one waited
-    for a shader, that wait is a cost of the default mode and no fault."""
+    over the processes that never offered a loop to the GPU. Where a shader was
+    not ready, a wait for it is a cost of the default mode and no fault."""
     runs = [r for r in runs if not r.get("refused") or r["refused"] == ["cost"]]
     sides = by_program([r for r in runs if not any(s["gpu_ns"] for s in r["samples"])],
                        lambda run: statistics.median(s["wall_ns"] for s in run["samples"][1:] or run["samples"]))
@@ -459,31 +459,30 @@ CLOCK_TEXT = (f"Every program starts after the same work on one core. The table 
               f"design.")
 
 
-WAITING_TEXT = ("Without VELA_GPU a loop waits for its shader for as long as the CPU is estimated to need, and then runs on "
-                "the CPU. So the first loop of a process can take longer than in the ordinary build. This is a cost of "
-                "the default mode and not a fault of the measurement. The table has every size at which it happened.")
+EARLY_TEXT = ("Without VELA_GPU a loop can come before its shader is ready. Then it runs on the CPU, at once or after it "
+              "waited. The table has every size at which this happened in the first loop of a process. A number above 1 in "
+              "the last column is a cost of the default mode and not a fault of the measurement.")
 
 
-def waited(run):
-    """Did the first loop wait for its shader and then run on the CPU?"""
+def early(run):
+    """Did the first loop come before its shader was ready and then run on the CPU?"""
     first = run["samples"][0]
     return not first["gpu_ns"] and "compiling" in (first.get("fallbacks") or run.get("refused", []))
 
 
-def waiting(report):
-    """The first loop of a process in the default mode, where it waited in vain."""
+def early_loops(report):
     rows = []
     for title, result in workloads(report):
         for row in result["rows"]:
             runs = [run for kind in ("complete", "warm") if usable(row, kind) for run in row.get(kind, [])]
             sides = by_program(runs, lambda run: run)
             every, plain = sides.get("vela-auto", []), sides.get("vela", [])
-            ours = [run["samples"][0]["wall_ns"] for run in every if waited(run)]
+            ours = [run["samples"][0]["wall_ns"] for run in every if early(run)]
             if ours and plain:
                 ours, theirs = statistics.median(ours), statistics.median(run["samples"][0]["wall_ns"] for run in plain)
-                rows.append([title, row["size"], f"{sum(map(waited, every))} of {len(every)}", milliseconds(ours),
+                rows.append([title, row["size"], f"{sum(map(early, every))} of {len(every)}", milliseconds(ours),
                              milliseconds(theirs), ratio(ours / theirs)])
-    return markdown(["workload", "size", "processes that waited", "vela-auto ms", "vela ms", "times as long"], rows) if rows else []
+    return markdown(["workload", "size", "processes", "vela-auto ms", "vela ms", "vela-auto / vela"], rows) if rows else []
 
 
 def places(report):
@@ -572,8 +571,8 @@ def render(report, subjects=("vela-gpu", "vela-auto")):
                 sections.append((f"{text}, {ours}", lines_of))
                 sections.append((f"{text}, first size from which {ours} always wins", crossings(report, kind, ours)))
     sections.append(("Device time per repetition", device_table(report)))
-    waits = waiting(report)
-    sections.append(("First loop of a process in the default mode", [WAITING_TEXT, "", *waits] if waits else []))
+    loops = early_loops(report)
+    sections.append(("First loop of a process in the default mode", [EARLY_TEXT, "", *loops] if loops else []))
     clocks_of = clock_table(report)
     sections.append(("Clock of the CPU", [CLOCK_TEXT, "", *clocks_of] if clocks_of else []))
     for title, body in sections:

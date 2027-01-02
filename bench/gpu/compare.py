@@ -62,16 +62,16 @@ def building():
         yield
 
 
-def compile_worker(root, worker, target):
+def compile_worker(root, worker, target, gpu=True):
     """Build the worker of a domain, or another program beside it as in image/first."""
     domain, _, file = worker.partition("/")
     source = build.HERE / domain / "vela" / f"{file or 'main'}.vel"
-    done = subprocess.run(["./vela", "build", str(source), "--with-gpu",
+    done = subprocess.run(["./vela", "build", str(source), *["--with-gpu"] * gpu,
                            "-o", str(target)], cwd=root,
                           env=environment({"VELA_DRIVER": "self-hosted", "VELA_GPU_PLANNER": "require"}),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if done.returncode or not build.links_metal(target):
-        raise Rejected(f"no device program from {root}: " + " / ".join(done.stdout.strip().splitlines()[-3:]))
+    if done.returncode or build.links_metal(target) != gpu:
+        raise Rejected(f"no {'device' if gpu else 'ordinary'} program from {root}: " + " / ".join(done.stdout.strip().splitlines()[-3:]))
 
 
 def worker(revision, domain, side, folder):

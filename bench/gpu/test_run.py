@@ -20,6 +20,7 @@ import build
 import clock
 import compare
 import first_change
+import first_loop
 import first_run
 import measure
 import protocol
@@ -611,9 +612,9 @@ class EqualStarts(Workers):
                                                 "complete", "vela-gpu")
         self.assertEqual((wins(rows[0])["rust-1"][0], wins(*rows)["rust-1"][0]), (8, None))
 
-    def test_the_first_loop_that_waited_in_vain(self):
+    def test_the_first_loop_that_came_before_its_shader(self):
         row = {"size": 8, "large": True, "omitted": {}, "checksum": 1}
-        shown = lambda auto, kind="complete": report.waiting(self.report({**row, kind: counted(vela=(4, 4, 2), vela_auto=auto)}))
+        shown = lambda auto, kind="complete": report.early_loops(self.report({**row, kind: counted(vela=(4, 4, 2), vela_auto=auto)}))
         for kind in ("complete", "warm"):
             self.assertRegex(shown((4, 4, 5, "compiling"), kind)[2], r"\| matrix/fill \| +8 \| +6 of 6 \| +5 \| +2 \| +2.5 \|")
         self.assertEqual(shown((4, 4, 5, "cost")), [])
@@ -860,6 +861,53 @@ class FirstRuns(Workers):
         for run_ in found[:1]:
             del run_["samples"][0]["mhz"]
         self.assertEqual(len(first_run.summary("deep 2000", found)), 4)
+
+
+class FirstLoops(Workers):
+    """first_loop.py with scripts in place of the compiled workers."""
+
+    SIDES = ["vela-auto a", "vela-auto b", "vela"]
+
+    def made(self):
+        made = [Program(name, [build.bundle(self.tmp / "bin", side)], "auto") for name, side in zip(self.SIDES, ("old", "new"))]
+        for program in made:
+            # The cache is filled only if the program has to use the device.
+            cache = build.cache(program.command[0]) / "com.apple.metal/32024"
+            Path(program.command[0]).write_text(
+                f'#!/bin/sh\n[ "$VELA_GPU" = require ] && mkdir -p "{cache}" && echo shader > "{cache}/libraries.data"\n'
+                f'exec {sys.executable} -I {self.tmp / "fake.py"} $([ "$VELA_GPU" = require ] && echo device 800 || echo cpu 100) '
+                f'{self.log} "$@"\n')
+            Path(program.command[0]).chmod(0o755)
+        return [*made, self.fake("vela")]
+
+    def test_the_cache_is_full_before_the_first_sample(self):
+        made, turn = self.made(), self.turn()
+        attempts = first_loop.measured(made, "fill", 8, 6, turn)
+        self.assertEqual([(a["unequal"], len(a["runs"])) for a in attempts], [(None, 18)])
+        self.assertFalse(any(s["gpu_ns"] for run_ in attempts[0]["runs"] for s in run_["samples"]))
+        with mock.patch.object(build, "has_shaders", lambda _: False), self.assertRaisesRegex(Rejected, "vela-auto a left no shader"):
+            first_loop.fill(made, "fill", 8, turn)
+
+    def test_an_unequal_case_is_measured_twice(self):
+        turn = self.turn()
+        for reasons, kept in ((["slow", None], 2), (["slow", "slow"], 2), ([None], 1)):
+            with mock.patch.object(report, "unequal", mock.Mock(side_effect=reasons)):
+                attempts = first_loop.measured([self.fake("vela")], "fill", 8, 6, turn)
+            self.assertEqual([a["unequal"] for a in attempts], reasons)
+            self.assertEqual(len(attempts), kept)
+
+    def test_table(self):
+        runs_ = lambda *ms: [{"program": name, "round": n, "samples": [{"wall_ns": t * 10 ** 6, "gpu_ns": 5 * (t == 9)}]}
+                             for n in range(6) for name, t in zip(self.SIDES, ms)]
+        lines = first_loop.table({"mandelbrot 64": [{"unequal": None, "runs": runs_(6, 2, 2)}],
+                                  "mandelbrot 512": [{"unequal": "slow", "runs": runs_(1, 1, 1)}, {"unequal": None, "runs": runs_(9, 9, 90)}],
+                                  "premultiply 256": [{"unequal": "slow", "runs": []}, {"unequal": "slower", "runs": []}]}, self.SIDES)
+        cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines[2:5]]
+        self.assertEqual(cells[0], ["mandelbrot", "64", "6", "2", "2", "3", "1", "3 W", "0 and 0 of 6"])
+        self.assertEqual(cells[1], ["mandelbrot", "512", "9", "9", "90", "0.1", "0.1", "1 =", "6 and 6 of 6"])
+        self.assertEqual(cells[2][2], "not usable, see below")
+        self.assertEqual(lines[6:], ["- mandelbrot 512, measured once more: slow", "- premultiply 256, measured once more: slow",
+                                     "- premultiply 256, NOT USABLE: slower"])
 
 
 class FirstChanges(Workers):

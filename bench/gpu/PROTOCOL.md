@@ -94,7 +94,7 @@ A case is one workload at one size in one kind of measurement. The limits apply 
 
 A case beyond a limit is measured once more with all of its rounds. If it is beyond a limit again, it is not usable. The report lists it with both reasons and leaves it out of the other tables. It also lists the cases whose repeat was fine. The samples of both measurements are kept. A case within the limits cannot be repeated this way, so nobody can replace a result only because they do not like it.
 
-Programs with a thread on every core are shown but not judged, because their clock is lower by design. Where the default mode waited for a shader in vain before it used the CPU, its first loop takes longer for a real reason. The report has a table of its own for these sizes.
+Programs with a thread on every core are shown but not judged, because their clock is lower by design. Where the shader of the default mode was not ready and the CPU ran the loop, a longer first loop has a real reason. The report has a table of its own for these sizes, and [first_loop.py](#the-first-loop-without-vela_gpu) compares two revisions.
 
 ## Clock in Vela
 
@@ -183,6 +183,14 @@ python3 -B bench/gpu/first_change.py hub/main . --all --json .build/change.json
 Every process [starts in the same way](#equal-starts), runs one loop once and ends. The shader is in the cache by then. The loops are a test card, a Mandelbrot and a convolution in three sizes each and the two shapes of `first_run.py`. `--all` adds every other workload at its largest usual size. Those workers may have used the device for their inputs before.
 
 The question is whether a first run got longer by more than 10%, so the sign test compares each round with that limit. The answer is `MORE`, `LESS` or `UNDECIDED`, always with the spread of the rounds, the number of pieces and the clock. On a busy machine 20 rounds may decide little.
+
+## The first loop without VELA_GPU
+
+```sh
+python3 -B bench/gpu/first_loop.py 50e20b7c . --json .build/loop.json
+```
+
+In the default mode a loop can come before its shader is ready. This tool times the first loop of a process with two revisions in that mode and with the ordinary build of the new one. The three take turns in fresh processes that [start in the same way](#equal-starts). The compiled shaders are in the cache, as in every start of a program but the first. The [limits](#limits) and the one repeat are the same as in the comparison. The last column counts the processes whose loop ran on the GPU.
 
 ## Compare two revisions
 
