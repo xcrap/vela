@@ -34,6 +34,11 @@ a vector inside the row. Mutable iteration, sorting, record lists as
 fields and returning a record list are unsupported. See
 [the draft example](../examples/drafts.vel).
 
+The optional planner used by `--with-gpu` cannot parse a `Row[]`
+parameter yet. A build with such a parameter can warn and fall back
+to the CPU. The example keeps the list local and passes a row's
+`stringVector` field directly to a helper.
+
 ## Checked operations
 
 - `push(mut v, x)` appends one element. `pop(mut v)` removes the last element and returns it as a `u64`. Check `v.len > 0` before popping if the vector might be empty. Popping an empty vector stops a standalone program with `cannot pop an empty vector`.

@@ -133,6 +133,7 @@
 <p>This prints <code>1103</code> and <code>1</code>. Run <code>./vela run examples/vectors.vel</code> for a <a href="https://github.com/xcrap/vela/blob/main/examples/vectors.vel">byte and word example</a>.</p>
 <h2 id="record-lists"><a href="#record-lists">Lists of records</a></h2>
 <p>Use <code>rows = vector(Draft)</code> and <code>push(mut rows, draft)</code> to store snapshots. Read <code>rows[0].subject</code> or iterate with <code>for row in rows</code>. A function takes <code>rows: Draft[]</code> for reading or <code>mut rows: Draft[]</code> for writing. To update an entry, edit a local copy and assign it back. These lists support <code>pop</code> and <code>clear</code>. Sorting, mutable iteration, record fields of this list type and returning a record list remain unsupported.</p>
+<p>The optional planner used by <code>--with-gpu</code> cannot parse a <code>Draft[]</code> parameter yet. A build with such a parameter can warn and fall back to the CPU. The <a href="https://github.com/xcrap/vela/blob/main/examples/drafts.vel">draft example</a> keeps the list local and passes a row’s <code>stringVector</code> field directly to a helper.</p>
 <h2 id="checked-operations"><a href="#checked-operations">Checked operations</a></h2>
 <ul>
 <li><code>push(mut v, x)</code> appends one element. <code>pop(mut v)</code> removes the last element and returns it as a <code>u64</code>. Check <code>v.len &gt; 0</code> before popping if the vector might be empty. Popping an empty vector stops a standalone program with <code>cannot pop an empty vector</code>.</li>
