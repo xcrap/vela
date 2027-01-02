@@ -136,6 +136,7 @@
     return x
 }</code></pre>
 <p>Choose the entry-file functions to expose. Repeat <code>--export NAME</code> for more than one function. The compiler checks their declarations and writes <code>libmath.a</code> and <code>libmath.h</code>. Linux also gets a matching <code>libmath.ld</code> linker script. Use new output paths for each build. Vela refuses to overwrite an existing artifact.</p>
+<p>On Apple Silicon, the archive targets macOS 11.0 by default. Set <code>MACOSX_DEPLOYMENT_TARGET</code> to choose a newer minimum.</p>
 <pre><code class="language-sh">./vela library math.vel --export clamp -o libmath.a</code></pre>
 <p>The generated header uses <code>int64_t</code> for <code>i64</code> and <code>uint64_t</code> for <code>u64</code>. Each C name starts with <code>vela_</code>. Save this caller as <code>main.c</code> in the same directory.</p>
 <pre><code class="language-c">#include "libmath.h"

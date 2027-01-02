@@ -2,6 +2,8 @@
 
 Build a static library on Apple Silicon macOS or Linux x86-64. The host supplies `main`. On macOS, install the Xcode Command Line Tools. Linux needs Python 3 and GNU binutils for the library build. Use `vela` after installing the compiler or `./vela` in a full checkout.
 
+On Apple Silicon, the archive targets macOS 11.0 by default. Set `MACOSX_DEPLOYMENT_TARGET` before building to select a newer minimum. Check that the host program and every linked dependency support the same minimum.
+
 ## Build the library
 
 Save this as `weights.vel`. Both arrays are read-only. A length mismatch returns a normal Vela failure.
