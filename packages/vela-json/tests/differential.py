@@ -106,6 +106,7 @@ TABLE = [
     ("x_mixed", "T P{ M N", 3),
     ("x_named", "T K P{ M Ol O Oo Oc", 1),
     ("x_walk", "T Ot", 1),
+    ("x_utf8", "L P P", 1),
 ]
 # Kernels that take a dictionary. An operation above reaches them instead, and
 # arm64_records.py calls them with hostile arguments.
@@ -114,6 +115,11 @@ HELPERS = """
 fn x_parse(doc: string) -> u64 {
     parsed = json.parse(doc)
     if parsed.ok { return 1 }
+    return 0
+}
+
+fn x_utf8(data: u8[], start: u64, stop: u64) -> u64 {
+    if scan.utf8(data, start, stop) { return 1 }
     return 0
 }
 
@@ -974,6 +980,9 @@ REGRESSIONS = [
     ("x_mixed", b" " * 16 + b'{"k":  \x00["a"],"b"],"n":1},{"n":2}' + b" " * 180, (16, 0, 20), "a control byte after spaces stood for an opening bracket"),
     ("x_mixed", b" " * 16 + b"{" + b"\x01" * 191, (16, 2, 5), "control bytes up to the end led past the text"),
     ("x_mixed", b" " * 16 + b'{"k":' + b"\x01" * 187, (16, 2, 5), "the same in front of a value"),
+    # These give the probe a state whose last word counts two or three bytes as checked.
+    ("streamBytes", b'["\xc3\xa9"]', ([0] * 16 + [3], 64, 64, 64), "the count of checked bytes ended inside a character of two bytes"),
+    ("streamBytes", b'"\xe4\xba\xac"', ([0] * 16 + [2], 64, 64, 64), "the same with a single value and a character of three bytes"),
 ]
 
 
@@ -1124,7 +1133,9 @@ class Differential(unittest.TestCase):
         self.assertGreater(calls, self.calls * 0.8)
 
     def test_regressions(self):
-        requests = [self.probe.request(name, text, *args) for name, text, args, _ in REGRESSIONS if name in self.probe.names]
+        # Each stream among them starts with the given state and reads to the end.
+        requests = [self.probe.request(name, text, *args, counts=dict.fromkeys((1, 2, 3), 0) if name == "streamBytes" else None)
+                    for name, text, args, _ in REGRESSIONS if name in self.probe.names]
         kept = [row for row in REGRESSIONS if row[0] in self.probe.names]
         for (name, text, args, why), (_, _, reason) in zip(kept, self.probe.call(requests)):
             if reason:
