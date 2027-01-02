@@ -50,22 +50,6 @@ def documents():
     return filters.malformed(MEMBERS, HEAD, TAIL)
 
 
-def expected(mode, document):
-    """What Python makes of a valid document."""
-    found = json.loads(document)
-    if mode == "minify":
-        return found
-    return [{key: row[key] for key in ("id", "name", "score")} for row in found["rows"] if row["age"] >= 60]
-
-
-def reads(mode, document, output):
-    """Whether a program wrote the right answer. It may spell numbers and strings in its own way."""
-    try:
-        return json.loads(output) == expected(mode, document)
-    except ValueError:
-        return False
-
-
 def check(table, seconds=SECONDS, total=TOTAL):
     """Run {mode: {program: command}} and return {mode: {program: {"valid": outcome, "found": {document: outcome}}}}."""
     end = time.monotonic() + total
@@ -88,7 +72,7 @@ def check(table, seconds=SECONDS, total=TOTAL):
             result[mode] = {}
             for name, command in programs.items():
                 how, output = start(command, valid())
-                if how == "accepted" and not reads(mode, valid(), output):
+                if how == "accepted" and not broken.reads(mode, valid(), output):
                     how = "wrong output"
                 result[mode][name] = {"valid": how, "found": {label: start(command, text)[0] for label, text in documents().items()}}
     return result

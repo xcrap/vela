@@ -78,7 +78,7 @@ These twelve documents and two generated streams were not used to choose any bui
 
 ## Long malformed documents
 
-A reader with a loop that does not stop at the end of its text can crash, and short test files hide that. So every program also gets {{broken_count}} malformed documents of one and two megabytes. Each holds 40 correct records, then a record, value, string, number or array that stays open, and then one byte up to the end: 0x01, a space, a quote, a backslash or a digit. The table also has the programs of the [record filter](../v0.9-mac-json-filter/README.md) and the [transforms](../v0.9-mac-json-transforms/README.md).
+A reader with a loop that does not stop at the end of its text can crash, and short test files hide that. So every program also gets {{broken_count}} malformed documents of one and two megabytes, after {{broken_valid}} valid ones of the same sizes and layouts that it has to answer correctly. Each holds 40 correct records, then a record, value, string, number or array that stays open, and then one byte up to the end: 0x01, a space, a quote, a backslash or a digit. The table also has the programs of the [record filter](../v0.9-mac-json-filter/README.md) and the [transforms](../v0.9-mac-json-transforms/README.md).
 
 {{broken}}
 

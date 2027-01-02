@@ -352,6 +352,8 @@ def long_documents(found):
     """Show what every program does with the documents of broken.py."""
     if found["failed"]:
         raise ValueError("Vela has to refuse every malformed document")
+    if found["unread"] or not found["valid"]:
+        raise ValueError("every program has to answer the valid documents first")
     tasks = {"stream": "Read all values", "records": "Record filter", "filter": "Transform, filter", "minify": "Transform, minify"}
     makers = {"vela": "Vela", **RIVALS}
     rows, notes = [], []
@@ -364,12 +366,6 @@ def long_documents(found):
                       for kinds in (("refused", "refused after output"), ("aborted",), ("accepted",), crashed, ("unfinished",))]
             if sum(counts) != found["documents"]:
                 raise ValueError(f"{name} did not get every malformed document")
-            if (group, name) == ("filter", "simdjson on-demand"):
-                # broken.py writes age before name, so a refusal says nothing here.
-                rows.append([tasks[group], title, *["–"] * len(counts)])
-                notes.append(f"- {tasks[group]}, {title}: no result. Its driver expects another order of the fields and gets no further "
-                             "than the first record, which is correct. So this check says nothing about it.")
-                continue
             rows.append([tasks[group], title, *map(str, counts)])
             for end in ("accepted", *crashed, "unfinished"):
                 if end in ends:
@@ -449,7 +445,7 @@ def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, contro
     if broken:
         if any(broken["binaries_sha256"]["stream"][name] != one["binaries_sha256"][name] for name in ("vela", *RIVALS)):
             raise ValueError("the malformed documents went to other programs")
-        values.update(broken=long_documents(broken), broken_count=str(broken["documents"]), broken_seconds=str(broken["seconds"]))
+        values.update(broken=long_documents(broken), broken_count=str(broken["documents"]), broken_valid=str(broken["valid"]), broken_seconds=str(broken["seconds"]))
     if search:
         values["search"] = searched(search, used)
     else:

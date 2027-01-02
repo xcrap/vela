@@ -441,7 +441,7 @@ Sat Jan  2 04:16:53 -01 2027
     def test_page(self):
         page = results.render(self.fill())
         self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {
-            "background", "doubts", "broken", "broken_count", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
+            "background", "doubts", "broken", "broken_count", "broken_valid", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
             "small", "small_cycles", "small_headline", "small_passes"})
         self.assertIn(f"- Blood: `BLOOD_CPU={build.DARWIN['blood_cpu']} --release --opt 3 --lto full`", page)
         self.assertIn("do not claim that they are the best", page)
@@ -462,7 +462,7 @@ Sat Jan  2 04:16:53 -01 2027
             r["rows"] = {name: r["rows"]["canada.json"] for name in results.NUMBERS}
         tiny = [self.small(14), self.small(15)]
         pairs = [[self.data(hour), self.data(hour + 1)] for hour in (10, 12)]
-        rest = {"documents": 2, "seconds": 20, "failed": [], "found": {"stream": {"vela": {"refused": [1, 2]}}},
+        rest = {"documents": 2, "valid": 4, "seconds": 20, "failed": [], "unread": [], "found": {"stream": {"vela": {"refused": [1, 2]}}},
                 "binaries_sha256": {"stream": dict.fromkeys(results.NAMES, "same")}}
         found = results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny, rest)
         page = results.render({**found, "background": "Quiet.", "doubts": "Some."})
@@ -638,13 +638,13 @@ class Malformed(unittest.TestCase):
         self.assertEqual(default, "621dd79eecfef0ffa02a627ad608738783d4c00cfbeefddee34d632df0452a02")
 
     def test_answers(self):
-        self.assertTrue(malformed.reads("minify", b'{"x": 1.2e+3}', b'{"x":1200.0}'))
-        self.assertFalse(malformed.reads("minify", b'{"x": 1}', b'{"x":2}'))
+        self.assertTrue(broken.reads("minify", b'{"x": 1.2e+3}', b'{"x":1200.0}'))
+        self.assertFalse(broken.reads("minify", b'{"x": 1}', b'{"x":2}'))
         row = b'{"rows":[{"id":1,"name":"a","age":%d,"score":1.5,"x":1}]}'
-        self.assertTrue(malformed.reads("filter", row % 60, b'[{"id":1,"name":"a","score":1.5}]'))
-        self.assertTrue(malformed.reads("filter", row % 59, b"[]"))
-        self.assertFalse(malformed.reads("filter", row % 60, b"[]"))
-        self.assertFalse(malformed.reads("filter", row % 60, b""))
+        self.assertTrue(broken.reads("filter", row % 60, b'[{"id":1,"name":"a","score":1.5}]'))
+        self.assertTrue(broken.reads("filter", row % 59, b"[]"))
+        self.assertFalse(broken.reads("filter", row % 60, b"[]"))
+        self.assertFalse(broken.reads("filter", row % 60, b""))
 
     def test_programs(self):
         """A wrong call, a slow program and a mistake of Vela are noticed."""
@@ -670,6 +670,17 @@ class Broken(unittest.TestCase):
             for head, tail in ((b"[", b"]"), (b'{"rows":[', b"]}")):
                 found = dict(broken.documents(head))
                 self.assertEqual(len(found), 100)
+                good = dict(broken.valid(head))
+                self.assertEqual(len(good), 4)
+                for (before, size), document in good.items():
+                    rows = json.loads(document)
+                    rows = rows["rows"] if head != b"[" else rows
+                    self.assertEqual((len(rows), rows[-1]["x"]), (41, "1" * (size // 2)))
+                    # simdjson On-Demand needs this order, and no record may lack a field.
+                    self.assertTrue(all([k for k in row if k in ("id", "name", "age", "score")] == ["id", "name", "age", "score"] for row in rows))
+                    self.assertTrue(all(row["status"] == 500 for row in rows))
+                    label = ("a missing value", "spaces", before, size)
+                    self.assertLess(abs(len(document) - len(found[label])), 10)
                 for label, document in found.items():
                     with self.assertRaises(ValueError, msg=label):
                         json.loads(document)
@@ -680,13 +691,28 @@ class Broken(unittest.TestCase):
         keys = [list(row) for row in rows]
         self.assertTrue(all(a != b for a, b in zip(keys, keys[1:])))
 
+    def test_answers(self):
+        """A right answer for each kind of program, and a wrong one."""
+        with mock.patch.object(broken, "SIZES", (70,)):
+            _, document = next(broken.valid())
+            _, rows = next(broken.valid(b'{"rows":['))
+        self.assertTrue(broken.answers("stream", "rust", document, run.expected(document, 1)))
+        self.assertFalse(broken.answers("stream", "vela-parse-each", document, run.expected(document, 1)))
+        self.assertTrue(broken.answers("stream", "vela-parse-each", document, run.expected(document, 1, False)))
+        self.assertTrue(broken.answers("records", "vela", document, b"7\n" * 41))
+        self.assertFalse(broken.answers("records", "vela", document, b"7\n" * 40))
+        kept = json.dumps([{"id": 7, "name": "a", "score": 1.0}] * 41).encode()
+        self.assertTrue(broken.answers("filter", "vela", rows, kept))
+        self.assertTrue(broken.answers("minify", "vela", rows, json.dumps(json.loads(rows)).encode()))
+        self.assertFalse(broken.answers("minify", "vela", rows, kept))
+
     def test_outcomes(self):
         ends = {"exit 0": ("accepted", 0), "exit 3": ("refused", 3), "echo 7; exit 1": ("refused after output", 1),
                 "kill -ABRT $$": ("aborted", -6), "kill -SEGV $$": ("crashed with SIGSEGV", -11), "kill -BUS $$": ("crashed with SIGBUS", -10)}
         for script, want in ends.items():
-            self.assertEqual(broken.outcome(["/bin/sh", "-c", script]), want, script)
+            self.assertEqual(broken.execute(["/bin/sh", "-c", script])[:2], want, script)
         with mock.patch.object(broken, "SECONDS", 0.2):
-            self.assertEqual(broken.outcome(["/bin/sleep", "20"]), ("unfinished", None))
+            self.assertEqual(broken.execute(["/bin/sleep", "20"]), ("unfinished", None, b""))
 
     def test_vela_has_to_refuse(self):
         """A crash, a runtime error, output or an accepted document fails for Vela alone."""
@@ -694,10 +720,13 @@ class Broken(unittest.TestCase):
         table = {f"{maker}-{name}": ["/bin/sh", "-c", script, "{file}"] for maker in ("vela", "rust") for name, script in ends.items()}
         one = [(("an open array", "0x01", "like records", 5), b"[")]
         with mock.patch.object(broken, "documents", lambda head: one):
-            found, failed = broken.check({"stream": (b"[", table)})
+            found, failed, unread = broken.check({"stream": (b"[", table)})
         self.assertEqual([line.split(":")[0] for line in failed], [f"stream vela-{name}" for name in list(ends)[1:]])
         self.assertEqual(found["stream"]["rust-crash"], {"crashed with SIGBUS": [one[0][0]]})
-        report = {"documents": 1, "seconds": 20, "found": found, "failed": failed}
+        # No program here can read anything, and that is noticed too.
+        self.assertEqual(len(unread), 4 * len(table))
+        self.assertIn("stream rust-accepts: wrong answer, exit code 0, like records, 1048576", unread)
+        report = {"documents": 1, "valid": 4, "seconds": 20, "found": found, "failed": failed, "unread": []}
         with self.assertRaisesRegex(ValueError, "has to refuse"):
             results.long_documents(report)
         text = results.long_documents({**report, "failed": []})
@@ -705,10 +734,9 @@ class Broken(unittest.TestCase):
         self.assertIn("- Read all values, Rust, crash, crashed with SIGBUS: an open array with 0x01.", text)
         with self.assertRaisesRegex(ValueError, "did not get every"):
             results.long_documents({**report, "failed": [], "documents": 2})
-        # Its driver stops before the malformed part, so it gets no number.
-        text = results.long_documents({**report, "failed": [], "found": {"filter": {"simdjson on-demand": {"refused": [one[0][0]]}}}})
-        self.assertIn("| Transform, filter | simdjson, on-demand | – | – | – | – | – |", text)
-        self.assertIn("simdjson, on-demand: no result. Its driver expects another order", text)
+        for change in ({"unread": ["rust"]}, {"valid": 0}):
+            with self.assertRaisesRegex(ValueError, "answer the valid"):
+                results.long_documents({**report, "failed": [], **change})
 
 
 class Pages(unittest.TestCase):

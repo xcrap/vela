@@ -162,7 +162,7 @@ Every program reads the whole file. On mixed the peak memory in MB was Vela 121 
 
 ## Long malformed documents
 
-A reader with a loop that does not stop at the end of its text can crash, and short test files hide that. So every program also gets 100 malformed documents of one and two megabytes. Each holds 40 correct records, then a record, value, string, number or array that stays open, and then one byte up to the end: 0x01, a space, a quote, a backslash or a digit. The table also has the programs of the [record filter](../v0.9-mac-json-filter/README.md) and the [transforms](../v0.9-mac-json-transforms/README.md).
+A reader with a loop that does not stop at the end of its text can crash, and short test files hide that. So every program also gets 100 malformed documents of one and two megabytes, after 4 valid ones of the same sizes and layouts that it has to answer correctly. Each holds 40 correct records, then a record, value, string, number or array that stays open, and then one byte up to the end: 0x01, a space, a quote, a backslash or a digit. The table also has the programs of the [record filter](../v0.9-mac-json-filter/README.md) and the [transforms](../v0.9-mac-json-transforms/README.md).
 
 | Work | Program | Refused | Aborted | Accepted | Crashed | Not finished |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -186,7 +186,7 @@ A reader with a loop that does not stop at the end of its text can crash, and sh
 | Transform, filter | Blood, raw | 100 | 0 | 0 | 0 | 0 |
 | Transform, filter | Blood, typed | 100 | 0 | 0 | 0 | 0 |
 | Transform, filter | simdjson, dom | 100 | 0 | 0 | 0 | 0 |
-| Transform, filter | simdjson, on-demand | – | – | – | – | – |
+| Transform, filter | simdjson, on-demand | 100 | 0 | 0 | 0 | 0 |
 | Transform, minify | Vela | 100 | 0 | 0 | 0 | 0 |
 | Transform, minify | Rust | 100 | 0 | 0 | 0 | 0 |
 | Transform, minify | Blood, doc | 100 | 0 | 0 | 0 | 0 |
@@ -194,7 +194,6 @@ A reader with a loop that does not stop at the end of its text can crash, and sh
 | Transform, minify | simdjson, parse + minify | 100 | 0 | 0 | 0 | 0 |
 | Transform, minify | simdjson, minify | 20 | 0 | 80 | 0 | 0 |
 
-- Transform, filter, simdjson, on-demand: no result. Its driver expects another order of the fields and gets no further than the first record, which is correct. So this check says nothing about it.
 - Transform, minify, simdjson, minify, accepted: an open record with 0x01, spaces, quotes, backslashes and digits; a missing value with 0x01, spaces, quotes, backslashes and digits; an open number with 0x01, spaces, quotes, backslashes and digits; an open array with 0x01, spaces, quotes, backslashes and digits.
 
 We added this check after Vela itself had failed it. At commit `10aef477`, six of these documents crashed its record filter and its filter transform: 0x01 after varied records and an open record, a missing value or an open array. A loop in the kernel for records read past the end of the text. Commit `e118d88e` fixed it.
