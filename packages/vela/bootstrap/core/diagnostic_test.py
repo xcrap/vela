@@ -62,7 +62,7 @@ class Diagnostics(unittest.TestCase):
             ("fn f() { print(@) }", "arity"),
             ('fn f() { print("á"@, 2) }', "arity"),
             ("fn f() { x = @print(3) }", "void_value"),
-            ("fn f() -> @vector { return vector() }", "buffer_escape"),
+            ("fn f() -> @dict { return dict() }", "buffer_escape"),
             ("enum E { A, B }\nfn f(e: E) { match @e { A {} } }", "missing_case"),
         ):
             with self.subTest(source=source):

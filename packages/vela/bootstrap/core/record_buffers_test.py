@@ -90,6 +90,137 @@ fn main() {
 """
         self.assertEqual(self.invoke(source), "12\noak\n33\n1\nmissing\n11\n0\n")
 
+    def test_record_parameter_and_value_copies(self):
+        source = """
+struct Draft { subject: string, changes: u64 }
+fn retitle(mut d: Draft, words: string) {
+    d.subject = words
+    d.changes = d.changes + 1
+}
+fn edit(mut d: Draft, f: fn(mut Draft, string)) { f(mut d, "after") }
+fn snapshotOf(d: Draft) -> Result<Draft> { return success(d) }
+fn main() {
+    d = Draft("before", 0)
+    old = d
+    saved = snapshotOf(d)
+    edit(mut d, retitle)
+    fresh = saved.value
+    retitle(mut fresh, "again")
+    print(old.subject)
+    print(saved.value.subject)
+    print(d.subject)
+    print(d.changes)
+    print(fresh.subject)
+}
+"""
+        self.assertEqual(self.invoke(source), "before\nbefore\nafter\n1\nagain\n")
+
+    def test_field_loans_and_iteration(self):
+        source = """
+struct Box { names: stringVector, ids: vector, flags: u8[], tags: byteVector }
+fn add(mut v: stringVector, word: string) { push(mut v, word) }
+fn mark(mut data: u8[]) { data[0] = 9 }
+fn first(data: u8[]) -> u64 { return data[0] }
+fn change(mut b: Box) {
+    add(mut b.names, "oak")
+    b.names[0] = "elm"
+    mark(mut b.flags)
+    push(mut b.tags, 5)
+    for mut id in b.ids { id = id + 2 }
+}
+fn show(b: Box) {
+    for name in b.names { print(name) }
+    print(b.ids[0])
+    print(first(view(b.flags, 0, 1)))
+    print(b.tags.len)
+}
+fn make() -> Box {
+    b = Box(stringVector(), vector(), heap(1), byteVector())
+    push(mut b.names, "one")
+    push(mut b.ids, 1)
+    return b
+}
+fn main() {
+    b = make()
+    old = b
+    change(mut b)
+    show(old)
+    show(b)
+    print(pop(mut b.tags))
+    print(b.names[0].len)
+    print(make().names.len)
+}
+"""
+        self.assertEqual(self.invoke(source), "one\n1\n0\n0\nelm\noak\n3\n9\n1\n5\n3\n1\n")
+
+    def test_pushes_only_copy_at_construction(self):
+        source = """
+struct Box { ids: vector }
+fn add(mut b: Box, n: u64) { push(mut b.ids, n) }
+fn main() {
+    b = Box(vector())
+    for i in 0..40000 { add(mut b, i) }
+    print(b.ids.len)
+    print(b.ids[39999])
+}
+"""
+        self.assertEqual(self.invoke(source), "40000\n39999\n")
+        self.assertEqual(self.invoke(source, "asm").count("bl vc_vector_clone"), 1)
+
+    def test_numeric_fields_and_record_results(self):
+        source = """
+struct Row { data: u8[], ids: u32[], samples: f64[] }
+fn copy(r: Row) -> Result<Row> { return success(r) }
+fn change(mut r: Row) {
+    src = [5, 6]
+    print(copyBytes(mut r.data, 0, src, 0, src.len))
+    r.ids[0] = u32(4)
+    r.samples[0] = 2.5
+    for mut id in r.ids { id = id + u32(1) }
+}
+fn main() {
+    row = Row(heap(2), u32s(1), floats(1))
+    saved = copy(row)
+    change(mut row)
+    x = saved?
+    change(mut x)
+    old = saved.value
+    print(old.data[0])
+    print(old.ids[0])
+    print(old.samples[0])
+    print(row.data[1])
+    print(x.ids[0])
+    print(row.samples[0])
+}
+"""
+        self.assertEqual(self.invoke(source), "true\ntrue\n0\n0\n0\n6\n5\n2.5\n")
+
+    def test_reject_aliases_and_read_only_records(self):
+        prefix = """
+struct Box { ids: vector }
+fn give(mut b: Box) -> u64 {
+    b.ids = vector()
+    return 0
+}
+fn append(mut b: Box, n: u64) { push(mut b.ids, n) }
+fn pair(mut b: Box, other: Box) {}
+fn share(v: vector, mut b: Box) {}
+fn write(mut v: vector, n: u64) {}
+"""
+        for stmt in ("pair(mut b, b)", "share(b.ids, mut b)",
+                     "write(mut b.ids, give(mut b))", "push(mut b.ids, give(mut b))",
+                     "b.ids[0] = give(mut b)", "append(b, 1)",
+                     "for n in b.ids { push(mut b.ids, n) }",
+                     "for n in b.ids { b.ids = vector() }",
+                     "for n in b.ids { append(mut b, n) }",
+                     "for mut n in b.ids { print(b.ids.len) }"):
+            with self.subTest(stmt=stmt):
+                self.invoke(prefix + "fn main() { b = Box(vector())\n" + stmt + " }", "check", 1)
+        for stmt in ("push(mut b.ids, 1)", "b.ids[0] = 1", "append(mut b, 2)", "b.ids = vector()"):
+            with self.subTest(stmt=stmt):
+                self.invoke(prefix + "fn bad(b: Box) { " + stmt + " }", "check", 1)
+        self.invoke(prefix + "fn main() { b = Box(vector())\nprint(b.ids[0]) }", status=70)
+
     def test_width(self):
         for size in (8, 31, 32):
             with self.subTest(width=size + 1):

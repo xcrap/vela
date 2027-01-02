@@ -81,12 +81,15 @@ vc_nonzero2:
     ret
 
 .Kbad_index:
-    stp x1, x2, [sp, #-16]!
+    adrp x0, .Kindex_msg
+    add x0, x0, :lo12:.Kindex_msg
+// x0 holds the source location and "index ", x1 the index, x2 its limit.
+.Klocated_index:
+    stp x0, x2, [sp, #-16]!
     mov x0, x1
     bl vc_number
     mov x1, x0
-    adrp x0, .Kindex_msg
-    add x0, x0, :lo12:.Kindex_msg
+    ldr x0, [sp]
     bl vc_plus
     adrp x1, .Klength_msg
     add x1, x1, :lo12:.Klength_msg

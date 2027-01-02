@@ -32,6 +32,102 @@ class AppPorts(unittest.TestCase):
         self.assertTrue(data["message"])
         return data
 
+    def test_constants(self):
+        (self.directory / "catalog.vel").write_text("""const words = [
+    0, // a comment with ] in it
+    0xfe, 300, 18446744073709551615,
+]
+const weights = [-1.25, 0.5]
+const letters = "AZ"
+""")
+        source = """import catalog
+const alias = catalog.words
+fn first(v: u64[]) -> u64 { return v[0] }
+fn main() {
+    print(alias.len)
+    print(catalog.words[3])
+    print(first(view(alias, 2, 1)))
+    print(catalog.letters[1])
+    print(catalog.weights[0] + catalog.weights[1])
+    for n in alias { print(n) }
+    copy = alias
+    copy[0] = 900
+    print(copy[0])
+    print(first(alias))
+}
+"""
+        self.assertEqual(self.invoke(source),
+                         "4\n18446744073709551615\n300\n90\n-0.75\n0\n254\n300\n18446744073709551615\n900\n0\n")
+        report = json.loads(self.invoke(source, command="map"))
+        types = {s["name"]: s["type"] for s in report["symbols"] if s["kind"] == "const"}
+        self.assertEqual(types["catalog.words"], "u64[]")
+        self.assertEqual(types["alias"], "u64[]")
+        self.assertEqual(types["catalog.weights"], "f64[]")
+
+    def test_constant_errors(self):
+        for value in ("[]", "[1, -2]", "[1.0, 0]", "[true]", '["x"]', "[1, 2", "[3, 5 + 2]"):
+            with self.subTest(value=value):
+                self.reject(f"const values = {value}\nfn main() {{}}\n")
+        for code in ("values[1] = 3", "change(mut values)", "print(values[true])"):
+            with self.subTest(code=code):
+                self.reject("const values = [1, 2]\nfn change(mut a: u64[]) { a[0] = 7 }\n"
+                            "fn main() { " + code + " }\n")
+        for value in ("[1, 2]", '"AB"'):
+            with self.subTest(value=value):
+                self.assertIn("index 2, length 2", self.invoke(
+                    f"const values = {value}\nfn main() {{ print(values[2]) }}\n", status=70))
+
+    def test_operands(self):
+        self.assertEqual(self.invoke("""fn main() {
+    b = -3
+    print(5 * b)
+    print(0 > b)
+    print(u64(b == -3))
+    print(u64(false))
+}
+"""), "-15\ntrue\n1\n0\n")
+        for n in ("9223372036854775808", "number", "(number + 1)"):
+            self.reject("fn main() { number = 1\nb = -3\nprint(" + n + " * b) }\n")
+
+    def test_rows(self):
+        (self.directory / "models.vel").write_text("struct Row { name: string, count: u64 }\n")
+        source = """import models
+fn append(mut rows: models.Row[], item: models.Row) { push(mut rows, item) }
+fn first(rows: models.Row[]) -> models.Row { return rows[0] }
+fn main() {
+    rows = vector(models.Row)
+    r = models.Row("a", 3)
+    append(mut rows, r)
+    r.count = 4
+    push(mut rows, r)
+    copy = rows[0]
+    copy.count = 10
+    print(rows[0].count)
+    rows[0] = copy
+    copy.count = 100
+    print(first(rows).count)
+    for row in rows { print(row.name) }
+    print(pop(mut rows).count)
+    clear(mut rows)
+    print(rows.len)
+}
+"""
+        self.assertEqual(self.invoke(source), "3\n10\na\na\n4\n0\n")
+
+    def test_row_ownership_and_nominal_types(self):
+        prefix = """struct Row { n: u64 }
+struct Other { n: u64 }
+"""
+        for code in ("push(mut rows, Other(1))", "rows[0] = Other(1)", "push(mut rows, 0)",
+                     "sort(mut rows)", "for mut item in rows { item.n = 3 }"):
+            with self.subTest(code=code):
+                self.reject(prefix + "fn main() { rows = vector(Row)\n" + code + " }\n")
+        self.reject(prefix + "fn edit(rows: Row[]) { clear(mut rows) }\nfn main() {}\n")
+        self.reject(prefix + "fn edit(mut rows: Row[], other: Row[]) {}\n"
+                    "fn main() { rows = vector(Row)\nedit(mut rows, rows) }\n")
+        self.assertIn("index 0, length 0", self.invoke(
+            prefix + "fn main() { rows = vector(Row)\nprint(rows[0].n) }\n", status=70))
+
     def test_file_changes(self):
         folder = self.directory / "docs"
         path = folder / "test"

@@ -104,7 +104,7 @@ fn tokenType(source: u8[], tokens: u64[], index: u64) -> u64 {
     return 0
 }
 
-fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[], used: u64) -> Reader {
+fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[], used: u64, standalone: bool) -> Reader {
     first = start
     wrapped = tokenIs(source, tokens, start, "Result")
     if wrapped {
@@ -129,6 +129,12 @@ fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[],
             word = word | 512
             index = index + 2
         }
+        // A record list retains the name and optional module qualifier.
+        if standalone && tokenMark(source, tokens, index) == '[' {
+            if tokenMark(source, tokens, index + 1) != ']' { return Reader(index + 1, used, ']') }
+            kind = 28
+            index = index + 2
+        }
     } else if kind == 9 || ((kind == 1 || kind == 3 || kind == 24 || kind == 25) && tokenMark(source, tokens, index) == '[') {
         // A plain u64 is a number, but u8 exists only as a buffer.
         if tokenMark(source, tokens, index) != '[' { return Reader(index, used, '[') }
@@ -140,7 +146,9 @@ fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[],
     }
     if wrapped {
         if tokenMark(source, tokens, index) != '>' { return Reader(index, used, '>') }
-        if kind > 7 && kind != 24 && kind != 25 { return Reader(first, used, 10) }
+        if kind > 7 && kind != 24 && kind != 25 && !(standalone && kind >= 11 && kind <= 13) {
+            return Reader(first, used, 10)
+        }
         word = word | 256
         index = index + 1
     }
@@ -149,11 +157,11 @@ fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[],
 }
 
 // A missing arrow and an explicit void mean the same.
-fn readOutput(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: u64) -> Reader {
+fn readOutput(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: u64, standalone: bool) -> Reader {
     next = start
     if tokenIs(source, tokens, start, "->") {
         if !tokenIs(source, tokens, start + 1, "void") {
-            return readType(source, tokens, start + 1, 0, mut out, used)
+            return readType(source, tokens, start + 1, 0, mut out, used, standalone)
         }
         next = start + 2
     }
@@ -164,7 +172,7 @@ fn readOutput(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: u64
 // Only parameter types can start a callback. Its inputs and its output
 // follow the callback's own word. They go through the ordinary type parser,
 // which cannot open another callback signature.
-fn readParameter(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: u64) -> Reader {
+fn readParameter(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: u64, standalone: bool) -> Reader {
     index = start
     kind = 21
     // "scoped" by itself is an ordinary record name.
@@ -173,7 +181,7 @@ fn readParameter(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: 
         index = index + 1
     }
     if !tokenIs(source, tokens, index, "fn") {
-        return readType(source, tokens, index, 0, mut out, used)
+        return readType(source, tokens, index, 0, mut out, used, standalone)
     }
     index = index + 1
     if tokenMark(source, tokens, index) != '(' { return Reader(index, used, '(') }
@@ -187,7 +195,7 @@ fn readParameter(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: 
             marks = 1024
             index = index + 1
         }
-        input = readType(source, tokens, index, marks, mut out, end)
+        input = readType(source, tokens, index, marks, mut out, end, standalone)
         if input.problem != 0 { return input }
         end = input.used
         index = input.next
@@ -197,5 +205,5 @@ fn readParameter(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: 
         else if tokenMark(source, tokens, index) != ')' { return Reader(index, used, ')') }
     }
     out[used] = kind | (count << 32)
-    return readOutput(source, tokens, index + 1, mut out, end)
+    return readOutput(source, tokens, index + 1, mut out, end, standalone)
 }

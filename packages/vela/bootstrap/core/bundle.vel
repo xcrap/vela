@@ -461,7 +461,20 @@ fn lineEnd(s: string, start: u64) -> u64 {
 }
 
 fn declarationEnd(s: string, start: u64, kind: u64) -> u64 {
-    if kind == 'c' || kind == 'x' || kind == 'p' { return lineEnd(s, start) }
+    if kind == 'c' {
+        eq = skip(s, start)
+        if eq < s.len && s[eq] == '=' {
+            first = skip(s, eq+1)
+            if first < s.len && s[first] == '[' {
+                i = skip(s, first+1)
+                while i < s.len && s[i] != ']' { i = skip(s, endOf(s, i)) }
+                if i == s.len { fail("unterminated constant table") }
+                return lineEnd(s, i+1)
+            }
+        }
+        return lineEnd(s, start)
+    }
+    if kind == 'x' || kind == 'p' { return lineEnd(s, start) }
     level = 0
     i = skip(s, start)
     while i < s.len {

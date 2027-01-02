@@ -22,6 +22,7 @@ import fingerprint
 // the record table at 170000. Slots from 12000 track buffer arguments.
 // The 160 loop index flags start at 9216. Each source loan at 9376
 // is free (0), shared (1) or exclusive to the current element (2).
+// An active record argument adds 3 until all arguments are evaluated.
 // Slots 12 and 13 are the innermost loop's break and continue labels.
 // Kind 10 holds an f64 bit pattern for arithmetic and conversion.
 // Float arrays use 25 for ownership/exclusive access and 26 for reads.
@@ -159,7 +160,7 @@ fn take(s: string, mut p: u64[], expected: string) -> bool {
 
 fn need(s: string, mut p: u64[], expected: string) {
     if !take(s, mut p, expected) {
-        if expected == "mut" && p[8179] != 0 { rejectAt(p, p[0], "borrow_mode", "add mut before this argument") }
+        if expected == "mut" && p[8179] != 0 { rejectAt(p, p[0], "borrow_mode", "expected mut before this argument") }
         reject(p, "expected " + expected)
     }
 }
@@ -178,14 +179,26 @@ fn label(mut p: u64[]) -> string {
 
 fn resultType(t: u64) -> bool { return t >= 16777216 }
 fn enumType(t: u64) -> bool { return t >= 250000 && t < 283152 }
+// A vector retains its element record identity even across a callback.
+// Shared vectors add two million to the record tag, exclusive loans three.
+fn recordVector(t: u64) -> bool { return recordType(t - 2000000) }
 fn recordType(t: u64) -> bool { return t >= 170000 && t < 210000 }
 fn callable(t: u64) -> bool { return t >= 230000 && t < 250000 }
 fn plain(t: u64) -> bool {
     return t == 1 || t == 2 || t == 3 || t == 7 || t == 10 || t == 14 || t == 39 || t == 40 || enumType(t)
 }
 
-fn paramKind(p: u64[], t: u64, writable: bool) -> u64 {
+// A mutable record argument is the private record address, one word
+// like any shared argument. Record this for all modules before emission.
+fn recordFlag(t: u64) -> u64 { return 1260 + (t - 170000) / 67 }
+
+fn paramKind(mut p: u64[], t: u64, writable: bool) -> u64 {
     if writable {
+        if recordType(t) {
+            p[recordFlag(t)] = 1
+            return t + 1000000
+        }
+        if recordVector(t) { return t + 1000000 }
         if !ownerType(t) { reject(p, "expected mutable array") }
         if collection(t) { return t + 16 }
     } else {
@@ -221,14 +234,14 @@ fn callback(s: string, mut p: u64[], isolated: bool) -> u64 {
         writable = take(s, mut p, "mut")
         t = kind(s, mut p)
         if callable(t) { reject(p, "nested callback parameter") }
-        p[at + 3 + n] = paramKind(p, t, writable)
+        p[at + 3 + n] = paramKind(mut p, t, writable)
         n = n + 1
     }
     p[at + 1] = n
     p[at + 2] = 0
     if take(s, mut p, "->") {
         t = kind(s, mut p)
-        if callable(t) || (ownerType(t) && !isArray(t)) { reject(p, "invalid callback return") }
+        if callable(t) || (ownerType(t) && !fieldSequence(t)) { reject(p, "invalid callback return") }
         p[at + 2] = t
     }
     for i in 0..p[8191] - 1 {
@@ -261,7 +274,7 @@ fn parseKind(s: string, mut p: u64[]) -> u64 {
             t = kind(s, mut p)
             need(s, mut p, ">")
         }
-        if !plain(t) && !recordType(t) { reject(p, "invalid result payload") }
+        if !plain(t) && !recordType(t) && !valueVector(t) { reject(p, "invalid result payload") }
         return 16777216 + t
     }
     if p[8189] != 0 && take(s, mut p, "Socket") { return 18 }
@@ -319,6 +332,10 @@ fn parseKind(s: string, mut p: u64[]) -> u64 {
     }
     record = member(s, p, owner, key, true)
     if record == 0 { reject(p, "unknown type " + key) }
+    if recordType(record) && take(s, mut p, "[") {
+        need(s, mut p, "]")
+        return 2000000 + record
+    }
     return record
 }
 
@@ -330,6 +347,7 @@ fn typeName(s: string, p: u64[], t: u64) -> string {
         return "Result<" + typeName(s, p, t - 16777216) + ">"
     }
     if recordType(t) || enumType(t) { return piece(s, p[t], tokenEnd(s, p[t])) }
+    if recordVector(t) { return typeName(s, p, t - 2000000) + "[]" }
     if callable(t) { return callbackName(s, p, t, false) }
     if t == 1 { return "u64" }
     if t == 2 { return "string" }
@@ -373,20 +391,15 @@ fn callbackName(s: string, p: u64[], formal: u64, worker: bool) -> string {
     return result
 }
 
-fn verify(p: u64[], actual: u64, expected: u64) {
+fn verifyAt(s: string, p: u64[], start: u64, actual: u64, expected: u64) {
     if actual != expected {
-        rejectAt(p, p[0], "type_mismatch", "type mismatch " + text(actual) + " vs " + text(expected))
+        rejectAt(p, start, "type_mismatch", "expected " + typeName(s, p, expected) +
+                 ", found " + typeName(s, p, actual))
     }
 }
 
-fn verifyAt(s: string, p: u64[], start: u64, actual: u64, expected: u64) {
-    if actual != expected {
-        if p[8179] != 0 {
-            rejectAt(p, start, "type_mismatch", "expected " + typeName(s, p, expected) +
-                     ", found " + typeName(s, p, actual))
-        }
-        verify(p, actual, expected)
-    }
+fn verify(s: string, p: u64[], actual: u64, expected: u64) {
+    verifyAt(s, p, p[0], actual, expected)
 }
 
 fn find(s: string, p: u64[], key: string, base: u64, count: u64, width: u64) -> u64 {
@@ -640,11 +653,14 @@ fn reserveLocal(mut p: u64[], at: u64, count: u64, aligned: bool) {
     p[500] = start + count
 }
 
-// A vector header never escapes its local owner. Calls borrow it,
-// record fields take snapshots and swapRow exchanges the three words.
+// Calls borrow the vector, record fields and Result payloads take
+// snapshots and swapRow exchanges the three header words.
 // Only a complete constructor on a fresh binding can own a stack slot.
 // Its payload must remain managed, including after growth or a swap.
 fn localVector(s: string, mut p: u64[], position: u64, byte: bool, empty: bool) -> bool {
+    // A moved vector can leave this frame, including after several
+    // ownership transfers. Keep its header with the managed payload.
+    if valueVector(p[5]) { return false }
     if p[8189] == 0 || p[8177] != 0 || p[504] != position || word(s, p) == "." ||
        word(s, p) == "?" || prec(word(s, p)) != 0 { return false }
     p[504] = ~2
@@ -679,7 +695,7 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     }
     if callee == "vectors" || callee == "byteVectors" || callee == "stringVectors" {
         count = expr(s, mut p, 1)
-        verify(p, count, 1)
+        verify(s, p, count, 1)
         need(s, mut p, ")")
         print("bl vc_rows")
         if callee == "vectors" { return 20 }
@@ -702,7 +718,7 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         other = name(s, mut p)
         row = local(s, p, other)
         if !writable(p, row) { reject(p, "expected mutable row") }
-        verify(p, p[row + 1], rowKind(p[group + 1]))
+        verify(s, p, p[row + 1], rowKind(p[group + 1]))
         need(s, mut p, ")")
         load(p, row)
         print("bl vc_swap_row")
@@ -712,7 +728,7 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         if take(s, mut p, ")") { print("mov x0, #0") }
         else {
             capacity = expr(s, mut p, 1)
-            verify(p, capacity, 1)
+            verify(s, p, capacity, 1)
             need(s, mut p, ")")
         }
         if callee == "dict" {
@@ -726,7 +742,7 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         empty = take(s, mut p, ")")
         if !empty {
             capacity = expr(s, mut p, 1)
-            verify(p, capacity, 1)
+            verify(s, p, capacity, 1)
             need(s, mut p, ")")
         }
         if localVector(s, mut p, position, true, empty) { return 16 }
@@ -737,6 +753,23 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if callee == "vector" || callee == "stringVector" {
         result = 11
         if callee == "stringVector" { result = 12 }
+        if result == 11 && p[0] < p[1] && letter(s[p[0]]) {
+            // vector(Point) selects the record type. A local of the
+            // same name still denotes the existing capacity/clone form.
+            key = word(s, p)
+            record = member(s, p, p[14], key, true)
+            if recordType(record) && local(s, p, key) == 0 {
+                begin = p[0]
+                end = p[1]
+                advance(s, mut p)
+                if take(s, mut p, ")") {
+                    print("bl vc_vector")
+                    return 2000000 + record
+                }
+                p[0] = begin
+                p[1] = end
+            }
+        }
         empty = take(s, mut p, ")")
         if !empty {
             capacity = expr(s, mut p, 1)
@@ -745,7 +778,7 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
                 print("bl vc_vector_clone")
                 return result
             }
-            verify(p, capacity, 1)
+            verify(s, p, capacity, 1)
         }
         if result == 11 && localVector(s, mut p, position, false, empty) { return result }
         if empty { print("bl vc_vector") }
@@ -758,6 +791,18 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     key = name(s, mut p)
     at = localAt(s, p, key, start)
     if at == 0 { rejectAt(p, start, "unknown_name", "unknown collection") }
+    if recordType(p[at + 1]) && take(s, mut p, ".") {
+        target = fieldOwner(s, mut p, at, callee != "joinText")
+        reserveRecord(mut p, at)
+        result = containerOperation(s, mut p, callee, target, start)
+        releaseRecord(mut p, at)
+        p[3] = p[3] - 1
+        return result
+    }
+    return containerOperation(s, mut p, callee, at, start)
+}
+
+fn containerOperation(s: string, mut p: u64[], callee: string, at: u64, start: u64) -> u64 {
     t = p[at + 1]
     if callee == "sort" || callee == "pop" || callee == "clear" {
         if !writable(p, at) { reject(p, "expected mutable collection") }
@@ -783,24 +828,28 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
             } else { reject(p, "expected sortable array or vector") }
             return 0
         }
-        if t != 11 && t != 12 && t != 16 { reject(p, "expected vector") }
+        if t != 11 && t != 12 && t != 16 && !recordVector(t) { reject(p, "expected vector") }
         if callee == "clear" {
             print("str xzr, [x0]")
             return 0
         }
         if t == 16 { print("bl vc_pop_byte") }
         else { print("bl vc_pop") }
-        if t == 12 { return 2 }
-        return 1
+        return elementType(t)
     }
     need(s, mut p, ",")
+    valueStart = p[0]
     actual = expr(s, mut p, 1)
     need(s, mut p, ")")
+    if callee == "push" && recordVector(t) {
+        if !writable(p, at) { reject(p, "expected mutable vector") }
+        verifyAt(s, p, valueStart, actual, elementType(t))
+    }
     print("mov x1, x0")
     load(p, at)
     if callee == "joinText" {
-        verify(p, t, 12)
-        verify(p, actual, 2)
+        verifyAt(s, p, start, t, 12)
+        verifyAt(s, p, valueStart, actual, 2)
         print("bl vc_join_text")
         return 2
     }
@@ -811,22 +860,26 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
             else { reject(p, "expected byte or string") }
             return 0
         }
+        if recordVector(t) {
+            print("bl vc_push")
+            return 0
+        }
         if (t != 11 && t != 12) || !writable(p, at) { reject(p, "expected mutable vector") }
-        if t == 11 { verify(p, actual, 1) }
-        else { verify(p, actual, 2) }
+        if t == 11 { verifyAt(s, p, valueStart, actual, 1) }
+        else { verifyAt(s, p, valueStart, actual, 2) }
         print("bl vc_push")
         return 0
     }
     if t != 13 && t != 17 { reject(p, "expected dictionary") }
     if callee == "resetDict" {
         if !writable(p, at) || t != 13 { reject(p, "expected mutable dictionary") }
-        verify(p, actual, 3)
+        verifyAt(s, p, valueStart, actual, 3)
         print("bl vc_reset_dict")
         return 0
     }
     if callee == "hasKey" || callee == "internKey" {
-        if t == 13 { verify(p, actual, 2) }
-        else { verify(p, actual, 1) }
+        if t == 13 { verifyAt(s, p, valueStart, actual, 2) }
+        else { verifyAt(s, p, valueStart, actual, 1) }
         if callee == "internKey" {
             if !writable(p, at) { reject(p, "expected mutable dictionary") }
             print("bl vc_intern")
@@ -835,7 +888,7 @@ fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         print("bl vc_has")
         return 3
     }
-    verify(p, actual, 1)
+    verifyAt(s, p, valueStart, actual, 1)
     if callee == "keyAt" {
         print("bl vc_key_at")
         if t == 17 { return 1 }
@@ -852,7 +905,12 @@ fn failureValue(p: u64[], t: u64) {
         print("bl vc_failure")
         return
     }
-    if recordType(t) {
+    if valueVector(t) {
+        save()
+        print("bl vc_vector")
+        print("mov x1, x0")
+        restore(0)
+    } else if recordType(t) {
         save()
         print("mov x0, #" + text(p[t + 1]))
         print("bl vc_array")
@@ -901,6 +959,20 @@ fn byteKind(p: u64[], start: u64, t: u64) {
 fn readLoan(s: string, mut p: u64[], viewCall: bool) -> u64 {
     start = p[0]
     source = local(s, p, word(s, p))
+    if source != 0 && recordType(p[source + 1]) {
+        end = p[1]
+        advance(s, mut p)
+        if take(s, mut p, ".") {
+            at = find(s, p, word(s, p), p[source + 1] + 2, p[p[source + 1] + 1], 2)
+            if at != 0 && p[at + 1] == 8 {
+                load(p, source)
+                loadField(s, mut p, p[source + 1])
+                return source
+            }
+        }
+        p[0] = start
+        p[1] = end
+    }
     t = expr(s, mut p, 1)
     if viewCall && isArray(t) && t != 8 {
         rejectAt(p, start, "view_context", "numeric views are only allowed as shared array arguments")
@@ -917,22 +989,32 @@ fn copyCall(s: string, mut p: u64[]) -> u64 {
     start = p[0]
     key = name(s, mut p)
     dest = localAt(s, p, key, start)
-    if !writable(p, dest) || p[dest + 1] != 8 {
+    if dest != 0 && recordType(p[dest + 1]) && take(s, mut p, ".") {
+        if !canChange(p, dest) {
+            rejectAt(p, start, "read_only", "cannot change a field of a shared record")
+        }
+        load(p, dest)
+        actual = loadField(s, mut p, p[dest + 1])
+        verifyAt(s, p, start, actual, 8)
+        reserveRecord(mut p, dest)
+    } else if !writable(p, dest) || p[dest + 1] != 8 {
         if dest != 0 && (p[dest + 1] == 8 || p[dest + 1] == 14) {
             rejectAt(p, start, "read_only", "expected mutable bytes")
         }
         rejectAt(p, start, "type_mismatch", "expected mutable bytes")
-    }
-    load(p, dest)
+    } else { load(p, dest) }
     commaArg(s, mut p, 1)
     save()
     need(s, mut p, ",")
     read = p[0]
     source = readLoan(s, mut p, false)
     if source == dest { rejectAt(p, read, "borrow_conflict", "array already borrowed") }
+    reserveRecord(mut p, source)
     commaArg(s, mut p, 1)
     commaArg(s, mut p, 1)
     need(s, mut p, ")")
+    releaseRecord(mut p, source)
+    releaseRecord(mut p, dest)
     print("mov x4, x0")
     restore(3)
     restore(2)
@@ -1135,9 +1217,11 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     byteView = callee == "view" || (p[8189] != 0 && callee == "scan_byteView")
     if byteView || callee == "snapshot" {
         owner = readLoan(s, mut p, byteView)
+        reserveRecord(mut p, owner)
         commaArg(s, mut p, 1)
         commaArg(s, mut p, 1)
         need(s, mut p, ")")
+        releaseRecord(mut p, owner)
         print("mov x2, x0")
         restore(1)
         restore(0)
@@ -1181,7 +1265,7 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         save()
         need(s, mut p, ",")
         needle = expr(s, mut p, 1)
-        verify(p, needle, 2)
+        verify(s, p, needle, 2)
         need(s, mut p, ")")
         print("mov x1, x0")
         restore(0)
@@ -1237,11 +1321,11 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         save()
         need(s, mut p, ",")
         first = expr(s, mut p, 1)
-        verify(p, first, 1)
+        verify(s, p, first, 1)
         save()
         need(s, mut p, ",")
         last = expr(s, mut p, 1)
-        verify(p, last, 1)
+        verify(s, p, last, 1)
         need(s, mut p, ")")
         print("mov x2, x0")
         restore(1)
@@ -1254,7 +1338,8 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     }
     need(s, mut p, ")")
     if callee == "success" {
-        if !plain(t) && !recordType(t) { reject(p, "invalid result payload") }
+        if !plain(t) && !recordType(t) && !valueVector(t) { reject(p, "invalid result payload") }
+        if valueVector(t) { copySequence(t) }
         print("bl vc_success")
         return 16777216 + t
     }
@@ -1351,7 +1436,7 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         print("fmov x0, d0")
         return 10
     }
-    if callee == "u64" && (enumType(t) || t == 39) { return 1 }
+    if callee == "u64" && (enumType(t) || t == 39 || t == 3) { return 1 }
     if callee == "u64" || callee == "i64" {
         if t == 10 {
             print("fmov d0, x0")
@@ -1481,11 +1566,10 @@ fn pairValue(s: string, mut p: u64[], position: u64) {
     } else { boxPair() }
 }
 
-// A record holds a private snapshot. Record copies can share that snapshot.
-// Materialize a separate owner only when the field leaves the record.
-fn fieldSequence(t: u64) -> bool {
-    return isArray(t) || t == 11 || t == 12 || t == 16
-}
+// Extracting a buffer as a local value makes a separate owner. A field
+// loan keeps the same storage and reserves its containing record.
+fn valueVector(t: u64) -> bool { return t == 11 || t == 12 || t == 16 }
+fn fieldSequence(t: u64) -> bool { return isArray(t) || valueVector(t) }
 
 fn copySequence(t: u64) {
     if t == 4 || t == 25 { print("bl vc_array_clone") }
@@ -1493,6 +1577,28 @@ fn copySequence(t: u64) {
     else if t == 8 { print("bl vc_freeze") }
     else if t == 16 { print("bl vc_byte_vector_clone") }
     else if t == 11 || t == 12 { print("bl vc_vector_clone") }
+}
+
+// Keep ordinary scalar records on the existing copy-on-write path.
+// A record that can be lent exclusively or owns a writable sequence
+// needs independent storage whenever its value escapes. This happens
+// once per copy, never per mutation. Nested scalar records still use
+// copyField for updates, so their references can be shared.
+fn snapshotRecord(p: u64[], t: u64) {
+    if p[recordFlag(t)] == 0 { return }
+    save()
+    print("mov x0, #" + text(p[t + 1]))
+    print("bl vc_array")
+    save()
+    for i in 0..p[t + 1] {
+        print("ldr x0, [sp, #16]")
+        print("ldr x0, [x0, #" + text(8 * i) + "]")
+        copySequence(p[t + 3 + 2 * i])
+        print("ldr x1, [sp]")
+        print("str x0, [x1, #" + text(8 * i) + "]")
+    }
+    restore(0)
+    restore(1)
 }
 
 fn construct(s: string, mut p: u64[], record: u64, position: u64) -> u64 {
@@ -1533,6 +1639,7 @@ fn packedArray(t: u64) -> bool { return t == 41 || t == 43 }
 fn isArray(t: u64) -> bool { return t == 4 || t == 8 || t == 25 || packedArray(t) }
 
 fn elementType(t: u64) -> u64 {
+    if recordVector(t) { return t - 2000000 }
     if t == 12 { return 2 }
     if t == 25 { return 10 }
     if t == 41 { return 39 }
@@ -1550,17 +1657,40 @@ fn rowKind(t: u64) -> u64 {
 }
 
 fn collection(t: u64) -> bool {
-    return (t >= 11 && t <= 13) || t == 16 || t == 17 || table(t)
+    return (t >= 11 && t <= 13) || t == 16 || t == 17 || table(t) || recordVector(t)
 }
 fn exclusive(t: u64) -> bool {
+    if recordType(t - 1000000) || recordVector(t - 1000000) { return true }
     return isArray(t) || t == 18 || t == 23 || (t >= 27 && t <= 29) || t == 32 || t == 33 || (t >= 36 && t <= 38)
 }
 fn ownerType(t: u64) -> bool { return isArray(t) || collection(t) || t == 18 || t == 23 }
 
 fn writable(p: u64[], at: u64) -> bool {
     if at == 0 || !ownerType(p[at + 1]) { return false }
+    return canChange(p, at)
+}
+
+fn canChange(p: u64[], at: u64) -> bool {
     slot = p[at + 2] / 8
-    return p[9376 + slot] == 0 && (slot >= p[6] || (p[9] & (1 << slot)) != 0)
+    return p[9376 + slot] == 0 && p[9216 + slot] == 0 &&
+           (slot >= p[6] || (p[9] & (1 << slot)) != 0)
+}
+
+// Keep field addresses stable until the call starts. A later argument
+// may read the owner but cannot replace its buffers. Preserve shared
+// iterations and surrounding calls when nested arguments finish.
+fn reserveRecord(mut p: u64[], at: u64) {
+    if at != 0 && recordType(p[at + 1]) {
+        lock = 9376 + p[at + 2] / 8
+        p[lock] = p[lock] + 3
+    }
+}
+
+fn releaseRecord(mut p: u64[], at: u64) {
+    if at != 0 && recordType(p[at + 1]) {
+        lock = 9376 + p[at + 2] / 8
+        p[lock] = p[lock] - 3
+    }
 }
 
 // Each argument expression completes before the call lends its buffers.
@@ -1581,6 +1711,26 @@ fn loadField(s: string, mut p: u64[], record: u64) -> u64 {
     if field == 0 { reject(p, "unknown field " + key) }
     print("ldr x0, [x0, #" + text((field - record - 2) * 4) + "]")
     return p[field + 1]
+}
+
+// A hidden slot lets indexing, collection operations and loops use the
+// same checked paths as a local. It roots the sequence but must never
+// drop a record's byte payload when a loop body returns early.
+fn sequenceSlot(mut p: u64[], t: u64) -> u64 {
+    at = addLocal(mut p, p[p[14] + 2], t)
+    if t == 8 { p[1100 + p[at + 2] / 8] = 1 }
+    store(p, at)
+    return at
+}
+
+fn fieldOwner(s: string, mut p: u64[], at: u64, changing: bool) -> u64 {
+    if changing && !canChange(p, at) {
+        rejectAt(p, p[0], "read_only", "cannot change a field of a shared record")
+    }
+    load(p, at)
+    t = loadField(s, mut p, p[at + 1])
+    if !fieldSequence(t) { reject(p, "expected an array or vector field") }
+    return sequenceSlot(mut p, t)
 }
 
 fn sharedNumeric(param: u64) -> bool {
@@ -1613,7 +1763,13 @@ fn numericLoan(s: string, mut p: u64[], expected: u64, depth: u64) -> u64 {
         return owner
     }
     at = localAt(s, p, key, start)
-    if at == 0 { rejectAt(p, start, "buffer_argument", "expected array owner") }
+    if at == 0 {
+        entry = constant(s, p, p[14], key)
+        if entry == 0 || !numericTable(p[constantType(entry)]) { rejectAt(p, start, "buffer_argument", "expected array owner") }
+        verifyAt(s, p, start, p[constantType(entry)], expected)
+        address(".Lconstant" + text(p[entry+2]), p[8177] != 0)
+        return 0
+    }
     actual = p[at + 1]
     load(p, at)
     // The immutable snapshot stays private for the duration of a shared
@@ -1656,21 +1812,27 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
         at = localAt(s, p, key, start)
         if at == 0 { rejectAt(p, start, "buffer_argument", "expected array owner") }
         expected = localKind(param)
-        if exclusive(param) && !writable(p, at) {
-            if recordType(p[at + 1]) && isArray(expected) && take(s, mut p, ".") {
-                fieldStart = p[0]
-                load(p, at)
-                actual = loadField(s, mut p, p[at + 1])
-                verifyAt(s, p, fieldStart, actual, expected)
-                rejectAt(p, fieldStart, "read_only", "array fields are read-only. Assign the field to a local before passing mut")
+        if recordType(p[at + 1]) {
+            actual = p[at + 1]
+            load(p, at)
+            if fieldSequence(expected) && take(s, mut p, ".") {
+                start = p[0]
+                actual = loadField(s, mut p, actual)
             }
+            verifyAt(s, p, start, actual, expected)
+            if exclusive(param) && !canChange(p, at) {
+                if p[9376 + p[at + 2] / 8] != 0 {
+                    rejectAt(p, start, "borrow_conflict", "record already borrowed")
+                }
+                rejectAt(p, start, "read_only", "record is read-only. Assign the field to a local or pass the record with mut")
+            }
+        } else if exclusive(param) && !writable(p, at) {
             if p[8179] != 0 {
                 if p[at + 1] != 14 && !table(p[at + 1]) { verifyAt(s, p, start, p[at + 1], expected) }
                 rejectAt(p, start, "read_only", "'" + key + "' is read-only here")
             }
             reject(p, "expected array owner")
-        }
-        if table(p[at + 1]) && take(s, mut p, "[") {
+        } else if table(p[at + 1]) && take(s, mut p, "[") {
             verifyAt(s, p, start, rowKind(p[at + 1]), expected)
             index(s, mut p, at)
             print("ldr x0, [x0]")
@@ -1686,6 +1848,21 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
         }
     }
     p[slot + n] = at
+    reserveRecord(mut p, at)
+}
+
+// Named records can be read by reference for the duration of a call.
+// Constructors, projections and other expressions still produce values.
+fn namedRecord(s: string, mut p: u64[]) -> bool {
+    at = local(s, p, word(s, p))
+    if at == 0 || !recordType(p[at + 1]) { return false }
+    start = p[0]
+    end = p[1]
+    advance(s, mut p)
+    direct = word(s, p) == "," || word(s, p) == ")"
+    p[0] = start
+    p[1] = end
+    return direct
 }
 
 // The socket library privately represents the channel as mutable bytes.
@@ -1723,6 +1900,7 @@ fn descriptor(mut p: u64[]) {
 }
 
 fn localKind(t: u64) -> u64 {
+    if recordType(t - 1000000) || recordVector(t - 1000000) { return t - 1000000 }
     if t == 6 { return 4 }
     if t == 9 { return 8 }
     if t == 19 { return 18 }
@@ -1879,7 +2057,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     record = member(s, p, owner, callee, true)
     if enumType(record) {
         value = expr(s, mut p, 1)
-        verify(p, value, 1)
+        verify(s, p, value, 1)
         need(s, mut p, ")")
         pass = label(mut p)
         print("cmp x0, #" + text(p[record + 1]))
@@ -1916,7 +2094,8 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         if p[8179] != 0 && !exclusive(param) && take(s, mut p, "mut") {
             rejectAt(p, p[0], "borrow_mode", "remove mut for this argument")
         }
-        if exclusive(param) || collection(param) || sharedNumeric(param) || param == 9 || param == 19 || param == 24 {
+        if exclusive(param) || collection(param) || sharedNumeric(param) || param == 9 || param == 19 || param == 24 ||
+           (recordType(param) && namedRecord(s, mut p)) {
             borrow(s, mut p, base, n, callee)
         } else if callable(param) {
             p[12000 + 32 * p[8] + n] = 0
@@ -1943,6 +2122,10 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
             rejectAt(p, p[0], "arity", "too many arguments for " + callee)
         }
         reject(p, "expected )")
+    }
+    for i in 0..n {
+        if i >= 32 { break }
+        releaseRecord(mut p, p[12000 + 32 * p[8] + i])
     }
     // Darwin accepts eight register arguments. The compiler saves one
     // value per 16 bytes, the Apple ABI packs extra word arguments at 8.
@@ -2013,6 +2196,42 @@ fn viewData(mut p: u64[]) {
     print(direct + ":")
 }
 
+// Keep the successful path to a compare and a branch. A hosted
+// executable's cold stubs identify each index by its bundled offset.
+// Raw compiler units still use the per-function shared failure label.
+fn boundsBranch(mut p: u64[], start: u64) {
+    if p[8179] != 3 {
+        print("b.hs .Lbounds" + text(p[8183]))
+        p[8182] = 1
+        return
+    }
+    slot = constantSlot(1024) + p[8182]
+    if slot >= p.len { reject(p, "too many index checks in one function") }
+    offset = start - p[p[14] + 1]
+    p[slot] = offset
+    p[8182] = p[8182] + 1
+    print("b.hs .LboundsSite" + text(offset))
+}
+
+// A vector can grow or shrink during the RHS of an assignment. The
+// second lookup must reload the length and data, using the same site.
+fn vectorSlot(mut p: u64[], t: u64, start: u64, again: bool) {
+    if p[8179] == 3 {
+        print("ldr x2, [x0]")
+        print("cmp x1, x2")
+        if again { print("b.hs .LboundsSite" + text(start - p[p[14] + 1])) }
+        else { boundsBranch(mut p, start) }
+        print("ldr x0, [x0, #16]")
+        if t == 16 { print("add x0, x0, x1") }
+        else { print("add x0, x0, x1, lsl #3") }
+        return
+    }
+    if !again { print("str x1, [sp, #-16]!") }
+    if t == 16 { print("bl vc_byte_slot") }
+    else { print("bl vc_vector_slot") }
+    if !again { restore(1) }
+}
+
 fn index(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
     if t == 18 || t == 23 || (t != 2 && t != 14 && !ownerType(t)) { reject(p, "expected indexed value") }
@@ -2028,10 +2247,7 @@ fn index(s: string, mut p: u64[], binding: u64) {
     load(p, binding)
     if t == 13 || t == 17 { return }
     if collection(t) {
-        print("str x1, [sp, #-16]!")
-        if t == 16 { print("bl vc_byte_slot") }
-        else { print("bl vc_vector_slot") }
-        restore(1)
+        vectorSlot(mut p, t, start, false)
         return
     }
     if t == 8 && p[binding + 2] / 8 < p[6] && !writable(p, binding) {
@@ -2044,48 +2260,77 @@ fn index(s: string, mut p: u64[], binding: u64) {
             viewData(mut p)
         } else { print("ldur x2, [x0, #-8]") }
         print("cmp x1, x2")
-        print("b.hs .Lbounds" + text(p[8183]))
-        p[8182] = 1
+        boundsBranch(mut p, start)
         if t == 4 || t == 25 { print("add x0, x0, x1, lsl #3") }
         else if packedArray(t) { print("add x0, x0, x1, lsl #2") }
         else { print("add x0, x0, x1") }
     }
 }
 
+fn indexedRead(s: string, mut p: u64[], at: u64) -> u64 {
+    t = p[at + 1]
+    index(s, mut p, at)
+    p[8186] = ~0
+    if t == 13 || t == 17 { print("bl vc_get") }
+    else if t == 4 || t == 25 || (collection(t) && t != 16) { print("ldr x0, [x0]") }
+    else if packedArray(t) { print("ldr w0, [x0]") }
+    else { print("ldrb w0, [x0]") }
+    if recordVector(t) && word(s, p) != "." { snapshotRecord(p, elementType(t)) }
+    return elementType(t)
+}
+
 // Evaluate elements left-to-right, retaining one aligned stack slot per
-// byte until the length is known. Each use creates a distinct buffer.
-fn byteList(s: string, mut p: u64[]) {
+// item until the length is known. Numeric lists keep their byte checks.
+// Text lists own a stringVector of immutable string references.
+fn literalList(s: string, mut p: u64[]) -> u64 {
     start = p[0]
     n = 0
+    strings = false
     while !take(s, mut p, "]") {
-        if n == 4096 { reject(p, "byte list limit") }
-        if n > 0 { need(s, mut p, ",") }
+        if n == 4096 { reject(p, "list literal limit") }
+        if n > 0 {
+            need(s, mut p, ",")
+            if take(s, mut p, "]") { break }
+        }
+        item = p[0]
         t = expr(s, mut p, 1)
-        verify(p, t, 1)
-        print("cmp x0, #255")
-        print("bl vc_check_byte")
+        if n == 0 { strings = t == 2 }
+        if strings { verifyAt(s, p, item, t, 2) }
+        else {
+            verifyAt(s, p, item, t, 1)
+            if p[8186] != ~0 && p[8186] > 255 {
+                rejectAt(p, item, "invalid_constant", "a byte list needs values from 0 to 255. Use array(n) for u64 values")
+            }
+            print("cmp x0, #255")
+            print("bl vc_check_byte")
+        }
         save()
         n = n + 1
     }
-    reserveLocal(mut p, start, n, false)
+    if strings { reserveLocal(mut p, start, 24, true) }
+    else { reserveLocal(mut p, start, n, false) }
     print("movz x0, #" + text(n))
-    print("bl vc_bytes")
+    if strings {
+        print("bl vc_vector_capacity")
+        print("ldr x3, [x0, #16]")
+    } else { print("bl vc_bytes") }
     if n > 0 {
         loopStart = label(mut p)
         print("movz x2, #" + text(n))
+        if strings { print("str x2, [x0]") }
         print(loopStart + ":")
         restore(1)
         print("subs x2, x2, #1")
-        print("strb w1, [x0, x2]")
+        if strings { print("str x1, [x3, x2, lsl #3]") }
+        else { print("strb w1, [x0, x2]") }
         print("b.ne " + loopStart)
     }
+    if strings { return 12 }
+    return 8
 }
 
 fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
-    if take(s, mut p, "[") {
-        byteList(s, mut p)
-        return 8
-    }
+    if take(s, mut p, "[") { return literalList(s, mut p) }
     if take(s, mut p, "(") {
         inner = typedExpr(s, mut p, 1, expected)
         need(s, mut p, ")")
@@ -2101,7 +2346,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
             print("eor x0, x0, #0x8000000000000000")
             return 10
         }
-        if actual != 1 || p[8186] > (1 << 63) { verify(p, actual, 7) }
+        if actual != 1 || p[8186] > (1 << 63) { verify(s, p, actual, 7) }
         print("neg x0, x0")
         return 7
     }
@@ -2118,7 +2363,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
     }
     if take(s, mut p, "!") {
         inner = expr(s, mut p, 11)
-        verify(p, inner, 3)
+        verify(s, p, inner, 3)
         print("eor x0, x0, #1")
         return 3
     }
@@ -2153,6 +2398,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
                 direct = p[505] == start && pairResult(p, expected)
                 if direct { p[503] = p[0] }
                 checkedValue(s, mut p, expected - 16777216)
+                if valueVector(expected - 16777216) { copySequence(expected - 16777216) }
                 if direct {
                     if p[503] != ~0 { print("ldp x0, x1, [x0]") }
                     p[503] = 0
@@ -2177,7 +2423,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
     at = localAt(s, p, key, start)
     if at == 0 {
         entry = constant(s, p, owner, key)
-        if entry != 0 { return loadConstant(mut p, entry) }
+        if entry != 0 { return loadConstant(s, mut p, entry) }
     }
     if at == 0 && take(s, mut p, ".") {
         ownType = member(s, p, owner, key, true)
@@ -2185,7 +2431,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         dependency = imported(s, p, key)
         callee = name(s, mut p)
         entry = constant(s, p, dependency, callee)
-        if entry != 0 { return loadConstant(mut p, entry) }
+        if entry != 0 { return loadConstant(s, mut p, entry) }
         depType = member(s, p, dependency, callee, true)
         if enumType(depType) && take(s, mut p, ".") { return caseValue(s, mut p, depType) }
         need(s, mut p, "(")
@@ -2196,16 +2442,9 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
     }
     if at == 0 { rejectAt(p, start, "unknown_name", "unknown variable " + key) }
     t = p[at + 1]
-    if take(s, mut p, "[") {
-        index(s, mut p, at)
-        p[8186] = ~0
-        if t == 13 || t == 17 { print("bl vc_get") }
-        else if t == 4 || t == 25 || (collection(t) && t != 16) { print("ldr x0, [x0]") }
-        else if packedArray(t) { print("ldr w0, [x0]") }
-        else { print("ldrb w0, [x0]") }
-        return elementType(t)
-    }
+    if take(s, mut p, "[") { return indexedRead(s, mut p, at) }
     load(p, at)
+    if recordType(t) && word(s, p) != "." { snapshotRecord(p, t) }
     if pairResult(p, t) && p[1100 + p[at + 2] / 8] == 32 && word(s, p) == "." {
         // A field read cannot publish the pair. For a whole .value,
         // copy the words before it can outlive the private Result.
@@ -2249,6 +2488,8 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
             print(done + ":")
             print("ldr x0, [x0]")
             t = t - 16777216
+            if recordType(t) && word(s, p) != "." { snapshotRecord(p, t) }
+            if valueVector(t) && word(s, p) != "." { copySequence(t) }
         } else if take(s, mut p, ".") {
             if resultType(t) {
                 if take(s, mut p, "ok") {
@@ -2263,11 +2504,20 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
                     need(s, mut p, "value")
                     print("ldr x0, [x0]")
                     t = t - 16777216
+                    if recordType(t) && word(s, p) != "." { snapshotRecord(p, t) }
+                    if valueVector(t) && word(s, p) != "." { copySequence(t) }
                 }
             } else if recordType(t) {
                 t = loadField(s, mut p, t)
-                // A length read never hands a mutable alias to the caller.
-                if fieldSequence(t) && word(s, p) != "." { copySequence(t) }
+                if take(s, mut p, "[") {
+                    if !fieldSequence(t) && t != 2 && t != 14 { reject(p, "expected indexed field") }
+                    slot = sequenceSlot(mut p, t)
+                    t = indexedRead(s, mut p, slot)
+                    p[3] = p[3] - 1
+                } else if word(s, p) != "." {
+                    if fieldSequence(t) { copySequence(t) }
+                    if recordType(t) { snapshotRecord(p, t) }
+                }
             } else {
                 need(s, mut p, "len")
                 if collection(t) { print("ldr x0, [x0]") }
@@ -2453,7 +2703,7 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
         advance(s, mut p)
         rightStart = p[0]
         if priority < 3 {
-            verify(p, t, 3)
+            verify(s, p, t, 3)
             done = label(mut p)
             if priority == 1 { print("cbnz x0, " + done) }
             else { print("cbz x0, " + done) }
@@ -2461,6 +2711,7 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
             verifyAt(s, p, rightStart, right, 3)
             print(done + ":")
         } else {
+            leftLiteral = p[8186]
             right = simpleOperand(s, mut p, priority)
             if right == 0 {
                 if direct && word(s, p) == "text" { p[502] = rightStart }
@@ -2471,6 +2722,9 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
                 if direct && p[502] == ~0 { break }
                 print("mov x1, x0")
                 restore(0)
+            }
+            if t == 1 && right == 7 && op != "<<" && op != ">>" && leftLiteral < (1 << 63) {
+                t = 7
             }
             if t == 7 && right == 1 && op != "<<" && op != ">>" && p[8186] < (1 << 63) {
                 right = 7
@@ -2565,7 +2819,7 @@ fn flow(s: string, mut p: u64[], loop: bool) -> bool {
     if loop { p[12] = p[2] }
     print(head + ":")
     t = expr(s, mut p, 1)
-    verify(p, t, 3)
+    verify(s, p, t, 3)
     print("cbz x0, " + tail)
     outer = p[8184]
     if loop { p[8184] = p[3] }
@@ -2663,10 +2917,24 @@ fn privateUses(s: string, mut p: u64[], key: string, digits: bool, pair: bool) -
 
 fn replaceField(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
-    if !recordType(t) || p[binding + 2] / 8 < p[6] { reject(p, "expected local record") }
+    if !recordType(t) { reject(p, "expected local record") }
+    if !canChange(p, binding) {
+        rejectAt(p, p[0], "read_only", "cannot change a field of a shared record. Pass the record with mut")
+    }
     key = name(s, mut p)
     at = find(s, p, key, t + 2, p[t + 1], 2)
     if at == 0 { reject(p, "unknown field") }
+    if take(s, mut p, "[") {
+        if !fieldSequence(p[at + 1]) { reject(p, "expected an array or vector field") }
+        load(p, binding)
+        print("ldr x0, [x0, #" + text((at - t - 2) * 4) + "]")
+        target = sequenceSlot(mut p, p[at + 1])
+        reserveRecord(mut p, binding)
+        assignIndex(s, mut p, target, p[0])
+        releaseRecord(mut p, binding)
+        p[3] = p[3] - 1
+        return
+    }
     if take(s, mut p, ".") {
         inner = p[at + 1]
         if !recordType(inner) { reject(p, "expected nested record") }
@@ -2681,7 +2949,7 @@ fn replaceField(s: string, mut p: u64[], binding: u64) {
         checkedValue(s, mut p, p[at + 1])
         copySequence(p[at + 1])
     }
-    if p[1100 + p[binding + 2] / 8] != 0 {
+    if p[recordFlag(t)] != 0 || p[1100 + p[binding + 2] / 8] != 0 {
         print("ldr x1, [x29, #" + text(p[binding + 2]) + "]")
         print("str x0, [x1, #" + text((at - t - 2) * 4) + "]")
     } else {
@@ -2694,7 +2962,7 @@ fn standaloneCall(s: string, mut p: u64[], owner: u64, key: string, start: u64) 
     called = call(s, mut p, owner, key, start)
     if called == 18 { reject(p, "bind the socket owner") }
     if called == 23 { reject(p, "bind the reactor owner") }
-    if isArray(called) { reject(p, "bind the owned buffer") }
+    if fieldSequence(called) { reject(p, "bind the owned buffer") }
     if resultType(called) && word(s, p) != "?" {
         rejectAt(p, start, "unused_result", "handle the Result or propagate it with ?")
     }
@@ -2738,6 +3006,55 @@ fn prefixedNumber(n: u64) {
     }
 }
 
+fn assignIndex(s: string, mut p: u64[], binding: u64, start: u64) {
+    if !writable(p, binding) {
+        rejectAt(p, start, "read_only", "array is not writable")
+    }
+    if table(p[binding + 1]) { reject(p, "use swapRow for table elements") }
+    scoped = false
+    if p[binding + 1] == 13 {
+        item = find(s, p, word(s, p), 16, p[3], 3)
+        scoped = item != 0 && p[item + 1] == 2 && p[1100 + p[item + 2] / 8] != 0
+    }
+    indexStart = p[0]
+    index(s, mut p, binding)
+    if p[binding + 1] == 13 || p[binding + 1] == 17 {
+        print("mov x0, x1")
+        save()
+        need(s, mut p, "=")
+        item = expr(s, mut p, 1)
+        verify(s, p, item, 1)
+        print("mov x2, x0")
+        restore(1)
+        load(p, binding)
+        if scoped { print("bl vc_set_local") }
+        else { print("bl vc_set") }
+        return
+    }
+    // A nested call on the RHS can grow the vector. Preserve the
+    // checked index, then resolve the slot in the latest allocation.
+    if collection(p[binding + 1]) { print("mov x0, x1") }
+    save()
+    need(s, mut p, "=")
+    right = p[0]
+    value = expr(s, mut p, 1)
+    verifyAt(s, p, right, value, elementType(p[binding + 1]))
+    restore(1)
+    if collection(p[binding + 1]) {
+        save()
+        load(p, binding)
+        vectorSlot(mut p, p[binding + 1], indexStart, true)
+        print("mov x1, x0")
+        restore(0)
+    }
+    if p[binding + 1] == 8 || p[binding + 1] == 16 {
+        print("bl vc_check_byte")
+        print("strb w0, [x1]")
+    }
+    else if packedArray(p[binding + 1]) { print("str w0, [x1]") }
+    else { print("str x0, [x1]") }
+}
+
 fn action(s: string, mut p: u64[]) {
     start = p[0]
     key = name(s, mut p)
@@ -2760,52 +3077,7 @@ fn action(s: string, mut p: u64[]) {
     }
     binding = localAt(s, p, key, start)
     if take(s, mut p, "[") {
-        if !writable(p, binding) {
-            rejectAt(p, start, "read_only", "array is not writable")
-        }
-        if table(p[binding + 1]) { reject(p, "use swapRow for table elements") }
-        scoped = false
-        if p[binding + 1] == 13 {
-            item = find(s, p, word(s, p), 16, p[3], 3)
-            scoped = item != 0 && p[item + 1] == 2 && p[1100 + p[item + 2] / 8] != 0
-        }
-        index(s, mut p, binding)
-        if p[binding + 1] == 13 || p[binding + 1] == 17 {
-            print("mov x0, x1")
-            save()
-            need(s, mut p, "=")
-            item = expr(s, mut p, 1)
-            verify(p, item, 1)
-            print("mov x2, x0")
-            restore(1)
-            load(p, binding)
-            if scoped { print("bl vc_set_local") }
-            else { print("bl vc_set") }
-            return
-        }
-        // A nested call on the RHS can grow the vector. Preserve the
-        // checked index, then resolve the slot in the latest allocation.
-        if collection(p[binding + 1]) { print("mov x0, x1") }
-        save()
-        need(s, mut p, "=")
-        right = p[0]
-        value = expr(s, mut p, 1)
-        verifyAt(s, p, right, value, elementType(p[binding + 1]))
-        restore(1)
-        if collection(p[binding + 1]) {
-            save()
-            load(p, binding)
-            if p[binding + 1] == 16 { print("bl vc_byte_slot") }
-            else { print("bl vc_vector_slot") }
-            print("mov x1, x0")
-            restore(0)
-        }
-        if p[binding + 1] == 8 || p[binding + 1] == 16 {
-            print("bl vc_check_byte")
-            print("strb w0, [x1]")
-        }
-        else if packedArray(p[binding + 1]) { print("str w0, [x1]") }
-        else { print("str x0, [x1]") }
+        assignIndex(s, mut p, binding, start)
         return
     }
     need(s, mut p, "=")
@@ -2926,20 +3198,71 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
     need(s, mut p, "in")
     // A named sequence is evaluated once. An argument like data[i]..end
     // starts a range, so require a brace after the sequence name.
+    base = p[3]
     start = p[0]
     end = p[1]
     source = local(s, p, word(s, p))
+    owner = source
     if source != 0 {
         advance(s, mut p)
+        if recordType(p[source + 1]) && take(s, mut p, ".") {
+            fieldStart = p[0]
+            fieldEnd = p[1]
+            advance(s, mut p)
+            if word(s, p) == "{" {
+                if changing && !canChange(p, source) {
+                    rejectAt(p, fieldStart, "read_only", "cannot change a field of a shared record")
+                }
+                p[0] = fieldStart
+                p[1] = fieldEnd
+                load(p, source)
+                kind = loadField(s, mut p, p[source + 1])
+                source = sequenceSlot(mut p, kind)
+            }
+        }
         if word(s, p) != "{" {
             source = 0
+            owner = 0
             p[0] = start
             p[1] = end
+        }
+    } else {
+        entry = constant(s, p, p[14], word(s, p))
+        if entry != 0 {
+            kind = p[constantType(entry)]
+            advance(s, mut p)
+            if (numericTable(kind) || kind == 2) && word(s, p) == "{" {
+                if changing { rejectAt(p, start, "read_only", "a constant cannot be changed") }
+                address(".Lconstant" + text(p[entry + 2]), p[8177] != 0)
+                source = sequenceSlot(mut p, kind)
+            } else {
+                p[0] = start
+                p[1] = end
+            }
+        }
+    }
+    // A literal or a returned sequence is evaluated exactly once. Its
+    // hidden owner remains rooted until the loop finishes. Never turn
+    // a parenthesized local or a table row into an untracked loan.
+    first = 0
+    if source == 0 {
+        initial = word(s, p)
+        ref = local(s, p, initial)
+        first = expr(s, mut p, 1)
+        if word(s, p) == "{" {
+            if changing { rejectAt(p, start, "read_only", "mutable iteration needs a named owner") }
+            if initial == "(" || (ref != 0 && !callable(p[ref + 1]) && !resultType(p[ref + 1])) {
+                rejectAt(p, start, "borrow_conflict", "bind the loop source to a named owner")
+            }
+            source = sequenceSlot(mut p, first)
         }
     }
     sequence = 0
     if source != 0 { sequence = p[source + 1] }
-    packed = sequence == 11 || sequence == 12 || sequence == 16
+    packed = sequence == 11 || sequence == 12 || sequence == 16 || recordVector(sequence)
+    if changing && recordVector(sequence) {
+        rejectAt(p, loopStart, "read_only", "replace a record by index outside iteration")
+    }
     if changing && sequence == 12 {
         rejectAt(p, loopStart, "read_only", "replace a string by index outside iteration")
     }
@@ -2948,13 +3271,12 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
     }
     hidden = p[0]
     if source == 0 {
-        first = expr(s, mut p, 1)
-        verify(p, first, 1)
+        verify(s, p, first, 1)
         save()
         hidden = p[0]
         need(s, mut p, "..")
         limit = expr(s, mut p, 1)
-        verify(p, limit, 1)
+        verify(s, p, limit, 1)
     } else {
         if !packed && !isArray(sequence) && sequence != 14 && sequence != 2 { reject(p, "expected sequence") }
         print("mov x0, #0")
@@ -2966,7 +3288,6 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
         if packed { print("ldr x0, [x0]") }
         else { print("ldur x0, [x0, #-8]") }
     }
-    base = p[3]
     stop = addLocal(mut p, hidden, 1)
     store(p, stop)
     restore(0)
@@ -3019,8 +3340,8 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
     // A nested shared loop must restore the outer loan on every exit.
     // Compiler-generated element loads and stores still use the owner.
     previousLoan = 0
-    if source != 0 {
-        entry = 9376 + p[source + 2] / 8
+    if owner != 0 {
+        entry = 9376 + p[owner + 2] / 8
         previousLoan = p[entry]
         if changing { p[entry] = 2 }
         else { p[entry] = 1 }
@@ -3029,7 +3350,7 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
     p[8184] = p[3]
     block(s, mut p)
     p[8184] = outer
-    if source != 0 { p[9376 + p[source + 2] / 8] = previousLoan }
+    if owner != 0 { p[9376 + p[owner + 2] / 8] = previousLoan }
     print(step + ":")
     load(p, counter)
     print("add x0, x0, #1")
@@ -3188,20 +3509,20 @@ fn block(s: string, mut p: u64[]) -> bool {
             print("b .Lcore" + text(p[13]))
         }
         else if take(s, mut p, "return") {
-            if isArray(p[5]) && take(s, mut p, "move") {
+            if fieldSequence(p[5]) && take(s, mut p, "move") {
                 sourceStart = p[0]
                 key = name(s, mut p)
                 at = localAt(s, p, key, sourceStart)
                 if !writable(p, at) || p[at + 2] / 8 < p[6] || p[1100 + p[at + 2] / 8] != 0 {
                     reject(p, "expected owned buffer")
                 }
-                verify(p, p[at + 1], p[5])
+                verify(s, p, p[at + 1], p[5])
                 load(p, at)
             } else if p[5] != 0 {
-                if isArray(p[5]) {
+                if fieldSequence(p[5]) {
                     first = word(s, p)
                     ref = local(s, p, first)
-                    if first.len == 0 || !letter(first[0]) || first == "bytes" ||
+                    if first.len == 0 || (!letter(first[0]) && !(first == "[" && p[5] == 12)) || first == "bytes" ||
                        (ref != 0 && !callable(p[ref + 1]) && !recordType(p[ref + 1]) &&
                         !resultType(p[ref + 1])) { reject(p, "expected owned return") }
                 }
@@ -3286,6 +3607,7 @@ fn fields(s: string, mut p: u64[], emit: bool) {
             width = width + p[t + 1]
         } else {
             if !plain(t) && !fieldSequence(t) { reject(p, "expected a value, array or vector field") }
+            if fieldSequence(t) { p[recordFlag(base)] = 1 }
             width = width + 1
         }
         if nested && width > 32 { reject(p, "nested record exceeds 32 words") }
@@ -3475,7 +3797,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if writable { p[9] = p[9] | (1 << n) }
         // Preserve the signature layout shared with callbacks and native
         // adapters. Only scalar values may follow the 32 loan slots.
-        param = paramKind(p, t, writable)
+        param = paramKind(mut p, t, writable)
         if n < 32 {
             p[base + 3 + n] = param
         } else {
@@ -3496,7 +3818,9 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if native && !nativeKind(result, 1) {
             rejectAt(p, start, "extern_type", "external calls may return u64, i64, an owned string, u8[], Result, Result<u64> or nothing")
         }
-        if collection(result) { rejectAt(p, resultStart, "buffer_escape", "cannot return a collection. Fill a mut parameter instead") }
+        if collection(result) && !valueVector(result) {
+            rejectAt(p, resultStart, "buffer_escape", "cannot return this collection. Fill a mut parameter instead")
+        }
         if callable(result) { reject(p, "cannot return a callback") }
     }
     p[5] = result
@@ -3574,7 +3898,14 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if result != 0 { reject(p, "expected a final return") }
         finish()
     }
-    if p[8182] != 0 {
+    if p[8179] == 3 {
+        for i in 0..p[8182] {
+            tag = text(p[constantSlot(1024) + i])
+            print(".LboundsSite" + tag + ":")
+            address(".LindexMessage" + tag, p[8177] != 0)
+            print("b .Klocated_index")
+        }
+    } else if p[8182] != 0 {
         // Only the unconditional branch must span the whole text segment.
         print(".Lbounds" + text(base) + ":")
         print("b .Kbad_index")
@@ -3611,12 +3942,77 @@ fn constant(s: string, p: u64[], owner: u64, key: string) -> u64 {
 fn constantSlot(i: u64) -> u64 { return 365072 + 4 * i }
 fn constantType(entry: u64) -> u64 { return entry + 3 }
 
-fn loadConstant(mut p: u64[], entry: u64) -> u64 {
+// A constant table uses the normal length-prefixed word layout, but
+// its storage is immutable. Indexing and length reads need no copy.
+fn numericTable(t: u64) -> bool { return t == 4 || t == 25 }
+
+fn loadConstant(s: string, mut p: u64[], entry: u64) -> u64 {
     t = p[constantType(entry)]
     value = p[entry+2]
     if t == 1 { p[8186] = magnitude(value) }
-    if t == 2 { address(".Lconstant" + text(value), p[8177] != 0) }
-    else { loadNumber(value, "x0") }
+    if t == 2 || numericTable(t) {
+        if take(s, mut p, "[") {
+            start = p[0]
+            actual = expr(s, mut p, 1)
+            verifyAt(s, p, start, actual, 1)
+            need(s, mut p, "]")
+            print("mov x1, x0")
+            address(".Lconstant" + text(value), p[8177] != 0)
+            print("ldur x2, [x0, #-8]")
+            print("cmp x1, x2")
+            boundsBranch(mut p, start)
+            p[8186] = ~0
+            if t == 2 {
+                print("add x0, x0, x1")
+                print("ldrb w0, [x0]")
+            } else { print("ldr x0, [x0, x1, lsl #3]") }
+            return elementType(t)
+        }
+        address(".Lconstant" + text(value), p[8177] != 0)
+        if numericTable(t) && word(s, p) != "." { print("bl vc_array_clone") }
+    } else { loadNumber(value, "x0") }
+    return t
+}
+
+// Constant lists infer their element type from the first literal.
+// Never silently narrow an integer to a byte or round it to a float.
+fn readTable(s: string, mut p: u64[], pos: u64, emit: bool) -> u64 {
+    values = vector()
+    t = 0
+    while !take(s, mut p, "]") {
+        start = p[0]
+        negative = take(s, mut p, "-")
+        value = word(s, p)
+        if value.len == 0 || !digit(value[0]) { rejectAt(p, start, "constant_value", "expected a numeric literal") }
+        advance(s, mut p)
+        item = 4
+        bits = 0
+        if isDecimal(value) {
+            item = 25
+            bits = floatLiteral(p, value)
+            if negative { bits = bits ^ (1 << 63) }
+        } else {
+            if negative { rejectAt(p, start, "constant_value", "expected an unsigned integer or a decimal fraction") }
+            bits = integer(value)
+        }
+        if t != 0 && t != item { rejectAt(p, start, "type_mismatch", "use all u64 or all f64 literals in a constant table") }
+        t = item
+        if emit { push(mut values, bits) }
+        if !take(s, mut p, ",") {
+            need(s, mut p, "]")
+            break
+        }
+    }
+    if t == 0 { rejectAt(p, pos, "constant_value", "a constant table needs at least one number") }
+    if emit {
+        if p[8177] != 0 { print(".section __TEXT,__const") }
+        else { print(".section .rodata") }
+        print(".p2align 3")
+        print(".quad " + text(values.len))
+        print(".Lconstant" + text(pos) + ":")
+        for bits in values { print(".quad " + text(bits)) }
+        print(".text")
+    }
     return t
 }
 
@@ -3635,7 +4031,10 @@ fn readConstant(s: string, mut p: u64[], owner: u64, emit: bool) {
     advance(s, mut p)
     t = 1
     bits = 0
-    if digit(value[0]) || value[0] == 39 {
+    if value == "[" {
+        t = readTable(s, mut p, pos, emit)
+        bits = pos
+    } else if digit(value[0]) || value[0] == 39 {
         if isDecimal(value) {
             t = 10
             bits = floatLiteral(p, value)
@@ -3746,9 +4145,56 @@ fn visit(s: string, mut p: u64[], owner: u64) {
 fn issue(path: string, data: u8[], offset: u64, message: string) {
     mode = arg(1)
     if mode == "--darwin" { mode = arg(2) }
-    if mode == "--inspect-json" || mode == "--check-json" { fail("issue " + text(offset) + " syntax_error " + message) }
+    if mode == "--located" || mode == "--mapped" || mode == "--inspect-json" || mode == "--check-json" { fail("issue " + text(offset) + " syntax_error " + message) }
     pos = position.vela_position(data, 0, offset, 1, 1)
     fail(path + ":" + text(pos.line) + ":" + text(pos.column) + " " + message)
+}
+
+// Shared parser error numbers are internal. Explain what belongs at the
+// offending token while the grammar context is still available.
+fn expectedSymbol(mark: u64) -> string {
+    if mark == ('f' | ('n' << 8)) { return "expected 'fn' after 'extern'" }
+    if mark == ('i' | ('n' << 8)) { return "expected 'in' after the loop variable" }
+    marks = "{}()[]:=>,"
+    for i in 0..marks.len {
+        if mark == marks[i] { return "expected '" + piece(marks, i, i+1) + "'" }
+    }
+    return "unexpected token"
+}
+
+fn declarationError(problem: u64) -> string {
+    if problem == 1 { return "expected an identifier" }
+    if problem == 2 { return "expected a module name on the import line" }
+    if problem == 3 { return "expected a newline after the module name" }
+    if problem == 4 { return "imports must precede declarations" }
+    if problem == 5 { return "expected a declaration" }
+    if problem == 6 { return "the name 'len' is reserved" }
+    if problem == 7 { return "expected a comma, newline or '}' after the field" }
+    if problem == 8 { return "expected a newline after the external declaration" }
+    if problem == 9 { return "cannot nest Result inside Result" }
+    if problem == 10 { return "unsupported Result payload type" }
+    if problem == 11 { return "expected a comma, newline or '}' after the enum case" }
+    return expectedSymbol(problem)
+}
+
+fn syntaxError(problem: u64, detail: u64) -> string {
+    if problem == 1 { return expectedSymbol(detail) }
+    if problem == 2 { return "expected an identifier" }
+    if problem == 3 { return "expected an expression" }
+    if problem == 4 { return "expected a newline or '}' after the statement" }
+    if problem == 5 { return "statements nested too deeply" }
+    if problem == 6 { return "expression nested too deeply" }
+    if problem == 7 { return "cannot nest a closure inside another closure" }
+    if problem == 8 { return "a range loop cannot use mut" }
+    if problem == 9 { return "bind the collection to a local name before iterating" }
+    if problem == 10 { return "expected a variable, index or field on the left of '='" }
+    if problem == 11 { return "invalid literal" }
+    if problem == 12 { return "invalid parser input or insufficient space for syntax nodes" }
+    if problem == 13 { return "expected a newline or '}' after the match arm" }
+    if problem == 14 { return "the else arm must come last" }
+    if problem == 15 { return "use the case name without its enum in a match arm" }
+    if problem == 16 { return "expected a newline after the constant" }
+    return "invalid syntax"
 }
 
 fn parseSource(path: string, input: string) {
@@ -3761,24 +4207,24 @@ fn parseSource(path: string, input: string) {
     tokens = array(batch.words)
     for i in 0..batch.words { tokens[i] = scratch[i] }
     header = array(batch.words / 2 + 4)
-    state = array(8)
+    state = array(9)
     state[1] = 1
     nodes = array(5 * batch.words + 15)
     decoded = heap(input.len)
     imports = true
     while true {
-        entry = declarations.vela_parse_declaration(data, tokens, state[0], imports, mut header)
+        entry = declarations.parseDeclaration(data, tokens, state[0], imports, mut header, true)
         if entry.problem != 0 {
-            issue(path, data, syntax.offsetAt(tokens, entry.next), "invalid declaration " + text(entry.problem))
+            issue(path, data, syntax.offsetAt(tokens, entry.next), declarationError(entry.problem))
         }
         if header[0] == 0 { break }
         state[0] = entry.next
         if header[0] == 1 { continue }
         imports = false
         if header[0] == 3 || header[0] == 5 {
-            root = syntax.vela_parse_syntax(data, tokens, mut nodes, mut decoded, mut state, header[0] == 5)
-            if root == 0 {
-                issue(path, data, syntax.offsetAt(tokens, state[0]), "invalid syntax " + text(state[5]))
+            valid = syntax.vela_check_syntax(data, tokens, mut nodes, mut decoded, mut state, header[0] == 5)
+            if !valid {
+                issue(path, data, syntax.offsetAt(tokens, state[0]), syntaxError(state[5], state[6]))
             }
         }
     }
@@ -3791,14 +4237,21 @@ fn main() { compile() }
 fn sourceText(path: string) -> Result { return success(readFile(path)?) }
 
 fn compile() {
-    // Function bodies with their extra scalar argument types, then constants.
-    p = array(constantSlot(1024))
+    // After constants reserve at most one check per declaration token.
+    located = arg(1) == "--located" || (arg(1) == "--darwin" && arg(2) == "--located")
+    extra = 0
+    if located { extra = 32768 }
+    p = array(constantSlot(1024) + extra)
     s = ""
     first = 1
     if arg(1) == "--darwin" {
         p[8177] = 1
         first = 2
     }
+    // --mapped requests offsets for the loader independently of what
+    // this command may emit or link. It never enables inspection mode.
+    mapped = arg(first) == "--mapped"
+    if mapped || located { first = first + 1 }
     mode = arg(first)
     // A tool can reuse another executable as a module. Only the root
     // main owns vc_main. User projects still reject imported main.
@@ -3836,6 +4289,8 @@ fn compile() {
         first = first + 1
         p[8189] = 1
     }
+    if mapped { p[8179] = 2 }
+    if located { p[8179] = 3 }
     manifest = ""
     if p[8176] == 1 && arg(first) == "--reuse" {
         manifest = arg(first + 1)
@@ -3888,5 +4343,5 @@ fn compile() {
         rejectAt(p, p[external], "check", "unsupported external declaration")
     }
     if mode == "--test-plan" && p[15] == 1 { print("// test-input " + testDigest(src, mut p)) }
-    if p[8179] != 0 { print("{\"ok\":true,\"functions\":" + text(p[4]) + "}") }
+    if p[8179] == 1 { print("{\"ok\":true,\"functions\":" + text(p[4]) + "}") }
 }
