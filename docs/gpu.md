@@ -169,7 +169,7 @@ A group of steps prints one `batch` line with the number of steps and dispatches
 
 A worker process prints one fallback with `reason=fork` for each loop it meets. It prints a summary only if it fails. A program that leaves through `linuxsys.osExit` prints none.
 
-Without `VELA_GPU`, a loop waits for its shader only for a fraction of the time that the CPU would need. A short program such as the example above can therefore end without using the device.
+Without `VELA_GPU`, a loop waits for its shader for as long as the CPU is estimated to need for the loop. If the shader is still not ready, the loop runs on the CPU, so it takes clearly longer than with `VELA_GPU=off`. This repeats with every loop until the shader is ready. A short program such as the example above can therefore end without using the device.
 
 ## What a dispatch costs
 
@@ -196,7 +196,7 @@ python3 -B bench/gpu/run.py --json .build/gpu.json
 
 `--check` builds everything and compares checksums without timing. The full run reports three measurements from separate processes and never combines them.
 
-- **Cold start** is a whole process, once with a shader that macOS has never compiled and once with the cached shader.
+- **Cold start** is a whole process, once without a compiled shader in the cache of macOS and once with it.
 - **Warm** is one repetition in a process that is already running. Elapsed time and device time are listed separately.
 - **Complete** is a whole process with start, input, copies, work and output. Some workloads add large sizes that keep one CPU core busy for seconds. They are measured only this way.
 
