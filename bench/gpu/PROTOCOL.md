@@ -1,6 +1,6 @@
 # Worker protocol
 
-Every implementation of a workload is a program that the [runner](run.py) starts and reads in the same way. The runner never trusts a time without a matching checksum, and never counts a GPU time without evidence of the dispatch.
+Every implementation of a workload is a program that the [runner](run.py) starts and reads in the same way. The runner never trusts a time without a matching checksum, and never counts a GPU time without evidence of the dispatch. The [results](../results/v0.9-mac-gpu/README.md) show what it measured on an M4 Pro.
 
 ## Files
 
@@ -135,6 +135,8 @@ python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/gpu-plan.json -
 python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/gpu-plan.json --json .build/gpu-parts --again
 python3 -B bench/gpu/report.py .build/gpu-parts/*.json
 ```
+
+`report.py --short` prints only the outcome at the largest sizes and the wins and losses over all of them. Pass it one file per domain. Published samples are lists of such parts in one compressed file, and `report.py` reads them like the parts.
 
 A part that already has a report is skipped, so the second command continues after an interruption. `--part 7` measures only that part. The third command, with `--again`, repeats the cases beyond a [limit](#limits) after the last part. Run a second time, it only reports. Without parts, the runner does this at the end by itself.
 

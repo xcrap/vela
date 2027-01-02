@@ -2,6 +2,7 @@
 """Check the GPU runner with fake workers. Nothing here measures anything."""
 import contextlib
 import fcntl
+import gzip
 import io
 import json
 import os
@@ -869,6 +870,44 @@ class ClockTables(Workers):
         found = counted(**{"vela": (4, 4, 2), "rust_1:by": (4, 4, 2), "blood": (4, 4, 2), "blood:by": (4, 4, 2), "metal_batch": (4, 4, 2)})
         text = report.clock_table(self.report({"size": 8, "large": True, "omitted": {}, "checksum": 1, "complete": found}))
         self.assertRegex(text[0], r"vela \| rust-1 alt \| blood \| blood alt \| metal-batch")
+
+
+class ShortTables(Workers):
+    """The tables for readers who want the outcome."""
+
+    def made(self, **programs):
+        runs = [{"program": name.replace("_", "-"), "round": number, "position": 0, "load": 1, "process_ns": ms * 1000000 + number,
+                 "samples": [{"wall_ns": ms * 1000, "gpu_ns": 900 * (name == "vela_auto"), "mhz": 338, "steady": True}]}
+                for number in range(9) for name, ms in programs.items()]
+        rows = [{"size": size, "large": False, "omitted": {}, "checksum": 1, "complete": runs} for size in (8, 16)]
+        return {"domains": {"matrix": {"workloads": [{"workload": "multiply", "rows": rows}]}}}
+
+    def test_each_group_is_judged_by_its_fastest_program(self):
+        made = self.made(vela_auto=40, vela=80, rust_1=60, blood=50, rust_14=20, **{"rust_14:byRows": 10})
+        self.assertEqual(report.tally(made, "complete", "vela-auto"),
+                         {"ordinary Vela": (2, 0, 0), "best on one thread": (2, 0, 0), "Rust on all cores": (0, 2, 0)})
+        line = report.short_table(made, "complete", "vela-auto")[-1]
+        self.assertEqual([cell.strip() for cell in line.strip("|").split("|")],
+                         ["matrix/multiply", "16", "40", "2 W", "1.25 W", "0.25 L", "338 MHz"])
+
+    def test_a_loop_that_stayed_on_the_cpu_has_no_gpu_clock(self):
+        made = self.made(vela_auto=40, vela=40)
+        for run_ in made["domains"]["matrix"]["workloads"][0]["rows"][1]["complete"]:
+            run_["samples"][0]["gpu_ns"] = 0
+        self.assertIn(" CPU |", report.short_table(made, "complete", "vela-auto")[-1])
+
+    def test_an_unusable_size_counts_nowhere(self):
+        made = self.made(vela_auto=40, vela=80)
+        made["domains"]["matrix"]["workloads"][0]["rows"][1]["unequal"] = {"complete": "clock"}
+        self.assertEqual(report.tally(made, "complete", "vela-auto")["ordinary Vela"], (1, 0, 0))
+        self.assertIn("|    8 |", report.short_table(made, "complete", "vela-auto")[-1])
+
+    def test_published_samples_are_a_compressed_list_of_parts(self):
+        path = self.tmp / "samples.json.gz"
+        path.write_bytes(gzip.compress(b'[{"kind": 1}, {"kind": 2}]'))
+        self.assertEqual(report.read(path), [{"kind": 1}, {"kind": 2}])
+        path.write_text('{"kind": 1}')
+        self.assertEqual(report.read(path), [{"kind": 1}])
 
 
 class FirstLoops(Workers):
