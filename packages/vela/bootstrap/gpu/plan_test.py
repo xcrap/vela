@@ -730,6 +730,7 @@ class Linear(Case):
     def compare(self, loops):
         """The marks of loops and the numbers of turns in their CPU code."""
         text = "const K = 6364136223846793005\nfn three(a: u64) -> u64 { return a * 3 }\n"
+        text += "fn long(a: u64) -> u64 {\nx = a\nfor k in 0..40000 { x = x / 3 + k }\nreturn x\n}\n"
         for i, loop in enumerate(loops):
             text += (f"fn body{i}(mut x: u64[], m: u64, h: i64, c: u32) {{\nfor i in 0..x.len {{\np = x[i]\nt = p\nu = p + 1\ns = i64(p)\n"
                      f"{loop}\nx[i] = t + u + u64(s)\n}}\n}}\n")
@@ -788,6 +789,8 @@ class Linear(Case):
             "for j in 0..100 { t = t * 3 + p }": (3, 7),
             "for j in 3..u64(h) { t = t * 3 + p }": (3, 8),
             "if p > 3 { for j in 0..m { t = t * 3 + p } }": (3, 9),
+            # More operations outside than the flags can hold.
+            "t = long(p)\n for j in 0..m { t = t * 3 + p }": (0, 0),
             "for j in 0..m { t = t * 3 + p }\n for j in 0..m { u = u * 3 + 1 }": (0, 0),
             "for j in 0..m { for k in 0..m { t = t * 3 + p } }": (0, 0),
             "for j in 0..m { t = t * 3 + p }\n for j in 0..m { u = u ^ t }": (0, 0),
