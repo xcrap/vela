@@ -810,9 +810,7 @@ fn element(words: stringVector, b: u64[], mut v: u64[], mut q: u64[], mut out: b
     r = ranges.whole(t)
     form = narrowForm(t, ranges.holdsBytes(b, g))
     if ranges.holdsBytes(b, g) { r = ranges.Range(0, 255) }
-    place = at
-    if values.hidesShort() { place = values.hidden(mut q, at) }
-    code = values.nameOf(words, b, g) + "[" + place + "]"
+    code = values.nameOf(words, b, g) + "[" + values.hidden(mut q, at) + "]"
     if t == 25 && v[2*x+8] & 2 != 0 {
         form = ranges.isFloat()
         code = "vela_kept(" + code + ", low)"

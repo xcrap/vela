@@ -69,7 +69,7 @@ def operations():
 
 
 HEAD = "kernel void vela_k0(constant ulong *args [[buffer(0)]], device uint *v_a [[buffer(2)]], uint at [[thread_position_in_grid]])\n{\n"
-NAMES = "    const ulong v_n = args[1];\n    const long v_s = long(args[2]);\n    const uint v_q = uint(args[3]);\n    const float v_x = 1.5f;\n    ulong v_t = 0ul;\n"
+NAMES = "    const ulong v_n = args[1];\n    const long v_s = long(args[2]);\n    const uint v_q = uint(args[3]);\n    const float v_x = 1.5f;\n    const uint zero = uint(args[4]);\n    ulong v_t = 0ul;\n"
 HELPERS = ("#include <metal_stdlib>\n" + "template <typename T> static T vela_divide(T a, T b) { return a / b; }\n"
            "static long vela_divide(long a, long b) { return b == -1 ? 0l : a / b; }\nstatic ulong vela_ulong(uint bits) { return 0; }\n")
 
@@ -80,25 +80,25 @@ class Reader(unittest.TestCase):
         return undefined.problems(HELPERS + HEAD + NAMES + f"    {line}\n}}\n")
 
     def test_accepted(self):
-        for line in ("v_t = v_n << (v_t & 63ul);", "v_t = v_n >> 63;", "v_a[at] = v_q << (v_n & 31ul);", "v_a[3] = v_a[v_a[3]] >> 31;",
+        for line in ("v_t = v_n << (v_t & 63ul);", "v_t = v_n >> 63;", "v_a[at ^ zero] = v_q << (v_n & 31ul);", "v_a[3] = v_a[v_a[3] ^ zero] >> 31;",
                      "v_t = ulong(v_s >> (v_n & 63ul));", "v_t = ulong(v_s) * ulong(v_s) - 5ul;", "v_t = ulong(vela_divide(v_s, -1l));",
-                     "v_t = ulong(v_s / 3l);", "v_a[at] = vela_divide(v_q, v_a[at]);", "v_t = vela_ulong(as_type<uint>(v_x));", "v_t = v_n % 7ul;",
+                     "v_t = ulong(v_s / 3l);", "v_a[at ^ zero] = vela_divide(v_q, v_a[at ^ zero]);", "v_t = vela_ulong(as_type<uint>(v_x));", "v_t = v_n % 7ul;",
                      "if (v_s > -3l && !(v_x < -v_x)) { v_t = 0ul - ulong(v_s); } else { return; }", "const long v_y = long(0x8000000000000000ul);",
                      "for (ulong v_j = 0, end1 = v_n; v_j < end1; v_j++) { if (v_j == 3ul) { continue; } v_t = v_t ^ v_j; }",
-                     "v_a[at] = 4294967295u - v_q;", "v_t = ulong(-9223372036854775807l);"):
+                     "v_a[at ^ zero] = 4294967295u - v_q;", "v_t = ulong(-9223372036854775807l);"):
             with self.subTest(line):
                 self.assertEqual(self.problems(line), [])
 
     def test_refused(self):
         for line, what in {
                 "v_t = v_n << v_t;": "64 bits", "v_t = v_n >> 64;": "64 bits", "v_t = v_n << (v_t & 127ul);": "64 bits", "v_t = v_n << (v_t | 63ul);": "64 bits",
-                "v_a[at] = v_q << (v_n & 63ul);": "32 bits", "v_a[at] = v_a[at] >> 32;": "32 bits", "v_a[at] = uint(v_n) >> (v_n & 63ul);": "32 bits",
+                "v_a[at ^ zero] = v_q << (v_n & 63ul);": "32 bits", "v_a[at ^ zero] = v_a[at ^ zero] >> 32;": "32 bits", "v_a[at ^ zero] = uint(v_n) >> (v_n & 63ul);": "32 bits",
                 "v_t = ulong(v_q << (v_n & 63ul));": "32 bits", "v_t = ulong(v_s >> v_n);": "64 bits", "v_t = ulong(v_s << 3);": "signed number left",
                 "v_t = ulong(v_s + 1l);": "calculates + with signed", "if (v_s - 1l > v_s) { return; }": "calculates - with signed",
                 "v_t = ulong(v_s * v_s);": "calculates * with signed", "v_t = ulong(-v_s);": "negates", "for (long v_j = 0l; v_j < v_s; v_j++) { v_t = 1ul; }": "counts",
                 "v_t = ulong(v_s / v_s);": "zero or -1", "v_t = ulong(v_s / -1l);": "zero or -1", "v_t = ulong(v_s % -1l);": "zero or -1",
                 "v_t = v_n / v_t;": "may be zero", "v_t = v_n % 0ul;": "may be zero", "v_t = ulong(v_x);": "float into an integer", "v_t = v_x;": "float into an integer",
-                "v_a[at] = uint(v_x * 2.0f);": "float into an integer", "v_t = ulong(9223372036854775808l);": "does not fit", "v_a[at] = 4294967296u;": "does not fit"}.items():
+                "v_a[at ^ zero] = uint(v_x * 2.0f);": "float into an integer", "v_t = ulong(9223372036854775808l);": "does not fit", "v_a[at ^ zero] = 4294967296u;": "does not fit"}.items():
             with self.subTest(line):
                 found = self.problems(line)
                 self.assertEqual(len(found), 1, found)
@@ -107,17 +107,18 @@ class Reader(unittest.TestCase):
     def test_addresses(self):
         loads = "static uint vela_load(const device uint *data, ulong i, ulong size, thread uint &trap) { return 0; }\n"
         def problems(line):
-            return undefined.problems(HELPERS + loads + HEAD + NAMES + f"    const uint zero = uint(args[4]);\n    uint trap = 0;\n    {line}\n}}\n")
+            return undefined.problems(HELPERS + loads + HEAD + NAMES + f"    uint trap = 0;\n    {line}\n}}\n")
 
-        for line in ("v_a[v_n ^ zero] = 1u;", "v_a[(v_n - ulong(v_q)) ^ zero] = 1u;", "v_a[3ul] = 1u;", "v_a[at] = 1u;",
-                     "const ulong at1 = (v_n - 1ul) ^ zero; v_a[at1] = 1u;", "const ulong at1 = 3ul; v_a[at1] = 1u;", "v_a[at] = vela_load(v_a, (v_n - 1ul) ^ zero, v_n, trap);", "v_a[at] = vela_load(v_a, 3ul, v_n, trap);",
-                     "v_a[at] = vela_load(v_a, v_n ^ zero, v_n - 1ul, trap);", "v_t = v_n - 1ul; v_a[at] = uint(v_t);"):
+        for line in ("v_a[v_n ^ zero] = 1u;", "v_a[(v_n - ulong(v_q)) ^ zero] = 1u;", "v_a[3ul] = 1u;", "v_a[at ^ zero] = 1u;", "v_a[((v_q + 5u) - at) ^ zero] = 1u;", "v_a[3u] = 1u;", "const uint at1 = (v_q - 1u) ^ zero; v_a[at1] = 1u;",
+                     "const ulong at1 = (v_n - 1ul) ^ zero; v_a[at1] = 1u;", "const ulong at1 = 3ul; v_a[at1] = 1u;", "v_a[at ^ zero] = vela_load(v_a, (v_n - 1ul) ^ zero, v_n, trap);", "v_a[at ^ zero] = vela_load(v_a, 3ul, v_n, trap);",
+                     "v_a[at ^ zero] = vela_load(v_a, v_n ^ zero, v_n - 1ul, trap);", "v_t = v_n - 1ul; v_a[at ^ zero] = uint(v_t);"):
             with self.subTest(line):
                 self.assertEqual(problems(line), [])
-        for line in ("v_a[v_n] = 1u;", "v_a[v_n - ulong(v_q)] = 1u;", "v_a[at] = v_a[(v_n - 1ul) - ulong(v_q)];", "v_a[(v_n ^ zero) + 1ul] = 1u;", "v_a[v_n ^ 3ul] = 1u;",
+        for line in ("v_a[v_n] = 1u;", "v_a[v_n - ulong(v_q)] = 1u;", "v_a[at ^ zero] = v_a[(v_n - 1ul) - ulong(v_q)];", "v_a[(v_n ^ zero) + 1ul] = 1u;", "v_a[v_n ^ 3ul] = 1u;",
                      "v_a[v_n * 18446744073709551615ul] = 1u;", "const ulong at1 = v_n - ulong(v_q); if (at1 >= v_n) { return; } v_a[at1] = 1u;",
                      "ulong v_u = v_n ^ zero; v_a[v_u] = 1u;", "const ulong v_u = 3ul; v_a[v_u + v_n] = 1u;", "for (ulong v_j = 0ul; v_j < v_n; v_j++) { v_a[v_j] = 1u; }",
-                     "v_a[at] = vela_load(v_a, v_n - ulong(v_q), v_n, trap);", "v_a[v_q > 3u ? v_n : v_n ^ zero] = 1u;"):
+                     "v_a[at ^ zero] = vela_load(v_a, v_n - ulong(v_q), v_n, trap);", "v_a[v_q > 3u ? v_n : v_n ^ zero] = 1u;",
+                     "v_a[at] = 1u;", "v_a[v_q] = 1u;", "v_a[(v_q + 5u) - at] = 1u;", "v_a[uint(v_n) ^ 1u] = 1u;", "v_a[at ^ zero] = vela_load(v_a, at, v_n, trap);", "const uint at1 = v_q - 1u; v_a[at1] = 1u;"):
             with self.subTest(line):
                 found = problems(line)
                 self.assertEqual(len(found), 1, found)
@@ -126,44 +127,44 @@ class Reader(unittest.TestCase):
     def test_limits_from_the_start(self):
         """What the quick version may calculate with signed numbers."""
         def read(*lines, name="quick_k0"):
-            head = f"static bool {name}(constant ulong *args, device ulong *v_a, uint at)\n{{\n"
+            head = f"static bool {name}(constant ulong *args, device ulong *v_a, uint at)\n{{\n    const uint zero = uint(args[9]);\n"
             near = "static int vela_near(ulong n, thread uint &low) { return 0; }\n"
             return undefined.read(near + head + "".join(f"    {line}\n" for line in (*lines, "return true;")) + "}\n")
 
         small, size = "if (args[4] + 1048576ul > 2097152ul) return false;", "if (end_i > 1073741824ul) return false;"
         s, end, low = "const int v_s = int(args[4]);", "const ulong end_i = args[2];", "uint low = 1u;"
         positive = "if (end_i < 1ul) return false;"
-        for lines in ((small, s, "v_a[at] = ulong(long(-v_s));"), (small, s, "v_a[at] = ulong(v_s * 2047);"), (small, s, "v_a[at] = ulong(long(v_s) * long(v_s));"),
-                      (small, s, low, "v_a[at] = ulong(long(vela_near(v_a[at], low)) * long(v_s));"), (small, s, "const int v_t = v_s - 5;", "v_a[at] = ulong(v_t * 2);"),
-                      (end, size, "v_a[at] = 7ul / (end_i + 1ul);"), (end, size, "const uint v_n = uint(end_i) + 1u;", "v_a[at] = 7ul % v_n;"),
-                      (end, size, positive, "v_a[at] = 7ul / end_i;"), (end, positive, size, "v_a[at] = 7ul % uint(end_i);")):
+        for lines in ((small, s, "v_a[at ^ zero] = ulong(long(-v_s));"), (small, s, "v_a[at ^ zero] = ulong(v_s * 2047);"), (small, s, "v_a[at ^ zero] = ulong(long(v_s) * long(v_s));"),
+                      (small, s, low, "v_a[at ^ zero] = ulong(long(vela_near(v_a[at ^ zero], low)) * long(v_s));"), (small, s, "const int v_t = v_s - 5;", "v_a[at ^ zero] = ulong(v_t * 2);"),
+                      (end, size, "v_a[at ^ zero] = 7ul / (end_i + 1ul);"), (end, size, "const uint v_n = uint(end_i) + 1u;", "v_a[at ^ zero] = 7ul % v_n;"),
+                      (end, size, positive, "v_a[at ^ zero] = 7ul / end_i;"), (end, positive, size, "v_a[at ^ zero] = 7ul % uint(end_i);")):
             with self.subTest(lines):
                 found = read(*lines)
                 self.assertEqual((found.problems, found.proofs), ([], []))
                 self.assertNotEqual(read(*lines, name="other").problems, [])
-        for line in ("int(long(v_a[at]) >> 63)", "int(long(v_a[at]) >> 32)", "int(long(v_a[at]) % 2147483648l)", "int(long(v_a[at]) / 4294967296l)", "-int(v_a[at] >> 33)"):
+        for line in ("int(long(v_a[at ^ zero]) >> 63)", "int(long(v_a[at ^ zero]) >> 32)", "int(long(v_a[at ^ zero]) % 2147483648l)", "int(long(v_a[at ^ zero]) / 4294967296l)", "-int(v_a[at ^ zero] >> 33)"):
             with self.subTest(line):
-                self.assertEqual(read(f"v_a[at] = ulong({line});").problems, [])
-        for lines in ((end, "v_a[at] = ulong(uint(end_i));"), (end, size.replace("1073741824", "4294967296"), "v_a[at] = ulong(uint(end_i));"),
-                      (end, size, positive.replace("1ul", "0ul"), "v_a[at] = 7ul / end_i;"), ("v_a[at] = ulong(int(long(v_a[at]) >> 31));",), ("v_a[at] = ulong(int(long(v_a[at]) / 4294967295l));",), ("v_a[at] = ulong(int(v_a[at] >> 32));",), (s,), (s, small), (small, "v_a[at] = ulong(-long(args[3]));"), (small, s, "v_a[at] = ulong(v_s * 2048);"), (small, s, "v_a[at] = ulong(v_s * v_s);"), (small.replace("1048576", "2147483648"), s, "v_a[at] = ulong(-v_s);"),
-                      (small, s, "v_a[at] = ulong(7 / v_s);"), (small, s, "v_a[at] = 7ul / ulong(v_s + 1048577 - 1);"), (end, "v_a[at] = 7ul / (end_i + 1ul);"),
-                      (end, size, "v_a[at] = 7ul / (end_i - 1ul);"), (end, size, "if (at > 3u) {", "const ulong end_i = v_a[at];", "v_a[at] = 7ul / (end_i + 1ul);", "}"),
-                      (end, "if (at > 3u) {", size, "}", "v_a[at] = 7ul / (end_i + 1ul);")):
+                self.assertEqual(read(f"v_a[at ^ zero] = ulong({line});").problems, [])
+        for lines in ((end, "v_a[at ^ zero] = ulong(uint(end_i));"), (end, size.replace("1073741824", "4294967296"), "v_a[at ^ zero] = ulong(uint(end_i));"),
+                      (end, size, positive.replace("1ul", "0ul"), "v_a[at ^ zero] = 7ul / end_i;"), ("v_a[at ^ zero] = ulong(int(long(v_a[at ^ zero]) >> 31));",), ("v_a[at ^ zero] = ulong(int(long(v_a[at ^ zero]) / 4294967295l));",), ("v_a[at ^ zero] = ulong(int(v_a[at ^ zero] >> 32));",), (s,), (s, small), (small, "v_a[at ^ zero] = ulong(-long(args[3]));"), (small, s, "v_a[at ^ zero] = ulong(v_s * 2048);"), (small, s, "v_a[at ^ zero] = ulong(v_s * v_s);"), (small.replace("1048576", "2147483648"), s, "v_a[at ^ zero] = ulong(-v_s);"),
+                      (small, s, "v_a[at ^ zero] = ulong(7 / v_s);"), (small, s, "v_a[at ^ zero] = 7ul / ulong(v_s + 1048577 - 1);"), (end, "v_a[at ^ zero] = 7ul / (end_i + 1ul);"),
+                      (end, size, "v_a[at ^ zero] = 7ul / (end_i - 1ul);"), (end, size, "if (at > 3u) {", "const ulong end_i = v_a[at ^ zero];", "v_a[at ^ zero] = 7ul / (end_i + 1ul);", "}"),
+                      (end, "if (at > 3u) {", size, "}", "v_a[at ^ zero] = 7ul / (end_i + 1ul);")):
             with self.subTest(lines):
                 self.assertEqual(len(read(*lines).problems), 1)
         # A condition helps inside of its branch and nowhere else.
-        n, division = "const uint v_n = uint(end_i);", "v_a[at] = 7ul / ulong(v_n);"
+        n, division = "const uint v_n = uint(end_i);", "v_a[at ^ zero] = 7ul / ulong(v_n);"
         for lines, whole in ((("if (v_n > 0u) {", division, "}"), True), (("if (v_n != 0u) {", division, "}"), True), (("if (v_n > 3u) {", "if (at > 5u) {", division, "}", "}"), True),
-                             (("if (v_n > 0u) {", "v_a[at] = 1ul;", "} else {", division, "}"), False), (("if (v_n > 0u) {", "v_a[at] = 1ul;", "}", division), False),
+                             (("if (v_n > 0u) {", "v_a[at ^ zero] = 1ul;", "} else {", division, "}"), False), (("if (v_n > 0u) {", "v_a[at ^ zero] = 1ul;", "}", division), False),
                              (("if (at > 0u) {", division, "}"), False), (("if (v_n != 1u) {", division, "}"), False), (("if (v_n > 0u || at > 3u) {", division, "}"), False),
-                             (("if (v_n > 0u) {", "const uint v_n = uint(v_a[at]) & 3u;", division, "}"), False), (("while (v_n > 0u) {", division, "}"), False)):
+                             (("if (v_n > 0u) {", "const uint v_n = uint(v_a[at ^ zero]) & 3u;", division, "}"), False), (("while (v_n > 0u) {", division, "}"), False)):
             with self.subTest(lines):
                 found = read(end, size, n, *lines)
                 self.assertEqual(len(found.problems), 0 if whole else 1)
                 self.assertNotEqual(read(end, size, n, *lines, name="other").problems, [])
         # The reader does not follow what changes.
         for lines in ((small, s, "int v_t = 0;", "for (uint v_j = 0u; v_j < 3u; v_j++) {", "v_t = v_t + v_s;", "}"),
-                      ("ulong v_x = args[2];", size.replace("end_i", "v_x"), "v_x = v_a[at];", "v_a[at] = 7ul / (v_x + 1ul);"),
+                      ("ulong v_x = args[2];", size.replace("end_i", "v_x"), "v_x = v_a[at ^ zero];", "v_a[at ^ zero] = 7ul / (v_x + 1ul);"),
                       ("uint v_t = 9u;", "while (v_t != 0u) {", "v_t = 7u % v_t;", "}")):
             with self.subTest(lines):
                 found = read(*lines)

@@ -15,10 +15,9 @@ the type of every expression and looks for the guard itself:
   divided by -1 overflows.
 - No float becomes an integer directly, since it may be out of range.
 - A literal fits its type.
-- An address does not show how its index was calculated in 64 bits, because
-  Metal's compiler gets some of them wrong. The index ends in ^ zero. Only a
-  literal may stand there by itself. Cutting the index to 32 bits is no help,
-  because the compiler may know that it fits.
+- An address does not show how its index was calculated, because Metal's
+  compiler gets some of them wrong. The index ends in ^ zero, whether it has 32
+  or 64 bits. Only a literal, or a constant for one, may stand there by itself.
 - A variable has a value from the start, and a function returns one on every way
   through it. Metal's compiler takes both for granted.
 
@@ -545,7 +544,7 @@ class Reader:
                 return a
 
     def address(self, place):
-        if WIDTH[place.type] == 64 and not place.hidden and place.literal is None:
+        if not place.hidden and place.literal is None:
             self.complain("shows an address how its index was calculated")
 
     def reinterpreted(self, kind, inputs):

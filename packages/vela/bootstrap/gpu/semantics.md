@@ -251,8 +251,8 @@ The counter need not have 32 bits, and no loop is necessary. Of 292 small kernel
 
 It does not help to put `vela_apart` around the index or to give it a name. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
 
-- Both versions write `^ zero` behind every index in 64 bits except a literal, also in loops over arrays and for updates of shared elements.
-- The quick version calculates most indices in 32 bits. These stay as they are, because none was wrong so far.
+- Both versions write `^ zero` behind every index except a literal, also in loops over arrays and for updates of shared elements.
+- This includes the indices that the quick version calculates in 32 bits. None of our kernels was wrong there, but a kernel written by hand with the index `((a[i] & 4095u) + 500u) - 3u * (i % 9u + 1u)` lost 14 atomic additions.
 - Cutting an index to 32 bits after its check is not enough. In `w[i] % 5000 - (90 - i % 9) + 900` the compiler knows that the cut changes nothing, drops it, and loads from the wrong address again.
 
 [undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fifteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.

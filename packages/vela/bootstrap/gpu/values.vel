@@ -204,12 +204,9 @@ fn position(
     if checked == 2 { place = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index) }
     else { place = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index) }
     q[19] = checked
-    if spelling.isNumber(nodes, index) || (checked != 2 && !hidesShort()) { return bare(place) }
+    if spelling.isNumber(nodes, index) { return bare(place) }
     return hidden(mut q, place)
 }
-
-// Whether indices in 32 bits need the word that is always zero as well.
-fn hidesShort() -> bool { return false }
 
 // An index whose calculation the address must not show, see semantics.md.
 fn hidden(mut q: u64[], place: string) -> string {
