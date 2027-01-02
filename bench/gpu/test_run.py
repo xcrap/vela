@@ -201,7 +201,16 @@ class Protocol(unittest.TestCase):
 
     def test_false_evidence(self):
         fallback = "vela-gpu: fallback kernel=vela_k0 place=fill reason=fault code=4"
-        self.reject("fell back to the CPU: fault", ["begin", DISPATCH, fallback, "sample 200", "checksum 1"])
+        self.reject("ran again on the CPU: .*code=4", ["begin", DISPATCH, fallback, "sample 200", "checksum 1"])
+        # The default mode may choose the CPU, but not after a failed attempt.
+        # That also counts while the inputs are prepared.
+        long = "vela-gpu: fallback kernel=vela_k0 place=fill reason=fault code=5 detail=an_iteration_ran_too_long"
+        for lines in (["begin", long, "sample 200"], [long, "begin", DISPATCH, "sample 200"]):
+            self.reject("ran again on the CPU: .*detail=an_iteration_ran_too_long", [*lines, "checksum 1"], evidence="auto")
+        cost = "vela-gpu: fallback kernel=vela_k0 place=fill reason=cost code=0 detail=long_iterations"
+        found = parse("\n".join(["begin", cost, "sample 200", "checksum 1"]), 1, "auto")
+        self.assertEqual(found["samples"][0]["fallbacks"], ["cost"])
+        self.reject("fell back to the CPU: cost", ["begin", DISPATCH, cost, "sample 200", "checksum 1"])
         self.reject("without device time",
                     ["begin", DISPATCH.replace("gpu_ns=40", "gpu_ns=0"), "sample 200", "checksum 1"])
         self.reject("without a whole gpu_ns",
@@ -690,7 +699,7 @@ class Runs(Workers):
         self.assertRegex(self.measure([self.fake("vela"), self.fake("rust-1", "late")])["rejected"], "rust-1 12")
 
     def test_bad_evidence_rejects_the_size(self):
-        for fault, reason in (("silent", "no trace line"), ("fallback", "fell back"), ("zero", "without device time"),
+        for fault, reason in (("silent", "no trace line"), ("fallback", "ran again on the CPU"), ("zero", "without device time"),
                               ("foreign", "expected vela-gpu"), ("crash", "exited with 70")):
             with self.subTest(fault):
                 row = self.measure([self.fake("vela-gpu", fault, 100, "vela-gpu"), self.fake("vela")], rounds=1)

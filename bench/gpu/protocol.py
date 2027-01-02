@@ -73,6 +73,10 @@ def parse(output, reps, evidence):
             kind = rest.partition(" ")[0]
             if kind == "summary":
                 summary = rest.partition(" ")[2]
+            # After a fault the CPU repeats what the device has begun. No time
+            # of such a program means anything, in any mode.
+            if kind == "fallback" and fields(line).get("reason") == "fault":
+                raise Rejected(f"a loop failed on the device and ran again on the CPU: {line}")
             # Input preparation may use the device too. Only work between
             # `begin` and `sample` belongs to a repetition.
             if current is None or kind not in ("dispatch", "batch", "fallback"):
