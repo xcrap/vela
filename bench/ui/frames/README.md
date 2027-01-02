@@ -32,3 +32,14 @@ The independent [Core Text reference](reference.m) generates full visual glyph s
 ## Measurements
 
 The [initial run](../../results/ui-m4-pro-offscreen-1/) used command-buffer completion and the four changing-number label cases. The [expanded run](../../results/ui-m4-pro-offscreen-2/) adds the route labels and a shared Metal event. Both snapshots were taken during development. Their source digests capture the measured working trees. These results belong to the specified machine and workload, with visible contention in the elapsed-time samples.
+
+## Clean checkout repeat
+
+The [pinned repeat](../../results/ui-m4-pro-offscreen-3/) used workspace `983dd619` and Vela UI `3be56c05`. The working tree was clean. All source hashes were rechecked after measurement. Every engine returned the same full frame digest in both passes. The host had substantial background load, recorded at each launch.
+
+| Clock | Repeatable wins | Mixed | Ties | Repeatable losses | Unranked |
+|---|---:|---:|---:|---:|---:|
+| Calling-thread CPU | 17 | 2 | 0 | 0 | 5 |
+| Elapsed | 16 | 3 | 0 | 0 | 5 |
+
+The routes case against GPUI and Rune was mixed on both clocks. The seat picker against BloodUI was mixed on elapsed time. The five unranked pairs were the Greek-containing label against GPUI and Rune and the combining marks, Arabic and route labels against BloodUI. These counts apply only to this eight-case suite. The strict gate failed.

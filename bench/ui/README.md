@@ -37,7 +37,7 @@ python3 -B bench/ui/matched.py .build/ui-peers .build/ui-matched --strict
 
 ## Offscreen frames and complex text
 
-The [frame and text suite](frames/) measures a GPU scene, a seat picker, a pixel editor, four multilingual label cases and a route list with changing words. The [expanded results](../results/ui-m4-pro-offscreen-2/) include all raw samples, mismatches and both clock verdicts. The [first run](../results/ui-m4-pro-offscreen-1/) predates the route workload and shared-event fence.
+The [frame and text suite](frames/) measures a GPU scene, a seat picker, a pixel editor, four multilingual label cases and a route list with changing words. The [clean repeat](../results/ui-m4-pro-offscreen-3/) and [expanded results](../results/ui-m4-pro-offscreen-2/) include all raw samples, mismatches and both clock verdicts. The [first run](../results/ui-m4-pro-offscreen-1/) predates the route workload and shared-event fence.
 
 ## Independent elapsed-time suites
 
