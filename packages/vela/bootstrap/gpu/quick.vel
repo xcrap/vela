@@ -1016,7 +1016,8 @@ fn function(
     for j in 0..d[f+6] {
         g = fast[f+10+2*j]
         t = d[f+11+2*j]
-        form = narrowForm(t, true)
+        // Without a use, nothing says how large the argument may be.
+        form = narrowForm(t, t != 1 && t != 2)
         if g != 0 {
             r = ranges.whole(t)
             if t == 1 || t == 2 {

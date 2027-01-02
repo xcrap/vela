@@ -987,4 +987,16 @@ fn changedUpperEnd(w: u64[], x: u64[], mut out: u64[]) {
     }
 }
 
+// Nothing reads z there, so no use says how large the argument may be. It must
+// still not wrap in an int.
+fn unread(g: u64, z: i64) -> u64 { return g }
+
+fn unreadSquare(z: i64, mut out: u64[]) {
+    for i in 0..out.len { out[i] = unread(i, z * z) }
+}
+
+fn unreadSum(z: i64, mut out: u64[]) {
+    for i in 0..out.len { out[i] = unread(i, z * i64(4000) + z * i64(4000)) }
+}
+
 fn main() {}
