@@ -51,6 +51,30 @@ The [decimal reader](../../../packages/vela/native/x86parsefloat.vel) estimates 
 
 On Linux x86-64, the runtime requests transparent huge pages for private anonymous read/write mappings of at least 8 MiB. This can reduce page faults while loading large files. The kernel may decline the hint. Page allocation, UTF-8 validation and file loading all count toward elapsed time.
 
+## Checked Linux comparisons
+
+The [Linux x86-64 results](../../results/v0.9-linux-json-checked/README.md) include all four readers on the three pinned files, small documents, a compact copy of CITM and two sets of midpoints. Run the build above in a fresh directory first. Use the same binaries for both runs. The Linux runner times in balanced order under the machine-wide lock. The public driver still needs the explicit lock below.
+
+```sh
+python3 -B "$b/test_linux.py"
+for turn in first second
+do
+    python3 -B bench/lock.py python3 -B "$b/run.py" "$d" --repeat 24 --wall "$d/$turn-public.json"
+    python3 -B "$b/linux_streams.py" "$d" --json "$d/$turn-checked.json"
+    python3 -B "$b/linux_profile.py" "$d" --json "$d/$turn-profile.json"
+done
+for group in checked profile public
+do
+    python3 -B "$b/linux_verdict.py" "$d/first-$group.json" "$d/second-$group.json"
+done
+```
+
+[linux_streams.py](linux_streams.py) builds an extra copy of the Vela driver. It checks UTF-8 before parsing on every pass and uses the same 13 counters. All four programs must match the independent answer on every invocation. Whole files use elapsed time per pass. Small inputs use the difference in child CPU time between a batch and a one-pass process. The raw report retains both times, even when noise makes the difference negative.
+
+[linux_profile.py](linux_profile.py) removes only whitespace outside quoted strings for the compact control. It generates 1,024 binary64 midpoints by exact integer arithmetic. One array uses an explicit exponent and exact ties. The other changes only the final decimal digit to put the value above or below the midpoint.
+
+[linux_verdict.py](linux_verdict.py) requires a margin of at least 3% on both runs, in the same direction. It checks the paired signs and compares the gap with the median absolute deviation of paired ratios. The results list each rival separately. A difference smaller than the noise gives no verdict.
+
 ## Record filter
 
 [filters.py](filters.py) measures the array filter of the [homepage tasks](../README.md) with the same counters, lock and verdict. `filter-array.json` is the pinned public input, in which all 100,000 records look alike. Six more documents space, nest, shorten, reorder and mix such records, because Vela is fastest when they repeat. Rust and Blood run with the public flags and again with full link-time optimization, and Vela has to beat both builds.

@@ -58,6 +58,14 @@ A caller owns the state array and can write anything into it, so each call check
 
 To confirm that the tests notice a missing rule, single checks were removed one at a time: 42 from the Vela source of `json.stream` and the functions it shares, 44 from its kernel and 11 from the readers of whole documents. A named test failed for all but two. Those two are the check of the cursor in each form, which is redundant: no later step accepts a cursor behind the text.
 
+## Linux subtree and number tests
+
+The Linux complete-file driver starts a subtree at the first non-whitespace byte. The reader returns the offset after that value and leaves separator or end checks to its caller. An invalid subtree returns zero without changing the caller’s totals.
+
+- [x86flat_test.py](../vela/native/x86flat_test.py) compares the native reader, its SSE2 path and the plain Vela body against Python. It tests every cut of nested texts, offsets, short result buffers and escaped keys. Three deliberate errors check that it notices a missing number sum, a counter written on failure and an invalid separator.
+- [x86parsefloat_test.py](../vela/native/x86parsefloat_test.py) checks long coefficients, every cut through a midpoint with a negative exponent and malformed continuations. [number_test.py](tests/number_test.py) compares the portable remainder with Python and the full exact converter.
+- [scan_fast_test.py](../vela/bootstrap/core/scan_fast_test.py) checks the byte and vector paths for short ASCII text, planted validation errors and reads next to inaccessible pages. The [checked Linux runs](../../bench/homepage/streams/README.md#checked-linux-comparisons) repeat UTF-8 validation on every pass in addition to the public driver’s initial file check.
+
 ## What each reader checks on every pass
 
 The comparison parses one document 20 or 30 times from the same buffer.
