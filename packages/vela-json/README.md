@@ -167,7 +167,7 @@ fn main() {
 ```
 
 - **Result:** 2 means that the buffer is full and another record follows, 1 that the array is complete and valid, and 0 that the document or an argument is wrong. After each call `state[1]` is the number of rows in the buffer, also with a 1. It is 0 after a 0.
-- **Rows are provisional until the result is 1.** The array can still turn out to be invalid at its last byte. Collect what you need, as above, and print or store it only after the 1. Memory then grows with the matches and not with the document.
+- **Rows are provisional until the result is 1.** The array can still turn out to be invalid at its last byte. Collect what you need, as above, and print or store it only after the 1. Beyond the document itself, memory then grows with the matches and not with the number of records.
 - **Records:** fields, `count`, repeated keys and the limits of a number follow `json.numericRows`. A record that lacks one of the first `count` fields, or has no unsigned integer there, makes the document invalid. With a count of zero every column is an offset.
 - **Place of the array:** the array has to be the whole document if `state[0]` starts at 0. To read an array inside a document, set `state[0]` to its offset, for example from `json.index`. `state[0]` ends up right behind that array, and nothing after it is checked.
 - **Errors:** after a 0, `state[0]` is the start of the wrong record, or the wrong byte between two records. A finished state gives 0 on every further call.

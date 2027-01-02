@@ -72,7 +72,7 @@ To confirm that the tests notice a missing rule, single checks were removed one 
 | No state, and no change of fields or `count` between two calls, makes it read or write outside of its arguments | `test_batches_with_any_state` in [differential.py](tests/differential.py) |
 | A document can be larger than an array of all its rows could be | `test_a_document_above_80_megabytes` |
 
-We also removed or changed single lines of this reader and of the loop it shares with `json.numericRows`, 54 times in all. A test failed for all but seven. Four of those only change how soon the reader learns a layout, and three are checks that another one repeats.
+We also removed or changed single lines of this reader and of the loop it shares with `json.numericRows`, 60 times in all. A test failed for all but ten. Seven of those only change how soon the reader learns a layout, and three are checks that another one repeats.
 
 ## What each reader checks on every pass
 
