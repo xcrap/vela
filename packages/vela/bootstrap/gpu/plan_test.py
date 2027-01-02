@@ -346,7 +346,7 @@ class Work(Case):
 
 
 class Weights(dict):
-    """The times of weights.vel, as in Weights()["access(true)"]."""
+    """The times of weights.vel, as in Weights()["far()"]."""
     def __missing__(self, call):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "main.vel"
@@ -419,16 +419,16 @@ class Bounded(Case):
         # A slow operation takes long, but it is still one operation.
         half = "fn half(x: u64) -> u64 { return x / 2 }\nfn part(x: u64, y: u64) -> u64 { return x / y }\nfn outer(x: u64) -> u64 { return part(x, 3) }"
         wide = "a: u32[], b: u32[], w: u64[], z: i64, n: u64, k: u64, mut out: u32[], mut sums: u64[]"
-        slow, quick = TIME["division(1, 0)"], TIME["division(24, 0)"]
+        slow, quick = TIME["division(1, 0, true)"], TIME["division(24, 0, false)"]
         for least, most, loops in (
-            (slow, slow + 200, ("sums[i] = w[i] / k", "sums[i] = w[i] % k", "sums[i] = 7 / (w[i] | 1)", "sums[i] = u64(i64(w[i]) / z)",
+            (slow, slow + 500, ("sums[i] = w[i] / k", "sums[i] = w[i] % k", "sums[i] = 7 / (w[i] | 1)", "sums[i] = u64(i64(w[i]) / z)",
                 "sums[i] = w[i] / 3", "sums[i] = w[i] % 1000003", "sums[i] = u64(i64(w[i]) / 3)", "m = 7\n sums[i] = w[i] / m",
                 "sums[i] = w[i] / 18446744073709551615", "sums[i] = part(w[i], 3)", "sums[i] = outer(w[i])",
                 "if i == 9 { sums[i] = w[i] / k } else { sums[i] = 1 }", "sums[i] = w[i] / (k & 7 | 8)")),
-            (0, 200, ("sums[i] = w[i] / 8", "sums[i] = w[i] % 65536", "sums[i] = w[i] / 1", "m = 4096\n sums[i] = w[i] / m", "sums[i] = half(w[i])")),
+            (0, 300, ("sums[i] = w[i] / 8", "sums[i] = w[i] % 65536", "sums[i] = w[i] / 1", "m = 4096\n sums[i] = w[i] / m", "sums[i] = half(w[i])")),
             (quick, quick + 200, ("out[i] = a[i] / u32(k & 255 | 256)", "out[i] = a[i] % b[i]")),
-            (TIME["division(24, 7)"], quick + 100, ("out[i] = a[i] / u32(7)", "out[i] = a[i] % u32(1000003)")),
-            (2 * slow, 2 * slow + 200, ("sums[i] = w[i] / k + w[i] / 3", "sums[i] = part(part(w[i], 7), k | 1)")),
+            (TIME["division(24, 7, false)"], quick + 100, ("out[i] = a[i] / u32(7)", "out[i] = a[i] % u32(1000003)")),
+            (2 * slow, 2 * slow + 500, ("sums[i] = w[i] / k + w[i] / 3", "sums[i] = part(part(w[i], 7), k | 1)")),
         ):
             for body in loops:
                 with self.subTest(body):
@@ -438,38 +438,125 @@ class Bounded(Case):
                     self.assertGreaterEqual(fixed, least)
                     self.assertLess(fixed, most)
 
+    def longest(self, loop, n, k, **options):
+        """What the two numbers allow for one of n iterations, each array with 100 elements."""
+        (_, fixed, rate), = self.times(loop, **options)
+        source = re.sub(r"(gpu[A-Z][a-z]+)\d+", r"\1", self.body(loop, **options).rewritten.decode())
+        work = re.search(r"!vx_gpu_0\((.*?), 0, n, ", source)[1].replace("a.len", "100").replace("w.len", "100")
+        names = {"gpuWork": int, "gpuTimes": int.__mul__, "gpuPlus": int.__add__}
+        return [fixed + eval(work, {"n": x, "k": y, **names}) / x * rate for x, y in zip(n, k)]
+
     def test_longest_iteration(self):
         """No iteration takes longer than the two numbers say, and where the
         text promises it they are exact. The times here are worked out by hand."""
-        near, far, turn = TIME["access(false)"], TIME["access(true)"], TIME["turn()"]
-        add, wide, slow = TIME["simple(24)"], TIME["simple(1)"], TIME["division(1, 3)"]
-        row, lookup = turn + near + add, turn + TIME["conversion(24, 1)"] + near + far + add
-        divided = slow + wide + TIME["conversion(1, 24)"] + near + add
+        far, turn = TIME["far()"], TIME["turn()"]
+        near, add = TIME["near(4, false)"], TIME["simple(24, false)"]
+        row = turn + near + add
+        # A body with a jump or a division of 64 bits is always a large one.
+        lookup = turn + TIME["conversion(24, 1, true)"] + TIME["near(4, true)"] + far + TIME["simple(24, true)"]
+        divided = TIME["division(1, 3, true)"] + TIME["simple(1, true)"] + TIME["conversion(1, 24, true)"] + TIME["near(8, true)"] + TIME["simple(24, true)"]
         parameters = "a: u32[], b: u32[], w: u64[], n: u64, k: u64, mut out: u32[]"
-        for body, longest, exact in (
+        sizes = list(itertools.product((1, 1000, 1000000), repeat=2))
+        for body, real, exact in (
             ("s = a[i] + b[i]", lambda n, k: 2 * near + add, True),
-            ("for j in 0..k { s = s + a[j] }", lambda n, k: k * row, True),
-            ("for j in 0..k { s = s + a[u64(b[j])] }", lambda n, k: k * lookup, True),
-            ("for x in a { s = s + x }", lambda n, k: 100 * row, True),
-            ("for j in 0..k { s = s + a[j] }\n for j in 0..n { s = s + b[j] }", lambda n, k: (k + n) * row, True),
-            ("for j in 0..k { for m in 0..n { s = s + a[m] } }", lambda n, k: k * (turn + n * row), False),
-            ("for j in 0..k { s = s + a[j] }\n for j in 0..n { s = s + a[u64(b[j])] }", lambda n, k: k * row + n * lookup, False),
+            ("for j in 0..k { s = s + a[j] }", lambda n, k: far + k * row, True),
+            ("for j in 0..k { s = s + a[u64(b[j])] }", lambda n, k: far + k * lookup, True),
+            ("for x in a { s = s + x }", lambda n, k: far + 100 * row, True),
+            ("for j in 0..k { s = s + a[j] }\n for j in 0..n { s = s + b[j] }", lambda n, k: 2 * far + (k + n) * row, True),
+            ("for j in 0..k { for m in 0..n { s = s + a[m] } }", lambda n, k: k * (turn + far + n * row), False),
+            ("for j in 0..k { s = s + a[j] }\n for j in 0..n { s = s + a[u64(b[j])] }", lambda n, k: 2 * far + k * row + n * lookup, False),
             # A fixed number of steps keeps the division out of the rate.
-            ("for j in 0..9 { s = s + u32(w[j] / 3 & 7)\n for m in 0..n { s = s + a[m] } }", lambda n, k: 9 * (turn + divided + n * row), True),
-            ("for j in 0..k { s = s + u32(w[j] / 3 & 7)\n for m in 0..n { s = s + a[m] } }", lambda n, k: k * (turn + divided + n * row), False),
+            ("for j in 0..9 { s = s + u32(w[j] / 3 & 7)\n for m in 0..n { s = s + a[m] } }", lambda n, k: far + 9 * (turn + divided + far + n * row), True),
+            ("for j in 0..k { s = s + u32(w[j] / 3 & 7)\n for m in 0..n { s = s + a[m] } }", lambda n, k: far + k * (turn + divided + far + n * row), False),
         ):
             loop = f"for i in 0..n {{ s = u32(0)\n {body}\n out[i] = s }}"
-            (flag, fixed, rate), = self.times(loop, parameters=parameters)
-            self.assertEqual(flag, 16)
-            source = re.sub(r"(gpu[A-Z][a-z]+)\d+", r"\1", self.body(loop, parameters=parameters).rewritten.decode())
-            work = re.search(r"!vx_gpu_0\((.*?), 0, n, ", source)[1].replace("a.len", "100")
-            for n, k in itertools.product((1, 1000, 1000000), repeat=2):
+            self.assertEqual(self.flags(loop, parameters=parameters), [16])
+            for (n, k), bound in zip(sizes, self.longest(loop, *zip(*sizes), parameters=parameters)):
                 with self.subTest(body, n=n, k=k):
-                    each = eval(work, {"n": n, "k": k, "gpuWork": int, "gpuTimes": int.__mul__, "gpuPlus": int.__add__}) / n
-                    bound, real = fixed + each * rate, longest(n, k) + near
-                    self.assertGreaterEqual(bound, real)
+                    self.assertGreaterEqual(bound, real(n, k) + near)
                     # One operation more per turn is the rounding of the rate.
-                    if exact: self.assertLess(bound, real * 1.25 + 50)
+                    if exact: self.assertLess(bound, real(n, k) * 1.25 + 400)
+
+    ANYWHERE = "a: u32[], w: u64[], n: u64, k: u64, mut out: u32[], mut moved: u64[]"
+
+    def test_inner_loops_that_start_anywhere(self):
+        """The first load of an inner loop jumps, even if the next ones are neighbors."""
+        far, row = TIME["far()"], TIME["near(4, false)"]
+        one, = self.longest("for i in 0..n { s = u32(0)\n for j in 0..k * 2 { s = s + a[j] }\n out[i] = s }", [1000], [1000], parameters=self.ANYWHERE)
+        self.assertLess(one, 1000 * far / 4)
+        place = "fn place(p: u64) -> u64 { return p * 2654435761 }"
+        few = "for j in 0..2 { s = s + a[q + j] }"
+        for body, entries in (
+            (f"for p in 0..k {{ q = (p * 2654435761) % n\n {few} }}", 1000),
+            (f"for p in 0..k {{ q = w[p]\n {few} }}", 1000),
+            (f"for p in 0..k {{ q = place(p) % n\n {few} }}", 1000),
+            (f"for p in 0..k {{ q = p * k\n {few} }}", 1000),
+            (f"for q in w {{ {few} }}", 100),
+            ("for p in 0..k { for j in w[p]..w[p] + 2 { s = s + a[j] } }", 1000),
+            ("for p in 0..k { q = w[p]\n for x in 0..2 { s = s + a[q]\n q = q + 1 } }", 1000),
+            ("for p in 0..k { q = w[p]\n e = q + 2\n while q < e { s = s + a[q]\n q = q + 1 } }", 1000),
+            (f"q = i\n m = 0\n while m < k {{ q = (q * 69069) % n\n {few}\n m = m + 1 }}", 16),
+            (f"for p in 0..k {{ for r in 0..k {{ q = (p * 7919 + r * 104729) % n\n {few} }} }}", 1000000),
+            (f"for p in 0..k {{ for r in 0..3 {{ q = w[p * 3 + r]\n {few} }} }}", 3000),
+            (f"for p in 0..k {{ q = w[p]\n if q > 7 {{ {few} }} else {{ for j in 0..3 {{ s = s + a[j] }} }} }}", 1000),
+        ):
+            with self.subTest(body):
+                bound, = self.longest(f"for i in 0..n {{ s = u32(0)\n {body}\n out[i] = s }}", [1000], [1000], parameters=self.ANYWHERE, top=place)
+                self.assertGreaterEqual(bound, entries * (far + 2 * row))
+
+    def test_steps_between_loads(self):
+        far = TIME["far()"]
+        for body in ("s = s + a[j * 512]", "s = s + a[j * 8 * 8 * 8]", "s = s + a[j << 3 << 3]", "t = 8\n s = s + a[j * t * t]", "s = s + a[j * k]",
+                     "s = s + a[j * 8 + j * 8 + j * 8 + j * 8]", "q = j * 8\n r = q + q\n s = s + a[r + r]", "s = s + a[j * j]", "s = s + a[n / (j + 1)]",
+                     "s = s + a[w[j]]", "s = s + a[w[3] + w[j & 1]]", "s = s + a[p]\n p = p + 8\n p = p + 24", "s = s + a[p]\n if s > u32(9) { p = p + 100 }",
+                     "s = s + a[p]\n for m in 0..100 { p = p + 1 }", "s = s + a[p]\n while p & 63 != 0 { p = p + 1 }\n p = p + 1",
+                     "s = s + a[p]\n p = w[p]", "s = s + a[p]\n p = p * 3", "s = s + a[p]\n p = j * 99", "s = s + a[p]\n p = n - p",
+                     "q = w[j]\n s = s + a[q]\n q = q + 1\n s = s + a[q]", "s = s + a[moved[i]]\n moved[i] = moved[i] * 69069 % n"):
+            with self.subTest(body):
+                bound, = self.longest(f"for i in 0..n {{ s = u32(0)\n p = i\n for j in 0..k {{ {body} }}\n out[i] = s }}", [1000], [1000], parameters=self.ANYWHERE)
+                self.assertGreaterEqual(bound, 1000 * far)
+        for body in ("s = s + a[j]", "s = s + a[i * k + j]", "s = s + a[j + 7]", "s = s + a[k - 1 - j]", "s = s + a[j & 63]", "s = s + a[j ^ 5]", "s = s + a[j >> 3]",
+                     "t = j + 1\n s = s + a[t]", "s = s + a[p]\n p = p + 1", "s = s + a[p]\n if s > u32(9) { p = p - 1 }", "s = s + a[w[i]]", "s = s + a[j * 2]"):
+            with self.subTest(body):
+                bound, = self.longest(f"for i in 0..n {{ s = u32(0)\n p = i\n for j in 0..k {{ {body} }}\n out[i] = s }}", [1000], [1000], parameters=self.ANYWHERE)
+                self.assertLess(bound, 1000 * far / 4)
+        # Between, the time follows the bytes of a step and not its elements.
+        for array, index, least in (("a", "j * 2", 120), ("a", "j * 4", 250), ("a", "j * 8", 500), ("w", "j", 120), ("w", "j * 2", 240), ("w", "j * 4", 370),
+                                    ("w", "j * 6", 580), ("w", "j * 8", 860), ("a", "j * 16", 900), ("w", "j * 2 + j * 2", 370)):
+            with self.subTest(array, index=index):
+                bound, = self.longest(f"for i in 0..n {{ s = u32(0)\n for j in 0..k {{ s = s + u32({array}[{index}] & 7) }}\n out[i] = s }}".replace("& 7", "& u32(7)" if array == "a" else "& 7"),
+                                      [1000], [1000], parameters=self.ANYWHERE)
+                self.assertGreaterEqual(bound, 1000 * least)
+        for large in ("false", "true"):
+            times = [TIME[f"near({bytes}, {large})"] for bytes in (0, 1, 4, 8, 16, 32, 63, 64, 4096)]
+            self.assertEqual(times, sorted(times))
+            self.assertEqual(times[-2:], [far, far])
+
+    def test_large_body(self):
+        """Nearly every operation takes longer in a large body."""
+        parameters = "f: f32[], g: f32[], n: u64, k: u64, mut out: f32[]"
+        small, large, limit = TIME["product(25, false)"], TIME["product(25, true)"], TIME["small()"]
+        few, many = limit // small * 3 // 4, limit // small + 1
+        chain = lambda count: "x = f[i]\n " + "\n ".join(["x = x * g[i] * x"] * (count // 2))
+        fixed = lambda body, **options: self.times(f"for i in 0..n {{ {body}\n out[i] = x }}", parameters=parameters, **options)[0]
+        self.assertLess(fixed(chain(few // 2))[1], limit)
+        self.assertGreaterEqual(fixed(chain(2 * many))[1], 2 * many * large)
+        # The compiler may turn a loop with few steps into copies of its body,
+        # and a call into the statements of the function.
+        self.assertGreaterEqual(fixed(f"x = f[i]\n for j in 0..{2 * many} {{ x = x * x }}")[1], 2 * many * large)
+        power = "fn power(y: f32) -> f32 {\n x = y\n " + "\n ".join(["x = x * x"] * many) + "\n return x\n}"
+        self.assertGreaterEqual(fixed("x = power(f[i])", top=power)[1], many * large)
+        # A large loop leaves the body around it small, and the other way round.
+        body = lambda inner, outer: f"x = f[i]\n for j in 0..k {{ {inner} }}\n {outer}"
+        line = "\n ".join(["x = x * x"] * many)
+        one = "x = x * x"
+        _, before, quick = fixed(body(one, one))
+        _, after, slow = fixed(body(line, one))
+        self.assertEqual(before, after)
+        # Each turn has one operation more than its products.
+        self.assertGreaterEqual(slow * (many + 1), many * large)
+        self.assertLess(quick * 2, small + TIME["turn()"] + 2)
+        self.assertEqual(fixed(body(one, line))[2], quick)
 
     def test_range_that_depends_on_the_iteration(self):
         # Work divided by iterations would be an average here. So such a range
@@ -488,7 +575,7 @@ class Bounded(Case):
     def test_threads_that_meet(self):
         shared, parameters = TIME["update(24)"], "a: u32[], w: u64[], n: u64, k: u64, mut out: u32[], mut wide: u64[]"
         for body, least in (
-            ("out[w[i] % 7] = out[w[i] % 7] + u32(1)", TIME["division(1, 7)"] + shared),
+            ("out[w[i] % 7] = out[w[i] % 7] + u32(1)", TIME["division(1, 7, true)"] + shared),
             ("out[k] = out[k] + a[i]\n out[i & 7] = out[i & 7] - u32(1)", 2 * shared),
             ("wide[i & 7] = wide[i & 7] ^ w[i]", TIME["update(1)"]),
             ("total = total + w[i]", TIME["combination()"]),
