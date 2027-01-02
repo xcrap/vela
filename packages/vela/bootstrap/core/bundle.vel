@@ -207,6 +207,8 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
         filenames(root + "/packages/vela-http/src/", httpParts(), mut files)
     } else if privateModule(module) {
         push(mut files, root + "/packages/vela-http/pure/" + part(module, 1, module.len) + ".vel")
+    } else if module == "scan" {
+        filenames(runtime, "scan scan_text", mut files)
     } else if module == "fs" {
         filenames(runtime, "fs fs_map fs_stream fs_walk", mut files)
     } else if module == "flate" {
@@ -220,7 +222,7 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
               module == "~sockets" || module == "~reactor" || module == "~jobs" {
         push(mut files, runtime + part(module, 1, module.len) + ".vel")
         if module == "~services" { push(mut files, runtime + "hosted_services.vel") }
-    } else if module == "modelcheck" || module == "taskgroup" || module == "builder" || module == "scan" || module == "net" ||
+    } else if module == "modelcheck" || module == "taskgroup" || module == "builder" || module == "net" ||
               module == "regex" || module == "batch" {
         push(mut files, runtime + module + ".vel")
     } else if module == "ui" {

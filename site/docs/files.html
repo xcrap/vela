@@ -204,6 +204,7 @@
     <span class="call">print</span>(<span class="call">text</span>(totals[<span class="number">0</span>]) + <span class="string">&quot; files, &quot;</span> + <span class="call">text</span>(totals[<span class="number">1</span>]) + <span class="string">&quot; bytes&quot;</span>)
 }</code></pre></div>
 <p>Files arrive in the order of their names. Links are never followed, and a tree that changes during the walk cannot lead outside its root. Use <code>fs.walk</code> for names without contents. The <a href="https://github.com/xcrap/vela/blob/main/docs/walk.md">walking guide</a> lists every filter.</p>
+<p>For strings, use <code>scan.starts</code> and <code>scan.ends</code> to check a prefix or suffix. <code>scan.findText(value, start, needle)</code> returns a byte offset or <code>value.len</code> on a miss. <code>scan.trim</code> removes ASCII whitespace at both ends and <code>scan.lower</code> changes only ASCII capitals. <code>scan.split(value, &quot;,&quot;, mut fields)</code> appends to a <code>stringVector</code> and keeps empty fields. See the <a href="https://github.com/xcrap/vela/blob/main/docs/search.md">search guide</a> for examples.</p>
 <h2 id="match-a-pattern"><a href="#match-a-pattern">Match a pattern</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> regex
 

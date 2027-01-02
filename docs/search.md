@@ -1,6 +1,34 @@
 # Searching bytes and text
 
-The `scan` module finds text and bytes in a buffer without copying it. Every function takes a `u8[]`, a `Blob` or a [byte view](byte-views.md) and returns plain offsets. A search that finds nothing returns `data.len`.
+The `scan` module searches strings and byte buffers. Offsets count UTF-8 bytes from zero. A search that finds nothing returns the length of the input.
+
+## Strings
+
+This example splits a line into three fields, keeps the empty middle field and prints `pico||São`.
+
+```vela
+import scan
+
+fn main() {
+    fields = stringVector()
+    scan.split(" PICO ,, São ", ",", mut fields)
+    for i in 0..fields.len { fields[i] = scan.trim(fields[i]) }
+    fields[0] = scan.lower(fields[0])
+    print(joinText(fields, "|"))
+}
+```
+
+| Call | Result |
+| --- | --- |
+| `scan.starts(value, prefix)` and `scan.ends(value, suffix)` | Compare the exact text. An empty prefix or suffix always matches. |
+| `scan.findText(value, start, needle)` | First matching byte offset at or after `start`. An empty needle matches a valid start. A miss or invalid start returns `value.len`. |
+| `scan.trim(value)` | Remove ASCII spaces, tabs, line feeds, vertical tabs, form feeds and carriage returns from both ends. |
+| `scan.lower(value)` | Convert ASCII A through Z to a through z. Other characters keep their original UTF-8 bytes. |
+| `scan.split(value, separator, mut fields)` | Append fields to a `stringVector`, using nonoverlapping exact matches. Leading, repeated and trailing separators keep empty fields. An empty separator appends the input once. |
+
+## Byte buffers
+
+`scan.find` takes a `u8[]`, a `Blob` or a [byte view](byte-views.md) without copying it.
 
 This program prints each matching line with its number, as `grep -n` does:
 
@@ -24,11 +52,11 @@ fn main() {
 }
 ```
 
-`contains(value, needle)` answers the same question for two strings. The [byte guide](bytes.md) lists every `scan` function and what it returns for an empty or invalid range.
+`contains(value, needle)` tests whether one string occurs in another. The [byte guide](bytes.md) lists the buffer operations and what they return for an empty or invalid range.
 
 ## How it works
 
-The Vela bodies in `packages/vela/src/runtime/managed.vel` define each result. They run on every platform. On Apple Silicon `tools/darwin/native/search.s` takes over at the first instruction of the same functions, and calls of `contains` go to the same search.
+The string helpers in `packages/vela/src/runtime/scan_text.vel` reuse the byte search for `findText` and `split`. The Vela bodies in `packages/vela/src/runtime/managed.vel` define the buffer operations. On Apple Silicon `tools/darwin/native/search.s` takes over at the first instruction of the same functions, and calls of `contains` go to the same search.
 
 - One byte is compared with 64 bytes at a time.
 - A longer needle is filtered by two of its bytes at once. The search starts with the first and the last byte. After a wrong candidate it picks the two rarest, and remembers them for the next call with that needle.
@@ -38,6 +66,8 @@ The Vela bodies in `packages/vela/src/runtime/managed.vel` define each result. T
 A kernel checks each offset and byte value against the buffer before it reads. An argument that fails goes to the Vela body, so the answer is the documented one. No kernel reads outside the buffer, except within an aligned block of 16 bytes that overlaps it.
 
 ## Checks and measurements
+
+`python3 -B packages/vela/bootstrap/core/scan_text_test.py` compares the string helpers with Python byte operations on ASCII and UTF-8 input.
 
 `python3 -B packages/vela/tests/io_search.py` compares the kernels with C loops, with buffers that end at an unreadable page, and with their own Vela bodies. It also limits the instructions spent on needles that almost match.
 

@@ -1,0 +1,84 @@
+// Public: starts, ends, trim, lower, findText, split
+
+// Exact UTF-8 prefix. The empty prefix always matches.
+fn starts(value: string, prefix: string) -> bool {
+    if prefix.len > value.len { return false }
+    for i in 0..prefix.len {
+        if value[i] != prefix[i] { return false }
+    }
+    return true
+}
+
+// Exact UTF-8 suffix. The empty suffix always matches.
+fn ends(value: string, suffix: string) -> bool {
+    if suffix.len > value.len { return false }
+    start = value.len - suffix.len
+    for i in 0..suffix.len {
+        if value[start + i] != suffix[i] { return false }
+    }
+    return true
+}
+
+fn asciiSpace(c: u64) -> bool {
+    return c == 32 || (c >= 9 && c <= 13)
+}
+
+// Whitespace bytes and whole string matches cannot cut a UTF-8 character.
+fn textPart(value: string, start: u64, stop: u64) -> string {
+    if start == 0 && stop == value.len { return value }
+    part = slice(value, start, stop)
+    if !part.ok { fail(part.error) }
+    return part.value
+}
+
+// Trim only ASCII whitespace. Both ends remain on character boundaries.
+fn trim(value: string) -> string {
+    first = 0
+    last = value.len
+    while first < last && asciiSpace(value[first]) { first = first + 1 }
+    while last > first && asciiSpace(value[last - 1]) { last = last - 1 }
+    return textPart(value, first, last)
+}
+
+// Lowercase ASCII letters while preserving every other UTF-8 byte.
+fn lower(value: string) -> string {
+    first = 0
+    while first < value.len && (value[first] < 'A' || value[first] > 'Z') { first = first + 1 }
+    if first == value.len { return value }
+    data = heap(value.len)
+    for i in 0..value.len {
+        c = value[i]
+        if c >= 'A' && c <= 'Z' { c = c + 32 }
+        data[i] = c
+    }
+    result = asText(data)
+    if !result.ok { fail(result.error) }
+    return result.value
+}
+
+// Match scan.find's byte offsets and miss value on a string.
+fn findText(value: string, start: u64, needle: string) -> u64 {
+    raw = asBytes(value)
+    if !raw.ok { fail(raw.error) }
+    data = raw.value
+    return find(data, start, needle)
+}
+
+// Append nonoverlapping fields, including empty ones, to a caller's list.
+// An empty separator leaves the input in a single field.
+fn split(value: string, separator: string, mut parts: stringVector) {
+    if separator.len == 0 {
+        push(mut parts, value)
+        return
+    }
+    raw = asBytes(value)
+    if !raw.ok { fail(raw.error) }
+    data = raw.value
+    start = 0
+    while true {
+        stop = find(data, start, separator)
+        push(mut parts, textPart(value, start, stop))
+        if stop == value.len { return }
+        start = stop + separator.len
+    }
+}
