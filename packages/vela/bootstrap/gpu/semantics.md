@@ -207,9 +207,9 @@ A thread only reports a trap at the next store or loop. Until then it goes on wi
 | Division by zero | 0 | The range of a quotient starts at zero if its divisor can be zero | `halves` |
 | Remainder by zero | 0 | *Was lost:* the bound `k - 1` wraps for `k = 0`. In `a[(i % k) * w + w]` the thread read behind the array. Now it is `max(k, 1) - 1` | `zeroDivisor` |
 | Byte above 255 | The whole number | *Was lost:* after `b[i] = w[i]` the store waits for the end of the thread, and `a[u64(b[i])]` used the number as it was. Now the lower 8 bits, as in memory | `byteReadBack` |
-| `u32(x)` above 2^32 - 1 | The lower 32 bits | *Was wrong by reading:* they can lie below a number that `x` exceeds. Now nothing is concluded. No program was found that read outside because of it, and `narrowAfterComparison` keeps its test, so it passed before as well | None |
-| Load outside of its array | 0 | No range of an element excludes zero | None, `stepsOfWords` keeps its test |
-| `i64` that should have been small | 0 | Zero lies within 2^16 of zero | None, `nearby` and `nearLess` keep their tests |
+| `u32(x)` above 2^32 - 1 | The lower 32 bits | *Was lost:* they can lie below a number that `x` exceeds, and then `c - u32(x)` is larger than its bound. An access in a branch only relies on this if an earlier one has asked for the same bound. Now nothing is concluded | `narrowWithKnownBound` |
+| Load outside of its array | 0 | The range of an element is that of its type, so any value of the type is inside. No rule needs the zero | `loadedThenUsed` |
+| `i64` that should have been small | 0 | Zero lies within 2^16 of zero. The number itself may not | `nearThenUsed` |
 | Empty budget, or a trap in a loop | The value of that moment | See the two rows about loops above | None, `afterTrappedLoop` and `afterLongLoop` keep their tests |
 
 ## Divisions that Metal's compiler gets wrong
