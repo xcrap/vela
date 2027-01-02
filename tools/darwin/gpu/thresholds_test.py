@@ -33,7 +33,7 @@ class Invented:
             time = (self.fixed + work * self.each) * self.group(int(settings.get("VELA_GPU_GROUP", 256)))
         ready = 5e6 if [call[:2] for call in self.calls].count((program.name, kind)) > 2 else 90e6
         return {"setup": time + ready, "samples": [time] * (reps + 1), "result": f"{kind} {size}", "work": work,
-                "gpu": [time] * reps, "clock": []}
+                "gpu": [time] * reps, "clock": [{"mhz": 338}] * reps}
 
 
 class Flow(unittest.TestCase):
@@ -82,6 +82,13 @@ class Flow(unittest.TestCase):
         better = Invented(1, 0, 1, group=lambda most: {128: 0.8, 64: 0.79}.get(most, 1))
         self.assertEqual(self.results(better, "groups"), ["groups: 256 becomes 128"])
 
+    def test_the_clock_does_not_decide_about_groups(self):
+        slow = {"gpu": [9, 340, 340, 340], "clock": [{"mhz": 338}] * 4}
+        fast = {"gpu": [9, 170, 170, 170], "clock": [{"mhz": 338}, {}, {"mhz": 676}, {"mhz": 676}]}
+        self.assertEqual(thresholds.against(fast, slow), 1)
+        self.assertEqual(thresholds.against(fast | {"gpu": [9, 85, 85, 85]}, slow), 0.5)
+        self.assertEqual(thresholds.against(fast | {"clock": []}, slow), 1)
+
     def test_an_interrupted_run_goes_on(self):
         whole = Invented(0.2, 2e5, 0.0001)
         expected = self.results(whole)
@@ -116,17 +123,30 @@ class Launch(unittest.TestCase):
 
     def test_reads_times_and_trace(self):
         line = "echo 'vela-gpu: dispatch kernel=vela_k1 place={} n=64 gpu_ns={} wall_ns=9 zero_copy=1 copied_bytes=0' >&2\n"
-        run = self.launch(line.format("main", 5) + "".join(self.OFFER + line.format("count", t) for t in (30, 20, 10)) + self.TIMES)
+        script = line.format("main", 5) + "".join(self.OFFER + line.format("count", t) for t in (30, 20, 10)) + self.TIMES
+        run = self.launch(script)
         self.assertEqual((run["setup"], run["samples"], run["result"], run["work"], run["gpu"]), (900, [50, 40], "77", 640, [20, 10]))
         self.assertIsNone(self.launch(self.TIMES, mode="off")["work"])
 
     def test_useless_runs_stop_the_measurement(self):
         fallback = "echo 'vela-gpu: fallback kernel=vela_k1 place=count reason=command code=2' >&2\n"
         for script, reason in ((self.OFFER + fallback + self.TIMES, "stay on the device"), (self.TIMES, "did not offer"),
+                               (self.OFFER + self.TIMES, "3 times, but 0 times on the device"),
                                ("exit 70", "ended with 70"), ("exec sleep 5", "took longer")):
             with self.subTest(reason), mock.patch.object(thresholds, "LONGEST", 1), \
                     self.assertRaisesRegex(thresholds.Stopped, reason):
                 self.launch(script)
+
+    def test_a_batch_that_never_opened(self):
+        offer = "echo 'vela-gpu: offer place=walk work=640' >&2\n"
+        for what, accepted in (("batch place=walk steps=10 dispatches=20 gpu_ns=7", True),
+                               ("dispatch kernel=vela_k1 place=walk n=64 gpu_ns=7", False)):
+            script = offer + f"echo 'vela-gpu: {what} wall_ns=9' >&2\n" * 3 + self.TIMES
+            with self.subTest(what):
+                if accepted:
+                    self.assertEqual(self.launch(script, "walk")["gpu"], [7, 7])
+                else:
+                    self.assertRaises(thresholds.Stopped, self.launch, script, "walk")
 
 
 if __name__ == "__main__":

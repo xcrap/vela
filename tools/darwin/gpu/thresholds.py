@@ -18,7 +18,7 @@ a program that runs a loop once: the GPU rested for half a second and has its
 lowest clock. The median of the others counts for a program that repeats it.
 single and batch need a gain in both cases, so the worse of the two ratios
 counts. wait and idle look at the first time only. groups compares the device
-time of the repetitions.
+time of the repetitions, multiplied by the clock.
 
 The FOLDER keeps the program and every process as one line of runs.jsonl. The
 same command goes on after an interruption. Nothing starts under the timing
@@ -103,6 +103,9 @@ def launch(program, kind, size, steps, reps, rest, **settings):
             status = child.wait()
         finally:
             guard.cancel()
+            if child.poll() is None:
+                child.kill()
+                child.wait()
         trace.seek(0)
         said = trace.read().decode("utf-8", "replace")
     name = f"{kind} {size} {settings}"
@@ -116,7 +119,11 @@ def launch(program, kind, size, steps, reps, rest, **settings):
     offers = re.findall(rf"offer place={place} work=(\d+)", said)
     if settings["VELA_GPU"] != "off" and not offers:
         raise Stopped(f"the compiler did not offer the loop of {name}")
-    device = re.findall(rf"^vela-gpu: (?:dispatch kernel=\S+|batch) place={place} .*?\bgpu_ns=(\d+)", said, re.M)
+    # A batch that never opened would run its loops one by one, without a word.
+    what = "batch" if kind in STEPPED else r"dispatch kernel=\S+"
+    device = re.findall(rf"^vela-gpu: {what} place={place} .*?\bgpu_ns=(\d+)", said, re.M)
+    if settings["VELA_GPU"] != "off" and len(device) != reps + 1:
+        raise Stopped(f"{name} ran {reps + 1} times, but {len(device)} times on the device")
     return {"setup": int(lines[0].split()[1]), "samples": [int(x.split()[1]) for x in lines if x.startswith("sample ")],
             "result": lines[-1].strip(), "work": int(offers[0]) if offers else None, "gpu": [int(x) for x in device][-reps:],
             "clock": clock.between(marks)}
@@ -125,8 +132,8 @@ def launch(program, kind, size, steps, reps, rest, **settings):
 class Runs:
     """Every process of a measurement, in a file that only grows."""
 
-    def __init__(self, folder, launch=launch, turn=None):
-        self.folder, self.path, self.launch = folder, folder / "runs.jsonl", launch
+    def __init__(self, folder, launch=launch, turn=None, name="runs.jsonl"):
+        self.folder, self.path, self.launch = folder, folder / name, launch
         self.program = folder / "thresholds"
         self.turn = turn or measure.Turn(measure.LOCK, held=[])
         self.done = {}
@@ -169,10 +176,11 @@ class Runs:
                 for name in names:
                     kind, size, steps, settings = cases[name]
                     self.keep(key(number, name), self.program, kind, size, steps, reps, rest, **settings)
-            clocks = [c["mhz"] for name in names for c in self.done[key(number, name)]["clock"] if c]
+            # During a run on the CPU only the desktop uses the GPU.
+            clocks = [self.done[key(number, name)]["clock"] for name in names if cases[name][3]["VELA_GPU"] != "off"]
             print(f"  {time.strftime('%H:%M:%S', time.localtime(began))} {label}, round {number + 1} of {count}, "
                   f"{time.time() - began:.1f} s, load {os.getloadavg()[0]:.1f}, GPU clock "
-                  + (f"{min(clocks)} to {max(clocks)} MHz" if clocks else "not read"), flush=True)
+                  f"{span(c[:1] for c in clocks)} first, {span(c[1:] for c in clocks)} repeated", flush=True)
         found = {name: [self.done[key(number, name)] for number in range(count)] for name in cases}
         results = {}
         for name, runs in found.items():
@@ -182,6 +190,12 @@ class Runs:
         if wrong:
             raise Stopped(f"the results differ: {wrong}")
         return found
+
+
+def span(readings):
+    """The lowest and the highest clock in some lists of readings."""
+    found = [clock["mhz"] for some in readings for clock in some if clock]
+    return f"{min(found)} to {max(found)} MHz" if found else "not read"
 
 
 def first(run):
@@ -217,15 +231,18 @@ def setups(runs, rounds):
         if not all(key in runs.done for key in keys.values()):
             # Copying and signing is no measurement.
             runs.turn.close()
-            fresh = runs.folder / f"fresh-{random.randrange(10**9)}"
+            fresh = runs.folder / "fresh"
+            # The system remembers the signature of a file it has run.
+            fresh.unlink(missing_ok=True)
             workers.salted(runs.program, fresh, workers.KERNELS["vela-gpu"])
             with runs.turn:
                 # The system inspects a new program before its first start.
                 runs.launch(fresh, "mix", 64, 1, 1, 0, VELA_GPU="off")
+                facts = {"started": round(time.time(), 1), "load": os.getloadavg()[0]}
                 # Without a filled cache, "known" would be new as well.
                 pair = [runs.launch(fresh, "mix", 100000, 1, 1, 0, VELA_GPU="force") for _ in found]
             fresh.unlink()
-            runs.store(*({"key": key, **run} for key, run in zip(keys.values(), pair)))
+            runs.store(*({"key": key, **facts, **run} for key, run in zip(keys.values(), pair)))
         for state, key in keys.items():
             run = runs.done[key]
             found[state].append(max(run["setup"] - first(run), 0))
@@ -253,15 +270,27 @@ def waits(runs, ready, rounds, low, high, up):
     return rows
 
 
+def cycles(run):
+    """Device time times clock in the repetitions, or None without a clock."""
+    found = [time * clock["mhz"] for time, clock in list(zip(run["gpu"], run["clock"]))[1:] if clock]
+    return statistics.median(found) if found else None
+
+
+def against(run, other):
+    """Device cycles of one run over those of another. These loops are so short
+    that the clock makes more difference than the group. A pair without
+    readings counts as equal, which never helps a change."""
+    a, b = cycles(run), cycles(other)
+    return a / b if a and b else 1.0
+
+
 def group_sizes(runs, rounds, low, high, up):
     cases = {(kind, str(most)): (kind, size, 1, {"VELA_GPU": "force", "VELA_GPU_GROUP": str(most)})
              for kind, size in GROUPED.items() for most in (low, high)}
     found = runs.rounds(f"groups {shown(low)} to {shown(high)}", rounds, cases, rest=0)
     now, then = (str(low), str(high)) if up else (str(high), str(low))
 
-    def device(run):
-        return statistics.median(run["gpu"][1:])
-    return {kind: [device(b) / device(a) for a, b in zip(found[kind, now], found[kind, then])] for kind in GROUPED}
+    return {kind: [against(b, a) for a, b in zip(found[kind, now], found[kind, then])] for kind in GROUPED}
 
 
 def ladder(name, times):
@@ -326,11 +355,13 @@ def prepare(folder):
             raise Stopped(f"{name} has no {missing[0]!r}, adapt the ladders first")
     folder.mkdir(parents=True, exist_ok=True)
     program, kept = folder / "thresholds", folder / "program.json"
-    if not program.exists():
+    if not kept.exists():
         if (folder / "runs.jsonl").exists():
             raise Stopped(f"{folder} has runs without their program, use a fresh folder")
-        subprocess.run(["./vela", "build", HERE / "thresholds.vel", "-o", program, "--with-gpu"], cwd=ROOT, check=True,
-                       env={**os.environ, "VELA_GPU_TEST": "1"})
+        done = subprocess.run(["./vela", "build", HERE / "thresholds.vel", "-o", program, "--with-gpu"], cwd=ROOT,
+                              env={**os.environ, "VELA_GPU_TEST": "1"}, capture_output=True, text=True)
+        if done.returncode:
+            raise Stopped(f"the build failed: {done.stderr}")
         kept.write_text(json.dumps({"digest": workers.digest(program), "revision": workers.revision(),
                                     "machine": workers.machine()}, indent=1) + "\n")
     if json.loads(kept.read_text())["digest"] != workers.digest(program):
@@ -343,15 +374,20 @@ def main():
     parser.add_argument("parts", nargs="*", help="all by default, in the order above")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--minutes", type=float, default=25)
+    parser.add_argument("--trial", action="store_true", help="two rounds that decide nothing, in a file of their own")
     options = parser.parse_args()
-    if options.rounds < rules.ROUNDS:
+    if options.trial:
+        options.rounds = 2
+    elif options.rounds < rules.ROUNDS:
         parser.error(f"use at least {rules.ROUNDS} rounds")
     options.folder = options.folder.resolve()
     runs = None
     try:
         prepare(options.folder)
         measure.Turn.UNTIL = time.time() + 60 * options.minutes
-        runs = Runs(options.folder)
+        if options.trial:
+            (options.folder / "trial.jsonl").unlink(missing_ok=True)
+        runs = Runs(options.folder, name="trial.jsonl" if options.trial else "runs.jsonl")
         every = parts(runs, options.rounds)
         if unknown := set(options.parts) - set(every):
             parser.error(f"no such part: {', '.join(sorted(unknown))}")
