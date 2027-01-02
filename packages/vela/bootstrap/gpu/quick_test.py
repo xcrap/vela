@@ -1492,7 +1492,7 @@ fn c_fill(mut a: u32[], k: u32) {{
             text, flags = metal(source), flags_of(source)
             for name, body in re.findall(r"^static bool (quick_k\d+)\(.*?\n\{\n(.*?)^}", text, re.M | re.S):
                 # What comes before the first value depends on the arguments alone.
-                start = re.search(r"^    (?!const ulong \w+ = args\[\d+\];$|if \((?!low).*\) return false;$)", body, re.M).start()
+                start = re.search(r"^    (?!const ulong \w+ = args\[\d+\];$|const uint zero = uint\(args\[\d+\]\);$|if \((?!low).*\) return false;$)", body, re.M).start()
                 again = "return false;" in body[start:]
                 self.assertEqual(flags[name.replace("quick", "vela")] >> 5 & 1, again, f"{name}\n{body}")
                 seen.add(again)
