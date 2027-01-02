@@ -263,7 +263,7 @@ class Bridge(unittest.TestCase):
     def test_how_long_an_iteration_may_take(self):
         # Up to 100 ms any loop may, and up to 500 ms one that gains ten times.
         self.run_case("holds")
-        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 100, 201, 300, 100, 300])
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 1 << 20, 100, 201, 300, 100, 300])
         self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")][:3],
                          [("cost", "long_iterations")] * 2 + [("cost", "long_iterations_in_a_batch")])
         self.assertEqual(len(self.of("batch")), 3)

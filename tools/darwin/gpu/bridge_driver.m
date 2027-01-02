@@ -438,7 +438,10 @@ int main(int argc, char **argv) {
         static const uint64_t sides[][3] = {
             { 100, 830000, 1 }, { 101, 840000, 0 }, { 199, 840000, 0 }, { 201, 840000, 1 },
             { 300, 4160000, 1 }, { 299, 4170000, 0 } };
+        // Wait for the shaders of both kernels first. The loops below are too
+        // short for that and would run on the CPU where setup takes longer.
         run_scale(1 << 20, 0, HUGE_WORK);
+        run_scaled(BEGUN, 1 << 20, 0, HUGE_WORK);
         for (int i = 0; i < 6; i++) run_scale(sides[i][0], 0, sides[i][0] * sides[i][1]);
         // This kernel needs 50 ms before its first operation and then half as
         // long for each.
