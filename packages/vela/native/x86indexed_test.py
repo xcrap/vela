@@ -12,25 +12,42 @@ REUSE = bytes.fromhex("4c 2b 2b")
 DIRECT = bytes.fromhex("49 89 d8 4c 89 0b")
 # Four ordered ADD byte ptr [r10+rdi],imm8 operations per group.
 HISTOGRAM = bytes.fromhex("4c 21 df 41 80 04 3a")
+ROLLING = bytes.fromhex("49 0f af c1 4c 01 e0 49 89 d8 4d 21 d8")
 PAIR = bytes.fromhex("48 85 ff 0f 85")
 
 
-def probe(length, iterations, mask, addend, subtract=True, destination=21, entry="", self_add=False):
+def probe(length, iterations, mask, addend, subtract=True, destination=21, entry="", self_add=False,
+          *, stream=None, incoming="add", fold="add", spill=""):
     """Build a checked update with a changing index and five non-GPR locals."""
     words = [MASK - 5, 19, 0x8000000000000000, 0, 177]
     body = ["sub sp, sp, #64", "mov x25, sp", "add x25, x25, #8"]
     body += load(0, length) + ["stur x0, [x25, #-8]"]
     for i, value in enumerate(words):
         body += load(0, value) + [f"str x0, [x25, #{8*i}]"]
-    initial = MASK - 16
-    body += load(21, initial) + load(24, mask) + load(19, addend)
+    initial = 0 if spill == "header" else MASK - 16
+    offset = {"": 0, "header": 16, "slot": 32}[spill]
+    if offset:
+        body.append(f"add sp, sp, #{offset}")
+    step = []
+    bound = mask
+    masking = "mov x1, x24"
+    if stream is not None:
+        factor, bias = stream
+        step = ["mov x0, x19", *load(1, factor), "mul x0, x0, x1", *load(1, bias),
+                "add x0, x0, x1", "mov x19, x0"]
+        bound = (mask + 1) & MASK
+        masking = "sub x1, x24, #1"
+    body += load(21, initial) + load(24, bound) + load(19, addend)
     body += load(22, 0) + load(20, 0) + load(28, iterations)
     op = "sub" if subtract else "add"
+    update = "\n".join(step)
+    reduction = f"mov x0, x22\nmov x1, x21\n{fold} x0, x0, x1\nmov x22, x0" if fold else ""
     body.append(f"""
     {entry}
 .Lrepeat21:
+    {update}
     mov x0, x20
-    mov x1, x24
+    {masking}
     and x0, x0, x1
     mov x26, x0
 .body:
@@ -47,7 +64,7 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
     ldr x0, [sp], #16
     {op} x0, x0, x1
     mov x1, x{21 if self_add else 19}
-    add x0, x0, x1
+    {incoming} x0, x0, x1
     mov x{destination}, x0
     mov x1, x26
     mov x0, x25
@@ -59,10 +76,7 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
     mov x0, x19
     mov x1, x12
     str x0, [x1]
-    mov x0, x22
-    mov x1, x21
-    add x0, x0, x1
-    mov x22, x0
+    {reduction}
     add x20, x20, #1
     mov x1, x28
     cmp x20, x1
@@ -71,11 +85,19 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
     total = initial
     score = 0
     for i in range(iterations):
+        if stream is not None:
+            addend = (addend * factor + bias) & MASK
         slot = i & mask
         before = total
+        if spill == "header":
+            length = before
+        if spill == "slot":
+            words[1] = before
         if slot >= length:
             break
         rhs = total if self_add else addend
+        if incoming == "sub":
+            rhs = -rhs
         value = (total + (-words[slot] if subtract else words[slot]) + rhs) & MASK
         if destination == 26:
             slot = value
@@ -84,7 +106,8 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
         else:
             total = value
         words[slot] = addend
-        score = (score + total) & MASK
+        if fold:
+            score = {"add": score + total, "sub": score - total, "eor": score ^ total}[fold] & MASK
     failed = slot >= length
     if failed:
         body += ["b vc_trap", ".bad:", "b.lo vc_trap", "cmp x0, x25", "b.ne vc_trap",
@@ -93,20 +116,44 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
             body += ["ldr x0, [sp], #16", "cmp x0, x21", "b.ne vc_trap"]
     else:
         body += ["b.ne vc_trap", "b.lo vc_trap", "b .ok", ".bad:", "b vc_trap", ".ok:"]
-    body += ["mov x0, sp", "add x0, x0, #8", "cmp x0, x25", "b.ne vc_trap",
-             "ldur x0, [x0, #-24]"]
+    body += ["mov x0, sp", f"sub x0, x0, #{offset}", "add x0, x0, #8", "cmp x0, x25", "b.ne vc_trap",
+             "ldur x0, [sp, #-16]"]
     for reg, value in [(0, before), (2, length), (20, i if failed else iterations),
-                       (21, total), (22, score), (26, slot), (28, iterations)]:
+                       (19, addend), (21, total), (22, score), (26, slot), (28, iterations)]:
         body += load(4, value) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
     for i, value in enumerate(words):
         body += load(4, value) + [f"ldr x0, [x25, #{8*i}]", "cmp x0, x4", "b.ne vc_trap"]
-    body.append("add sp, sp, #64")
+    body.append(f"add sp, sp, #{64-offset}")
     return "\n".join(body)
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
+
+    def test_rolling_updates(self):
+        for count in (1, 2, 3, 4, 5, 37, 91):
+            for mask, factor, bias in ((0, 3, 1), (2, MASK, 0), (3, 0x12345678, 0x80123456),
+                                       (4, 0x1234567890abcedf, MASK - 2)):
+                image = self.execute(probe(5, count, mask, MASK - 2, stream=(factor, bias)))
+                self.assertIn(ROLLING, image)
+
+    def test_rolling_directions_and_fallbacks(self):
+        for subtract in (True, False):
+            for incoming in ("add", "sub"):
+                for fold in ("add", "sub", "eor", None):
+                    image = self.execute(probe(4, 23, 3, 505, subtract, stream=(7, 9), incoming=incoming, fold=fold))
+                    self.assertIn(ROLLING, image)
+        for length, mask in ((1, 3), (0, 3), (3, MASK), (5, 1 << 60)):
+            self.execute(probe(length, 13, mask, 33, stream=(5, 91)))
+        self.assertNotIn(ROLLING, self.execute(probe(4, 11, 3, 211, stream=(11, 3), self_add=True)))
+
+    def test_rolling_spill_aliases(self):
+        # Header alias changes the first bounds verdict. A slot alias
+        # changes each old word read and the final contents of the array.
+        for spill in ("header", "slot"):
+            image = self.execute(probe(4, 13, 3, 77, stream=(31, 801), spill=spill))
+            self.assertIn(ROLLING, image)
 
     def test_indexed_arguments(self):
         # The second spill can replace the second length. A branch into
