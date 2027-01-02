@@ -78,13 +78,23 @@ int main(void) {
     assert(base != MAP_FAILED);
     uint8_t *start = base + page;
     assert(mprotect(start, page, PROT_READ | PROT_WRITE) == 0);
-    for (size_t n = 64; n <= 256; n++) {
+    for (size_t n = 0; n <= 256; n++) {
         for (int end = 0; end < 2; end++) {
             uint8_t *p = start + (end ? page - n : 0);
             // A tagged borrowed view carries its logical length and data pointer.
             uint64_t header[] = {n, (uintptr_t)p};
             uint64_t view = (uintptr_t)&header[1] | (UINT64_C(1) << 63);
             memset(p, 'a', n);
+            assert(validate(view, 0, n) == 1);
+            assert(validate(view, 0, n + 1) == 0);
+            if (n < 64) {
+                for (size_t i = 0; i < n; i++) {
+                    p[i] = 0x80;
+                    assert(validate(view, 0, n) == 0);
+                    p[i] = 'a';
+                }
+            }
+            if (n < 4) continue;
             memcpy(p + n - 4, "\xf4\x8f\xbf\xbf", 4);
             assert(validate(view, 0, n) == 1);
             p[n - 1] = 0;
@@ -914,13 +924,14 @@ fn main() {
         self.compare(PROGRAM, data, (
             "41 0f b6 87 1c 02 00 00 85 c0 0f 85",  # cached UTF-8 level
             "41 88 87 1c 02 00 00",  # store the selected level
-            "f3 0f 6f 4f e0 66 0f eb c1",  # last two blocks of short ASCII
+            "f3 0f 6f 4a e0 66 0f eb c1",  # last two blocks of short ASCII
             "c4 c1 7d eb 43 20",  # both halves of the final 64-byte range
             "c4 e2 35 00 c9",     # vpshufb ymm
             "62 f2 35 48 00 c9",  # vpshufb zmm
             "62 d2 75 48 8d c9",  # vpermb zmm (VBMI)
             "62 f3 75 48 25 fa f6",  # vpternlogd error accumulation
-        ), UTF8_MASKS, faults=(("80 3e 00 7c", 0x7f), ("66 0f d7 c0 85 c0 75", 0x74)))
+        ), UTF8_MASKS, faults=(("0f b7 08 66 0b 4a fe f7 c1 80 80", 0x00),
+                               ("66 0f eb c1 66 0f d7 c0", 0xc1)))
 
     @unittest.skipUnless(X86 and shutil.which("cc"), "native x86-64 bridge")
     def test_scan_guard_pages(self):
@@ -985,11 +996,11 @@ fn main() {
                     run(limited)
                 # The short-range corpus must catch a non-ASCII byte that
                 # bypasses the decoder in either the byte or vector path.
-                for signature, branch in faults:
+                for signature, replacement in faults:
                     check = bytes.fromhex(signature)
                     self.assertEqual(code.count(check), 1)
                     fault = folder / "fault"
-                    fault.write_bytes(code.replace(check, check[:-1] + bytes([branch])))
+                    fault.write_bytes(code.replace(check, check[:-1] + bytes([replacement])))
                     fault.chmod(0o700)
                     result = subprocess.run([fault, corpus], capture_output=True, timeout=30)
                     self.assertEqual(result.returncode, 1, result.stderr)
