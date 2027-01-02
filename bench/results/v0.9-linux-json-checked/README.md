@@ -76,3 +76,7 @@ The baseline on main used the same checked protocol. One run establishes a start
 | public | [main](main-public.json) | [trial-first](trial-first-public.json) | [trial-second](trial-second-public.json) | [first](first-public.json) | [second](second-public.json) |
 
 The first candidate preceded the shared short-number path and the early ASCII check on larger buffers. Its [full tables](trial.md) retain every outcome. The main public baseline used 12 turns. All other runs used 24. Instruction counting was unavailable on this host. See the [Linux instructions](../../homepage/streams/README.md#checked-linux-comparisons) to reproduce the measurements. The [earlier complete native and public suite](../v0.9-linux-documents/README.md) measured a separate build.
+
+## Compiler verification
+
+The [final compiler check](verify.json) reproduced three generations of the standalone tools and matched all 819 kernel edge cases and every timed answer. Of 832 tests, 828 passed and four ARM64 execution tests were skipped on this x86-64 host. On the separate strict kernel gate, Vela beat both rivals on 7 of 13. The remaining six had at least one inconclusive comparison, so the gate failed. Replay the verdicts from the workspace root with `python3 -B bench/replay_native.py bench/results/v0.9-linux-json-checked/verify.json`.
