@@ -32,13 +32,13 @@ fn real(t: u64) -> bool { return t == 25 || t == 3 }
 // Additions, comparisons and bits. An f32 result is tested for NaN and
 // subnormal numbers.
 fn simple(t: u64, large: bool) -> u64 {
-    if real(t) { return either(large, 40, 55) }
+    if real(t) { return either(large, 50, 55) }
     if wide(t) { return either(large, 8, 10) }
     return either(large, 5, 10)
 }
 
 fn product(t: u64, large: bool) -> u64 {
-    if real(t) { return either(large, 55, 60) }
+    if real(t) { return 60 }
     if wide(t) { return either(large, 25, 30) }
     return either(large, 5, 10)
 }
@@ -53,7 +53,7 @@ fn shift(t: u64) -> u64 {
 // with a divisor of 3 or 7. A fixed divisor of 32 bits becomes a product, and a
 // power of two a shift. Zero stands for a divisor that is not known.
 fn division(t: u64, by: u64, large: bool) -> u64 {
-    if real(t) { return 160 }
+    if real(t) { return either(large, 160, 280) }
     if by != 0 && by & (by - 1) == 0 { return shift(t) }
     if wide(t) { return 4000 }
     if by != 0 { return either(large, 10, 30) }
