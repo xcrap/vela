@@ -526,7 +526,22 @@ def text_of(*argv, cwd=None, env=None):
 def checkout(root, env=None):
     state = text_of("git", "-C", root, "status", "--porcelain") or ""
     return {"path": str(root), "commit": text_of("git", "-C", root, "rev-parse", "HEAD"),
-            "modified": state.splitlines()[:50], "vela": text_of(Path(root) / "vela", "--version", cwd=root, env=env)}
+            "modified": state.splitlines()[:50], "vela": text_of(Path(root) / "vela", "--version", cwd=root, env=env),
+            "driver": driver(root, env)}
+
+
+def driver(root, env=None):
+    """Which compiler ./vela uses in this environment. The standalone one, written
+    in Vela, names itself in the help and consists of the programs listed here."""
+    env = os.environ if env is None else env
+    text = text_of(Path(root) / "vela", "--help", cwd=root, env=env) or ""
+    programs = sorted((Path(root) / ".build/darwin-arm64").glob("vela-*"))
+    return {"setting": env.get("VELA_DRIVER", "default"), "stage": env.get("VELA_STAGE", "0"), "help": text.split("\n")[0],
+            "programs": {p.name: digest(p) for p in programs if p.is_file()}}
+
+
+def standalone(found):
+    return found["setting"] in ("default", "self-hosted") and found["stage"] == "0" and found["help"].endswith("standalone compiler")
 
 
 def performance_cores():

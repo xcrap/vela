@@ -4,6 +4,7 @@ They use their own lock file and small Python children, and never judge speed.""
 import contextlib
 import copy
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -62,6 +63,20 @@ class Building(Base):
             env = Context(self.dir.name + "/other", "small").env
             self.assertEqual(os.environ["SDKROOT"], "/old")
         self.assertEqual(env, self.ctx.env)
+
+    def test_names_the_compiler_driver(self):
+        root = Path(self.dir.name, "checkout")
+        (root / ".build/darwin-arm64").mkdir(parents=True)
+        (root / ".build/darwin-arm64/vela-core").write_bytes(b"core")
+        vela = root / "vela"
+        vela.write_text('#!/bin/sh\nif [ "${VELA_DRIVER-}" = legacy ]; then echo "vela 1"; else echo "vela 1 · standalone compiler"; echo more; fi\n')
+        vela.chmod(0o755)
+        found = harness.checkout(root, self.ctx.env)["driver"]
+        self.assertEqual((found["setting"], found["stage"], found["help"]), ("default", "0", "vela 1 · standalone compiler"))
+        self.assertEqual(found["programs"]["vela-core"]["sha256"], hashlib.sha256(b"core").hexdigest())
+        self.assertTrue(harness.standalone(found))
+        for other in ({"VELA_DRIVER": "legacy"}, {"VELA_DRIVER": "reference"}, {"VELA_STAGE": "1"}):
+            self.assertFalse(harness.standalone(harness.driver(root, dict(self.ctx.env, **other))), other)
 
     def test_rustc_gets_the_release_profile_of_the_cargo_projects(self):
         with mock.patch.object(self.ctx, "run") as run:

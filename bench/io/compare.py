@@ -131,7 +131,7 @@ def header(ctx, work, scale, rounds):
     tree["modified"] = [line for line in tree["modified"] if ours not in line]
     if tree["modified"]:  # Two edits of one file have the same name.
         tree["diff"] = hashlib.sha256((harness.text_of("git", "-C", ROOT, "diff", "HEAD") or "").encode()).hexdigest()
-    return scrub({"schema": 6, "scale": scale, "rounds": rounds, "rule": verdict.RULE, "checkout": tree, "host": harness.host(ctx)}, work)
+    return scrub({"schema": 7, "scale": scale, "rounds": rounds, "rule": verdict.RULE, "checkout": tree, "host": harness.host(ctx)}, work)
 
 
 def differs(old, new):
@@ -184,6 +184,8 @@ def time_all(out, work, scale, rounds, sections, group, passes=PASSES):
     first = next(iter(plans.values()))[0]
     drop_leftovers(first)
     top = header(first, work, scale, rounds)
+    if not harness.standalone(top["checkout"]["driver"]):
+        raise Stop(f"./vela does not use the standalone compiler here, but {top['checkout']['driver']}")
     if top["checkout"]["modified"] and scale == "full":
         raise Stop("this checkout has uncommitted changes, so nobody could repeat the run: " + ", ".join(top["checkout"]["modified"][:5]))
     for turn in range(1, passes + 1):
@@ -342,6 +344,7 @@ def summary(report, wrong, missing):
             "- Blood's rows for regular expressions, source search and the homepage tasks run its own command-line tools, such as bgrep, and not programs written for the task.",
             "- These results say nothing about Linux or other processors.", ""]
     out += ["## Machine and versions", "", f"- {tree['vela']}, commit {tree['commit']}",
+            f"- Compiler driver: {tree['driver']['setting']}, which is {'the standalone compiler, written in Vela' if harness.standalone(tree['driver']) else tree['driver']['help']}. The raw files have the hashes of its programs.",
             f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, on {host['power'].split(chr(39))[1] if chr(39) in host['power'] else host['power']}",
             "- Priority of the harness and every program: " + ", ".join(f"{k} {'yes' if v is True else 'no' if v is False else v}" for k, v in host["priority"].items()),
             *[f"- {name}: {version}" for name, version in host["tools"].items() if version],
