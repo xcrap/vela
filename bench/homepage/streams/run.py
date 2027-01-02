@@ -189,6 +189,7 @@ def sweep(report, cells, turns, save, whole=None):
             # An interrupted run keeps its complete turns.
             for f in cells:
                 rows[f].update(summary(samples[f], loads[f], starts[f]))
+            report["lock_waited_s"] = lock.waited
             if save:
                 save.write_text(json.dumps(whole or report, indent=1) + "\n")
     for file in cells:
@@ -271,6 +272,7 @@ def check(out, drivers, rounds=0, rows=None, hashing=True, save=None):
             for filename, (cmds, want) in prepared.items():
                 def keep(*measured, row=info["rows"][filename]):
                     row.update(summary(*measured))
+                    info["lock_waited_s"] = lock.waited
                     info["load_at_end"] = os.getloadavg()
                     if save:
                         save.write_text(json.dumps(info, indent=2) + "\n")

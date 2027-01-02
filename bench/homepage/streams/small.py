@@ -1,6 +1,6 @@
 """Measure the cost of one small document in each language.
 
-usage: small.py DIR [--build] [--json FILE]
+usage: small.py DIR [--build] [--values] [--also NAME=PROGRAM] [--json FILE]
 
 DIR is a finished build.py directory. Each process reads one document many
 times in a row, with its own number of passes for every program, so that it
@@ -14,6 +14,9 @@ decoded bytes and adds to the 13 totals that it prints at the end. Blood, Rust
 and simdjson are the public drivers. vela-small is small.vel, whose loop does
 the same. vela is the public program columns.vel, which keeps more totals for
 each document and checks the encoding once per process.
+
+--values measures documents that hold a single value instead. --also adds
+another program of the directory, such as an earlier build of small.vel.
 """
 import argparse
 import json
@@ -61,9 +64,11 @@ DOCUMENTS = {
     "small-3200.json": decimals(3200),
 }
 
+VALUES = {"value-true.json": "true", "value-integer.json": "48213", "value-decimal.json": "0.1", "value-string.json": '"ok"'}
+
 
 def write(out):
-    for name, text in DOCUMENTS.items():
+    for name, text in {**DOCUMENTS, **VALUES}.items():
         (out / name).write_bytes(text.encode())
 
 
@@ -88,8 +93,8 @@ def sample(command, path, passes, wants):
 
 def measure(report, out, files, turns, save):
     """Fill the rows of a report, saved after every step from the second turn on."""
-    names = list(COMMANDS)
-    commands = {name: [str(out / exe), *args] for name, (exe, *args) in COMMANDS.items()}
+    names = list(report["commands"])
+    commands = {name: [str(out / exe), *args] for name, (exe, *args) in report["commands"].items()}
     rows = report["rows"] = {file: {"bytes": (out / file).stat().st_size, "passes": {}} for file in files}
     for file, name in lock.turns([(file, name) for file in files for name in names]):
         rows[file]["passes"][name] = calibrate(commands[name], out / file)
@@ -108,6 +113,7 @@ def measure(report, out, files, turns, save):
         if turn:
             for f in files:
                 rows[f].update(run.summary(samples[f], loads[f], starts[f]))
+            report["lock_waited_s"] = lock.waited
             save.write_text(json.dumps(report, indent=1) + "\n")
     for file, row in rows.items():
         print(f"{file}, {row['bytes']} bytes, load {min(row['load_1m']):.0f} to {max(row['load_1m']):.0f}")
@@ -120,6 +126,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out", type=Path)
     ap.add_argument("--build", action="store_true", help="build small.vel")
+    ap.add_argument("--values", action="store_true", help="use documents that hold a single value")
+    ap.add_argument("--also", default="", metavar="NAME=PROGRAM", help="another program of the directory")
     ap.add_argument("--json", type=Path, help="measure and write a report")
     ap.add_argument("--repeat", type=int, default=24)
     args = ap.parse_args()
@@ -133,11 +141,15 @@ if __name__ == "__main__":
     if args.build:
         build.build_vela(directory, build.HERE / "small.vel", "vela-small")
     write(directory)
-    for file in DOCUMENTS:
+    documents, programs = VALUES if args.values else DOCUMENTS, dict(COMMANDS)
+    if args.also:
+        name, program = args.also.split("=", 1)
+        programs[name] = [program]
+    for file in documents:
         for passes in (1, 2, 7):
             want = run.expected((directory / file).read_bytes(), passes)
-            for exe, *options in COMMANDS.values():
+            for exe, *options in programs.values():
                 run.execute([directory / exe, *options, directory / file, str(passes)], want, False)
-        print(file, (directory / file).stat().st_size, "bytes, checked", *COMMANDS, flush=True)
+        print(file, (directory / file).stat().st_size, "bytes, checked", *programs, flush=True)
     if args.json:
-        measure(run.describe(directory, COMMANDS, args.repeat, DOCUMENTS), directory, list(DOCUMENTS), args.repeat, args.json)
+        measure(run.describe(directory, programs, args.repeat, documents), directory, list(documents), args.repeat, args.json)

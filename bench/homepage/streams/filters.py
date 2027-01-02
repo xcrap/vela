@@ -143,6 +143,15 @@ def tree(root, names):
     return hashlib.sha256("".join(f"{p.relative_to(root)} {build.digest(p)}\n" for p in files).encode()).hexdigest()
 
 
+def build_vela(out):
+    """Build the Vela filter again and keep the record of the other programs."""
+    builds = json.loads((out / "filter-build.json").read_text())
+    build.run(["./vela", "build", HOMEPAGE / "cli.vel", "-o", out / "vela-filter"], build.ROOT, VELA_DRIVER="self-hosted")
+    builds["vela"] = {"compiler": run.version("./vela", "--version"), "settings": "", "source_sha256": build.digest(HOMEPAGE / "cli.vel"),
+                      "binary_sha256": build.digest(out / "vela-filter")}
+    (out / "filter-build.json").write_text(json.dumps(builds, indent=1) + "\n")
+
+
 def build_all(out, blood):
     """Build every program from source and record how in filter-build.json.
 

@@ -985,7 +985,7 @@ class Small(unittest.TestCase):
                 mock.patch.object(run.lock, "turns", lambda items: items), contextlib.redirect_stdout(io.StringIO()):
             out = Path(d)
             small.write(out)
-            report = {"rows": {}}
+            report = {"rows": {}, "commands": small.COMMANDS}
             small.measure(report, out, list(small.DOCUMENTS), 4, out / "report.json")
             self.assertEqual(json.loads((out / "report.json").read_text()), report)
         self.assertEqual(list(report["rows"]), list(small.DOCUMENTS))

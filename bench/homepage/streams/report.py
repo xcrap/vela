@@ -304,8 +304,11 @@ def normal(state):
 
 
 def conditions(every, turns):
-    """Check pairs of runs and describe when and how they ran."""
-    for r in every:
+    """Check pairs of runs and describe when and how they ran. turns is one number, or a list with one for each report."""
+    planned = [turns] * len(every) if isinstance(turns, int) else turns
+    if len(planned) != len(every):
+        raise ValueError("every report needs its number of turns")
+    for r, turns in zip(every, planned):
         normal(r.get("priority"))
         found = {len(n) for row in r["rows"].values() for samples in row["counters"].values() for n in samples.values()}
         notes = {len(row[key]) for row in r["rows"].values() for key in ("load_1m", "started")}
@@ -315,7 +318,7 @@ def conditions(every, turns):
     if any(max(first) >= min(second) for first, second in zip(starts[::2], starts[1::2])):
         raise ValueError("the second run has to start after the first one has finished")
     loads = [n for r in every for row in r["rows"].values() for n in row["load_1m"]]
-    return {"turns": str(turns), "revision": every[0]["revision"][:7], "load": f"{min(loads):.1f} to {max(loads):.1f}",
+    return {"turns": " or ".join(map(str, sorted(set(planned)))), "revision": every[0]["revision"][:7], "load": f"{min(loads):.1f} to {max(loads):.1f}",
             "from": min(map(min, starts)).replace("T", " ")[:16], "to": max(map(max, starts)).replace("T", " ")[:16]}
 
 
@@ -454,6 +457,19 @@ def compilers(report):
         f"Apple's assembler, {tools['assembler']}, and Apple's linker finish the program. It contains no compiled C."])
 
 
+def judging(search, one):
+    """Return the function that judges two reports, and the builds of the rivals in the search."""
+    compare = verdict.native().compare
+    used = builds(search, {**one["machine"]["flags"], "compiler": shlex.join(one["machine"]["cxx"])}) if search else {}
+    # Judge a rival as if its fastest build had been measured.
+    factors = {name: 1 / gap for lang, (_, _, gap) in used.items() for name in NAMES if name.split("-")[0] == lang}
+
+    def judge(data, ours, rivals, clock="cpu_ns"):
+        return verdict.judge(data, compare, clock, ours, rivals, factors)
+
+    return judge, used
+
+
 def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, controls=None, small=None, broken=None):
     """Return the value of every placeholder."""
     reports = [one, two]
@@ -469,19 +485,19 @@ def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, contro
             values["places"] += f" In the tables with four programs, each came first {others.pop()} times."
         if small:
             values["places"] += f" With the small documents, it was {' or '.join(sorted({str(n) for n in first_places(small).values()}))} times."
-    if any(r["binaries_sha256"][name] != one["binaries_sha256"][name] for r in every for name in ("vela", *RIVALS)):
+    return {**values, **sections(one, two, more, search, numbers, controls, small, broken)}
+
+
+def sections(one, two, more=None, search=None, numbers=None, controls=None, small=None, broken=None):
+    """Return the tables and the sentences that depend on results."""
+    reports, values = [one, two], {}
+    if any(r["binaries_sha256"][name] != one["binaries_sha256"][name] for group in (reports, numbers, small, more, controls) for r in group or ()
+           for name in ("vela", *RIVALS)):
         raise ValueError("every run needs the same programs as the public files")
-    compare = verdict.native().compare
-    used = builds(search, {**one["machine"]["flags"], "compiler": shlex.join(one["machine"]["cxx"])}) if search else {}
-    # Judge a rival as if its fastest build had been measured.
-    factors = {name: 1 / gap for lang, (_, _, gap) in used.items() for name in NAMES if name.split("-")[0] == lang}
+    judge, used = judging(search, one)
     notes = [f"**In a later search, the {RIVALS[lang]} build used here, `{name}`, was {(gap - 1) * 100:.1f}% slower than `{fastest}`.** "
              f"So every verdict and ratio against {RIVALS[lang]} on this page counts its times as lower by that gap. The times "
              "themselves are shown as measured." for lang, (name, fastest, gap) in used.items() if gap > 1]
-
-    def judge(data, ours, rivals, clock="cpu_ns"):
-        return verdict.judge(data, compare, clock, ours, rivals, factors)
-
     public = judge(reports, "vela", list(RIVALS))
     values.update(headline=headline(reports, public, FILES), compilers=compilers(one),
                   public="\n\n".join([results(reports, public, FILES), *notes]),
