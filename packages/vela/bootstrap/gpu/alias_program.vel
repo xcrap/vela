@@ -87,6 +87,17 @@ fn inGrid(w: u64[], rows: u64, width: u64, mut o: u64[], mut out: u64[]) {
     }
 }
 
+fn inGridByName(w: u64[], rows: u64, width: u64, mut o: u64[], mut out: u64[]) {
+    for y in 0..rows {
+        for x in 0..width {
+            q = width
+            o[y * width + x] = w[y * width + x]
+            o[y * q + x] = w[y * width + x] + 1
+            out[y * width + x] = o[y * width + x]
+        }
+    }
+}
+
 // The reads come in a branch and in a loop of their own.
 fn readInBranch(w: u64[], mut o: u64[], mut out: u64[]) {
     for i in 0..w.len {
@@ -107,6 +118,16 @@ fn readInLoop(w: u64[], n: u64, mut o: u64[], mut out: u64[]) {
         o[j] = w[i] + 1
         for k in 0..n & 7 { t = t * 3 + o[i] + k }
         out[i] = t
+    }
+}
+
+// The stored value is a name that changes before the read.
+fn changedValue(w: u64[], mut o: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        t = w[i]
+        o[i] = t
+        t = t * 31 + 1
+        out[i] = o[i] + t
     }
 }
 

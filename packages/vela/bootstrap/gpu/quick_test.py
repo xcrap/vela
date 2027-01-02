@@ -625,8 +625,8 @@ class Steps(unittest.TestCase):
             source = Path(folder) / "steps.vel"
             source.write_text(STEPS)
             cpu, gpu = Path(folder) / "cpu", Path(folder) / "gpu"
-            run([ROOT / "vela", "build", source, "-o", cpu])
-            run([ROOT / "vela", "build", source, "--with-gpu", "-o", gpu])
+            run([ROOT / "vela", "build", source, "-o", cpu], env=environment())
+            run([ROOT / "vela", "build", source, "--with-gpu", "-o", gpu], env=environment())
             clean = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
             for name in ("integers", "reals"):
                 seen = set()
@@ -693,8 +693,8 @@ class Hold(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source, cpu, gpu = (Path(folder) / name for name in ("hold.vel", "cpu", "gpu"))
             source.write_text(HOLD)
-            run([ROOT / "vela", "build", source, "-o", cpu])
-            run([ROOT / "vela", "build", source, "--with-gpu", "-o", gpu])
+            run([ROOT / "vela", "build", source, "-o", cpu], env=environment())
+            run([ROOT / "vela", "build", source, "--with-gpu", "-o", gpu], env=environment())
             clean = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
 
             def on_device(name, count):
@@ -1130,27 +1130,34 @@ fn main() {
 """
 
 
-def spelled(r):
-    """One of three elements of an iteration, under one of its many names."""
+def spelled(r, array):
+    """One of three elements of an iteration, under one of its many names. The
+    same text may also name two elements, if t or an element changes in between."""
     c = r.randrange(3)
+    if r.random() < 0.3:
+        return r.choice(("at + (t & 1)", "3 * i + (t & 1)", f"at + (u64({array}[at]) & 1)", f"at + (u64({array}[at + {c}]) & 1)"))
     return r.choice((f"3 * i + {c}", f"i * 3 + {c}", f"{c} + 3 * i", f"at + {c}", f"{c} + at", f"at + {c} + 0", f"i + i + i + {c}",
-                     f"3 * i + (w[i] + {c}) % 3", f"at + (w[i] & 1)", f"at + {c} - (w[i] >> 8)"))
+                     f"3 * i + (w[i] + {c}) % 3", f"at + (w[i] & 1)", f"at + {c} - (w[i] >> 8)",
+                     f"same + {c}", f"(i << 1) + i + {c}", f"at + 5 - (5 - {c})", f"(i + 1) * 3 - 3 + {c}"))
 
 
 def renamed(name, seed):
-    """A loop that stores to few elements and reads them, each time with another
-    spelling of the index."""
+    """A loop that stores to few elements and reads them under a few names, so
+    that a name often comes back after a store under another one."""
     r = random.Random(f"renamed {seed}")
     array = r.choice(("o", "o", "h", "z"))
-    def load(): return f"u64({array}[{spelled(r)}])" if array != "o" else f"o[{spelled(r)}]"
+    names = [spelled(r, array) for _ in range(5)]
+    def load(): return f"u64({array}[{r.choice(names)}])" if array != "o" else f"o[{r.choice(names)}]"
     def store(value):
         value = {"o": value, "h": f"u32(({value}) & 65535)", "z": f"({value}) & 255"}[array]
-        return f"{array}[{spelled(r)}] = {value}"
-    lines = ["at = 3 * i", "t = w[i]"]
+        return f"{array}[{r.choice(names)}] = {value}"
+    lines = ["at = 3 * i", "near = at", "same = near", "t = w[i]"]
     for k in range(r.randrange(5, 11)):
         value = f"t * {2 * k + 3} + {r.randrange(100)}"
-        pick = r.randrange(10)
+        pick = r.randrange(11)
         if pick < 5: lines.append(store(value))
+        # A bare name is stored without a copy, and then it changes.
+        elif pick == 10 and array == "o": lines += [f"o[{r.choice(names)}] = t", "t = t * 31 + 1"]
         elif pick < 7: lines.append(f"t = t * 31 + {load()}")
         elif pick == 7: lines.append(store(f"{load()} + {load()} * 5 + t"))
         elif pick == 8: lines.append(f"if t & 1 == 0 {{ t = t + {load()} }}")
@@ -1171,14 +1178,15 @@ class Names(Comparison):
             program = Program("\n".join(renamed(f"c_{seed}", seed) for seed in seeds))
             for seed in seeds:
                 with self.subTest(seed):
-                    values = [[rng.randrange(256) for _ in range(n)], *([7] * (3 * n) for _ in range(3)), [0] * n]
+                    values = [[rng.randrange(256) for _ in range(n)], *([7] * (3 * n + 256) for _ in range(3)), [0] * n]
                     want = program.on_cpu(f"c_{seed}", values)
                     for version in (None, "checked"):
                         faults, got = program.on_device(f"c_{seed}", values, n, version=version)
                         self.assertEqual(set(faults), {0})
                         self.assertEqual(got, want)
                     quick += program.unfinished(f"c_{seed}", values, n) < n
-        self.assertGreater(quick, wanted // 2)
+        # An array of u32 as part of an index asks for longer arrays than these.
+        self.assertGreater(quick, wanted * 3 // 4)
 
 
 class Text(unittest.TestCase):
