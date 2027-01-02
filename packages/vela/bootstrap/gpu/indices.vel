@@ -19,7 +19,8 @@
 //   c[12]       variable of the innermost loop, while estimating the work
 //   c[13]       one if an access jumps around in memory
 //   c[14]..     reductions, see reduce.vel
-//   c[48]       one if the estimate of the work is not an upper bound
+//   c[48]       one if the bridge must not rely on the estimate of the work
+//   c[49], c[50]  the nodes of the function, while estimating the work
 import program
 import tree
 import typing
@@ -259,7 +260,8 @@ fn top(
     if literal == ~0 || literal == 0 { return most }
     if op == '/' { return left / literal }
     if op == '%' { return literal - 1 }
-    if op == typing.shiftRight() && literal < 32 { return left >> literal }
+    // A count wraps at the width of the type, so u32(x) >> 32 is all of x.
+    if op == typing.shiftRight() && (literal < 32 || (t == 1 && literal < 64)) { return left >> literal }
     return most
 }
 

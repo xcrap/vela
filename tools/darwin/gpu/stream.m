@@ -11,14 +11,33 @@ enum { FIRST = 4, LONGEST = 128, IN_FLIGHT = 4 };
 static const double TARGET_NS = 40e6;
 // Loops that need no more than this many times the target stay whole.
 static const double PATIENCE = 2.5;
-// Fewer threads than this leave cores idle and would not end much sooner.
+// A piece with fewer threads than this wastes time at its end.
 static const double THREADS = 16384;
+// And with fewer than this it would not even end sooner. An M4 Pro takes as
+// long for one thread as for 4,096.
+static const double FULL = 4096;
+// An operation of a single thread took 3.4 ns at the full clock of 1,578 MHz
+// and 16 ns at the lowest, 338 MHz. Dispatches of 20 ms and more stayed below
+// 6, as the clock rises meanwhile.
+static const double THREAD_NS = 5;
+// That is a multiplication or an addition. Many others take longer, also on
+// the CPU: a plain load 11 ns, sqrt 22, a conversion between u64 and f32 up to
+// 44, an f32 division 48. The slowest in a bounded loop are loads that jump
+// through 64 MB, with 107 ns if 4,096 threads do it at once. The estimate does
+// not tell which ones it counts, so assume the slowest where too long a wait
+// would freeze the screen.
+static const double SLOW_THREAD_NS = 120;
+// A grid with fewer rows than this is cut across its columns.
+enum { FEW_ROWS = 64 };
 // Device time for one estimated operation before any was measured. The
 // examples need between a third and all of this.
 static const double USUAL_RATE = 0.01;
-// More than any loop should need. The slowest ones measured, chains of 64-bit
-// divisions and of loads from 64 MB, took 0.13 ns on an M4 Pro. A base M1 has
-// less than half the cores.
+// More than an estimated operation of a bounded loop should need. A first run
+// often meets the device at its lowest clock. There, loads from 64 MB took up
+// to 0.05 ns on an M4 Pro, a remainder by a constant 0.04 and sqrt 0.01. Only
+// 64-bit divisions by a variable took more, up to 0.57, and the planner does
+// not vouch for loops with those. A base M1 is assumed to need three to four
+// times as long. Nobody has measured one.
 static const double SLOWEST_RATE = 0.5;
 
 struct flight {
@@ -44,6 +63,19 @@ static struct {
     struct vela_gpu_refusal broken;
 } stream;
 
+double vela_gpu_thread_ns(uint64_t work, MTLSize grid) {
+    return work / ((double)grid.width * grid.height) * THREAD_NS;
+}
+
+double vela_gpu_hold_ns(uint64_t work, MTLSize grid) {
+    return work / ((double)grid.width * grid.height) * SLOW_THREAD_NS;
+}
+
+// Iterations that may take long by themselves do not share a command buffer
+// with other loops, nor with more of their own than run at once, unless a
+// measurement showed that they are faster than that.
+static bool slow(uint64_t work, MTLSize grid) { return vela_gpu_hold_ns(work, grid) > PATIENCE * TARGET_NS; }
+
 static double target_ns(void) {
 #ifdef VELA_GPU_TEST
     const char *wanted = getenv("VELA_GPU_PIECE_NS");
@@ -67,7 +99,8 @@ static void finish_oldest(void) {
     if (commands.status != MTLCommandBufferStatusCompleted || vela_gpu_fails("command"))
         refuse(vela_gpu_command_failure(commands));
     uint32_t code = *vela_gpu_fault_word();
-    if (code) refuse((struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = code });
+    if (code) refuse((struct vela_gpu_refusal){ .reason = VELA_GPU_FAULTED, .code = code,
+        .detail = code == VELA_GPU_FAULT_LONG ? "an iteration ran too long" : NULL });
     double ns = MAX((commands.GPUEndTime - commands.GPUStartTime) * 1e9, 1);
     stream.done.gpu_ns += (uint64_t)ns;
     if (stream.broken.reason) return;
@@ -105,7 +138,7 @@ static bool record(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pip
     vela_gpu_encode(encoder, index, grid, pipeline, call);
     stream.kernel = stream.recorded++ ? NONE : index;
     stream.work += work;
-    stream.expected_ns += work * (rates[index] > 0 ? rates[index] : USUAL_RATE);
+    stream.expected_ns += MAX(work * (rates[index] > 0 ? rates[index] : USUAL_RATE), vela_gpu_thread_ns(work, grid));
     return true;
 }
 
@@ -126,21 +159,32 @@ static double harmless(void) { return PATIENCE * target_ns() / SLOWEST_RATE; }
 // The cores run dry at the end of each piece, which costs about the time of
 // half the threads that fill them. Where that would be over some 3%, because
 // few threads do much work each, pieces may be longer.
+//
+// Uneven rows cost more, since each piece waits for its longest thread. Each
+// further piece of a Mandelbrot of 512 by 512 took 4 ms longer with 40,000
+// turns and 15 ms with 190,000. Buffers without hazard tracking let pieces
+// overlap, but that saved only 15 to 35% of it.
 static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipeline,
-                  struct vela_gpu_call *call, double work, double rate, bool guess) {
+                  struct vela_gpu_call *call, double work, double rate, double fewest, bool guess) {
     bool two = vela_gpu_kernels[index].dims == 2;
     bool bounded = vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED;
-    uint64_t rows = two ? grid.height : grid.width, start = call->words[1];
+    // The rows of a piece are iterations of the outer range, or of the inner
+    // one where the outer one has too few. The shader adds the start of each.
+    bool across = two && grid.height < FEW_ROWS && grid.width > grid.height;
+    uint64_t rows = two && !across ? grid.height : grid.width;
+    uint64_t breadth = across ? grid.height : two ? grid.width : 1;
+    uint64_t *first = &call->words[across ? 3 : 1], start = *first;
     double row = work / rows, target = target_ns(), average = guess ? 0 : rate;
-    double least = THREADS / (two ? grid.width : 1);
+    double least = fewest / breadth;
     double most = guess ? MAX(work / 64, bounded ? harmless() : 0) : target / 2 / rate;
+    if (guess && slow(work, grid)) most = least * row;
     double largest = guess && !bounded ? work / 4 : work, quick = guess && bounded ? 8 : 4;
     if (current) submit(false);
     stream.piece_ns = stream.piece_work = stream.pace = 0;
     for (uint64_t at = 0; at < rows && !stream.broken.reason;) {
         uint64_t count = MIN((uint64_t)MAX(MAX(most / row, least), 1), rows - at);
-        MTLSize piece = two ? MTLSizeMake(grid.width, count, 1) : MTLSizeMake(count, 1, 1);
-        call->words[1] = start + at;
+        MTLSize piece = two && !across ? MTLSizeMake(breadth, count, 1) : MTLSizeMake(count, breadth, 1);
+        *first = start + at;
         if (!record(index, piece, pipeline, call, count * row)) return;
         submit(true);
         stream.done.pieces++;
@@ -172,11 +216,12 @@ void vela_gpu_stream_open(void) {
 bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
                          id<MTLComputePipelineState> pipeline, struct vela_gpu_call *call) {
     if (stream.broken.reason) return false;
-    uint64_t dims = vela_gpu_kernels[index].dims;
     double rate = (rates[index] > 0 ? rates[index] : USUAL_RATE) * stream.scale;
     double expected = MAX(work, 1) * rate, target = target_ns();
     bool guess = !(rates[index] > 0);
-    bool small = grid.width * (double)grid.height < 2 * THREADS || (dims == 2 && grid.height == 1);
+    double threads = grid.width * (double)grid.height;
+    double fewest = expected > PATIENCE * target ? FULL : THREADS;
+    bool lone = slow(work, grid), small = lone ? threads <= FULL : threads < 2 * fewest;
     bool sure = vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED && work <= harmless();
     bool whole = small || (guess ? sure : expected <= PATIENCE * target);
     // Several loops without a measured rate could add up to too much. Alone,
@@ -184,11 +229,11 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     bool alone = whole && guess && !small;
     @autoreleasepool {
         stream.done.loops++;
-        if (alone && current) submit(false);
-        if (!whole) split(index, grid, pipeline, call, MAX(work, 1), rate, guess);
+        if ((alone || lone) && current) submit(false);
+        if (!whole) split(index, grid, pipeline, call, MAX(work, 1), rate, fewest, guess);
         else if (record(index, grid, pipeline, call, MAX(work, 1))) {
             stream.done.pieces++;
-            if (alone || stream.recorded >= stream.limit || stream.expected_ns * stream.scale >= target) submit(false);
+            if (alone || lone || stream.recorded >= stream.limit || stream.expected_ns * stream.scale >= target) submit(false);
         }
     }
     return !stream.broken.reason;

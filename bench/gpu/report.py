@@ -13,31 +13,99 @@ import re
 import statistics
 import sys
 
+import clock
+
 # Hand-written Metal shows what any device version of the workload can gain.
 SUBJECTS = ("vela-gpu", "vela-auto", "metal")
+DEVICE = SUBJECTS  # the programs that may use the GPU
 MARGIN = 0.03
 ALPHA = 0.05
+ROUNDS = 6  # the fewest that can pass the sign test
 RULE = (f"Ratios are the time of the rival divided by the time of the program in the title, so a number above 1 "
         f"means that this program is faster. W is a win and L a loss: an exact sign test over the paired rounds gives "
         f"p <= {ALPHA} and the medians differ by at least {MARGIN:.0%}. Everything else is inconclusive, =. The tables "
         f"of first sizes name the smallest size that wins together with every larger one. The word only marks a win "
-        f"at nothing but the largest size.")
+        f"at nothing but the largest size. The clock of the GPU changes with its load by a factor of up to five. ~ "
+        f"marks a time whose runs met different clocks, so its median and its ratios belong to none of them. Warm "
+        f"times of two device programs are compared only between repetitions at the same clock. With fewer than "
+        f"{ROUNDS} rounds that have such repetitions there is no verdict, ?.")
 
 
-def compare(ours, theirs):
-    """Pair the rounds. A verdict needs a 3% median gap and a sign test."""
-    faster = sum(a < b for a, b in zip(ours, theirs))
-    slower = sum(a > b for a, b in zip(ours, theirs))
+def decided(rounds, ratio):
+    """A verdict from the ratios of the rounds and the ratio of the whole. It
+    needs a 3% gap and a sign test."""
+    faster, slower = sum(r < 1 for r in rounds), sum(r > 1 for r in rounds)
     n = faster + slower
     tail = sum(math.comb(n, k) for k in range(min(faster, slower) + 1))
     p = min(1.0, 2 * tail / 2 ** n)
-    ratio = statistics.median(ours) / statistics.median(theirs)
     verdict = "inconclusive"
     if p <= ALPHA and faster > slower and ratio <= 1 - MARGIN:
         verdict = "win"
     elif p <= ALPHA and slower > faster and ratio >= 1 + MARGIN:
         verdict = "loss"
     return {"verdict": verdict, "time_over_rival": ratio, "faster": faster, "slower": slower, "p": p}
+
+
+def compare(ours, theirs):
+    return decided([a / b for a, b in zip(ours, theirs)], statistics.median(ours) / statistics.median(theirs))
+
+
+def on_device(run):
+    """The warm repetitions that ran on the device."""
+    return [s for s in run["samples"][1:] or run["samples"] if s["gpu_ns"]]
+
+
+def device_time(run):
+    return statistics.median(s["gpu_ns"] for s in on_device(run))
+
+
+def clocks(runs):
+    """The clock of each repetition, or nothing if most were not read. A few
+    readings find the device idle."""
+    samples = [sample for run in runs for sample in on_device(run)]
+    found = [sample["mhz"] for sample in samples if "mhz" in sample]
+    return found if 2 * len(found) >= len(samples) else []
+
+
+def at_each_clock(runs, field):
+    """Times by clock. A repetition during which it changed belongs to none."""
+    found = {}
+    for run in runs:
+        for sample in on_device(run):
+            if sample.get("steady"):
+                found.setdefault(sample["mhz"], []).append(sample[field])
+    return found
+
+
+def compare_devices(ours, theirs, field):
+    """Compare the warm repetitions of two device programs at the same clock.
+
+    The ratio of a round comes from the clocks that both programs had in it.
+    Without readings two groups of device times stand for two clocks. Then
+    both programs must be in the slow group equally often.
+    """
+    pairs = list(zip(ours, theirs))
+    if clocks(ours) and clocks(theirs):
+        ratios = []
+        for pair in pairs:
+            one, other = (at_each_clock([run], field) for run in pair)
+            common = [statistics.median(one[mhz]) / statistics.median(other[mhz]) for mhz in one if mhz in other]
+            ratios += [statistics.median(common)] if common else []
+    else:
+        split = clock.groups([device_time(run) for pair in pairs for run in pair])
+        slow = [sum(device_time(run) >= split[1][0] for run in runs) for runs in (ours, theirs)] if split else [0, 0]
+        ratios = [statistics.median(s[field] for s in on_device(one)) / statistics.median(s[field] for s in on_device(other))
+                  for one, other in pairs] if slow[0] == slow[1] else []
+    if len(ratios) < min(ROUNDS, len(pairs)):
+        return {"verdict": "clock", "time_over_rival": None, "rounds": len(ratios)}
+    return {**decided(ratios, statistics.median(ratios)), "rounds": len(ratios)}
+
+
+def mixed(runs):
+    """Did the runs of one program on the device meet different GPU clocks?"""
+    runs = [run for run in runs if on_device(run)]
+    found = clocks(runs)
+    return clock.changed(found) if found else clock.groups([device_time(run) for run in runs]) is not None
 
 
 KINDS = ("cold", "complete", "warm")
@@ -89,11 +157,18 @@ def device_times(runs):
 
 
 def verdicts(row, kind, ours):
-    times = by_program(row.get(kind, []), VALUES[kind])
-    if ours not in times:
+    runs, value = by_program(row.get(kind, []), lambda run: run), VALUES[kind]
+    if ours not in runs:
         return None
-    return {"time": statistics.median(times[ours]),
-            "versus": {name: compare(times[ours], times[name]) for name in rivals(ours, times)}}
+    def versus(name):
+        # From a cold start the clock follows from the program's own work.
+        # That is part of the result. In warm runs it hides which kernel is better.
+        if kind == "warm" and ours.startswith(DEVICE) and name.startswith(DEVICE):
+            return compare_devices(runs[ours], runs[name], "wall_ns")
+        return compare([value(run) for run in runs[ours]], [value(run) for run in runs[name]])
+    return {"time": statistics.median(value(run) for run in runs[ours]),
+            "mixed": {name for name, found in runs.items() if mixed(found)},
+            "versus": {name: versus(name) for name in rivals(ours, runs)}}
 
 
 def column(name):
@@ -125,7 +200,7 @@ def markdown(head, rows):
     return [line(head), rule, *map(line, rows)]
 
 
-MARKS = {"win": "W", "loss": "L", "inconclusive": "="}
+MARKS = {"win": "W", "loss": "L", "inconclusive": "=", "clock": "?"}
 
 
 def workloads(report):
@@ -142,15 +217,16 @@ def table(report, kind, ours):
             got = verdicts(row, kind, ours) if "rejected" not in row else None
             if not got:
                 continue
-            cells = {column(n): f"{ratio(1 / v['time_over_rival'])} {MARKS[v['verdict']]}"
-                     for n, v in got["versus"].items()}
+            unclear = {name: "~" * (name in got["mixed"]) for name in (ours, *got["versus"])}
+            cells = {column(n): (f"{ratio(1 / v['time_over_rival'])}{unclear[n]} " if v["time_over_rival"] else "") +
+                     MARKS[v["verdict"]] for n, v in got["versus"].items()}
             notes |= {f"{column(n)} in {title} is {n.partition(':')[2]}" for n in got["versus"] if ":" in n}
             for name, reason in row.get("omitted", {}).items():
                 if name in rivals(ours, [name]):
                     cells[column(name)] = "not run"
                     notes.add(f"{column(name)} in {title} at {row['size']} was not run: {reason}")
             names |= set(cells)
-            found.append((title, row["size"], milliseconds(got["time"]), cells))
+            found.append((title, row["size"], milliseconds(got["time"]) + unclear[ours], cells))
     if not found:
         return []
     names = sorted(names, key=order)
@@ -221,11 +297,27 @@ def cold_table(report):
     return markdown(["workload", "size", "program", "shader not cached, ms", "shader cached, ms"], rows) if rows else []
 
 
+def at_clock(runs, median):
+    """A device time with its clock. If the clock changed there is no single
+    time, so name the most frequent clocks."""
+    runs = [run for run in runs if on_device(run)]
+    found = clocks(runs)
+    if not mixed(runs):
+        return milliseconds(median) + (f" at {statistics.median(found):.0f} MHz" if found else "")
+    by_clock = at_each_clock(runs, "gpu_ns")
+    frequent = sorted(sorted(by_clock, key=lambda mhz: -len(by_clock[mhz]))[:3])
+    if frequent:
+        return ", ".join(f"{milliseconds(statistics.median(by_clock[mhz]))} at {mhz}" for mhz in frequent) + " MHz~"
+    times = sorted(map(device_time, runs))
+    return f"{milliseconds(times[0])} to {milliseconds(times[-1])}~"
+
+
 def device_table(report):
     rows = []
     for title, result in workloads(report):
         for row in result["rows"]:
-            found = device_times(row.get("warm") or row.get("complete", []))
+            runs = row.get("warm") or row.get("complete", [])
+            found, by_name = device_times(runs), by_program(runs, lambda run: run)
             if not found:
                 continue
             cells = []
@@ -233,7 +325,7 @@ def device_table(report):
                 got = found.get(name)
                 share = "" if not got or got["on_device"] == got["repetitions"] else \
                     f" ({got['on_device']} of {got['repetitions']})"
-                cells.append(milliseconds(got["median_ns"]) + share if got else "")
+                cells.append(at_clock(by_name[name], got["median_ns"]) + share if got else "")
             rows.append([title, row["size"], *cells])
     return markdown(["workload", "size", "vela-gpu ms", "vela-auto ms (on device)", "metal ms"], rows) if rows else []
 

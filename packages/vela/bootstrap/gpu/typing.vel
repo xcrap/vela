@@ -248,8 +248,13 @@ fn expressionType(
     if kind == tree.kindLen() {
         g = find(b, nodes[at+2])
         links[n] = g
-        if g != 0 { return 1 }
         key = words[nodes[at+2]]
+        // A string never changes, so its length only does if the variable
+        // gets another string. No loop on the device contains that.
+        if g != 0 {
+            if b[g+1] == 5 { part(mut words, mut ids, mut nodes, mut links, mut b, n, g, 1, key + ".len") }
+            return 1
+        }
         if hasKey(ids, key) && d[ids[key]+5] == 6 {
             return setLiteral(mut nodes, mut kinds, n, 1, d[ids[key]+6])
         }
@@ -305,7 +310,8 @@ fn comparison(op: u64) -> bool {
 }
 
 // A scalar field of a record local acts like a variable with a spelling of
-// its own. A kernel then receives the field instead of the record.
+// its own. A kernel then receives the field instead of the record. The length
+// of a string is treated the same way.
 fn field(
     mut words: stringVector, mut ids: dict, d: u64[], mut nodes: u64[], mut kinds: u64[], mut links: u64[], mut b: u64[],
     n: u64
@@ -324,18 +330,28 @@ fn field(
     links[n] = g
     t = pathType(words, d, b[g+1], base, member)
     if scalar(t) && b[g+1] & 255 == program.recordKind() && b[g+1] & program.resultFlag() == 0 {
-        spelling = program.intern(mut words, mut ids, base + "." + member)
-        f = bindingStart()
-        while f < b[0] && (b[f+3] & fieldBinding() == 0 || b[f+5] != g || b[f+4] != spelling) {
-            f = f + bindingWords()
-        }
-        if f == b[0] { f = add(mut b, freshName(mut words, mut ids, "field"), t, b[g+2], fieldBinding(), spelling, g) }
-        nodes[at] = tree.kindVar() | (nodes[at] & tree.mutMarker())
-        nodes[at+2] = b[f]
-        nodes[at+3] = 0
-        links[n] = f
+        part(mut words, mut ids, mut nodes, mut links, mut b, n, g, t, base + "." + member)
     }
     return t
+}
+
+// Turn a node that reads a scalar part of g into a variable of type t. Every
+// use of the same part in the scope of g shares one binding.
+fn part(
+    mut words: stringVector, mut ids: dict, mut nodes: u64[], mut links: u64[], mut b: u64[], n: u64, g: u64, t: u64,
+    spelled: string
+) {
+    at = n * 5
+    spelling = program.intern(mut words, mut ids, spelled)
+    f = bindingStart()
+    while f < b[0] && (b[f+3] & fieldBinding() == 0 || b[f+5] != g || b[f+4] != spelling) {
+        f = f + bindingWords()
+    }
+    if f == b[0] { f = add(mut b, freshName(mut words, mut ids, "field"), t, b[g+2], fieldBinding(), spelling, g) }
+    nodes[at] = tree.kindVar() | (nodes[at] & tree.mutMarker())
+    nodes[at+2] = b[f]
+    nodes[at+3] = 0
+    links[n] = f
 }
 
 fn callType(

@@ -171,6 +171,27 @@ class StreamRules(unittest.TestCase):
         bodies += [b"\\n" + bytes([c]) for c in range(1, 32)] + [bytes([c]) + b"\\n" for c in range(1, 32)]
         self.rule(quoted(*bodies), quoted(b"\x7f", b" ", "\u0080é京🌊".encode() * 5), (0, 40, 63))
 
+    def test_zero_bytes(self):
+        """No string holds a zero byte, but the bytes that json.streamBytes
+        reads can. Put one at every place of a text with every kind of token."""
+        rows = b",".join([b"[1,2]", b"[3 , 4]", b"[-5.25,6.5]", b"[1,2,3]", b"[ 4, 5 ,6 ]", b"[7e1,8E2,9e3,10e4]", b"[1.5e-3,-2e5]"] * 2)
+        texts = [b"[" + rows + b"]",
+                 b'{"flat":[1,22,333,4444,0.5,-0,12345678901234567890123,1e300,4e-320],"words":[true,false,null , true],"none":[],"no":{ }}',
+                 b'{"text":["","a","\\n","\\u00e9\\ud83d\\ude00","' + b"x" * 70 + b'" , "' + "é京🌊".encode() + b'"],"k\\"ey" : "v","":{"a":{"b":[[[{}]]]}}}']
+        docs = []
+        for body in texts:
+            self.documents([b"[" + body + b"," + TAIL + b"]"], True)
+            for at in range(len(body) + 1):
+                # Four places in a block of 64 bytes, different ones each time.
+                for shift in range(at % 5, 64, 16):
+                    head = b"[" + b" " * shift + body[:at] + b"\0"
+                    docs += [head + body[at:] + b"," + TAIL + b"]", head + body[at + 1:] + b"," + TAIL + b"]"]
+            # The last byte of the text, and the last that a kernel reads.
+            docs += [body[:at] + b"\0" for at in range(len(body) + 1)]
+        whole = b"[" + texts[0] + b"," + TAIL + b"]"
+        docs += [whole[:at] + b"\0" + whole[at + gap:] for at in range(len(whole) - 260, len(whole) + 1) for gap in (0, 1)]
+        self.documents(docs, False)
+
     def test_escape_letters(self):
         known = b'"\\/bfnrtu'
         self.rule(quoted(*(pad + b"\\" + bytes([c]) + b"z" for c in range(1, 128) if c not in known for pad in (b"", b"x" * 14)), "\\é".encode()),

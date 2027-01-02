@@ -11,8 +11,12 @@ enum { COPY_LIMIT = 64 << 10 };
 // The CPU saves up to this much itself. The device copies faster, but proving
 // its copy takes two more thread switches. On an idle Mac they cost 0.1 to
 // 0.2 ms and both ways are equal near 16 MiB. On a busy one they can take
-// milliseconds. Tests reach the same code with smaller arrays.
-#ifdef VELA_GPU_TEST
+// milliseconds. Tests reach the same code with smaller arrays, and
+// snapshot_cost.py measures both ways at every size.
+#if defined VELA_GPU_MEASURE
+size_t vela_gpu_device_snapshot;
+#define DEVICE_SNAPSHOT vela_gpu_device_snapshot
+#elif defined VELA_GPU_TEST
 enum { DEVICE_SNAPSHOT = 8 << 20 };
 #else
 enum { DEVICE_SNAPSHOT = 32 << 20 };

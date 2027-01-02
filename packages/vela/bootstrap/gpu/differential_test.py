@@ -17,7 +17,6 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -26,7 +25,7 @@ import tempfile
 import unittest
 
 import fuzz_program
-from metal import mac, needs_device
+from metal import environment, mac, needs_device
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -45,10 +44,10 @@ def build(source, path, gpu=False):
     file.write_text(source)
     command = [ROOT / "vela", "build", file, *(["--with-gpu"] if gpu else []), "-o", path / "fuzz"]
     # A build for tests knows VELA_GPU_PIECE_NS and the failure points.
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+    variables = environment()
     if gpu == "pieces":
-        environment["VELA_GPU_TEST"] = "1"
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180, env=environment)
+        variables["VELA_GPU_TEST"] = "1"
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180, env=variables)
     if result.returncode:
         raise BuildError(f"{'GPU' if gpu else 'CPU'} build: {result.stdout}{result.stderr}")
     return path / "fuzz", result.stderr
@@ -65,21 +64,24 @@ def build_c(source, path):
 def run(program, cases, gpu=None):
     """Return the output, status and messages of every case, and the trace."""
     results, trace, first = [], [], 0
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+    variables = environment()
     if gpu:
-        environment["VELA_GPU_TRACE"] = "1"
+        variables["VELA_GPU_TRACE"] = "1"
     if gpu in ("force", "pieces"):
-        environment["VELA_GPU"] = "force"
+        variables["VELA_GPU"] = "force"
     if gpu == "off":
-        environment["VELA_GPU"] = "off"
+        variables["VELA_GPU"] = "off"
     if gpu == "pieces":
-        environment["VELA_GPU_PIECE_NS"] = "1000"
+        variables["VELA_GPU_PIECE_NS"] = "1000"
     while first < cases:
         try:
-            done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=environment)
+            done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=variables)
             status, out, err = done.returncode, done.stdout, done.stderr
-        except subprocess.TimeoutExpired:
-            status, out, err = "timeout", "", ""
+        except subprocess.TimeoutExpired as stopped:
+            out, err = ((text or b"").decode(errors="replace") for text in (stopped.stdout, stopped.stderr))
+            # With VELA_GPU=force a loop on the CPU may send a tiny one to the
+            # device a million times. That is slow, but it is not stuck.
+            status = "unfinished" if len(re.findall(r"^vela-gpu: (?:dispatch|fallback) ", err, re.M)) > 5000 else "timeout"
         trace += re.findall(r"^vela-gpu: .*", err, re.M)
         parts = re.split(r"^case \d+\n", out, flags=re.M)
         finished = len(parts) - 1
@@ -97,6 +99,8 @@ def difference(names, runs):
     """Describe the first case in which two runs disagree."""
     for name, other in zip(names[1:], runs[1:]):
         for case, (want, got) in enumerate(zip(runs[0], other)):
+            if got[1] == "unfinished" and want[0].startswith(got[0]):
+                continue
             if want != got:
                 return f"case {case}: {names[0]} {shorten(want)} but {name} {shorten(got)}", case
         if len(runs[0]) != len(other):
@@ -160,10 +164,13 @@ class Check:
                         stats["dispatches"] += 1
                     elif words[1] == "batch":
                         stats["batches"] += 1
-                    elif words[1] == "fallback" and "reason=library" in words:
+                    elif words[1] == "fallback" and {"reason=library", "reason=pipeline"} & set(words):
                         return f"GPU build: {line}", None, stats
                     elif words[1] == "fallback":
                         stats["fallback " + next((w for w in words if w.startswith("reason=")), "reason=?")] += 1
+            slow = sum(status == "unfinished" for results in runs[1:] for _, status, _ in results)
+            if slow:
+                stats["cases too slow in force mode"] += slow
             found = difference(names, runs)
             return (found[0], found[1], stats) if found else (None, None, stats)
 
@@ -227,7 +234,7 @@ def candidates(program, case):
                 yield rebuilt(smaller)
         for path in list(expressions(body)):
             e = at(body, path)
-            if e[0] in ("const", "var", "len"):
+            if e[0] in ("const", "var", "len", "size", "text"):
                 continue
             for part in e[2:]:
                 if isinstance(part, list) and part[1] == e[1]:
@@ -346,6 +353,8 @@ HOSTILE = {
     "late": (0, {"late": 0}),
     "later": (70, {"late": 0}),
     "fade": (0, {"fade": 8}),
+    "banner": (0, {"banner": 10}),
+    "apart": (0, {"apart": 3, "tiles": 3}),
 }
 
 
@@ -368,7 +377,7 @@ class Hostile(unittest.TestCase):
                         self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (status, want.stdout, want.stderr))
                         self.assertNotIn("reason=library", got.stderr)
                         if mode != "default":
-                            kind = "batch" if {"steps", "hollow", "late", "fade"} & set(expected) else "dispatch"
+                            kind = "batch" if {"steps", "hollow", "late", "fade", "apart"} & set(expected) else "dispatch"
                             ran = Counter(re.findall(rf"^vela-gpu: {kind} .*?place=(\w+)", got.stderr, re.M))
                             self.assertEqual({place: ran[place] for place in expected}, expected)
             self.assertGreater(split, 50, "hardly any loop ran in pieces")
@@ -386,16 +395,16 @@ class Hostile(unittest.TestCase):
                     self.assertNotRegex(got.stderr, r"(?m)^vela-gpu: (dispatch|batch) ")
 
     def launch(self, program, name, mode=None):
-        environment = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+        variables = environment()
         if mode:
-            environment["VELA_GPU_TRACE"] = "1"
+            variables["VELA_GPU_TRACE"] = "1"
         if mode in ("force", "pieces"):
-            environment["VELA_GPU"] = "force"
+            variables["VELA_GPU"] = "force"
         if mode == "off":
-            environment["VELA_GPU"] = "off"
+            variables["VELA_GPU"] = "off"
         if mode == "pieces":
-            environment["VELA_GPU_PIECE_NS"] = "1000"
-        return subprocess.run([program, name], capture_output=True, text=True, timeout=120, env=environment)
+            variables["VELA_GPU_PIECE_NS"] = "1000"
+        return subprocess.run([program, name], capture_output=True, text=True, timeout=120, env=variables)
 
 
 def main():

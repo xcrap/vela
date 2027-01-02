@@ -6,7 +6,6 @@ function, testing/device.m runs the kernels, and the same source compiled by
 one bad element hides no other.
 """
 import itertools
-import os
 from pathlib import Path
 import random
 import re
@@ -16,13 +15,13 @@ import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 
 GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
 MODULES = ["scanner", "declarations", "types", "syntax", "literals", "tree", "core/decimal",
-           "gpu/program", "gpu/typing", "gpu/indices", "gpu/spelling", "gpu/facts",
-           "gpu/expressions", "gpu/statements", "gpu/shader", "gpu/prelude", "gpu/table", "gpu/testing/fixture"]
+           "gpu/program", "gpu/typing", "gpu/indices", "gpu/spelling", "gpu/budget", "gpu/facts",
+           "gpu/expressions", "gpu/statements", "gpu/reduce", "gpu/combine", "gpu/shader", "gpu/prelude", "gpu/table", "gpu/testing/fixture"]
 BOUNDS, DIVIDE, RANGE, FLOAT = 1, 2, 3, 4
 TOP = 2**64 - 1
 CODES = {"u8[]": ("B", 1), "u32[]": ("I", 4), "f32[]": ("I", 4), "u64[]": ("Q", 8)}
@@ -54,7 +53,7 @@ class Program:
             tool.mkdir()
             for name in MODULES:
                 shutil.copy(GPU.parent / f"{name}.vel", tool)
-            run([ROOT / "vela", "build", tool / "fixture.vel", "-o", tool / "fixture"])
+            run([ROOT / "vela", "build", tool / "fixture.vel", "-o", tool / "fixture"], env=environment())
             cls.fixture = tool / "fixture"
 
     def __init__(self, source):
@@ -70,7 +69,7 @@ class Program:
         self.cpu = self.root / "cpu"
         self.metal = self.root / "program.metal"
         table = self.root / "table.s"
-        run([ROOT / "vela", "build", program, "-o", self.cpu])
+        run([ROOT / "vela", "build", program, "-o", self.cpu], env=environment())
         run([self.fixture, program, self.metal, table])
         run(["/usr/bin/as", table, "-o", self.root / "table.o"])
         self.device = self.root / "device"
@@ -749,7 +748,7 @@ class Control(unittest.TestCase):
         self.assertEqual(text.count("vela_take(uint bits"), 1)
         # Kernels that cannot trap do not touch the fault word, and only they
         # lack the flag that makes the bridge prepare for a fault.
-        free = {"k_scalars", "k_pick", "k_turn", "k_words", "k_nested"}
+        free = {"k_scalars", "k_pick", "k_turn", "k_words"}
         table = (self.program.root / "table.s").read_text()
         records = re.findall(r"^    \.quad (\d+), (\d+), (\d+)$", table, re.M)
         self.assertEqual(len(records), len(self.program.order))
@@ -929,10 +928,9 @@ fn main() {
     print(big[299])
 }
 """)
-            run([ROOT / "vela", "build", source, "--with-gpu", "-o", Path(folder) / "sum"])
-            clean = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
+            run([ROOT / "vela", "build", source, "--with-gpu", "-o", Path(folder) / "sum"], env=environment())
             done = subprocess.run([Path(folder) / "sum"], capture_output=True, timeout=60,
-                                  env={**clean, "VELA_GPU": "force", "VELA_GPU_TRACE": "1"})
+                                  env=environment(VELA_GPU="force", VELA_GPU_TRACE="1"))
             self.assertEqual(done.stdout, b"44551\n")
             self.assertRegex(done.stderr, rb"dispatches=1 fallbacks=0")
 
@@ -995,9 +993,10 @@ class Limits(unittest.TestCase):
                 self.assertEqual((faults, got), ([0] * 3, program.on_cpu(name, values)))
                 faults, late = program.on_device(name, values, 3, failed=True)
                 self.assertEqual(faults, [77] * 3)
-                # The others take no longer than usual and save the read. So
-                # does a loop that no batch uses.
-                self.assertEqual(late, [[5] * 3] if name.startswith("k_batch_") else got)
+                # Outside of a batch this keeps the threads behind one that
+                # used up its budget from doing the same. A kernel without a
+                # loop in it saves the read.
+                self.assertEqual(late, got if name.endswith("plain") else [[5] * 3])
 
 
 class Written:

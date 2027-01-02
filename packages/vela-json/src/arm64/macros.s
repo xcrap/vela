@@ -924,7 +924,8 @@
 .endm
 
 // Classify the 64 bytes at addr. Bit i of each result describes byte i.
-// inside is the running parity of quote, before any carry. Leave the bytes
+// inside is the running parity of quote, before any carry. It can be left
+// out if the quotes need a correction first. Leave the bytes
 // deinterleaved in v0 to v3. Change v0 to v7 and v16 to v19.
 .macro njson_block_classify addr, quote, space, special, scalar, inside
     ld4 {v0.16b, v1.16b, v2.16b, v3.16b}, [\addr]
@@ -964,12 +965,16 @@
     mov v16.16b, v7.16b
     sri v16.16b, v6.16b, #4
     sli v6.16b, v7.16b, #4
+    .ifnb \inside
     pmull v17.1q, v16.1d, v29.1d
+    .endif
     fmov \quote, d16
     mov \space, v16.d[1]
     fmov \special, d6
     mov \scalar, v6.d[1]
+    .ifnb \inside
     fmov \inside, d17
+    .endif
 .endm
 
 // Take the two lowest positions from bits, which is bit reversed, and store
@@ -1126,3 +1131,71 @@
     b .Njson_window_tokens\@
 .Njson_window_done\@:
 .endm
+// ==== End of tokens ====
+
+
+// ==== Sparse tokens ====
+//
+// The masks of value.s, which reads the byte after a string, number or
+// literal itself. Such a byte gets no offset, so compact text needs far fewer
+// of them. Each macro continues from njson_block_classify with its results
+// in x9 quotes, x10 spaces, x11 special bytes, x12 scalar bytes and
+// x13 string bytes, the last already corrected by the carry in x6.
+// x6, x7 and x8 carry state from block to block: all ones inside a string,
+// 1 if the first byte is escaped, and the bytes that end a value.
+
+// The bytes that need an offset, in x10. Change x12, x14 and x15.
+.macro njson_sparse_tokens
+    asr x6, x13, #63
+    bic x12, x12, x13           // bytes of numbers and literals
+    bic x14, x9, x13            // closing quotes
+    orr x14, x14, x12
+    extr x15, x14, x8, #63      // directly after a value
+    mov x8, x14
+    orr x10, x10, x13
+    orr x10, x10, x15
+    orn x10, x9, x10
+.endm
+
+// Needed if x11 & x13 or x7 is not zero, and harmless otherwise. Take
+// escaped quotes out of x9 and x13. Add the start of each escape and the
+// control bytes inside strings to x9. shift drops the lowest lanes of v0 to
+// v3, as the caller did with the masks. Change x11, x14 to x16, v0 to v3
+// and v17.
+.macro njson_sparse_escapes shift
+    cmeq v0.16b, v0.16b, v30.16b
+    cmeq v1.16b, v1.16b, v30.16b
+    cmeq v2.16b, v2.16b, v30.16b
+    cmeq v3.16b, v3.16b, v30.16b
+    sri v1.16b, v0.16b, #1
+    sri v3.16b, v2.16b, #1
+    sri v3.16b, v1.16b, #2
+    sri v3.16b, v3.16b, #4
+    shrn v3.8b, v3.8h, #4
+    fmov x14, d3                // backslashes
+    .ifnb \shift
+    lsr x14, x14, \shift
+    .endif
+    // A subtraction carries through each run of backslashes. Every other
+    // byte of a run starts an escape.
+    bic x11, x11, x14           // control bytes
+    bic x13, x14, x7
+    mov x15, #0xaaaaaaaaaaaaaaaa
+    orr x16, x15, x13, lsl #1
+    sub x16, x16, x13
+    eor x16, x16, x15
+    orr x15, x14, x7
+    eor x15, x15, x16           // escaped bytes
+    and x14, x14, x16           // starts of escapes
+    lsr x7, x14, #63
+    bic x9, x9, x15
+    fmov d17, x9
+    pmull v17.1q, v17.1d, v29.1d
+    fmov x13, d17
+    eor x13, x13, x6
+    orr x14, x14, x11
+    and x14, x14, x13
+    // These bits lie inside strings, where x9 has no closing quote.
+    orr x9, x9, x14
+.endm
+// ==== End of sparse tokens ====

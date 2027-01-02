@@ -33,14 +33,16 @@ FNV, PRIME = 14695981039346656037, 1099511628211
 # One line for each function: name, argument layout, number of results (3 is a
 # text). A name missing from the sources under test is left out. probe.c
 # makes up the arguments, and bends some of them out of their contract:
-#   T text   B the same text as a Blob   P position, near the given byte class
+#   T text   B the same text as a Blob   L a view of it
+#   P position, near the given byte class
 #   Q end of the string at P, Qe of its contents   E end of the value at P
 #   Pi sets the top bit for a start inside a string   K key text   W literal
 #   C byte at P   D depth   H seed   F factor   M 0..3   G code point
 #   N small number, Nu words of spans, Na output position, Nq encoded size
 # and the buffers, each between inaccessible pages:
 #   O words: Of Or Op Os have documented scratch, Oe tape, Ot totals, Ox rows,
-#   Oc cursor, Ok On stream columns   R small counter   S spans   X state
+#   Oc cursor, Ok On stream columns   R small counter   S spans
+#   X state, Xb with a word for json.streamBytes
 #   V a vector with the plan of a row   Y byte vector   Z bytes: Zu decoded
 #   text, Zx private storage of a returned text
 TABLE = [
@@ -84,8 +86,10 @@ TABLE = [
     ("hashEscaped", "T Ps Qe H F", 2),
     ("portableNumber", "T P0", 2),
     ("hashSpans", "T S Nu H F O2", 0),
+    ("hashSpansBytes", "B S Nu H F O2", 0),
     ("stream", "T X Ok Ok On", 1),
     ("portableStream", "T X Ok Ok On", 1),
+    ("portableStreamBytes", "L Xb Ok Ok On", 1),
     # Whole operations, written in Vela below.
     ("x_parse", "T", 1),
     ("x_index", "T", 3),
@@ -95,8 +99,12 @@ TABLE = [
     ("x_rows", "T M Ox", 1),
     ("x_array", "T M Ox", 1),
     ("x_repeat", "T P{ P{ M", 3),
+    ("x_mixed", "T P{ M N", 3),
     ("x_walk", "T Ot", 1),
 ]
+# Kernels that take a dictionary. An operation above reaches them instead, and
+# arm64_records.py calls them with hostile arguments.
+WITHIN = {"portableMixedRow": "x_mixed", "portableMixedRows": "x_mixed"}
 HELPERS = """
 fn x_parse(doc: string) -> u64 {
     parsed = json.parse(doc)
@@ -178,6 +186,26 @@ fn x_repeat(doc: string, first: u64, second: u64, count: u64) -> string {
     return text(end) + " " + text(row[0]) + " " + text(row[1]) + " " + text(row[2])
 }
 
+// Read records of any layout, and return a digest of their rows.
+fn x_mixed(doc: string, start: u64, count: u64, most: u64) -> string {
+    if start >= doc.len || doc[start] != '{' { return "none" }
+    fields = dict()
+    fields["n"] = 1
+    fields["p"] = 2
+    fields["x"] = 3
+    layout = array(201)
+    json.portableNames(fields, mut layout, 160)
+    row = array(3)
+    out = array(3 * (doc.len - start) / 2 + 3)
+    cursor = array(3)
+    cursor[2] = most
+    if most > 30 { cursor[2] = ~0 }
+    end = json.portableMixedRows(doc, start, count, fields, mut layout, mut row, mut out, mut cursor)
+    sum = 0
+    for i in 0..out.len { sum = (sum ^ out[i]) * 1099511628211 }
+    return text(end) + " " + text(cursor[0]) + " " + text(cursor[1]) + " " + text(sum)
+}
+
 fn x_walk(doc: string, mut stats: u64[]) -> u64 {
     data = scan.asBytes(doc)
     if !data.ok { return 2 }
@@ -185,8 +213,8 @@ fn x_walk(doc: string, mut stats: u64[]) -> u64 {
     return 1
 }
 """
-SAMPLE = {"T": "s", "B": "b", "K": "s", "W": "s", "R": "mut o{}", "O": "mut o{}", "S": "mut o{}", "X": "mut o{}", "Z": "mut z",
-          "V": "v", "Y": "mut y"}
+SAMPLE = {"T": "s", "B": "b", "L": "view(b, 0, b.len)", "K": "s", "W": "s", "R": "mut o{}", "O": "mut o{}", "S": "mut o{}",
+          "X": "mut o{}", "Z": "mut z", "V": "v", "Y": "mut y"}
 # Functions that a program cannot name. Another one in the table calls them.
 PRIVATE = {"portableEncode"}
 
@@ -207,6 +235,8 @@ PLANTED = [
     ("accepts_a_control_byte", "skip", "ldur x9, [x0, #-8]; cmp x1, x9; b.hs 1f; ldrb w9, [x0, x1]; cmp w9, #11; cinc x1, x1, eq; 1:", "returned"),
     ("count_after_failure", "portableHashSimple", "ldur x9, [x4, #-8]; cbz x9, 1f; ldr x9, [x4]; add x9, x9, #1; str x9, [x4]; 1:", "argument 4"),
     ("returns_instead_of_a_trap", "portableEscapeCode", "ldur x9, [x0, #-8]; cmp x1, x9; b.lo 1f; mov x0, #0; ret; 1:", "portable body trapped"),
+    ("word_before_a_view", "portableStreamBytes", "and x9, x0, #0x7fffffffffffffff; ldr x9, [x9]; ldur x9, [x9, #-8]", "signal"),
+    ("word_of_the_caller", "portableStreamBytes", "ldur x9, [x1, #-8]; cmp x9, #17; b.lo 1f; str xzr, [x1, #128]; 1:", r"state\[16\]"),
 ]
 
 # u64 call(fn, args[8], result[2]). The record at sp is the process entry that
@@ -319,7 +349,7 @@ def build(root, work, planted=()):
     table = [e for e in TABLE if e[0] in defined or e[0] in helpers]
     kernels = "".join(p.read_text() for p in sorted((package / "arm64").glob("*.s")))
     hooked = set(re.findall(r"^// hook user_9600_json_(\w+) ", kernels, re.M))
-    unknown = hooked - {name for name, _, _ in table}
+    unknown = hooked - {name for name, _, _ in table} - {k for k, v in WITHIN.items() if v in helpers}
     if unknown:
         raise SystemExit("add these kernels to TABLE in differential.py: " + ", ".join(sorted(unknown)))
     # Name every function once so the compiler keeps it. Nothing calls reach.
@@ -567,11 +597,11 @@ class Probe:
         counts[i] is the used part of vector i, by default all of it. For a
         stream it holds the three settings of its driver, all mandatory."""
         args, values, key, data, counts = list(args), [], b"", b"", dict(counts or {})
-        allowed = {1, 2, 3} if name in ("stream", "portableStream") else {i for i, token in enumerate(self.layout[name]) if token[0] in "VY"}
+        allowed = {1, 2, 3} if "X" in {token[0] for token in self.layout[name]} else {i for i, token in enumerate(self.layout[name]) if token[0] in "VY"}
         if set(counts) - allowed or (1 in allowed and len(allowed) == 3 and set(counts) != allowed):
             raise ValueError(f"{name} takes counts for {sorted(allowed)}, not {sorted(counts)}")
         for token in self.layout[name]:
-            if token[0] in "TB":
+            if token[0] in "TBL":
                 values.append(0)
             elif token[0] in "KW":
                 key = args.pop(0)
@@ -815,6 +845,9 @@ REGRESSIONS = [
     ("portableNumber", b"67e307", (0,), "an overflow returned bits above infinity"),
     ("portableNumber", b"2e308", (0,), "an overflow returned the bits of a NaN"),
     ("portableNumber", b"9.99e308", (0,), "an overflow returned a negative number"),
+    ("x_mixed", b" " * 16 + b'{"k":[[[{"k":{"k":[{"k":[[[{"k":[[[[{"k":{"k":[[[[[{"k":{"k":{}}}]]]]]}}' + b" " * 13 + b"]]]]}]]]}]}}  ]\\" + b" " * 16 + b"]]]]]" + b" " * 70,
+     (16, 3, 20), "a stray backslash after a nested value read from a wild address"),
+    ("x_mixed", b" " * 16 + b'{"k":  \x00["a"],"b"],"n":1},{"n":2}' + b" " * 180, (16, 0, 20), "a control byte after spaces stood for an opening bracket"),
 ]
 
 

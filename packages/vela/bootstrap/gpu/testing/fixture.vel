@@ -127,6 +127,10 @@ fn main() {
                 plans[at] = g
                 at = at + 1
             }
+            // The spellings, which shader.vel does not read, and no reductions.
+            at = at + d[f+6]
+            plans[at] = 0
+            at = at + 1
             plans[r] = at
             plans[0] = plans[0] + 1
             plans[1] = at

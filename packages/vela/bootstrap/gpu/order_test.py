@@ -17,33 +17,52 @@ import sys
 import tempfile
 import unittest
 
+import combine_test
 import fuzz_program
 import operand_test
+import plan_test
 import shader_test
 import trap_order
+import undefined
 from plan_test import ROOT, TOOLS, environment
 
 HERE = Path(__file__).resolve().parent
 PROGRAMS = ("examples/gpu/*/main.vel", "examples/gpu/*/*_probe.vel", "bench/gpu/*/vela/main.vel", "packages/vela/bootstrap/gpu/*_program.vel")
 TAKEN = {
     "test": re.compile(r"^ *if \(trap != 0\) \{\n *vela_report\(fault, trap\);\n *return;\n *\}\n", re.M),
-    "guard": re.compile(r"(?<=; )trap == 0 && |(?<=while \()trap == 0 && "),
+    "guard": re.compile(r"(?<=; )trap == 0 && |(?<=while \()trap == 0 && |(?<=left\) && )trap == 0 && "),
+    "turn": re.compile(r"vela_turn\(\d+, left\) && "),
+    "note behind a loop": re.compile(r"^ *if \(left == 0\) trap \|= 16u;\n", re.M),
     "report": re.compile(r"^    vela_report\(fault, trap\);\n(?=\}\n)", re.M),
     "report before continue": re.compile(r"(?<!if \(trap != 0\) \{\n)^ *vela_report\(fault, trap\);\n(?= *return;)", re.M),
 }
 ESCAPED = re.compile(rb"\\([0-7]{3}|.)", re.S)
 
 
-def silent(assembly, source):
-    """Kernels that can report a trap although the table says that they cannot.
-    The bridge does not look at the fault word after such a kernel."""
+def flags_of(assembly):
+    """The name and the flags of each kernel in the table."""
     text = assembly.decode()
     names = re.findall(r'^Lvela_gpu_name\d+:\n?\s*\.asciz "(\w*)"', text, re.M)
     flags = re.findall(r"^\s*\.quad Lvela_gpu_name\d+, .*\n\s*\.quad \d+, \d+, (\d+)", text, re.M)
     if not names or len(names) != len(flags):
         raise AssertionError("the table has an unknown form")
-    quiet = {name for name, flag in zip(names, flags) if int(flag) & 1 == 0}
+    return [(name, int(flag)) for name, flag in zip(names, flags)]
+
+
+def silent(assembly, source):
+    """Kernels that can report a trap although the table says that they cannot.
+    The bridge does not look at the fault word after such a kernel."""
+    quiet = {name for name, flag in flags_of(assembly) if flag & 1 == 0}
     return [name for name, body in re.findall(r"^kernel void (\w+)\((.*?)^}", source, re.M | re.S) if "vela_report(" in body and name in quiet]
+
+
+def unpaid(assembly, source):
+    """Ranges that could be as long as they like. Either their end is a number,
+    or they pay from the budget, or the kernel has the flag which says that the
+    bridge knows them."""
+    known = {name for name, flag in flags_of(assembly) if flag & 16}
+    return [f"{reader.name}: {line}" for reader in trap_order.read(source) if reader.name not in known for line in reader.lines
+            if line.startswith("for (") and not re.search(r" = vela_span\(|; vela_turn\(| end\d+ = \d+ul; ", line)]
 
 
 def metal(assembly):
@@ -69,6 +88,11 @@ TEST = """if (trap != 0) {
 """
 LOAD = "const ulong value1 = vela_load(v_a, v_i, len_a, trap);\n"
 STORE = "v_out[v_i] = value1;\n"
+JOIN = "vela_join_add(v_gpuTotals + 0, v_sum);\n"
+ONCE, DONE = "do {\n", "} while (false);\n"
+TURN = "while (vela_turn(5, left) && v_x < 3ul) {\n"
+SPAN = "for (ulong v_j = 0ul, end1 = vela_span(v_j, v_n, 4, left); v_j < end1; v_j++) {\n"
+SPENT = "}\nif (left == 0) trap |= 16u;\n"
 
 
 class Reader(unittest.TestCase):
@@ -83,6 +107,14 @@ class Reader(unittest.TestCase):
                 "nothing to test": STORE,
                 "report at the end": "ulong v_x = vela_load(v_a, v_i, len_a, trap);\nvela_report(fault, trap);\n",
                 "test after a loop": "for (ulong v_j = 0ul; trap == 0 && v_j < 3ul; v_j++) {\nv_x = vela_load(v_a, v_j, len_a, trap);\n}\n" + TEST + "v_out[v_i] = v_x;\n",
+                "test before a slot": ONCE + LOAD + "v_sum = v_sum + value1;\n" + DONE + TEST + JOIN + "vela_join_min(v_gpuTotals + 1, ulong(v_k));\n",
+                "test behind a break": ONCE + LOAD + "if (v_i < 3ul) {\nbreak;\n}\n" + TEST + STORE + DONE + TEST + JOIN,
+                "turn of a loop": TURN + "v_x = v_x + 1ul;\n" + SPENT + TEST + STORE,
+                "store in a loop that pays": TURN + "v_out[v_x] = 1ul;\nv_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
+                "store in a loop around one that pays": TURN + "v_out[v_x] = 1ul;\n" + TURN + "v_x = v_x + 1ul;\n" + SPENT + SPENT + "vela_report(fault, trap);\n",
+                "range that pays at once": SPAN + "v_out[v_j] = 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
+                "body written twice": TURN + "{\nv_out[v_x] = 1ul;\n}\nif (v_x > 3ul) {\nbreak;\n}\n{\nv_out[v_x] = 2ul;\n}\n" + SPENT + "vela_report(fault, trap);\n",
+                "one budget": "uint left = 9u;\n" + TURN + "v_x = v_x + 1ul;\n" + SPENT + TEST + STORE,
                 "guard before the store": "for (ulong v_j = 0ul; trap == 0 && v_j < 3ul; v_j++) {\nv_out[v_i] = v_j;\nif (v_j == 1ul) {\nv_x = vela_load(v_a, v_j, len_a, trap);\ncontinue;\n}\n}\nvela_report(fault, trap);\n"}.items():
             with self.subTest(name):
                 self.assertEqual(self.problems(body), [])
@@ -98,18 +130,46 @@ class Reader(unittest.TestCase):
                 "test in a loop that may not run": LOAD + loop + TEST + "v_out[v_j] = 1ul;\n}\n",
                 "trap in a loop": loop + "v_x = vela_load(v_a, v_j, len_a, trap);\n}\n" + STORE,
                 "trap before a break": loop + "if (v_j == 1ul) {\nv_x = vela_load(v_a, v_j, len_a, trap);\nbreak;\n}\n}\n" + STORE,
+                "trap in the first copy of a body": TURN + "{\nv_x = vela_load(v_a, v_x, len_a, trap);\n}\nif (v_x > 3ul) {\nbreak;\n}\n{\nv_out[v_x] = 2ul;\n}\n" + SPENT + "vela_report(fault, trap);\n",
                 "trap in the condition of a loop": "while (trap == 0 && v_x < vela_load(v_a, v_x, len_a, trap)) {\nv_out[v_i] = 1ul;\n}\nvela_report(fault, trap);\n",
+                "turn that costs nothing": "while (v_x < 3ul) {\nv_x = v_x + 1ul;\n}\n" + STORE,
+                "turn for nothing": TURN.replace("5", "0") + "v_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
+                "guard without a turn": TURN.replace("vela_turn(5, left)", "trap == 0") + "v_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
+                "turn behind another condition": TURN.replace("vela_turn(5, left) && v_x < 3ul", "v_x < 3ul && vela_turn(5, left)") + "v_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
+                "no test after the last turn": TURN + "v_x = v_x + 1ul;\n" + SPENT + STORE + "vela_report(fault, trap);\n",
+                "no note behind a loop that pays": TURN + "v_x = v_x + 1ul;\n}\n" + TEST + STORE,
+                "no note behind a range that pays": SPAN + "v_x = v_x + 1ul;\n}\n" + TEST + STORE,
+                "store in a range around a loop that pays": SPAN + "v_out[v_j] = 1ul;\n" + TURN + "v_x = v_x + 1ul;\n" + SPENT + SPENT + "vela_report(fault, trap);\n",
+                "no test after a range that pays": SPAN + "v_x = v_x + 1ul;\n" + SPENT + STORE + "vela_report(fault, trap);\n",
+                "trap in the end of a range that pays": SPAN.replace("v_n", "vela_load(v_a, v_i, len_a, trap)") + "v_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
                 "trap in a condition after the test": LOAD + TEST + "if (vela_load(v_a, v_j, len_a, trap) == 1ul) {\n" + STORE + "}\nvela_report(fault, trap);\n",
                 "trap in the place of a store": "v_out[vela_load(v_a, v_i, len_a, trap)] = 1ul;\nvela_report(fault, trap);\n",
                 "test joined with another condition": LOAD + TEST.replace("trap != 0", "trap != 0 && v_i == 0ul") + STORE,
+                "no test before a slot": ONCE + LOAD + DONE + JOIN + "vela_report(fault, trap);\n",
+                "test that a break skips": ONCE + LOAD + "if (v_i < 3ul) {\nbreak;\n}\n" + TEST + STORE + DONE + JOIN + "vela_report(fault, trap);\n",
+                "no report behind a slot": ONCE + "v_x = 1ul;\n" + DONE + JOIN + LOAD,
                 "loop without a guard": LOAD + "for (ulong v_j = 0ul; v_j < value1; v_j++) {\nv_x = v_x + 1ul;\n}\nvela_report(fault, trap);\n"}.items():
             with self.subTest(name):
                 self.assertNotEqual(self.problems(body), [])
 
     def test_unknown_text(self):
-        for name, body in {"statement": "do_something(trap);\n", "missing brace": "if (v_i < 3ul) {\nv_x = 1ul;\n", "text after a jump": "return;\nv_x = 1ul;\n"}.items():
+        for name, body in {"statement": "do_something(trap);\n", "second budget": "uint left = 9u;\n" + TURN + "uint left = 9u;\n}\n", "budget that grows": "left = 9u;\n",
+                "budget in a loop": TURN + "uint left = 9u;\n}\n", "missing brace": "if (v_i < 3ul) {\nv_x = 1ul;\n", "text after a jump": "return;\nv_x = 1ul;\n",
+                "do loop that repeats": ONCE + "v_x = 1ul;\n} while (v_x < 3ul);\n", "unknown way to combine": "vela_join_mean(v_gpuTotals + 0, v_sum);\n"}.items():
             with self.subTest(name):
                 self.assertRaises(trap_order.Unknown, self.problems, body)
+
+    def test_what_a_function_shares_with_its_caller(self):
+        # An argument may have trapped, so the loop has a guard.
+        turn = TURN.replace("&& ", "&& trap == 0 && ")
+
+        def function(words):
+            return f"static ulong f_g(ulong v_x, {words})\n{{\n    {turn}        v_x = v_x + 1ul;\n    }}\n    {SPENT[2:]}    return v_x;\n}}\n"
+
+        self.assertEqual(trap_order.problems(function("thread uint &left, thread uint &trap")), [])
+        for words in ("uint left, thread uint &trap", "thread uint &left, uint trap"):
+            with self.subTest(words):
+                self.assertRaises(trap_order.Unknown, trap_order.problems, function(words))
 
 
 @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
@@ -124,6 +184,8 @@ class Generated(unittest.TestCase):
         # This also builds the planner, which the other tests run directly.
         subprocess.run([ROOT / "vela", "build", start, "--with-gpu", "-o", cls.work / "start"], check=True, capture_output=True, env=environment())
         cls.seen = Counter()
+        # The Vela text behind each Metal text, for sanitizer_test.py.
+        cls.programs = {}
 
     @classmethod
     def tearDownClass(cls):
@@ -143,6 +205,8 @@ class Generated(unittest.TestCase):
             source = metal(assembly)
             if source:
                 self.assertEqual(silent(assembly, source), [], path)
+                self.assertEqual(unpaid(assembly, source), [], path)
+                self.programs[source] = outputs[1].read_text()
             return source
 
     def read(self, name, source):
@@ -155,6 +219,8 @@ class Generated(unittest.TestCase):
         found = [text for reader in readers for text in reader.problems.values()]
         with self.subTest(name):
             self.assertEqual(found, [])
+            # The same programs serve for the rules of undefined.py.
+            self.assertEqual(undefined.problems(source), [])
         return len(readers)
 
     def test_programs(self):
@@ -176,8 +242,20 @@ class Generated(unittest.TestCase):
             paths = [self.work / f"{name}.{end}" for end in ("vel", "metal", "s")]
             paths[0].write_text(text)
             subprocess.run([shader_test.Program.fixture, *paths], check=True, capture_output=True)
+            self.programs[paths[1].read_text()] = text
             self.read(name, paths[1].read_text())
             self.assertEqual(silent(paths[2].read_bytes(), paths[1].read_text()), [], name)
+
+    def test_combined_values(self):
+        text = combine_test.forms() + "\n" + "\n".join(
+            combine_test.SPOILED.split("fn main()")[0].replace(combine_test.FILL, "").replace("LOOP", loop).replace("fn work(", f"fn spoiled{at}(")
+            for at, loop in enumerate([loop for _, loop in combine_test.FAULTS] + [loop for _, loop, _ in combine_test.TRAPS]))
+        path = self.work / "combined.vel"
+        path.write_text(text)
+        source = self.source(path)
+        kernels = len(plan_test.Reduction.LOOPS) + len(combine_test.MORE) + len(combine_test.FAULTS) + len(combine_test.TRAPS)
+        self.assertEqual(source.count("} while (false);"), kernels)
+        self.read("combined values", source)
 
     def test_random_programs(self):
         first, _, last = os.environ.get("ORDER_SEEDS", "1-60").partition("-")

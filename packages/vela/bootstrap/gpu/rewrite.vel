@@ -68,16 +68,10 @@ fn step(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: 
     return "if " + failed + " { return 0 }"
 }
 
-// The place of the number of reductions of a kernel, see plan.vel.
-fn reductions(plans: u64[], record: u64) -> u64 {
-    count = plans[record+7]
-    return record + 9 + 4 * count + plans[record+8]
-}
-
 // Declare the slots right before the condition of a loop with reductions.
 // A statement begins on a line of its own.
 fn slots(words: stringVector, plans: u64[], record: u64) -> string {
-    at = reductions(plans, record)
+    at = reduce.place(plans, record)
     if plans[at] == 0 { return "" }
     name = words[plans[at-1]]
     s = "\n" + name + " = array(" + text(plans[at]) + ")\n"
@@ -90,7 +84,7 @@ fn slots(words: stringVector, plans: u64[], record: u64) -> string {
 
 // What follows the loop. The slots count only if the device ran.
 fn results(words: stringVector, plans: u64[], record: u64) -> string {
-    at = reductions(plans, record)
+    at = reduce.place(plans, record)
     if plans[at] == 0 { return " }" }
     name = words[plans[at-1]]
     s = " } else {\n"

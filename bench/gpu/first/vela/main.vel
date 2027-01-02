@@ -1,0 +1,64 @@
+// One loop whose length the planner cannot bound, because its inner loop ends
+// early for most elements. SIZE is the largest number of turns. `wide` has three
+// times as many elements as `deep`. See first_run.py.
+import linuxsys
+
+fn nanos() -> u64 {
+    clock = heap(16)
+    if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
+    seconds = 0
+    rest = 0
+    for i in 0..8 {
+        seconds = seconds | (u64(clock[i]) << (i * 8))
+        rest = rest | (u64(clock[i + 8]) << (i * 8))
+    }
+    return seconds * 1000000000 + rest
+}
+
+fn fractal(mut out: u32[], side: u64, most: u64) {
+    if out.len != side * side { fail("size mismatch") }
+    for y in 0..side {
+        for x in 0..side {
+            cr = f32(f64(x)) / f32(f64(side)) * f32(3.0) - f32(2.25)
+            ci = f32(f64(y)) / f32(f64(side)) * f32(2.5) - f32(1.25)
+            zr = f32(0.0)
+            zi = f32(0.0)
+            turns = 0
+            while turns < most && zr * zr + zi * zi < f32(4.0) {
+                next = zr * zr - zi * zi + cr
+                zi = f32(2.0) * zr * zi + ci
+                zr = next
+                turns = turns + 1
+            }
+            out[y * side + x] = u32(turns)
+        }
+    }
+}
+
+fn number(s: string) -> u64 {
+    if s.len == 0 { fail("expected a number") }
+    n = 0
+    for c in s {
+        if c < '0' || c > '9' { fail("expected a number") }
+        n = n * 10 + u64(c - '0')
+    }
+    return n
+}
+
+fn main() {
+    side = 0
+    if arg(1) == "deep" { side = 512 }
+    if arg(1) == "wide" { side = 896 }
+    if side == 0 { fail("unknown workload " + arg(1)) }
+    most = number(arg(2))
+    out = u32s(side * side)
+    for r in 0..number(arg(3)) {
+        print("begin")
+        t = nanos()
+        fractal(mut out, side, most)
+        print("sample " + text(nanos() - t))
+    }
+    h = 14695981039346656037
+    for w in out { h = (h ^ u64(w)) * 1099511628211 }
+    print("checksum " + text(h))
+}

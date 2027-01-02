@@ -9,7 +9,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "packages/vela/bootstrap/gpu"))
-from metal import needs_device  # noqa: E402
+from metal import environment, needs_device, trial  # noqa: E402
 
 SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "stream.m", "batch.m", "memory.m", "buffers.m")
 LINE = re.compile(r"vela-gpu: (dispatch|batch|fallback|summary)((?: [a-z_]+=\S+)+)")
@@ -23,7 +23,9 @@ class Bridge(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.work = Path(temp.name)
-        builds = {"driver": [], "broken": ["-DBROKEN_SOURCE"], "failing": ["-DVELA_GPU_TEST"]}
+        test = ["-DVELA_GPU_TEST"]
+        other = test if trial() else []
+        builds = {"driver": other, "broken": ["-DBROKEN_SOURCE", *other], "failing": test}
         running = [subprocess.Popen(
             ["/usr/bin/clang", "-arch", "arm64", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
              "-mmacosx-version-min=11.0", *flags, *(HERE / name for name in SOURCES),
@@ -33,8 +35,10 @@ class Bridge(unittest.TestCase):
             raise AssertionError("the bridge does not compile without warnings")
 
     def run_case(self, *args, mode=None, trace=True, program="driver", status=0, **more):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
-        env.update(more)
+        env = environment(**more)
+        if more.get("VELA_GPU_FAIL") == "family" and "VELA_GPU_ANY_DEVICE" not in more:
+            # In a trial, accepting any device would win over this failure.
+            env.pop("VELA_GPU_ANY_DEVICE", None)
         if mode is not None:
             env["VELA_GPU"] = mode
         if trace:
@@ -77,6 +81,8 @@ class Bridge(unittest.TestCase):
         self.assertEqual(int(summary["dispatches"]), len(self.of("dispatch")))
         self.assertEqual(summary["fallbacks"], "0")
         self.assertTrue(summary["device"].startswith("Apple_"))
+        # Even if the program ends before the last kernel is compiled.
+        self.assertGreater(int(summary["setup_ns"]), 0)
 
     def test_planes_through_views(self):
         self.run_case("planes", mode="require")
@@ -151,7 +157,7 @@ class Bridge(unittest.TestCase):
 
     def test_a_long_loop_runs_in_pieces(self):
         # The limit is so low that every loop with enough threads is split.
-        for case in ("spin", "lengths", "planes", "batches"):
+        for case in ("spin", "lengths", "planes", "wide", "batches"):
             with self.subTest(case=case):
                 self.run_case(case, mode="require", program="failing", VELA_GPU_PIECE_NS="1000")
                 pieces = [int(f["pieces"]) for f in self.of("dispatch") if "pieces" in f]
@@ -159,6 +165,9 @@ class Bridge(unittest.TestCase):
                     self.assertGreater(max(pieces), 4)
                     # Each loop counts once.
                     self.assertEqual(int(self.of("summary")[0]["dispatches"]), len(self.of("dispatch")))
+        # A grid with few rows is cut across its columns.
+        self.run_case("wide", mode="require", program="failing", VELA_GPU_PIECE_NS="1000")
+        self.assertTrue(all(int(f["pieces"]) > 2 for f in self.of("dispatch")), self.of("dispatch"))
         # A wrong rate shows only while the device is fast, so on some runs.
         for _ in range(3):
             self.run_case("grows", mode="require", program="failing", VELA_GPU_PIECE_NS="100")
@@ -203,6 +212,45 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.of("summary")[0]["fallbacks"], "1000")
         self.assertEqual(self.of("summary")[0]["device"], "none")
 
+    def test_few_or_long_iterations_stay_on_the_cpu(self):
+        # With the same work, first 1, 3 and 1,000 iterations are too long by
+        # themselves, and then only 1 and 3 are too few to share it.
+        for work, taken, first in ((110_000_000_000, [32767, 32768], "long_iterations"),
+                                   (400_000_000, [1000, 32767, 32768], "few_iterations")):
+            with self.subTest(work=work):
+                self.run_case("threads", work)
+                self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, *taken])
+                self.assertEqual([(f["reason"], f["detail"]) for f in self.of("fallback")], [("cost", first)])
+                self.assertEqual(int(self.of("summary")[0]["fallbacks"]), 5 - len(taken))
+                self.run_case("threads", work, mode="require")
+                self.assertEqual(len(self.of("dispatch")), 6)
+
+    def test_how_long_an_iteration_may_take(self):
+        # Up to 100 ms any loop may, and up to 500 ms one that gains ten times.
+        self.run_case("holds")
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 100, 201, 300])
+        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")][:2],
+                         [("cost", "long_iterations"), ("cost", "long_iterations_in_a_batch")])
+        self.assertEqual(len(self.of("batch")), 3)
+
+    def test_long_iterations_run_in_waves(self):
+        # More than the device runs at once would hold it for twice as long.
+        for n, pieces in ((4096, None), (4097, "2"), (8191, "2")):
+            self.run_case("long", n, mode="require")
+            self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
+        # That holds for the first pieces as well, before any is measured. The
+        # limit is so low that no piece grows.
+        self.run_case("long", 1 << 20, mode="require", program="failing", VELA_GPU_PIECE_NS="1")
+        self.assertEqual(self.of("dispatch")[0]["pieces"], "256")
+
+    def test_a_long_iteration_breaks_a_batch(self):
+        self.run_case("heavy", 1000)
+        # Four offers: two break and each is followed by a pause.
+        self.assertEqual([(f["reason"], f["code"], f.get("detail")) for f in self.of("fallback")],
+                         [("cost", "0", "long_iterations_in_a_batch"), ("backoff", "1", None), ("backoff", "3", None)])
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "4")
+        self.assertEqual(self.of("batch"), [])
+
     def test_the_default_does_not_wait_for_a_shader(self):
         self.run_case("warming")
         self.assertEqual({f["reason"] for f in self.of("fallback")}, {"compiling"})
@@ -240,8 +288,17 @@ class Bridge(unittest.TestCase):
                               ("family", r"unsupported_device_Apple_\w+,_which_lacks_Apple7")):
             self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL=point)
             self.assertRegex(self.one_fallback("device")["detail"], f"^{detail}$")
-        # An ordinary build has no such switch.
+        # A test build can use a device without Apple7, but not without a device.
+        self.run_case("trap", mode="require", program="failing", VELA_GPU_FAIL="family", VELA_GPU_ANY_DEVICE="1")
+        self.run_case("trap", mode="force", program="failing", VELA_GPU_FAIL="device", VELA_GPU_ANY_DEVICE="1")
+        self.one_fallback("device")
+        if trial():
+            return  # every program is a test build
+        # An ordinary build has no such switches.
         self.run_case("trap", mode="require", VELA_GPU_FAIL="device")
+        for name in (b"VELA_GPU_FAIL", b"VELA_GPU_ANY_DEVICE"):
+            self.assertNotIn(name, (self.work / "driver").read_bytes())
+            self.assertIn(name, (self.work / "failing").read_bytes())
 
     def test_a_crashed_compiler_loses_only_the_kernel_at_fault(self):
         for nth in range(1, 5):

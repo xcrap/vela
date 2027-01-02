@@ -7,6 +7,7 @@ import threading
 import time
 
 import build
+import clock
 from protocol import Rejected, launch
 
 LOCK = "/tmp/vela-benchmark.lock"
@@ -24,12 +25,18 @@ class Turn:
     share one, also across sizes and workloads. After BUDGET seconds the next
     benchmark gets its chance. Call `close` before anything that is not a
     measurement, such as a build.
+
+    The clock of the GPU falls back to its lowest state within 0.4 seconds
+    after the last work. Every device program starts after a rest, so that
+    its clock depends on its own work and not on the program before it.
     """
 
     BUDGET = 20
+    REST = 0.5
 
-    def __init__(self, path=LOCK, timeout=1800, held=None):
+    def __init__(self, path=LOCK, timeout=1800, held=None, readings=None):
         self.path, self.timeout, self.held = path, timeout, held
+        self.readings = readings or clock.shared()
         self.lock = None
 
     def wait(self, lock, result):
@@ -54,12 +61,17 @@ class Turn:
             if not result["mine"]:
                 result["abandoned"] = True
                 raise Busy(f"{self.path} is held by another benchmark")
+        # The benchmark before this one may have used the GPU until now.
         self.lock, self.begun = lock, time.monotonic()
+        self.used = self.begun
         return self
 
     def __exit__(self, kind, *_):
         if kind or time.monotonic() - self.begun > self.BUDGET:
             self.close()
+
+    def rest(self):
+        time.sleep(max(0, self.used + self.REST - time.monotonic()))
 
     def close(self):
         if self.lock:
@@ -75,8 +87,8 @@ class Agreement:
     def __init__(self):
         self.first = None
 
-    def run(self, program, workload, size, reps):
-        result = launch(program, workload, size, reps)
+    def run(self, program, workload, size, reps, readings=None):
+        result = launch(program, workload, size, reps, readings=readings)
         found = result["checksum"]
         if self.first is None:
             self.first = program.name, found
@@ -96,10 +108,17 @@ def order(programs, key, number):
     return found[::-1] if number % 2 else found
 
 
-def timed(agreement, program, workload, size, reps, **facts):
-    """One process with the load average just before it."""
-    load = os.getloadavg()[0]
-    return {"program": program.name, **facts, "load": load, **agreement.run(program, workload, size, reps)}
+def timed(turn, agreement, program, workload, size, reps, **facts):
+    """One process with the load average just before it and, for a device
+    program, the clock of the GPU in every repetition."""
+    if program.evidence:
+        turn.rest()
+    facts = {"program": program.name, **facts, "load": os.getloadavg()[0]}
+    if not program.evidence:
+        return {**facts, **agreement.run(program, workload, size, reps)}
+    result = agreement.run(program, workload, size, reps, turn.readings)
+    turn.used = time.monotonic()
+    return {**facts, **result}
 
 
 def rounds(programs, workload, size, reps, numbers, agreement, turn):
@@ -108,7 +127,7 @@ def rounds(programs, workload, size, reps, numbers, agreement, turn):
     for number in numbers:
         with turn:
             for position, program in enumerate(order(programs, f"{workload} {size} {reps}", number)):
-                runs.append(timed(agreement, program, workload, size, reps, round=number, position=position))
+                runs.append(timed(turn, agreement, program, workload, size, reps, round=number, position=position))
     return runs
 
 
@@ -140,7 +159,7 @@ def cold_starts(programs, workload, size, numbers, agreement, turn, work):
         with turn:
             for position, fresh in enumerate(copies):
                 for cache in ("cleared", "filled"):
-                    runs.append(timed(agreement, fresh, workload, size, 1, round=number, position=position,
+                    runs.append(timed(turn, agreement, fresh, workload, size, 1, round=number, position=position,
                                       cache=cache))
         for fresh in copies:
             Path(fresh.command[0]).unlink()

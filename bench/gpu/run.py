@@ -56,7 +56,7 @@ def units(options):
 
 def blank(options, built):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    return {"kind": "vela-gpu-comparison", "format": 3, "started": now, "machine": build.machine(),
+    return {"kind": "vela-gpu-comparison", "format": 4, "started": now, "machine": build.machine(),
             "toolchains": built["toolchains"], "revision": built["revision"], "rounds": options.rounds,
             "large_rounds": options.large_rounds, "cold_starts": options.cold, "load_before": os.getloadavg(),
             "domains": {}}
@@ -111,12 +111,13 @@ def estimate(row, plan, size, options):
     for kind, _, count in measure.pieces(plan, size, options):
         seconds = 0
         for run in row["complete"]:
-            process = unloaded(run)
+            # Device programs start after a rest of the GPU.
+            process, rest = unloaded(run), measure.Turn.REST * run["program"].startswith(report.DEVICE)
             if kind == "cold":
-                seconds += 2 * process * run["program"].startswith(tuple(build.KERNELS))
+                seconds += 2 * (process + rest) * run["program"].startswith(tuple(build.KERNELS))
                 continue
             sample = process * min(1, run["samples"][0]["wall_ns"] / run["process_ns"])
-            seconds += process + ((options.reps or plan["reps"]) - 1) * sample * (kind == "warm")
+            seconds += rest + process + ((options.reps or plan["reps"]) - 1) * sample * (kind == "warm")
         found.append((kind, count, seconds))
     return found
 

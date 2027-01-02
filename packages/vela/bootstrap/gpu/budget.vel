@@ -1,0 +1,169 @@
+// How much one thread may do inside its loops.
+//
+// Metal's compiler assumes that every loop ends. It removes one that does not
+// and goes on with an invented number, see semantics.md. And the device cannot
+// interrupt a thread, so a long loop holds up the screen. Each thread therefore
+// starts with a budget of operations in the variable left. A loop takes its
+// share before it runs, and a thread without enough left reports a fault. Then
+// the original loop runs on the CPU, for as long as it takes.
+//
+// A while loop pays for each turn. The steps of a range are known before the
+// first one, so it pays for all of them at once, and only a range that could
+// end early pays for each step. A range with few steps known here pays nothing
+// and counts as part of the loop around it.
+import spelling
+import tree
+
+// Measured on an M4 Pro with 4,096 threads, which take as long as one. At the
+// full clock of 1578 MHz, a budget spent on additions takes 17 ms and one on
+// f32 between 30 and 45. The two slow kinds below take 115 to 143 ms, a little
+// more than stream.m plans for a piece. The lowest clock of 338 MHz is almost
+// five times slower, but it rises within the first milliseconds of a long loop.
+// After a rest of the GPU the same budgets took 39, 54 and at most 158 ms. A
+// Mandelbrot with 190,000 turns still fits.
+fn whole() -> u64 { return 1 << 22 }
+
+// A load that had to wait for the one before took 1.1 microseconds from 32 MB,
+// 200 times as long as an addition. Most loads are far quicker, so this is not
+// their time but what keeps a budget of the slowest ones within the limit.
+fn access() -> u64 { return 32 }
+
+// The device divides 64 bits with a long sequence of instructions, also by a
+// fixed number. That took between 1 and 3 microseconds. A budget still allows
+// 37,000 of them, enough to test a 32-bit number for primality by division.
+fn division() -> u64 { return 96 }
+
+// Up to this many operations, as in a fixed window of an image, a loop pays
+// nothing.
+fn small() -> u64 { return 2000 }
+
+fn least(x: u64, y: u64) -> u64 {
+    if x < y { return x }
+    return y
+}
+
+// A division by a power of two is a shift.
+fn shifts(words: stringVector, nodes: u64[], n: u64) -> bool {
+    by = spelling.literal(words, nodes, n)
+    return spelling.isNumber(nodes, by) && popcount(nodes[5*by+2]) == 1
+}
+
+// The operations of a node and everything in it, for one pass.
+fn work(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], n: u64) -> u64 {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindRange() || kind == tree.kindEach() {
+        all = steps(words, nodes, kinds, info, n)
+        if all <= small() { return all }
+        return 1
+    }
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { return 0 }
+    total = 0
+    if kind == tree.kindBinary() {
+        total = 1 + work(words, nodes, kinds, info, nodes[5*n+2])
+        op = nodes[5*n] >> 8 & 65535
+        if (op == '/' || op == '%') && (kinds[n] & 255 == 1 || kinds[n] & 255 == 2) && !shifts(words, nodes, child) {
+            total = total + division() - 1
+        }
+    } else if kind == tree.kindCall() && kinds[n] >> 40 != 0 { total = info[(kinds[n] >> 40) + 1] }
+    else if kind == tree.kindIndex() || kind == tree.kindSetIndex() { total = access() }
+    else if kind == tree.kindUnary() || kind == tree.kindCall() || kind == tree.kindIf() { total = 1 }
+    while child != 0 && total < whole() {
+        total = total + work(words, nodes, kinds, info, child)
+        child = nodes[5*child+4]
+    }
+    return least(total, whole())
+}
+
+// The operations of all steps of a range, or the largest number if the steps
+// are not known here.
+fn steps(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], n: u64) -> u64 {
+    if nodes[5*n] & 255 != tree.kindRange() { return ~0 }
+    first = nodes[5*n+3]
+    last = nodes[5*first+4]
+    from = spelling.literal(words, nodes, first)
+    to = spelling.literal(words, nodes, last)
+    if !spelling.isNumber(nodes, from) || !spelling.isNumber(nodes, to) { return ~0 }
+    if nodes[5*to+2] <= nodes[5*from+2] { return 1 }
+    count = nodes[5*to+2] - nodes[5*from+2]
+    if count > small() { return ~0 }
+    return 1 + count * (1 + work(words, nodes, kinds, info, nodes[5*last+4]))
+}
+
+// Whether a range pays. The bridge knows the steps of every other range in a
+// kernel whose estimate is an upper bound, and p[11] is one there.
+fn counted(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
+    return p[11] == 0 && steps(words, nodes, kinds, info, n) > small()
+}
+
+// What one turn of a loop takes, with its own test and step.
+fn each(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], n: u64) -> u64 {
+    first = nodes[5*n+3]
+    total = 2 + work(words, nodes, kinds, info, first)
+    kind = nodes[5*n] & 255
+    if kind == tree.kindWhile() { total = total + work(words, nodes, kinds, info, body(nodes, n)) }
+    if kind == tree.kindRange() { total = 2 + work(words, nodes, kinds, info, body(nodes, n)) }
+    return least(total, whole())
+}
+
+// The block that a loop repeats.
+fn body(nodes: u64[], n: u64) -> u64 {
+    kind = nodes[5*n] & 255
+    first = nodes[5*n+3]
+    if kind == tree.kindEach() { return first }
+    if kind == tree.kindWhile() { return nodes[5*first+4] }
+    return nodes[5*nodes[5*first+4]+4]
+}
+
+// How often the text repeats the body of a loop that pays for each turn. One
+// payment then covers all copies, and only the loop's own test stands between
+// them. Counting single turns cost the short loops of a Mandelbrot and a
+// Collatz kernel 9 and 15 percent. With four copies the first took 2.5 percent
+// longer than without a budget and the second 9 percent less. A continue pays
+// for all copies, so a loop that mostly continues may run out up to four times
+// earlier.
+fn copies(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], n: u64) -> u64 {
+    start = nodes[5*body(nodes, n)+3]
+    if repeats(nodes, start) || jumps(nodes, start) || each(words, nodes, kinds, info, n) > 100 { return 1 }
+    return 4
+}
+
+// Whether no thread gets behind the statements from n on.
+fn jumps(nodes: u64[], start: u64) -> bool {
+    n = start
+    if n == 0 { return false }
+    while nodes[5*n+4] != 0 { n = nodes[5*n+4] }
+    kind = nodes[5*n] & 255
+    if kind == tree.kindBlock() { return jumps(nodes, nodes[5*n+3]) }
+    if kind != tree.kindIf() { return kind == tree.kindReturn() || kind == tree.kindBreak() || kind == tree.kindContinue() }
+    yes = nodes[5*nodes[5*n+3]+4]
+    no = nodes[5*yes+4]
+    return no != 0 && jumps(nodes, nodes[5*yes+3]) && jumps(nodes, nodes[5*no+3])
+}
+
+// Whether there is a loop among the statements from n on.
+fn repeats(nodes: u64[], start: u64) -> bool {
+    n = start
+    while n != 0 {
+        kind = nodes[5*n] & 255
+        if kind == tree.kindWhile() || kind == tree.kindRange() || kind == tree.kindEach() { return true }
+        if (kind == tree.kindIf() || kind == tree.kindBlock()) && repeats(nodes, nodes[5*n+3]) { return true }
+        n = nodes[5*n+4]
+    }
+    return false
+}
+
+// Whether the statements from n on can end the loop around them.
+fn leaves(nodes: u64[], start: u64, inside: bool) -> bool {
+    n = start
+    while n != 0 {
+        kind = nodes[5*n] & 255
+        if kind == tree.kindReturn() || (kind == tree.kindBreak() && !inside) { return true }
+        deeper = inside || kind == tree.kindWhile() || kind == tree.kindRange() || kind == tree.kindEach()
+        if deeper || kind == tree.kindIf() || kind == tree.kindBlock() {
+            if leaves(nodes, nodes[5*n+3], deeper) { return true }
+        }
+        n = nodes[5*n+4]
+    }
+    return false
+}

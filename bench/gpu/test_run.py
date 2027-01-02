@@ -17,7 +17,9 @@ import unittest
 from unittest import mock
 
 import build
+import clock
 import compare
+import first_run
 import measure
 import protocol
 from protocol import Program, Rejected, parse
@@ -87,9 +89,38 @@ int main(int argc, char **argv) {
 }
 '''
 
+KERNELS = '''
+#include <stdint.h>
+#include <stdio.h>
+struct kernel { const char *name, *place; const uint8_t *roles; uint64_t count, dims, flags; };
+extern const struct kernel vela_gpu_kernels[];
+extern const uint64_t vela_gpu_kernel_count;
+const uint8_t roles[] = { 6 };
+const struct kernel vela_gpu_kernels[COUNT] = { { "vela_k0", "fractal", roles, 1, 2, FLAGS } };
+const uint64_t vela_gpu_kernel_count = COUNT;
+int main(int argc, char **argv) {
+    const struct kernel *k = &vela_gpu_kernels[argc - 1];
+    printf("%s %s %llu %llu %llu\\n", k->name, k->place, k->count, k->dims, k->flags);
+    return 0;
+}
+'''
+
 
 def text(*lines):
     return "\n".join(lines) + "\n"
+
+
+class Readings:
+    """Stands for clock.Clock and gives the repetitions these clocks in turn."""
+
+    def __init__(self, values):
+        self.values = list(values)
+
+    def mark(self):
+        return object()
+
+    def between(self, marks):
+        return [{"mhz": self.values.pop(0), "steady": True} for _ in marks[1:]] if self.values else []
 
 
 class Workers(unittest.TestCase):
@@ -100,6 +131,11 @@ class Workers(unittest.TestCase):
         self.lock = str(self.tmp / "lock")
         self.log = self.tmp / "log"
         (self.tmp / "fake.py").write_text(FAKE)
+        # The workers use no GPU. Nothing has to rest and there is no clock.
+        for patch in (mock.patch.object(measure.Turn, "REST", 0),
+                      mock.patch.object(clock, "shared", lambda: Readings([]))):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def fake(self, name, fault="cpu", wall=100, evidence=None, env=None):
         return Program(name, [sys.executable, "-I", self.tmp / "fake.py", fault, wall, self.log], evidence, env)
@@ -137,6 +173,12 @@ class Protocol(unittest.TestCase):
         self.assertEqual([s["places"] for s in got["samples"]], [{"fill n=8": 2}, {"fill n=8": 1}])
         self.assertEqual(got["checksum"], 11)
         self.assertEqual(got["trace_summary"], "device=M dispatches=6")
+
+    def test_the_pieces_of_a_loop(self):
+        found = parse(text("begin", DISPATCH + " pieces=7", "sample 100", "begin", DISPATCH, "sample 100", "checksum 5"),
+                      2, "vela-gpu")
+        self.assertEqual([(s["pieces"], s["loop_ns"]) for s in found["samples"]], [(7, 90), (1, 90)])
+        self.reject("without a whole pieces", ["begin", DISPATCH + " pieces=many", "sample 100", "checksum 5"])
 
     def test_a_batch_counts_all_its_dispatches(self):
         batch = "vela-gpu: batch place=scene steps=50 dispatches=100 gpu_ns=70 wall_ns=90 zero_copy=2 copied_bytes=8"
@@ -320,13 +362,124 @@ class Tables(Workers):
         self.assertIn("- matrix/fill at 8: load average 1.0 to 9.5", report.render(busy))
         self.assertEqual(report.highest_load(busy), 9.5)
 
-    def test_revisions(self):
-        samples = lambda gpu, wall: [{"gpu_ns": 1, "wall_ns": 1}] + [{"gpu_ns": gpu, "wall_ns": wall}] * 2
-        found = [{"program": name, "round": n, "load": 1.0, "samples": samples(gpu, wall)} for n in range(6)
-                 for name, gpu, wall in (("old a", 4000000, 9000000), ("new b", 1000000, 9000000))]
-        lines = compare.summary("matrix/fill at 8", found, "old a", "new b")
-        self.assertIn("device time: old 4 ms, new 1 ms, 4.00 times as fast, FASTER (6 of 6 rounds faster)", lines[1])
-        self.assertIn("1.00 times as fast, no clear change", lines[2])
+
+def sided(old, new, clocks=True):
+    """Runs of two revisions from the warm (device ms, clock) of each round."""
+    found = []
+    for name, rounds in (("old a", old), ("new b", new)):
+        for number, warm in enumerate(rounds):
+            samples = [{"gpu_ns": 1, "wall_ns": 1, "places": {}, **({"mhz": 338, "steady": True} if clocks else {})}]
+            for gpu, mhz in warm:
+                samples.append({"gpu_ns": round(gpu * 1e6), "wall_ns": round(gpu * 1e6) + 5000000, "places": {}})
+                if clocks:
+                    samples[-1].update(mhz=mhz or 700, steady=bool(mhz))
+            found.append({"program": name, "round": number, "load": 1.0, "samples": samples})
+    return found
+
+
+class Clocks(Workers):
+    """One kernel needs 6.4 ms at the low clock and 2.4 ms at the high one."""
+
+    LOW, HIGH, BETWEEN = (6.4, 338), (2.4, 900), (4, None)
+
+    def lines(self, old, new, clocks=True):
+        return compare.summary("matrix/fill at 8", sided(old, new, clocks), "old a", "new b")
+
+    def test_a_real_gain_at_one_clock(self):
+        lines = self.lines([[self.HIGH] * 2] * 6, [[(1.2, 900)] * 2] * 6)
+        self.assertEqual(lines[1:], [
+            "  old a: GPU clock 900 MHz in 100%", "  new b: GPU clock 900 MHz in 100%",
+            "  at 900 MHz: device time old 2.4 ms, new 1.2 ms; elapsed time old 7.4 ms, new 6.2 ms (12 and 12 repetitions)",
+            "  device time: 2.00 times as fast, FASTER (6 of 6 rounds faster)",
+            "  elapsed time: 1.19 times as fast, FASTER (6 of 6 rounds faster)"])
+
+    def test_a_clock_is_not_a_gain(self):
+        # The case that was reported as 6.5 to 2.9 ms.
+        slow, fast = [[self.LOW] * 2] * 12, [[self.HIGH] * 2] * 12
+        for line in self.lines(slow, fast)[-2:]:
+            self.assertIn("NO VERDICT, both sides had the same GPU clock in only 0 of 12 rounds", line)
+        for line in self.lines(slow, fast, clocks=False)[-2:]:
+            self.assertIn("NO VERDICT, the sides did not meet the two groups equally often", line)
+
+    def test_only_repetitions_at_the_same_clock_count(self):
+        # The new side climbs earlier, so its plain median is 2.4 instead of 6.4.
+        old, new = [self.LOW] * 3 + [self.BETWEEN, self.HIGH], [self.LOW, self.BETWEEN] + [self.HIGH] * 3
+        lines = self.lines([old] * 8, [new] * 8)
+        self.assertIn("old a: GPU clock 338 MHz in 60%, 900 MHz in 20%, changing in 20%; two groups of device times, "
+                      "8 around 2.4 ms and 32 around 6.4 ms", lines[1])
+        self.assertIn("at 338 MHz: device time old 6.4 ms, new 6.4 ms", lines[3])
+        self.assertIn("1.00 times as fast, no clear change (0 of 8 rounds", lines[-2])
+        self.assertIn("in only 5 of 8", self.lines([old] * 5 + [[self.LOW] * 2] * 3, [new] * 5 + [[self.HIGH] * 2] * 3)[-2])
+        self.assertIn("in only 0 of 8", self.lines([[self.BETWEEN] * 2] * 8, [[self.BETWEEN] * 2] * 8)[-2])
+
+    def test_a_few_missing_readings(self):
+        runs = sided([[self.LOW, self.HIGH, self.HIGH]] * 6, [[self.LOW, self.LOW, self.HIGH]] * 6)
+        for run_ in runs[::5]:
+            del run_["samples"][2]["mhz"], run_["samples"][2]["steady"]
+        lines = compare.summary("matrix/fill at 8", runs, "old a", "new b")
+        self.assertNotIn("unknown", "".join(lines))
+        self.assertIn("1.00 times as fast, no clear change (0 of 6 rounds", lines[-2])
+
+    def test_a_gain_at_both_clocks(self):
+        old = [[self.LOW] * 2, [self.HIGH] * 2] * 4
+        better = lambda factor: [[(time * factor, mhz) for time, mhz in run_] for run_ in old]
+        self.assertIn("2.00 times as fast, FASTER (8 of 8 rounds", self.lines(old, better(0.5))[-2])
+        # Without readings both sides have to meet both groups equally often.
+        self.assertIn("1.11 times as fast, FASTER (8 of 8 rounds", self.lines(old, better(0.9), clocks=False)[-2])
+
+    def test_groups(self):
+        self.assertEqual(clock.groups([2.4, 6.4, 2.5, 6.3]), ([2.4, 2.5], [6.3, 6.4]))
+        self.assertIsNone(clock.groups([2.4, 2.5, 2.6, 2.7]))
+        # A few disturbed times are not a state of the clock.
+        self.assertIsNone(clock.groups([2.4] * 20 + [9, 14]))
+        self.assertIsNone(clock.groups([2.4]))
+
+    def test_the_clock_of_a_repetition(self):
+        table = {"P1": 338, "P2": 618, "P3": 796}
+        self.assertEqual(clock.described({"OFF": 600, "P1": 300, "P2": 100, "P3": 0}, table), {"mhz": 408, "steady": False})
+        self.assertEqual(clock.described({"OFF": 600, "P1": 4, "P2": 96}, table), {"mhz": 618, "steady": True})
+        self.assertEqual(clock.described({"OFF": 600, "P1": 0}, table), {})
+        self.assertFalse(clock.changed([1056, 924] * 5 + [338, 338]))
+        self.assertTrue(clock.changed([1056] * 6 + [338] * 3))
+
+    def test_readings_belong_to_their_repetition(self):
+        found = protocol.launch(self.fake("vela-gpu", "device", 800, "vela-gpu"), "fill", 8, 3, readings=Readings([338, 924, 1056]))
+        self.assertEqual([(s["mhz"], s["steady"]) for s in found["samples"]], [(338, True), (924, True), (1056, True)])
+
+    def test_missing_readings_do_not_stop_a_run(self):
+        with mock.patch.object(clock, "Reader", side_effect=OSError):
+            readings = clock.Clock()
+        found = protocol.launch(self.fake("vela-gpu", "device", 800, "vela-gpu"), "fill", 8, 3, readings=readings)
+        self.assertEqual([s.get("mhz") for s in found["samples"]], [None] * 3)
+
+    def test_tables_mark_times_from_different_clocks(self):
+        def table(mine, theirs, subject="vela-gpu", clocks=True):
+            names = {"old a": "vela-gpu", "new b": "metal"}
+            warm = [{**run_, "program": names[run_["program"]]} for run_ in sided(mine, theirs, clocks)]
+            return report.render(self.report({"size": 8, "large": False, "omitted": {}, "checksum": 1, "warm": warm}), [subject])
+        text = table([[self.LOW] * 2, [self.HIGH] * 2] * 3, [[(1.2, 900)] * 2] * 6)
+        self.assertRegex(text, r"\| matrix/fill \|    8 \| +9.4~ \| +\? \|")
+        self.assertIn("| 6.4 at 338, 2.4 at 900 MHz~ |", text)
+        self.assertIn("| 1.2 at 900 MHz |", text)
+        self.assertIn("2.4 to 6.4~", table([[self.LOW] * 2, [self.HIGH] * 2] * 3, [[(1.2, 900)] * 2] * 6, clocks=False))
+        text = table([[self.LOW, self.HIGH]] * 6, [[(3.2, 338), (1.2, 900)]] * 6, "metal")
+        self.assertRegex(text, r"\| matrix/fill \|    8 \| +7.2~ \|")
+        self.assertNotIn("~", table([[self.HIGH] * 2] * 6, [[(1.2, 900)] * 2] * 6).replace(report.RULE, ""))
+
+    def test_device_programs_start_after_a_rest(self):
+        programs = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("metal", "foreign", 800, "metal"),
+                    self.fake("vela", "cpu", 10)]
+        turn = self.turn(readings=Readings(range(100, 200)))
+        with mock.patch.object(measure.Turn, "REST", 0.15):
+            runs = measure.rounds(programs, "fill", 8, 1, range(4), measure.Agreement(), turn)
+        self.assertEqual([r["samples"][0]["mhz"] for r in runs if r["program"] != "vela"], list(range(100, 108)))
+        self.assertFalse(any("mhz" in r["samples"][0] for r in runs if r["program"] == "vela"))
+        # The log has the start and the end of each process in order.
+        ran = list(zip(runs, ([int(n) for n in line.split()[-2:]] for line in self.log.read_text().splitlines())))
+        ends = [end if r["program"] != "vela" else 0 for r, (_, end) in ran]
+        for place, (run_, (begun, _)) in enumerate(ran):
+            if run_["program"] != "vela" and place:
+                self.assertGreater(begun - max(ends[:place]), 0.15e9)
 
 
 class Revisions(Workers):
@@ -396,6 +549,49 @@ class Revisions(Workers):
         (self.tmp / "own").mkdir()
         with mock.patch.object(measure, "rounds", replaced), self.assertRaisesRegex(Rejected, "changed while"):
             self.compared("100", "200", self.tmp / "own")
+
+
+class FirstRuns(Workers):
+    def compiled(self, name, count=1, flags=1):
+        (self.tmp / "kernels.c").write_text(KERNELS)
+        subprocess.run(["clang", "-O1", f"-DCOUNT={count}", f"-DFLAGS={flags}", self.tmp / "kernels.c", "-o",
+                        self.tmp / name], check=True, capture_output=True)
+        return self.tmp / name
+
+    def test_only_the_flag_differs(self):
+        source = self.compiled("source")
+        before = source.read_bytes()
+        first_run.whole(source, self.tmp / "copy")
+        says = lambda name: subprocess.run([self.tmp / name], capture_output=True, text=True).stdout
+        self.assertEqual((says("source"), says("copy")), ("vela_k0 fractal 1 2 1\n", "vela_k0 fractal 1 2 17\n"))
+        self.assertEqual(source.read_bytes(), before)
+
+    def test_an_unexpected_program(self):
+        for name, facts in (("two", {"count": 2}), ("bounded", {"flags": 16}), ("unknown", {"flags": 64})):
+            with self.subTest(name=name), self.assertRaisesRegex(Rejected, "expected one unbounded loop"):
+                first_run.whole(self.compiled(name, **facts), self.tmp / "copy")
+
+    def test_both_programs_have_to_run_as_their_name_says(self):
+        # The workers report one piece. That is right for one side only.
+        for name in ("pieces", "whole"):
+            agreement = mock.patch.object(measure.Agreement, "run", lambda *_: {
+                "samples": [{"pieces": 1 if name == "pieces" else 4}]})
+            turn = self.turn()
+            with agreement, self.assertRaisesRegex(Rejected, f"{name} ran in"):
+                first_run.measured([self.fake(name, "device", 800, "vela-gpu")], "fill", 8, 6, turn)
+            turn.close()
+
+    def test_summary(self):
+        sample = lambda ms, mhz, pieces: [{"loop_ns": ms * 1000000, "gpu_ns": ms * 900000, "mhz": mhz, "pieces": pieces}]
+        found = [{"program": name, "round": n, "load": 2.0, "samples": sample(*facts)} for n in range(8)
+                 for name, facts in (("pieces", (30, 400, 5)), ("whole", (20, 500, 1)))]
+        lines = first_run.summary("deep 2000", found)
+        self.assertEqual(lines[0], "deep 2000 turns, 8 rounds, load average 2.0 to 2.0, 5 to 5 pieces")
+        self.assertIn("elapsed: whole 20 ms, in pieces 30 ms, ratio 1.500, higher in 8 of 8 rounds, p = 0.0078", lines[1])
+        self.assertIn("device time x clock: whole 9 Mcycles, in pieces 10.8 Mcycles, ratio 1.200", lines[4])
+        for run_ in found[:1]:
+            del run_["samples"][0]["mhz"]
+        self.assertEqual(len(first_run.summary("deep 2000", found)), 4)
 
 
 class Runs(Workers):

@@ -46,9 +46,11 @@
 //   8728  copy of x1
 //   8736  nonzero while the numbers of an array have exponents, 8744 place of
 //         the number after the last one that had one
+//   8752  the first argument as it came, 8760 nonzero for portableStreamBytes
 //
 // hook user_9600_json_portableNumber .Njson_portableNumber
 // hook user_9600_json_portableStream .Njson_portableStream
+// hook user_9600_json_portableStreamBytes .Njson_portableStreamBytes
 
 .section .rodata
 .p2align 4
@@ -343,29 +345,26 @@
     str x10, [x3], #8
 .endm
 
-// Correct x9 and x13 for a block that holds a backslash or a control byte in
-// a string, or whose first byte is escaped (x7). A subtraction carries
-// through each run of backslashes. Every other byte of a run starts an
-// escape, and so the byte after an odd run is escaped. Take escaped quotes
-// out of x9 and add the starts of escapes and the control bytes inside
-// strings. Nothing changes for a block without any.
+// Correct x9 and set x13 for a block that may hold backslashes or whose first
+// byte is escaped (x7). A subtraction carries through each run of
+// backslashes. Every other byte of a run starts an escape, and so the byte
+// after an odd run is escaped. Take escaped quotes out of x9 and add the
+// starts of escapes and the control bytes inside strings. Collect in x1
+// whether there were any. x5 holds 0xaaaa...
+//
+// The class table has one bit for backslashes and control bytes. Those that
+// are space are known, and the others count as backslashes here. No document
+// with one of them is valid, and it is the first thing that the walker finds
+// wrong: either it has an offset, or the walker reads it after the backslash
+// or the value in front of it. What it hides comes later.
 .macro stream_block_escapes
-    cmeq v0.16b, v0.16b, v30.16b
-    cmeq v1.16b, v1.16b, v30.16b
-    cmeq v2.16b, v2.16b, v30.16b
-    cmeq v3.16b, v3.16b, v30.16b
-    sri v1.16b, v0.16b, #1
-    sri v3.16b, v2.16b, #1
-    sri v3.16b, v1.16b, #2
-    sri v3.16b, v3.16b, #4
-    shrn v3.8b, v3.8h, #4
-    fmov x14, d3                // backslashes
-    bic x11, x11, x14           // control bytes
+    bic x14, x11, x10           // backslashes, and control bytes but space
+    and x11, x11, x10           // control bytes that are space
+    orr x1, x1, x14
     bic x13, x14, x7
-    mov x15, #0xaaaaaaaaaaaaaaaa
-    orr x16, x15, x13, lsl #1
+    orr x16, x5, x13, lsl #1
     sub x16, x16, x13
-    eor x16, x16, x15
+    eor x16, x16, x5
     orr x15, x14, x7
     eor x15, x15, x16           // escaped bytes
     and x14, x14, x16           // starts of escapes
@@ -385,10 +384,35 @@
 .Njson_portableNumber:
     b .Njson_portableNumber_body
 
+// The same reader for bytes, which the caller has checked to be UTF-8. A zero
+// byte is a control byte like any other. An array has its length in front of
+// it. A view has bit 63 set and is the address of a word with the address of
+// the data, behind the length. Nothing in front of the data or behind it
+// belongs to the view.
+.Njson_portableStreamBytes:
+    fmov d0, x0
+    mov x14, #1
+    mov v0.d[1], x14
+    ldur x10, [x1, #-8]
+    cmp x10, #17
+    b.lo .Njson_stream_body
+    tbnz x0, #63, 1f
+    ldur x9, [x0, #-8]
+    b .Njson_stream_enter
+1:  and x14, x0, #0x7fffffffffffffff
+    ldur x9, [x14, #-8]
+    ldr x0, [x14]
+    b .Njson_stream_enter
+
+// From here on x0 is the address of the text and x9 its length. v0 keeps the
+// first argument, and in its upper half which body belongs to the call.
+.p2align 4
 .Njson_portableStream:
+    fmov d0, x0
+    ldur x9, [x0, #-8]
+.Njson_stream_enter:
     // Accept only a state that the body accepts as well. Offsets take 32
     // bits. Short remainders are not worth a window.
-    ldur x9, [x0, #-8]
     ldur x10, [x1, #-8]
     cmp x10, #16
     b.lo .Njson_stream_body
@@ -460,8 +484,9 @@
     stp x25, x26, [sp, #64]
     stp x27, x28, [sp, #80]
     sub sp, sp, #8192
-    sub sp, sp, #560
+    sub sp, sp, #576
     mov x29, sp
+    str q0, [x29, #8752]
     stp x0, x1, [x29]
     stp x2, x3, [x29, #16]
     str x4, [x29, #32]
@@ -1013,8 +1038,11 @@
     njson_float_any_careful x27, .Njson_stream_decimal
     b .Njson_stream_any
 
-// Everything else goes to the exact reader in the body.
+// Everything else goes to the exact reader in the body. It wants a string,
+// so bytes leave for their own body in front of this number.
 .Njson_stream_decimal:
+    ldr x16, [x29, #8760]
+    cbnz x16, .Njson_stream_bad_value
     ldr x16, [x29, #152]
     stp x2, x3, [x29, #64]
     stp x4, x5, [x29, #80]
@@ -1097,7 +1125,8 @@
     mov x2, x14
     mov x3, x15
     mov x4, x16
-    add sp, sp, #560
+    ldr q0, [x29, #8752]
+    add sp, sp, #576
     add sp, sp, #8192
     ldp x19, x20, [sp, #16]
     ldp x21, x22, [sp, #32]
@@ -1109,7 +1138,11 @@
     mov x0, #2
     ret
 .Njson_stream_body:
+    fmov x0, d0
+    mov x14, v0.d[1]
+    cbnz x14, 1f
     b .Njson_portableStream_body
+1:  b .Njson_portableStreamBytes_body
 
 // ---- Classification ----
 // Keep the offsets from x19 on, at most eight, and append those of the
@@ -1170,11 +1203,8 @@
 .p2align 4
 .Njson_stream_classify_escapes:
     mov x1, #0
-1:  njson_block_classify x2, x9, x10, x11, x12, x13
-    eor x13, x13, x6
-    and x14, x11, x13
-    orr x14, x14, x7
-    orr x1, x1, x14
+    mov x5, #0xaaaaaaaaaaaaaaaa
+1:  njson_block_classify x2, x9, x10, x11, x12
     stream_block_escapes
     stream_block_tokens
     cmp x3, x4

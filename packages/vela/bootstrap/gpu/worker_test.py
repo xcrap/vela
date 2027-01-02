@@ -11,7 +11,7 @@ import subprocess
 import unittest
 
 from flag_test import Case
-from metal import mac
+from metal import mac, settings, uses_device
 
 LOOPS = """
 fn step(mut a: u32[], k: u32) {
@@ -166,6 +166,7 @@ fn main() {
 """
 
 
+@uses_device
 class Workers(Case):
     def compare(self, text, *args, workers, repeat=1):
         file = self.write("workers.vel", text)
@@ -173,7 +174,7 @@ class Workers(Case):
             list(pool.map(lambda flags: self.vela("build", file, *flags), (["-o", "cpu"], ["--with-gpu", "-o", "gpu"])))
 
         def run(name, **env):
-            return subprocess.run([self.work / name, *args], env={"HOME": os.environ["HOME"], **env},
+            return subprocess.run([self.work / name, *args], env={"HOME": os.environ["HOME"], **settings(), **env},
                                   capture_output=True, text=True, timeout=300)
 
         # Jobs finish in any order. Everything else is deterministic.

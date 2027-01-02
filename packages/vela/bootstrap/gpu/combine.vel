@@ -1,0 +1,142 @@
+// Combine the values that the threads of a kernel found for the variables of
+// its reductions. README.md describes the slots under Reductions.
+//
+// The body runs once inside do { ... } while (false), on variables of the
+// thread that start at the identity. So `continue` becomes a break, and every
+// thread without a trap arrives at the same place behind the loop. A thread
+// with a trap has left the kernel before that and offers nothing.
+//
+// A SIMD group first combines the values of its threads, and then one of them
+// changes the slot. Each thread belongs to one group of active threads there,
+// whatever the other threads do, so each value counts once.
+import facts
+import reduce
+import spelling
+import statements
+
+// The word that changes nothing. Least and most are written as min and max.
+fn identity(op: u64, t: u64) -> string {
+    if op != 4 && op != 5 { return "0" }
+    if t == 24 { return "~0u" }
+    return "~0ul"
+}
+
+fn nameOf(op: u64) -> string {
+    if op == 1 { return "add" }
+    if op == 2 { return "or" }
+    if op == 3 { return "xor" }
+    if op == 4 { return "and" }
+    if op == 5 { return "min" }
+    return "max"
+}
+
+fn open(words: stringVector, plans: u64[], r: u64, mut p: u64[], mut out: byteVector) {
+    at = reduce.place(plans, r)
+    if plans[at] == 0 { return }
+    for j in 0..plans[at] {
+        name = plans[at+1+3*j]
+        t = plans[at+2+3*j]
+        facts.line(mut out, p)
+        spelling.add(mut out, spelling.metalType(t, false) + " ")
+        spelling.variable(words, mut out, name)
+        spelling.add(mut out, " = " + identity(plans[at+3+3*j], t) + ";")
+        facts.bind(mut p, name, t)
+    }
+    facts.line(mut out, p)
+    spelling.add(mut out, "do {")
+    p[4] = p[4] + 1
+    p[10] = 1
+}
+
+fn close(words: stringVector, plans: u64[], r: u64, mut p: u64[], mut out: byteVector) {
+    at = reduce.place(plans, r)
+    if plans[at] == 0 { return }
+    p[10] = 0
+    p[4] = p[4] - 1
+    facts.line(mut out, p)
+    spelling.add(mut out, "} while (false);")
+    // A break may have come before the test at the end of the body.
+    if p[9] != 0 { p[2] = 1 }
+    statements.testTrap(mut p, mut out)
+    slots = plans[r+6+3*plans[r+7]]
+    for j in 0..plans[at] {
+        t = plans[at+2+3*j]
+        facts.line(mut out, p)
+        spelling.add(mut out, "vela_join_" + nameOf(plans[at+3+3*j]) + "(")
+        spelling.variable(words, mut out, slots)
+        spelling.add(mut out, " + " + text(j) + ", ")
+        if t == 2 { spelling.add(mut out, "ulong(") }
+        spelling.variable(words, mut out, plans[at+1+3*j])
+        if t == 2 { spelling.add(mut out, ")") }
+        spelling.add(mut out, ");")
+    }
+}
+
+// The helpers for the operations that the plans use.
+fn helpers(plans: u64[], mut out: byteVector) {
+    used = 0
+    r = 8
+    for k in 0..plans[0] {
+        at = reduce.place(plans, r)
+        for j in 0..plans[at] {
+            wide = 0
+            if plans[at+2+3*j] != 24 { wide = 8 }
+            used = used | (1 << (plans[at+3+3*j] + wide))
+        }
+        r = plans[r]
+    }
+    for op in 1..7 {
+        if used >> op & 1 == 1 { spelling.add(mut out, narrow(op)) }
+        if used >> (op + 8) & 1 == 1 { spelling.add(mut out, wide(op)) }
+    }
+}
+
+fn narrow(op: u64) -> string {
+    name = nameOf(op)
+    simd = name
+    if op == 1 { simd = "sum" }
+    empty = "0u"
+    if op == 4 || op == 5 { empty = "~0u" }
+    return "\nstatic void vela_join_" + name + "(device ulong *slot, uint value) {\n" +
+        "    const uint all = simd_" + simd + "(value);\n" +
+        "    if (all == " + empty + " || !simd_is_first()) return;\n" +
+        "    atomic_fetch_" + name + "_explicit((device atomic_uint *)slot, all, memory_order_relaxed);\n}\n"
+}
+
+fn wide(op: u64) -> string {
+    name = nameOf(op)
+    head = "\nstatic void vela_join_" + name + "(device ulong *slot, ulong value) {\n"
+    halves = "    device atomic_uint *halves = (device atomic_uint *)slot;\n"
+    if op == 1 {
+        // The device adds only 32 bits at once. A SIMD group has at most 64
+        // threads, so none of the three parts overflows. Each addition to the
+        // lower half that wraps carries one into the upper half, and the order
+        // of the carries does not matter.
+        return head + "    const ulong all = ulong(simd_sum(uint(value) & 0xffffffu)) +\n" +
+            "        (ulong(simd_sum(uint(value >> 24) & 0xffffffu)) << 24) + (ulong(simd_sum(uint(value >> 48))) << 48);\n" +
+            "    if (all == 0 || !simd_is_first()) return;\n" + halves +
+            "    const uint low = uint(all);\n" +
+            "    const uint before = atomic_fetch_add_explicit(halves, low, memory_order_relaxed);\n" +
+            "    const uint high = uint(all >> 32) + (before + low < low ? 1u : 0u);\n" +
+            "    if (high != 0u) atomic_fetch_add_explicit(halves + 1, high, memory_order_relaxed);\n}\n"
+    }
+    if op == 5 {
+        // Every value is below 2^32. Only a thread without one still holds
+        // ones in its upper half.
+        return head + "    if (simd_min(uint(value >> 32)) != 0u) return;\n" +
+            "    const uint all = simd_min(uint(value));\n    if (!simd_is_first()) return;\n" + halves +
+            "    atomic_fetch_min_explicit(halves, all, memory_order_relaxed);\n" +
+            "    atomic_store_explicit(halves + 1, 0u, memory_order_relaxed);\n}\n"
+    }
+    if op == 6 {
+        // Every value is below 2^32.
+        return head + "    const uint all = simd_max(uint(value));\n    if (all == 0u || !simd_is_first()) return;\n" +
+            "    atomic_fetch_max_explicit((device atomic_uint *)slot, all, memory_order_relaxed);\n}\n"
+    }
+    empty = "0u"
+    if op == 4 { empty = "~0u" }
+    return head + "    const uint low = simd_" + name + "(uint(value)), high = simd_" + name + "(uint(value >> 32));\n" +
+        "    if (!simd_is_first()) return;\n" + halves +
+        "    if (low != " + empty + ") atomic_fetch_" + name + "_explicit(halves, low, memory_order_relaxed);\n" +
+        "    if (high != " + empty + ") atomic_fetch_" + name + "_explicit(halves + 1, high, memory_order_relaxed);\n}\n"
+}

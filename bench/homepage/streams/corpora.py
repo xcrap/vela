@@ -7,9 +7,9 @@ shows up as a loss here.
 
 `mixed.json` is a deterministic array of about 120 MB. It holds the raw text of
 records from the pinned documents, in five different shuffles. Number
-spelling, escapes and whitespace stay as their authors wrote them. Vela's
-readFile accepts at most 16 MiB, so `mixed-16m.json` holds the longest run of
-the same records that still fits.
+spelling, escapes and whitespace stay as their authors wrote them. On Linux,
+Vela's readFile accepts at most 16 MiB, so `mixed-16m.json` holds the longest
+run of the same records that still fits.
 """
 import hashlib
 import json

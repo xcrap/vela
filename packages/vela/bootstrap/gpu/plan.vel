@@ -6,7 +6,8 @@
 //   d      declarations, see program.vel
 //   nodes  the syntax tree. Names are words. Constants, enum cases and
 //          negative literals are already plain literals, and a scalar field
-//          of a record is a variable with a name of its own.
+//          of a record or the length of a string is a variable with a name
+//          of its own.
 //   kinds  one word per node
 //          bits 0 to 7    type from types.vel: 1 u64, 2 i64, 3 f64, 4 bool,
 //                         24 u32, 25 f32. An index and a store to an index
@@ -148,7 +149,7 @@ fn attempt(
     if c[1] == 0 { return "has no end that this tool can find" }
     c[2] = 1
     c[3] = loop
-    if reduce.ready() { c[15] = 1 }
+    c[15] = 1
     each = indices.kindAt(nodes, loop) == tree.kindEach()
     // The variable of a loop over an array is an element, which says nothing
     // about its position. Such a loop has no index.
@@ -197,6 +198,8 @@ fn attempt(
 
     // Everything holds. Estimate the work and describe the kernel.
     c[12] = links[loop]
+    c[49] = d[f+8]
+    c[50] = lastNode(d, f)
     body = cost.block(h, words, mut d, nodes, kinds, links, b, mut c, bodyOf(nodes, loop))
     if c[10] == 0 && c[13] == 0 { return "only moves values, which the CPU does faster than a dispatch" }
     steps = cost.steps(h, words, nodes, kinds, links, b, mut c, loop)

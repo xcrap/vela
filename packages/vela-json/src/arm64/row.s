@@ -9,7 +9,7 @@
 // member is checked beside that path.
 //
 // The kernel reads unsigned integers, other numbers, strings, true, false
-// and null, and calls the Vela body of portableScan for an array or object.
+// and null, and calls portableScan for an array or object.
 // It gives a record with anything else, or one that differs, to the Vela
 // body of portableRepeat. Arguments and plans that portableLayout
 // and portableRecords never produce go to the body of portableRepeats.
@@ -36,7 +36,6 @@
 //
 // hook user_9600_json_portableRepeat .Njson_portableRepeat
 // hook user_9600_json_portableRepeats .Njson_portableRepeats
-// hook user_9600_json_portableScan .Njson_portableScan
 .section .rodata
 .p2align 5
 .Njson_row_keep:
@@ -104,11 +103,9 @@
 9:
 .endm
 
-// These entries only give the kernel names for the Vela bodies.
+// This entry only gives the kernel a name for the Vela body.
 .Njson_portableRepeat:
     b .Njson_portableRepeat_body
-.Njson_portableScan:
-    b .Njson_portableScan_body
 
 .p2align 4
 .Njson_portableRepeats:
@@ -634,17 +631,20 @@
     cbnz w2, .Njson_row_slow
     str x10, [x29, #104]
     stp x1, x9, [x29, #120]
+    str x4, [x29, #136]
     mov x0, x19
     sub x1, x4, x19
     mov x2, #3
-    bl .Njson_portableScan_body
+    bl .Njson_portableScan
     ldr x10, [x29, #104]
     ldp x1, x9, [x29, #120]
+    ldr x4, [x29, #136]
     row_constants
     movi v7.16b, #0
     cbz x0, .Njson_row_slow
     add x0, x19, x0
-    row_next
+    ldr x2, [x1, #88]
+    row_ahead
 
 .Njson_row_spaces:
     row_space

@@ -21,6 +21,7 @@
 //
 // hook user_9600_json_hashDecode .Njson_hashDecode
 // hook user_9600_json_hashSpans .Njson_hashSpans
+// hook user_9600_json_hashSpansBytes .Njson_hashSpansBytes
 // hook user_9600_json_portableHashRun .Njson_portableHashRun
 // hook user_9600_json_portableHashSimple .Njson_portableHashSimple
 .section .rodata
@@ -56,7 +57,10 @@
 .set .Njson_hash_LONG, 7552          // 512 addresses and sizes
 .set .Njson_hash_TEXT, 15760         // decoded strings, length before
 .set .Njson_hash_ROOM, 65536
-.set .Njson_hash_FRAME, .Njson_hash_TEXT + .Njson_hash_ROOM
+// A copy of one string with escapes from a byte buffer, length before.
+.set .Njson_hash_COPY, .Njson_hash_TEXT + .Njson_hash_ROOM + 16
+.set .Njson_hash_COPIED, 4096
+.set .Njson_hash_FRAME, .Njson_hash_COPY + .Njson_hash_COPIED
 
 // The byte that a one-letter escape stands for, or zero.
 .Njson_hash_escapes:
@@ -153,7 +157,22 @@
     ldp d10, d11, [sp, #112]
     ldp d12, d13, [sp, #128]
     ldp d14, d15, [sp, #144]
-    ldp x29, x30, [sp], #224
+    ldp x29, x30, [sp], #240
+.endm
+
+// Continue only with arguments that the Vela body accepts, x10 bytes of text
+// and enough strings to repay the tables below. Uses x8 and x9.
+.macro hash_spans_check other
+    ldur x8, [x1, #-8]
+    ldur x9, [x5, #-8]
+    cmp x2, #16
+    ccmp x2, x8, #2, hs
+    b.hi \other
+    cmp x9, #2
+    ccmp x10, #16, #0, hs
+    b.lo \other
+    tbnz x2, #0, \other
+    tbz x4, #0, \other
 .endm
 
 // The Vela function that decodes escapes. This entry adds nothing. It makes
@@ -166,28 +185,45 @@
 // Each span is read once and checked before use. A call that the Vela body
 // would reject goes there as a whole, with the totals still unchanged.
 .Njson_hashSpans:
-    ldur x8, [x1, #-8]
-    ldur x9, [x5, #-8]
     ldur x10, [x0, #-8]
-    // A handful of strings cannot repay the tables below.
-    cmp x2, #16
-    ccmp x2, x8, #2, hs
-    b.hi .Njson_hash_spans_other
-    cmp x9, #2
-    ccmp x10, #16, #0, hs
-    b.lo .Njson_hash_spans_other
-    tbnz x2, #0, .Njson_hash_spans_other
-    tbnz x4, #0, .Njson_hash_spans_native
+    hash_spans_check .Njson_hash_spans_other
+    mov x6, x0
+    adr x7, .Njson_hashSpans_body
+    mov x8, #0
+    b .Njson_hash_spans_native
 .Njson_hash_spans_other:
     b .Njson_hashSpans_body
+
+// The same for bytes. With bit 63 of x0 set they are a view, whose
+// descriptor holds the address and has the length at -8.
+//
+// Behind both entries x0 is the address of the text, x6 the argument that
+// the Vela body takes, x7 that body and x8 is 1 for bytes. A program can hold
+// one of the two functions only, so the shared code names neither body.
+.Njson_hashSpansBytes:
+    mov x6, x0
+    and x0, x0, #0x7fffffffffffffff
+    ldur x10, [x0, #-8]
+    tbz x6, #63, .Njson_hash_spans_resolved
+    ldr x0, [x0]
+.Njson_hash_spans_resolved:
+    hash_spans_check .Njson_hash_spans_bytes_other
+    adr x7, .Njson_hashSpansBytes_body
+    mov x8, #1
+    b .Njson_hash_spans_native
+.Njson_hash_spans_bytes_other:
+    mov x0, x6
+    b .Njson_hashSpansBytes_body
 
 // x19 = text, x20 = its length, x21 and x22 = spans left, x23 = seed,
 // x24 = p, x25 = used bytes of TEXT, x26 = sum of p^size, x27 = sum of
 // everything else in the hashes, x28 = bytes. x15, x16 and x17 count short
 // strings, long strings and words of spans that wait for the Vela body.
 .Njson_hash_spans_native:
-    stp x29, x30, [sp, #-224]!
+    stp x29, x30, [sp, #-240]!
     mov x29, sp
+    str x8, [sp, #184]
+    stp x6, x7, [sp, #224]
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
     stp x23, x24, [sp, #48]
@@ -385,15 +421,18 @@
     bl .Njson_hash_long
     b .Njson_hash_spans_resume
 .Njson_hash_spans_decode:
-    stp x15, x16, [x29, #192]
-    str x17, [x29, #208]
+    ldr x13, [x29, #184]
+    cbnz x13, .Njson_hash_spans_copy
     mov x0, x19
     mov x1, x8
     add x2, x8, x10
+.Njson_hash_spans_copied:
+    stp x15, x16, [x29, #192]
+    str x17, [x29, #208]
+    str x10, [x29, #216]
     add x3, sp, #(.Njson_hash_TEXT & 0xfff000)
     add x3, x3, #(.Njson_hash_TEXT & 0xfff)
     mov x4, x25
-    str x10, [x29, #216]
     bl .Njson_hashDecode_body
     add x8, sp, #(.Njson_hash_TEXT & 0xfff000)
     add x8, x8, #(.Njson_hash_TEXT & 0xfff)
@@ -408,6 +447,59 @@
     adrp x11, .Njson_hash_slide
     add x11, x11, :lo12:.Njson_hash_slide
     b .Njson_hash_spans_string
+
+// The decoder takes text, and bytes are not text. Copy the string and put its
+// length in front. Only ASCII without a zero byte is sure to be valid text.
+// The Vela body checks every other string, as well as a very long one.
+.Njson_hash_spans_copy:
+    cmp x10, #.Njson_hash_COPIED
+    b.hi .Njson_hash_spans_body
+    add x0, sp, #(.Njson_hash_COPY & 0xfff000)
+    add x0, x0, #(.Njson_hash_COPY & 0xfff)
+    add x14, x19, x8
+    subs x7, x10, #16
+    b.lo .Njson_hash_spans_copy_short
+    // v1 collects every bit and v2 the smallest bytes. The last vector
+    // ends with the string and can overlap the one before.
+    movi v1.16b, #0
+    movi v2.16b, #255
+    mov x6, #0
+.Njson_hash_spans_copy_next:
+    cmp x6, x7
+    csel x6, x6, x7, lo
+    ldr q0, [x14, x6]
+    str q0, [x0, x6]
+    orr v1.16b, v1.16b, v0.16b
+    umin v2.16b, v2.16b, v0.16b
+    add x6, x6, #16
+    b.lo .Njson_hash_spans_copy_next
+    uminv b2, v2.16b
+    fmov w7, s2
+    cbz w7, .Njson_hash_spans_body
+    b .Njson_hash_spans_copy_ascii
+.Njson_hash_spans_copy_short:
+    sub x12, x20, x8
+    cmp x12, #16
+    b.lo .Njson_hash_spans_body
+    ldr q0, [x14]
+    str q0, [x0]
+    // Keep the bytes of the string and count those that are not zero.
+    ldr q1, [x11, x10]
+    tbl v1.16b, {v0.16b}, v1.16b
+    cmtst v2.16b, v1.16b, v1.16b
+    addv b2, v2.16b
+    fmov w7, s2
+    add w7, w7, w10
+    tst w7, #0xff
+    b.ne .Njson_hash_spans_body
+.Njson_hash_spans_copy_ascii:
+    umaxv b1, v1.16b
+    fmov w7, s1
+    tbnz w7, #7, .Njson_hash_spans_body
+    stur x10, [x0, #-8]
+    mov x1, #0
+    mov x2, x10
+    b .Njson_hash_spans_copied
 
 // Too long for the block counts of a group. Hash it alone.
 .Njson_hash_spans_huge:
@@ -460,13 +552,14 @@
 
 // Start over in Vela with the original arguments.
 .Njson_hash_spans_bad:
-    mov x0, x19
+    ldp x6, x7, [x29, #224]
     ldp x1, x2, [x29, #160]
     mov x3, x23
     mov x4, x24
     ldr x5, [x29, #176]
     hash_restore
-    b .Njson_hashSpans_body
+    mov x0, x6
+    br x7
 
 // Run the Vela body on the waiting spans with private totals. It may
 // change any register that a call may change.
@@ -479,11 +572,11 @@
     mov x8, #2
     stur x8, [x5, #-8]
     stp xzr, xzr, [x5]
-    mov x0, x19
     mov x2, x17
     mov x3, x23
     mov x4, x24
-    bl .Njson_hashSpans_body
+    ldp x0, x7, [x29, #224]
+    blr x7
     add x12, sp, #.Njson_hash_SUMS
     ldp x8, x9, [x12]
     add x27, x27, x8

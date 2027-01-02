@@ -277,6 +277,10 @@ fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
         }
         if info[f] & 2 != 0 {
             if d[f+6] > 0 { spelling.add(mut out, ", ") }
+            if info[f] & 16 != 0 {
+                spelling.add(mut out, "left, ")
+                p[12] = 1
+            }
             spelling.add(mut out, "trap")
             p[9] = 1
         }

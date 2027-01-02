@@ -12,14 +12,13 @@ device as on the CPU, because the threads of a SIMD group store in order. So a
 loop that must be refused here updates the element from its old value.
 """
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
 
-from metal import needs_device
+from metal import environment, needs_device
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNTIME = re.compile(r"^vela-gpu: .*\n?", re.M)
@@ -42,6 +41,15 @@ fn halved(x: u64) -> u64 {
     for j in 0..3 {
         if j == 1 { continue }
         t = t * 3 + j
+    }
+    return t
+}
+
+fn found(start: u64, count: u64, at: u64) -> u64 {
+    t = start
+    for j in 0..count {
+        if j == at { return t * 3 + j }
+        t = t * 31 + j
     }
     return t
 }
@@ -544,6 +552,20 @@ for i in 0..n {
     v = i64(1) << (63 - i % 2)
     big[i] = u64(v / -1) * 3 + u64(v % -1)
 }""", device()),
+    # Metal's compiler leaves out the store if it can work out such a result.
+    "lowest number divided by minus one": ("""
+for i in 0..n {
+    v = i64(1) << 63
+    big[i] = big[i] * 3 + u64(v / -1) + u64(v % -1)
+}""", device()),
+    # It also takes for granted that signed numbers do not overflow.
+    "signed sums that wrap": ("""
+for i in 0..n {
+    if s + 1 > s { out[i] = out[i] * q }
+    if -s < 0 { out[i] = out[i] + u32(1) }
+    if s * 2 / 2 == s { out[i] = out[i] + u32(2) }
+    if s - i64(w[i]) < s { out[i] = out[i] ^ q }
+}""", [Run(s=s, device=True) for s in (2**63 - 1, -2**63, 1 - 2**63, 2**62, 5)]),
     "shift counts": ("""
 for i in 0..n {
     big[i] = (big[i] << i) ^ (big[i] >> (i * k))
@@ -939,7 +961,7 @@ for i in 0..n {
 }
 print(t)
 print(u64(u))
-print(u64(v))""", [Run(), Run(n=0), Run(n=1)]),
+print(u64(v))""", [Run(device=True), Run(n=0), Run(n=1, device=True)]),
     "bits": ("""
 t = k
 u = k
@@ -951,7 +973,7 @@ for i in 0..n {
 }
 print(t)
 print(u)
-print(v)""", [Run(), Run(n=0)]),
+print(v)""", [Run(device=True), Run(n=0)]),
     "smallest and largest": ("""
 t = a[0]
 u = a[0]
@@ -960,7 +982,7 @@ for i in 0..n {
     if a[i] >= u { u = a[i] }
 }
 print(u64(t))
-print(u64(u))""", [Run(), Run(n=0)]),
+print(u64(u))""", [Run(device=True), Run(n=0)]),
     "largest of wide numbers": ("""
 t = k
 u = ~0
@@ -980,16 +1002,31 @@ for i in 0..n {
     if w[i] > 200 { continue }
     t = t + 1
 }
-print(t)""", CPU),
-    "sum from columns": ("t = k\n for i in 0..n { for j in 0..i & 7 { t = t + w[i] * j } }" + LAST, CPU),
+print(t)""", [Run(device=True)]),
+    "sum from columns": ("t = k\n for i in 0..n { for j in 0..i & 7 { t = t + w[i] * j } }" + LAST, [Run(device=True)]),
     "fault after the sum": ("""
 t = k
 for i in 0..n {
     t = t + w[i]
     out[i] = u32(1000 / (290 - i))
 }
-print(t)""", [Run(n=290), Run()]),
-    "sum and a store": ("t = k\n for i in 0..n { t = t + w[i]\n out[i] = out[i] * u32(3) }" + LAST, CPU),
+print(t)""", [Run(n=290, device=True), Run()]),
+    # The smaller factor makes the product subnormal in two iterations.
+    "fault after totals and an array": ("""
+t = k
+u = q
+for i in 0..n {
+    t = t + w[i] + u64(out[i])
+    if a[i] > u { u = a[i] }
+    out[i] = out[i] * u32(3) + a[i]
+    if i % 97 == 90 {
+        v = f[i] * x
+        t = t + u64(f32Bits(v) & u32(7))
+    }
+}
+print(t)
+print(u64(u))""", [Run(device=True), Run(x="0.00000000000000000000000000000000000001")]),
+    "sum and a store": ("t = k\n for i in 0..n { t = t + w[i]\n out[i] = out[i] * u32(3) }" + LAST, [Run(device=True)]),
     "subtracted from": ("t = k\n for i in 0..n { t = big[i] - t }" + LAST, [Run(), Run(n=299)]),
     "multiplied and added": ("t = k\n for i in 0..n { t = t * 3 + w[i] }" + LAST, CPU),
     "two operations": ("t = k\n for i in 0..n { t = t + w[i]\n t = t ^ i }" + LAST, CPU),
@@ -1007,6 +1044,7 @@ for i in 0..n {
 print(at)
 print(t)""", CPU),
     "position by a load": ("t = 0\n for i in 0..n { if w[i] > w[t] { t = i } }" + LAST, CPU),
+    "half of the larger value": ("t = q\n for i in 0..n { if a[i] > t { t = a[i] / u32(2) } }\n print(u64(t))", CPU),
     "another value than compared": ("t = 0\n for i in 0..n { if w[i] > t { t = w[i] / 2 } }" + LAST, CPU),
     "sums so far": ("t = k\n for i in 0..n { t = t + w[i]\n big[i] = t }" + LAST, CPU),
     "sum as an index": ("t = 0\n for i in 0..n { t = t + 1\n out[t] = out[t] * u32(3) + a[i] }" + LAST, CPU),
@@ -1022,11 +1060,92 @@ for step in 0..4 {
     }
     scale(mut out, u32(t & 7))
 }
-print(t)""", CPU),
+print(t)""", [Run(device=True)]),
+}
+
+# The shader writes the body of a short loop four times if the loop can end
+# early and nothing bounds its work, see copies in budget.vel. So every length
+# up to 9 and an exit in every copy have to give the same values. The limits are
+# loaded, which leaves the kernel without a bound.
+COPIES = {
+    "range with a break": ("""
+for i in 0..n {
+    t = i
+    last = 99
+    at = i % 11
+    for j in 0..w[i] % 10 {
+        if j == at { break }
+        t = t * 31 + j
+        last = j
+    }
+    big[i] = t * 128 + last
+}""", device()),
+    "range with a start and a break at the end": ("""
+for i in 0..n {
+    t = i
+    for j in i % 5..w[i] % 10 {
+        t = t * 31 + j
+        if t & 7 == 3 { break }
+    }
+    big[i] = t
+}""", device()),
+    "range with a continue and a break": ("""
+for i in 0..n {
+    t = i
+    at = i % 11
+    for j in 0..w[i] % 10 {
+        if (i + j) & 3 == 1 { continue }
+        t = t * 31 + j
+        if j == at { break }
+        t = t ^ 5
+    }
+    big[i] = t
+}""", device()),
+    "array loop with a break": ("""
+few = array(k)
+for j in 0..few.len { few[j] = j * 77 + 5 }
+for i in 0..n {
+    t = i
+    at = (i % 11) * 77 + 5
+    for m in 0..w[i] % 3 { t = t * 3 + m }
+    for e in few {
+        if e == at { break }
+        t = t * 31 + e
+    }
+    big[i] = t
+}""", runs(*range(1, 10))),
+    "return out of a range": ("for i in 0..n { big[i] = found(i, w[i] % 10, i % 11) }", device()),
+    "range with a break in a while": ("""
+for i in 0..n {
+    t = i
+    at = i % 11
+    m = w[i] % 10
+    while m > 0 {
+        for j in 0..m {
+            if j == at { break }
+            t = t * 31 + j
+        }
+        m = m - 1
+    }
+    big[i] = t
+}""", device()),
+    "while": ("""
+for i in 0..n {
+    t = i
+    m = 0
+    at = i % 11
+    count = w[i] % 10
+    while m < count {
+        if m == at { break }
+        t = t * 31 + m
+        m = m + 1
+    }
+    big[i] = t * 16 + m
+}""", device()),
 }
 
 GROUPS = {"indices": INDICES, "ends": ENDS, "ranges": RANGES, "traps": TRAPS, "meaning": MEANING, "steps": STEPS,
-          "headers": HEADERS, "totals": TOTALS}
+          "headers": HEADERS, "totals": TOTALS, "copies": COPIES}
 
 
 def program():
@@ -1103,9 +1222,74 @@ fn main() {
 }
 """
 
-
-def clean():
-    return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
+# Argument 1 is the place of a fault or a trap in the second round. With short
+# pieces, earlier ones have by then changed the totals and the array.
+PIECES = """
+fn line(mut out: u32[], a: u32[], w: u64[], f: f32[], d: u64, start: u64) -> u64 {
+    t = start
+    largest = u32(77)
+    least = ~0
+    signed = i64(0) - i64(start >> 9)
+    for i in 3..a.len {
+        t = t + w[i]
+        signed = signed - i64(w[i] >> 3)
+        if a[i] >= largest { largest = a[i] }
+        if w[i] >> 33 < least { least = w[i] >> 33 }
+        out[i] = out[i] * u32(3) + a[i] + u32(1000 / (d - i) & 255)
+        t = t + u64(out[i] + (f32Bits(f[i] * f32(1.5)) & u32(7)))
+    }
+    return t ^ u64(signed) * 3 ^ u64(largest) * 5 ^ least * 7
+}
+fn grid(mut out: u32[], a: u32[], f: f32[], rows: u64, columns: u64, d: u64, start: u64) -> u64 {
+    t = start
+    largest = u32(0)
+    for y in 0..rows {
+        row = y * columns
+        for x in 0..columns {
+            at = row + x
+            out[at] = out[at] + a[at] * u32(5)
+            if out[at] > largest { largest = out[at] }
+            t = t ^ (u64(out[at]) * (1000000 / (d - y)) + u64(f32Bits(f[at] * f32(0.75)) & u32(3)))
+        }
+    }
+    return t ^ u64(largest) * 3
+}
+fn number(digits: string) -> u64 {
+    n = 0
+    for c in digits { n = n * 10 + c - '0' }
+    return n
+}
+fn main() {
+    n = 1000000
+    at = number(arg(1))
+    trap = number(arg(2)) == 1
+    a = u32s(n)
+    w = array(n)
+    f = f32s(n)
+    out = u32s(n)
+    t = 99
+    for i in 0..n {
+        t = t * 6364136223846793005 + 1442695040888963407
+        a[i] = u32(t >> 40)
+        w[i] = t ^ t >> 29
+        f[i] = f32(f64(t >> 44))
+    }
+    for round in 0..3 {
+        good = f[at]
+        d = n + 5
+        if round == 1 {
+            if trap { d = at } else { f[at] = f32FromBits(u32(9)) }
+        }
+        t = line(mut out, a, w, f, d, t)
+        print(t)
+        if d == at { d = at / 1000 }
+        t = grid(mut out, a, f, 1000, 1000, d, t)
+        for e in out { t = t * 1099511628211 + u64(e) }
+        print(t)
+        f[at] = good
+    }
+}
+"""
 
 
 @needs_device(but=("test_without_the_device",))
@@ -1121,16 +1305,16 @@ class Hard(unittest.TestCase):
         cls.build(source, cls.cpu, cls.gpu)
 
     @staticmethod
-    def build(source, cpu, gpu):
+    def build(source, cpu, gpu, **variables):
         for output, options in ((cpu, ()), (gpu, ("--with-gpu",))):
-            made = subprocess.run([ROOT / "vela", "build", source, *options, "-o", output], cwd=ROOT, env=clean(),
-                                  capture_output=True, text=True, timeout=240)
+            made = subprocess.run([ROOT / "vela", "build", source, *options, "-o", output], cwd=ROOT, capture_output=True, text=True,
+                                  env=dict(environment(), **variables), timeout=240)
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
 
     @staticmethod
     def start(program, call, **variables):
-        return subprocess.run([program, str(call)], capture_output=True, text=True, timeout=120, env=dict(clean(), **variables))
+        return subprocess.run([program, str(call)], capture_output=True, text=True, timeout=120, env=dict(environment(), **variables))
 
     def compare(self, call, mode="force"):
         want = self.start(self.cpu, call)
@@ -1181,6 +1365,36 @@ class Hard(unittest.TestCase):
 
     def test_totals(self):
         self.group("totals")
+
+    def test_copies(self):
+        self.group("copies")
+        # Without four bodies in the text the values above would prove nothing.
+        # Each form multiplies by 31 once.
+        program = self.gpu.read_bytes()
+        text = program[program.index(b"#include <metal_stdlib>"):].split(b"\0")[0].decode()
+        places = {name: number for name, number, _ in self.calls if name in COPIES}
+        for name, number in places.items():
+            head = "static ulong f_found" if name == "return out of a range" else f"// work{number}\nkernel void "
+            bodies = [body.split("\n}\n")[0].count(" * 31ul") for body in text.split(head)[1:]]
+            with self.subTest(name):
+                self.assertEqual(max(bodies), 4, bodies)
+
+    def test_fault_behind_changed_totals(self):
+        source, cpu, gpu = (self.cpu.with_name(name) for name in ("pieces.vel", "pieces-cpu", "pieces-gpu"))
+        source.write_text(PIECES)
+        self.build(source, cpu, gpu, VELA_GPU_TEST="1")
+        for at in (4, 500003, 999990):
+            for trap in (0, 1):
+                with self.subTest(at=at, trap=trap):
+                    want = subprocess.run([cpu, str(at), str(trap)], capture_output=True, text=True, env=environment())
+                    got = subprocess.run([gpu, str(at), str(trap)], capture_output=True, text=True,
+                                         env=dict(environment(), VELA_GPU="force", VELA_GPU_TRACE="1", VELA_GPU_PIECE_NS="100000"))
+                    self.assertEqual((got.returncode, got.stdout, RUNTIME.sub("", got.stderr)),
+                                     (want.returncode, want.stdout, want.stderr), got.stderr)
+                    self.assertEqual(want.returncode, 70 if trap else 0)
+                    self.assertRegex(got.stderr, rf"fallback .* place=line reason=fault code={2 if trap else 4}")
+                    for name in ("line",) if trap else ("line", "grid"):
+                        self.assertRegex(got.stderr, rf"dispatch .* place={name} .* pieces=([3-9]|\d\d)")
 
     def test_lost_trap_in_the_default_mode(self):
         source, cpu, gpu = (self.cpu.with_name(name) for name in ("default.vel", "default-cpu", "default-gpu"))

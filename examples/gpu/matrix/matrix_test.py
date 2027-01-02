@@ -4,7 +4,6 @@
 The trace of the flagged build has to show which functions completed on the
 device. Equal output alone could come from the CPU loop.
 """
-import os
 from pathlib import Path
 import re
 import struct
@@ -17,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 VELA = ROOT / "vela"
 sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
-from metal import mac, needs_device  # noqa: E402
+from metal import environment, mac, needs_device, uses_device  # noqa: E402
 
 # Elements, rows, inner and columns. Zero and one are boundary cases, the odd
 # sizes leave a partial vector and a partial thread group behind.
@@ -37,8 +36,7 @@ KERNELS = {"linear_" + name for name in
 
 
 def run(*args, status=0, **env):
-    inherited = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
-    p = subprocess.run(args, capture_output=True, text=True, timeout=300, env={**inherited, **env})
+    p = subprocess.run(args, capture_output=True, text=True, timeout=300, env=environment(**env))
     if p.returncode != status:
         raise AssertionError(f"{args} returned {p.returncode}\n{p.stdout}{p.stderr}")
     return p
@@ -147,6 +145,7 @@ class Matrix(unittest.TestCase):
         done = {line["place"] for line in trace(stderr, "dispatch") if int(line["gpu_ns"]) > 0}
         self.assertLessEqual({"linear_product", "linear_productWords"}, done, stderr)
 
+    @uses_device
     def test_the_flag_keeps_the_output(self):
         program = self.flagged("main")
         args = ["100003", "127", "129", "131"]

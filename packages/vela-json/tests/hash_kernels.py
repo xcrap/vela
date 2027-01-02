@@ -112,6 +112,9 @@ class HashKernels(NativeCase):
 import json
 fn main() {
     doc = readFile(arg(1))?
+    data = readBlob(arg(1))?
+    wide = heap(data.len + 6)
+    copyBytes(mut wide, 3, data, 0, data.len)
     raw = readBlob(arg(2))?
     words = array(raw.len / 8)
     for i in 0..words.len {
@@ -126,6 +129,11 @@ fn main() {
         out[0] = 5
         out[1] = 7
         json.hashSpans(doc, mut spans, used, words[i + 1], words[i + 2], mut out)
+        // The same strings in bytes, whole and as a view inside other bytes.
+        sums = array(4)
+        json.hashSpansBytes(data, mut spans, used, words[i + 1], words[i + 2], mut sums)
+        json.hashSpansBytes(view(wide, 3, data.len), mut spans, used, words[i + 1], words[i + 2], mut sums)
+        if sums[0] != 2 * (out[0] - 5) || sums[1] != 2 * (out[1] - 7) || sums[2] != 0 { fail("bytes differ") }
         print(text(out[0] - 5) + " " + text(out[1] - 7) + " " + text(out[2]))
         i = i + 3 + used
     }

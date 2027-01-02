@@ -11,6 +11,7 @@ line on purpose: two iterations store to one element, an iteration reads what
 another one wrote, or a local carries a value from one iteration to the next.
 """
 import random
+import re
 import struct
 
 TYPES = ("u64", "i64", "u32", "f32")
@@ -25,7 +26,7 @@ SCALES = {
     "large": ((1000003, 1500000, 2097152, 2500001),
               ((1024, 1024), (1000, 2000), (3000, 700), (100000, 13), (50, 40000), (2000, 0), (1000000, 0), (1000000, 1))),
     "medium": ((32768, 32769, 40000, 65537, 100003, 262144),
-               ((200, 300), (1000, 70), (40000, 1), (3, 20000), (1, 50000), (256, 256), (40000, 2), (300, 0), (50000, 0))),
+               ((200, 300), (1000, 70), (40000, 1), (3, 20000), (1, 50000), (7, 9001), (63, 700), (256, 256), (40000, 2), (300, 0), (0, 300), (50000, 0))),
 }
 HAZARDS = (0, 1, 1, 2, 2, 3, 5, 2**32, 2**63, 2**64 - 1)
 # Zero, infinities, NaNs with payloads, subnormals and the limits of f32.
@@ -35,7 +36,9 @@ SPECIAL = (0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x7FA12345, 0xFFC0
 # widths, p is a multiplier that can make indices collide, h and v are the
 # sides of a grid.
 SCALARS = (("n", "u64"), ("w", "u64"), ("m", "u64"), ("p", "u64"), ("h", "u64"), ("v", "u64"),
-           ("q", "u32"), ("x", "f32"), ("y", "f32"), ("z", "i64"), ("b", "bool"))
+           ("q", "u32"), ("x", "f32"), ("y", "f32"), ("z", "i64"), ("b", "bool"), ("word", "string"))
+# Only their lengths in bytes matter. The last one is longer than it looks.
+WORDS = ("", "", "x", "P6", "abc", "seven b", "sixteen letters.", "gr\u00fc\u00dfe", "a longer name, 32 bytes in total", "\u65e5\u672c\u8a9e")
 # The same kernels also receive a record. In C its fields are plain scalars.
 FIELDS = (("r.gain", "f32"), ("r.bias", "u32"), ("r.step", "u64"))
 # Array lengths in terms of the scalars.
@@ -56,6 +59,8 @@ def binary(op, a, b):
 
 
 class Generator:
+    lengths = 0.25  # how many kernels measure a string
+    reductions = 0.3  # how many loops combine values into outer integers
     def __init__(self, seed, scale=None):
         self.random = random.Random(seed)
         self.big = scale and SCALES[scale]
@@ -79,6 +84,7 @@ class Generator:
         self.scope = []
         self.arrays = []
         self.loops = []
+        self.totals = []
         self.budget = 0
 
     def chance(self, p):
@@ -107,7 +113,7 @@ class Generator:
                 sides = r.choice(self.big[1])
             cases.append([n, r.choice((0, 1, 2, 3) if self.big else (0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
                           r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.15), self.float_bits(0.08),
-                          r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5,
+                          r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5, r.choice(WORDS),
                           self.float_bits(0.03), r.getrandbits(32), r.choice((0, 1, 3, 4, 2**32 + 1)), r.getrandbits(32), r.choice((0, 1, 1, 2, 3, 4, 5, 5))])
         return {"helpers": self.helpers, "kernels": kernels, "cases": cases}
 
@@ -434,16 +440,55 @@ class Generator:
     def alone(self, array):
         """One store in which a single expression may trap or become tiny."""
         t, pick = ELEMENT[array["element"]], self.random.random()
-        if pick < 0.5:
+        if pick < 0.35:
             return self.skipped_store(array)
-        if pick < 0.75:
+        if pick < 0.5:
             return self.risky_index(array)
+        if pick < 0.8:
+            return self.before_or_after(array)
         value = self.risky("f32" if t == "f32" else "u64")
         if t != "f32":
             value = ["bin", "u64", self.random.choice(("<<", ">>", ">>")), value, const("u64", self.random.choice((32, 40, 56, 60, 63)))]
             value = value if t == "u64" else ["cast", t, value] if t == "i64" else binary("&", value, const("u64", 255))
             value = ["cast", t, value] if t == "u32" else value
         return [["store", array["name"], self.own(array), value]]
+
+    def before_or_after(self, array):
+        """A trap and a store with something harmless between them, or the
+        trap in one branch, in a function, at a limit or after the store."""
+        r, t = self.random, self.random.choice(("u64", "u64", "f32"))
+        name, pick, element = self.name("t"), r.random(), ELEMENT[array["element"]]
+        store = lambda value: ["store", array["name"], self.own(array), value]
+        plain = lambda: store(self.constant_for(array))
+        trap = ["let", name, self.risky(t)]
+        if pick < 0.25:
+            total, j = self.name("s"), self.name("j")
+            loop = ["for", j, const("u64", 0), r.choice((var("u64", "w"), const("u64", 3))), [["set", total, binary("+", var("u32", total), const("u32", 3))]]]
+            kept = ["store", array["name"], self.own(array), var("u32", total)] if element == "u32" else plain()
+            return [["let", total, const("u32", 1)], trap, loop, kept]
+        if pick < 0.5:
+            branches = [["let", name, self.constant(t)], ["if", self.value("bool", 1), [["set", name, trap[2]]], []]]
+            if self.chance(0.4):
+                branches[1][2], branches[1][3] = [["let", self.name("t"), self.constant(t)]], branches[1][2]
+            return branches + [plain()]
+        if pick < 0.65:
+            return [plain(), trap]
+        if pick < 0.85 and element in ("u64", "u32", "u8"):
+            divide = {"name": self.name("help"), "params": [("g1", "u64"), ("g2", "u64")], "result": "u64",
+                      "body": [["return", binary(r.choice("/%"), var("u64", "g1"), var("u64", "g2"))]]}
+            self.helpers.append(divide)
+            value = ["call", "u64", divide["name"], self.leaf("u64"), var("u64", r.choice(("w", "m")))]
+            value = value if element == "u64" else binary("&", value, const("u64", 255))
+            return [store(["cast", "u32", value] if element == "u32" else value)]
+        # Values that end one past what fits, near 2^32, 2^53 and 256.
+        i = self.loops[-1]
+        if element == "u32":
+            return [store(["cast", "u32", binary("%", binary("+", i, const("u64", 2**32 - r.choice((1, 20, 256)))), const("u64", 2**32 + 1))])]
+        if element == "f32":
+            return [store(["cast", "f32", binary("+", binary("*", i, const("u64", r.choice((1, 3)))), const("u64", r.choice((2**24, 2**25, 2**53 - 5, 2**53, 2**54 + 2**30 + 1))))])]
+        if array["element"] == "u8":
+            return [store(binary("%", i, const("u64", 257)))]
+        return [trap, plain()]
 
     def ended(self, outputs, mark, i, between, body, column):
         """Close a loop around a body that is complete."""
@@ -590,13 +635,16 @@ class Generator:
         else:
             t, kind = r.choice((("u64", "sum"), ("u64", "sum"), ("i64", "sum"), ("u32", "sum"), ("u32", "most"), ("u64", "most")))
             total = self.name("total")
-            start = r.choice((0, 0, 1, 7, 300, 2**31, 2**32 - 1, 2**32, 2**33 + 5, 2**63, 2**64 - 1))
+            start = r.choice((0, 0, 1, 7, 300, 2**31, 2**32 - 1, 2**32 - 300, 2**32, 2**33 + 5, 2**63, 2**64 - 1, 2**64 - 300))
             start = start & MASK[t] if t != "i64" else r.choice((0, -1, -2**63, 2**63 - 1, 5))
             before.append(["let", total, const(t, start) if self.chance(0.8) else self.scalar(t)])
             self.kept.append((total, t, kind))
         if kind == "sum":
             op = r.choice("++++--|^&")
-            value = binary(op, var(t, total), self.value(t, 2))
+            value = self.value(t, 2)
+            if t != "u32" and self.chance(0.2):
+                value = binary("|", value, const(t, 0xFFFFFF00))  # The lower half wraps at every step.
+            value = binary(op, var(t, total), value)
             if self.chance(0.25):
                 value = binary("+" if op == "-" else "-" if op == "+" else op, value, self.value(t, 1))
             update = [["set", total, value]]
@@ -604,6 +652,8 @@ class Generator:
             value = self.value(t, 2)
             if t == "u64" and self.chance(0.85):
                 value = binary("&", value, const(t, r.choice((2**32 - 1, 2**32 - 1, 255))))
+                if self.chance(0.15):
+                    value = binary("&", binary("|", value, const(t, 2**32 - 1)), const(t, 2**32 - 1))
             x = value
             update = []
             if self.chance(0.6):
@@ -619,11 +669,21 @@ class Generator:
                                     ["if", ["cmp", "bool", "==", binary("&", var(t, total), const(t, 1)), const(t, 1)], [["set", total, value]], []])))
         if self.chance(0.25):
             update = [["if", self.value("bool", 2), update, []]]
+        elif self.chance(0.1):
+            # One iteration offers a value, or none does.
+            update = [["if", ["cmp", "bool", "==", self.loops[-1], const("u64", r.choice((0, 2, 40, 2**40)))], update, []]]
         if self.chance(0.15):
             turn = self.name("j")
             update = [["for", turn, const("u64", 0), const("u64", r.randint(0, 5)), update]]
         place = r.randint(0, len(body))
         body[place:place] = update
+        if self.chance(0.2):
+            # A fault that the iteration leaves behind before its next store.
+            name = self.name("t")
+            body.insert(0, ["let", name, self.risky(r.choice(("u64", "f32")))])
+            if self.chance(0.7):
+                body.insert(r.randint(1, len(body)), ["if", ["cmp", "bool", "==", binary("%", self.loops[-1], const("u64", r.choice((1, 2, 7)))), const("u64", 0)], [["continue"]], []])
+        self.totals.append((total, t, "scalar"))
         after.append(["report", ["cast", "u64", var(t, total)] if t == "i64" else var(t, total)])
 
     def scalar(self, t):
@@ -677,7 +737,7 @@ class Generator:
             body.append(["set", carried, binary(r.choice("+*-"), var(t, carried), self.value(t, 2))])
             bits = ["bits", "u32", var(t, carried)] if t == "f32" else var(t, carried)
             after.append(["report", bits])
-        if self.chance(0.3):
+        if self.chance(self.reductions):
             if self.chance(0.4):
                 body = self.block(0, [])  # nothing but the sums
             for _ in range(r.choice((1, 1, 2, 3))):
@@ -707,6 +767,9 @@ class Generator:
             array["store"] = None
         self.loops = []
         del self.scope[mark:]
+        # A later loop may read what this one has combined.
+        self.scope += [total for total in dict.fromkeys(self.totals) if total not in self.scope and self.chance(0.4)]
+        self.totals = []
         return before + [outer] + after
 
     def start(self):
@@ -881,7 +944,46 @@ class Generator:
         if same and self.chance(0.5):
             a, b = r.choice(same)
             b["alias"] = a["name"]
+        if self.chance(self.lengths):
+            body = self.measured(body)
         return {"name": f"kernel{number}", "arrays": self.arrays, "body": body, "cost": self.cost * (2 if self.grid else 1)}
+
+    def measured(self, body):
+        """Let the length of a string take the place of another scalar: in
+        values, offsets, strides, the limits of loops and the sides of a grid."""
+        r = self.random
+        old = r.choice(("v", "v", "w") if self.grid else ("w", "w", "m"))
+        for array in self.arrays:
+            array["measured"] = old
+        calls = any(part[0] == "do" for part in every_statement(body))
+        pick = 0 if calls else r.random()
+        if pick < 0.4:
+            # Functions receive the string and measure it themselves.
+            return exchange(body, var("u64", old), ["size", "u64", "word"])
+        if pick < 0.65:
+            size = self.name("size")
+            return [["let", size, ["size", "u64", "word"]], *exchange(body, var("u64", old), var("u64", size))]
+        # A local string that changes between two loops or two steps.
+        label = self.name("label")
+        body = exchange(body, var("u64", old), ["size", "u64", label])
+        lists = [body] + [part[4] for part in body if part[0] == "for" and part[1].startswith("turn")]
+        for _ in range(r.randint(1, 2)):
+            change = ["set", label, r.choice((["text", "string", r.choice(WORDS)], var("string", "word")))]
+            into = r.choice(lists)
+            turns = [part[1] for part in body if part[0] == "for" and part[4] is into]
+            if turns and self.chance(0.5):
+                change = ["if", ["cmp", "bool", "==", var("u64", turns[0]), const("u64", r.randint(0, 3))], [change], []]
+            into.insert(r.randint(0, len(into)), change)
+        if self.chance(0.15):
+            # The planner refuses a loop that changes, makes or reads a string.
+            loops = [part for part in body if part[0] == "for"]
+            if loops:
+                index = var("u64", loops[0][1])
+                loops[0][4].insert(0, r.choice((
+                    ["set", label, ["text", "string", r.choice(WORDS)]],
+                    ["let", self.name("part"), ["text", "string", r.choice(WORDS)]],
+                    ["let", self.name("t"), ["byte", "u64", "word", binary("&", index, const("u64", 1))]])))
+        return [["let", label, var("string", "word")], *body]
 
     def helper(self):
         r = self.random
@@ -910,6 +1012,20 @@ class Generator:
                 ["for", j, const("u64", 0), const("u64", self.random.randint(1, 6)),
                  [["set", total, binary("+", binary("*", var("f32", total), const("f32", 0x3F400000)), self.value("f32", 1))]]]]
         return made
+
+
+def every_statement(body):
+    for part in body:
+        yield part
+        for inner in part:
+            if isinstance(inner, list) and inner and isinstance(inner[0], list):
+                yield from every_statement(inner)
+
+
+def length_of(array, size):
+    """The length of an array as an expression of the source or of C."""
+    text = LENGTHS[array["length"]]
+    return re.sub(rf"\b{array['measured']}\b", size, text) if array.get("measured") else text
 
 
 def fix_length(tree, name):
@@ -949,6 +1065,8 @@ def exchange(tree, old, new):
 # Vela source.
 
 def vela_const(t, value):
+    if t == "string":
+        return f'"{value}"'
     if t == "bool":
         return "true" if value else "false"
     if t == "f32":
@@ -979,8 +1097,12 @@ def vela_expr(e):
         return f"({dict(neg='-', inv='~')[kind] if kind != 'not' else '!'}{vela_expr(e[2])})"
     if kind == "load":
         return f"{e[2]}[{vela_expr(e[3])}]"
-    if kind == "len":
+    if kind in ("len", "size"):
         return f"{e[2]}.len"
+    if kind == "text":
+        return vela_const("string", e[2])
+    if kind == "byte":
+        return f"u64({e[2]}[{vela_expr(e[3])}])"
     if kind == "call":
         return f"{e[2]}({', '.join(map(vela_expr, e[3:]))})"
     if kind in ("sqrt", "popcount"):
@@ -1169,9 +1291,9 @@ def vela(program):
                 actual.append(actual[k["arrays"].index(source)])
                 continue
             pad = " + 5" if a["view"] else ""
-            out.append(f"    {a['name']} = {MAKE[a['element']]}({LENGTHS[a['length']]}{pad})")
+            out.append(f"    {a['name']} = {MAKE[a['element']]}({length_of(a, 'word.len')}{pad})")
             out.append(f"    fill_{a['element']}(mut {a['name']}, seed + {i}, mode)")
-            actual.append(f"mut {a['name']}" if a["mutable"] else f"view({a['name']}, 2, {LENGTHS[a['length']]})" if a["view"] else a["name"])
+            actual.append(f"mut {a['name']}" if a["mutable"] else f"view({a['name']}, 2, {length_of(a, 'word.len')})" if a["view"] else a["name"])
         out.append(f"    {k['name']}({', '.join(actual)}, {', '.join(n for n, _ in SCALARS)}, r)")
         for a in k["arrays"]:
             if not a.get("alias"):
@@ -1190,7 +1312,7 @@ def vela(program):
 
 # C source. Each operation gets its own statement, which fixes the order.
 
-C_TYPE = {"u64": "uint64_t", "i64": "int64_t", "u32": "uint32_t", "f32": "float", "bool": "int"}
+C_TYPE = {"u64": "uint64_t", "i64": "int64_t", "u32": "uint32_t", "f32": "float", "bool": "int", "string": "const char *"}
 C_ELEMENT = {"u8": "uint8_t", "u32": "uint32_t", "f32": "float", "u64": "uint64_t"}
 C_RUNTIME = """
 #include <inttypes.h>
@@ -1270,6 +1392,8 @@ class C:
             return f"unbits({value}u)"
         if t == "i64":
             return f"(int64_t){value % 2**64}u"
+        if t == "string":
+            return f'"{value}"'
         return str(int(value)) + ("u" if t != "bool" else "")
 
     def expr(self, e):
@@ -1314,6 +1438,14 @@ class C:
             return self.temp(t, f"{e[2]}[{i}]")
         if kind == "len":
             return self.temp(t, f"{e[2]}_n")
+        if kind == "size":
+            return self.temp(t, f"strlen({e[2]})")
+        if kind == "text":
+            return self.temp(t, f'"{e[2]}"')
+        if kind == "byte":
+            i = self.expr(e[3])
+            self.line(f"check({i}, strlen({e[2]}));")
+            return self.temp(t, f"(uint8_t){e[2]}[{i}]")
         if kind == "call":
             return self.temp(t, f"{e[2]}({', '.join([self.expr(a) for a in e[3:]])})")
         if kind == "sqrt":
@@ -1427,7 +1559,7 @@ def c(program):
             if a.get("alias"):
                 actual[a["name"]] = actual[a["alias"]]
                 continue
-            length, pad = LENGTHS[a["length"]], 5 if a["view"] else 0
+            length, pad = length_of(a, "strlen(word)"), 5 if a["view"] else 0
             made.line(f"uint64_t {a['name']}_n = {length}; {C_ELEMENT[a['element']]} *{a['name']} = fill_{a['element']}({a['name']}_n + {pad}, seed + {i}, mode);")
             actual[a["name"]] = f"{a['name']} + {2 if a['view'] else 0}, {a['name']}_n"
             sums.append(f"sum_{a['element']}({a['name']}, {a['name']}_n + {pad}); free({a['name']});")

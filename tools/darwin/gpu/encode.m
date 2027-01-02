@@ -35,9 +35,10 @@ static id<MTLBuffer> fault_buffer(void) {
 
 volatile uint32_t *vela_gpu_fault_word(void) { return fault_buffer().contents; }
 
-// Larger groups were no faster in transpose, product and blur. If the threads
-// differ in their work, the last large group keeps one core busy while the
-// others wait.
+// Larger groups were no faster in transpose, blur and large products, and 2%
+// faster in a product of 128 by 128. If the threads differ in their work, the
+// last large group keeps one core busy while the others wait. A Mandelbrot of
+// 512 by 512 took 1.4 times as long with 1,024 threads as with 256.
 static MTLSize group(id<MTLComputePipelineState> pipeline, uint64_t dims, MTLSize grid) {
     NSUInteger most = MIN(pipeline.maxTotalThreadsPerThreadgroup, 256);
     NSUInteger width = dims == 2 ? pipeline.threadExecutionWidth : most;

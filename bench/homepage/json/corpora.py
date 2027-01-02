@@ -52,6 +52,29 @@ def records(rng, count=40000):
     return {"source": "generated", "rows": rows}
 
 
+def irregular(rng, size, depth=0):
+    """A container of about size bytes. Kinds, lengths and nesting vary at random,
+    so a parser cannot learn what comes next as it can from records."""
+    made, used = [], 0
+    while used < size:
+        kind = rng.random()
+        if depth < 6 and size > 60 and kind < 0.25:
+            value = irregular(rng, rng.randint(10, size // 3), depth + 1)
+        elif kind < 0.45:
+            value = rng.randrange(-99, 10 ** rng.randint(1, 9))
+        elif kind < 0.6:
+            value = round(rng.uniform(-999, 999), rng.randint(1, 6))
+        elif kind < 0.7:
+            value = rng.choice([True, False, None])
+        else:
+            value = " ".join(rng.choices(WORDS, k=rng.randrange(5)))
+        made.append(value)
+        used += len(json.dumps(value)) + 2
+    if rng.random() < 0.3:
+        return made
+    return {f"{rng.choice(WORDS)}{i}": value for i, value in enumerate(made)}
+
+
 def quoted(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -74,6 +97,11 @@ def write(out, citm):
     kept = [{k: row[k] for k in ("id", "name", "score")} for row in doc["rows"] if row["age"] >= KEPT_AGE]
     cases["filter records"] = ("filter", plain, compact(kept).encode() + b"\n")
     cases["minify records"] = ("minify", pretty, plain.read_bytes() + b"\n")
+    rng = random.Random("irregular")
+    doc = [irregular(rng, rng.choice([30, 100, 300, 1000])) for _ in range(6000)]
+    mixed = out / "irregular.json"
+    mixed.write_bytes(json.dumps(doc, ensure_ascii=False, indent=2).encode())
+    cases["minify irregular"] = ("minify", mixed, compact(doc).encode() + b"\n")
     text = citm.read_bytes()
     cases["minify citm_catalog"] = ("minify", citm, compact(json.loads(text)).encode() + b"\n")
     return cases

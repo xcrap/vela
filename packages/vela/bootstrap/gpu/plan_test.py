@@ -6,7 +6,6 @@ Nothing here needs a GPU except the last class, which compares the output of
 a flagged build with that of an ordinary one.
 """
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import platform
 import random
@@ -16,16 +15,12 @@ import sys
 import tempfile
 import unittest
 
-from metal import mac
+from metal import environment, mac, uses_device
 
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
 WRAPPER = re.compile(r"if (?:(?!if )[^\n])*?!vx_gpu_\d+\([^\n]*?\) \{ (?=for )")
 LINE = re.compile(r"(\d+) (accepted|refused|inner) (vela_k\d+|-) (\w+):(\d+) (.+)")
-
-
-def environment():
-    return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
 
 
 def without_wrappers(text):
@@ -312,6 +307,39 @@ class Work(Case):
             text.append(int(re.search(r"gpuTimes\d+\(n, (\d+)\)", plan.rewritten.decode())[1]))
         self.assertGreaterEqual(text[1], text[0] + 7)
 
+    def test_variable_that_the_body_changes(self):
+        def step(update, start="i"):
+            plan = self.body(f"for i in 0..n {{ t = {start}\n s = u32(0)\n for j in 0..k {{ s = s + a[t]\n {update} }}\n out[i] = s }}")
+            self.assertEqual(plan.kernels, 1, plan.loops)
+            return int(re.search(r"gpuTimes\d+\(k, (\d+)\)", plan.rewritten.decode())[1])
+        near = step("t = t + 1")
+        self.assertEqual(near, 4)
+        for update in ("t = t - 1", "t = t + 8", "if j == 3 { t = t + 2 }"):
+            with self.subTest(update):
+                # The branch and its comparison are two operations.
+                self.assertLessEqual(step(update), near + 2)
+        for update in ("t = t + 9", "t = t + k", "t = t * 2", "t = 7 - t", "t = j * 2"):
+            with self.subTest(update):
+                self.assertGreaterEqual(step(update), near + 7)
+        # A chain through memory pays for the jump of both loads.
+        self.assertEqual(step("t = u64(a[t])"), 1 + 8 + 1 + 8 + 1)
+        # Where it starts says nothing about its steps.
+        self.assertEqual(step("t = t + 1", start="u64(b[i])"), near)
+
+    def test_element_as_an_index(self):
+        # a[u64(x)] jumps like a[u64(b[j])], and the length of b sets the steps.
+        def step(element):
+            plan = self.body(f"for i in 0..n {{ s = u32(0)\n for x in b {{ s = s + {element} }}\n out[i] = s }}")
+            self.assertEqual(plan.kernels, 1, plan.loops)
+            return int(re.search(r"gpuTimes\d+\(b.len, (\d+)\)", plan.rewritten.decode())[1])
+        near = step("x")
+        for element in ("a[u64(x)]", "a[u64(x) + 3]", "a[u64(x >> 4) % k]"):
+            with self.subTest(element):
+                self.assertGreaterEqual(step(element), near + 8)
+        # The element stays the same in a loop inside.
+        plan = self.body("for i in 0..n { s = u32(0)\n for x in b { for j in 0..k { s = s + a[u64(x) + j] } }\n out[i] = s }")
+        self.assertRegex(plan.rewritten.decode(), r"gpuTimes\d+\(k, 5\)")
+
     def test_lookup_without_arithmetic(self):
         self.assertGreater(self.factor("for i in 0..n { out[i] = a[u64(b[i])] }"), 8)
 
@@ -368,6 +396,19 @@ class Bounded(Case):
             with self.subTest(loop):
                 self.assertEqual(self.flags(loop, top=self.LIMIT + "\n" + self.LONG), [0])
 
+    def test_slow_division(self):
+        half = "fn half(x: u64) -> u64 { return x / 2 }\nfn part(x: u64, y: u64) -> u64 { return x / y }\nfn outer(x: u64) -> u64 { return part(x, 3) }"
+        wide = "a: u32[], w: u64[], z: i64, n: u64, k: u64, mut out: u32[], mut sums: u64[]"
+        for want, loops in (
+            (0, ("sums[i] = w[i] / k", "sums[i] = w[i] % k", "sums[i] = 7 / (w[i] | 1)", "sums[i] = u64(i64(w[i]) / z)", "sums[i] = w[i % a.len] * 3",
+                 "sums[i] = w[i] / 3", "sums[i] = w[i] % 1000003", "sums[i] = u64(i64(w[i]) / 3)", "m = 7\n sums[i] = w[i] / m",
+                 "sums[i] = w[i] / 18446744073709551615", "sums[i] = part(w[i], 3)", "sums[i] = outer(w[i])", "if i == 9 { sums[i] = w[i] / k } else { sums[i] = 1 }", "sums[i] = w[i] / (k & 7 | 8)")),
+            (16, ("sums[i] = w[i] / 8", "sums[i] = w[i] % 65536", "sums[i] = w[i] / 1", "m = 4096\n sums[i] = w[i] / m", "sums[i] = half(w[i])",
+                  "out[i] = a[i] / u32(k & 255 | 256)", "out[i] = a[i] % u32(7)"))):
+            for body in loops:
+                with self.subTest(body):
+                    self.assertEqual(self.flags(f"for i in 0..n {{ {body} }}", top=half, parameters=wide), [want])
+
     def test_shared_function(self):
         # The cost of a function is remembered, and so is whether it is known.
         for name, want in (("limit", 0), ("short", 16), ("outer", 0), ("long", 0)):
@@ -380,6 +421,24 @@ class Bounded(Case):
         self.assertEqual(self.flags(f"{mixed}\n for i in 0..n {{ out[i] = u32(short(i) & 255) }}", top=self.SHORT), [0, 16])
 
 
+class Largest(Case):
+    """The largest value of an expression decides which checks a kernel needs."""
+
+    def checked(self, value):
+        plan = self.body(f"for i in 0..n {{ small[i] = {value} }}", parameters="a: u32[], w: u64[], n: u64, mut small: u8[]")
+        self.assertEqual(plan.kernels, 1, plan.loops)
+        return b"> 255" in plan.assembly
+
+    def test_shifts(self):
+        for value in ("w[i] >> 56", "w[i] >> 63", "w[i] >> 40 >> 16", "u64(a[i] >> 24)"):
+            with self.subTest(value):
+                self.assertFalse(self.checked(value))
+        # The count wraps, at 32 for u32 and at 64 for u64.
+        for value in ("w[i] >> 55", "w[i] >> 64", "w[i] >> n", "u64(a[i] >> 32)", "u64(a[i] >> 56)", "u64(a[i] >> 23)"):
+            with self.subTest(value):
+                self.assertTrue(self.checked(value))
+
+
 class Refused(Case):
     def refused(self, reason, loop, **options):
         plan = self.body(loop, **options)
@@ -388,7 +447,7 @@ class Refused(Case):
 
     def test_dependent_iterations(self):
         for reason, loop in {
-            "assigns sum, which is declared outside": "sum = u32(0)\nfor i in 0..n { sum = sum + a[i] }",
+            "assigns sum, which is declared outside": "sum = u32(0)\nfor i in 0..n { sum = sum * u32(3) + a[i] }",
             "uses elements of out that other": "for i in 0..n { out[i] = out[i + 1] * u32(2) }",
             "uses elements of out that": "for i in 1..n { out[i] = out[i - 1] * u32(2) }",
             "reads elements of out": "for i in 1..n { out[i] = out[i * 2] * u32(2) }",
@@ -842,7 +901,6 @@ class Skipped(Case):
                         self.assertIn("vela-gpu: ", got.stderr)
 
 
-READY = "fn ready() -> bool { return true }" in (Path(__file__).resolve().parent / "reduce.vel").read_text()
 IDENTITY = {1: 0, 2: 0, 3: 0, 4: ~0, 5: ~0, 6: 0}
 
 
@@ -902,7 +960,6 @@ def imitated(plan):
     return text
 
 
-@unittest.skipUnless(READY, "the shader does not combine values yet")
 class Reduction(Case):
     """Loops that combine values into integers from outside."""
 
@@ -932,6 +989,7 @@ class Reduction(Case):
         "other order": ("t = u32(start & 4294967295)", "for i in 0..n { if t <= a[i] { t = a[i] } }", "u64(t)"),
         "u64 min": ("t = start", "for i in 0..n { x = u64(a[i]) + 1 & 4294967295\n if x < t { t = x } }", "t"),
         "u64 max": ("t = start", "for i in 0..n { x = w[i] % 1000003\n if t < x { t = x } }", "t"),
+        "u64 max of a shift": ("t = start", "for i in 0..n { if w[i] >> 40 > t { t = w[i] >> 40 } }", "t"),
         "u64 min of few": ("t = start", "for i in 0..n { if w[i] & 1023 == 5 { if u64(a[i]) < t { t = u64(a[i]) } } }", "t"),
         "none": ("t = start", "for i in 0..n { if w[i] == 1 { if u64(a[i]) / 2 < t { t = u64(a[i]) / 2 } } }", "t"),
         "count": ("t = start", "for i in 0..n { if a[i] & u32(3) != u32(1) { continue }\n t = t + 1 }", "t"),
@@ -980,7 +1038,7 @@ class Reduction(Case):
             (u32, "if out[i] > t { out[i] = u32(0)\n t = out[i] }", order),
             (u32, "if a[i] > t { t = a[i] + u32(1) }", order),
             (u32, "if a[i] > t { t = a[k] }", order),
-            (u32, "if a[i] > t && i > k { t = a[i] }", order),
+            (u32, "if a[i] > t && i > k { t = a[i] }", "compares a value with t beside another condition"),
             (u32, "if !(a[i] < t) { t = a[i] }", order),
             (u32, "if a[i] != t { t = a[i] }", order),
             (u32, "if a[i] > u32(3) { t = a[i] }", order),
@@ -1006,6 +1064,10 @@ class Reduction(Case):
             (u64, "x = u64(a[i]) - 1\n if x < t { t = x }", "certain to be below 2^32"),
             (u64, "if u64(a[i]) + 1 > t { t = u64(a[i]) + 1 }", "certain to be below 2^32"),
             ("t = i64(3)", "if i64(w[i]) > t { t = i64(w[i]) }", "compares i64 values with t"),
+            ("t = u32(9)", "if a[i] < t && w[i] > k { t = a[i] }", "compares a value with t beside another condition. Put the comparison with t into an if"),
+            ("t = u32(9)", "if w[i] > k && t < a[i] { t = a[i] }", "compares a value with t beside another condition"),
+            ("t = u32(9)", "if w[i] > k && a[i] > u32(3) { t = a[i] }", order),
+            ("t = u32(9)", "if a[i] < t || w[i] > k { t = a[i] }", order),
             (f32, "t = t + f[i]", "adds up f32 values in t, and their sum depends on the order"),
             (f32, "if f[i] > t { t = f[i] }", "compares f32 values with t, which the device can do only for integers"),
             ("t = 0.5", "t = t + 1.5", "adds up f64 values in t"),
@@ -1067,6 +1129,101 @@ class Rounding(Case):
                 decision, reason = self.decision(value)
                 self.assertEqual(decision, "refused")
                 self.assertIn("calculates with f64", reason)
+
+
+class Lengths(Case):
+    """The length of a string is a number that the loop cannot change."""
+
+    PARAMETERS = "name: string, other: string, names: stringVector, a: u32[], n: u64, mut out: u32[]"
+    SHARED = ("for i in 0..n { out[i] = a[i] * u32(3) + u32(name.len) }",
+              "for i in 0..n { out[i + name.len] = a[i] * u32(3) + u32(other.len) }",
+              "for i in 0..n { out[i * name.len] = a[i] * u32(3) }",
+              "for i in name.len..n { out[i] = a[i] * u32(3) }",
+              "for i in 0..name.len * 1000 { out[i] = a[i] * u32(3) }",
+              "for i in 0..n { for k in 0..name.len { out[i] = out[i] + a[i] * u32(k) } }",
+              "for y in 0..n { for x in 0..name.len { out[y * name.len + x] = a[x] * u32(y) } }")
+
+    def lengths(self, loop, before=""):
+        return self.body(loop, parameters=self.PARAMETERS, before=before)
+
+    def test_accepted(self):
+        for loop in self.SHARED:
+            with self.subTest(loop):
+                plan = self.lengths(loop)
+                self.assertEqual(plan.loops[0][1], "accepted", plan.loops)
+                call = re.search(r"!vx_gpu_0\((.*?)\) \{ for", plan.rewritten.decode())[1]
+                self.assertIn("name.len", call)
+                # The kernel gets the number, never the string.
+                self.assertNotRegex(call, r"\bname\b(?!\.len)|\bother\b(?!\.len)")
+        plan = self.lengths("for s in names { for i in 0..n { out[i] = out[i] * u32(3) + u32(s.len) } }")
+        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
+        # Each dispatch evaluates the length again.
+        plan = self.lengths('for step in 0..3 { s = s + "x"\n for i in 0..n { out[i] = out[i] * u32(3) + u32(s.len) } }', before="s = name")
+        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
+
+    def test_refused(self):
+        for reason, loop, before in (
+            ("assigns s, which is declared outside", 'for i in 0..n { out[i] = a[i] + u32(s.len)\n s = "xy" }', "s = name"),
+            ("assigns s, which is declared outside", 'for i in 0..n { out[i] = a[i] + u32(s.len)\n if i == 9 { s = other } }', "s = name"),
+            ("assigns s, which is declared outside", 'for i in 0..n { s = s + "x"\n out[i] = a[i] + u32(s.len) }', "s = name"),
+            ("creates s, which is a string", "for i in 0..n { s = text(i)\n out[i] = a[i] + u32(s.len) }", ""),
+            ("uses names, which is a vector", "for i in 0..n { out[i] = a[i] + u32(names.len) }", ""),
+            ("uses name, which is a string", "for i in 0..n { out[i] = a[i] + u32(name[i % name.len]) }", ""),
+            ("uses name, which is a string", "for i in 0..name.len { out[i] = u32(name[i]) + u32(3) }", ""),
+        ):
+            with self.subTest(loop):
+                plan = self.lengths(loop, before)
+                self.assertEqual(plan.kernels, 0, plan.loops)
+                self.assertIn(reason, plan.loops[0][2])
+
+    def test_waits_in_a_batch(self):
+        plan = self.lengths("for step in 0..9 { for i in 0..n { out[i] = out[i] * u32(3) + u32(name.len) } }")
+        self.assertIn("uses name.len. Copy it into a local before the loop", plan.loops[0][2])
+        plan = self.lengths("size = u32(name.len)\n for step in 0..9 { for i in 0..n { out[i] = out[i] * u32(3) + size } }")
+        self.assertEqual(plan.loops[0][2], "waits for the device once, after the last step")
+
+    @uses_device
+    def test_same_result_as_the_cpu(self):
+        source = self.work / "lengths.vel"
+        loops = "\n".join(self.SHARED)
+        source.write_text(f"""
+fn work(name: string, other: string, a: u32[], n: u64, mut out: u32[]) {{
+{loops}
+}}
+fn main() {{
+    a = u32s(70000)
+    for i in 0..a.len {{ a[i] = u32(i) * u32(40503) }}
+    names = stringVector()
+    push(mut names, "")
+    push(mut names, "x")
+    push(mut names, "P6")
+    push(mut names, "gr\u00fc\u00dfe")
+    push(mut names, "a longer name, 32 bytes in total")
+    word = ""
+    for k in 0..names.len {{
+        out = u32s(70000)
+        work(names[k], word, a, 2000, mut out)
+        word = word + names[k]
+        for i in 0..out.len {{ out[i] = out[i] * u32(5) + u32(word.len) }}
+        sum = 0
+        for i in 0..out.len {{ sum = sum * 31 + u64(out[i]) }}
+        print(sum)
+    }}
+}}
+""", encoding="utf-8")
+        built = []
+        for flag in ((), ("--with-gpu",)):
+            built.append(self.work / f"lengths{len(flag)}")
+            done = subprocess.run([ROOT / "vela", "build", source, *flag, "-o", built[-1]], capture_output=True, text=True, env=environment())
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        want = subprocess.run([built[0]], capture_output=True, text=True, env=environment())
+        self.assertEqual((want.returncode, len(want.stdout.split())), (0, 5), want.stderr)
+        for mode in ("off", "force"):
+            got = subprocess.run([built[1]], capture_output=True, text=True, env={**environment(), "VELA_GPU": mode, "VELA_GPU_TRACE": "1"})
+            self.assertEqual((got.returncode, got.stdout), (0, want.stdout), got.stderr)
+        # Most loops run for most lengths. A zero stride stays on the CPU.
+        if not mac().reason:
+            self.assertGreater(len(re.findall(r"dispatch kernel=\w+ place=work", got.stderr)), 20, got.stderr)
 
 
 class Text(Case):
@@ -1182,6 +1339,7 @@ class Corpus(Case):
 
 
 class Run(Case):
+    @uses_device
     def test_cpu_path_and_device_agree(self):
         source = self.work / "shapes.vel"
         source.write_text("""

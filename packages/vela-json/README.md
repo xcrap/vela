@@ -51,7 +51,9 @@ After changing it, run `python3.12 packages/vela-json/tests/hash_kernels.py`. Ru
 
 Run `python3 packages/vela-json/tests/json_api.py` from the workspace root. After changing how strings are scanned or decoded, also run `python3 packages/vela-json/tests/string_kernels.py`. It compares the [Apple Silicon kernels](src/arm64/string.s) with scalar references next to protected pages, and the compiled functions with Python on every `\uXXXX` escape.
 
-After changing integers or repeated rows, run `arm64_numbers.py`, `arm64_rows.py` and `numeric_rows_test.py` in the same folder. The first two check the [integer](src/arm64/number.s) and [row](src/arm64/row.s) kernels against C models next to protected pages. The last compares whole projections with Python, with the kernels and without them.
+After changing integers or repeated rows, run `arm64_numbers.py`, `arm64_rows.py`, `arm64_records.py` and `numeric_rows_test.py` in the same folder. The first three check the kernels for [integers](src/arm64/number.s), [records of one layout](src/arm64/row.s) and [records of any layout](src/arm64/record.s) against C models next to protected pages. The last compares whole projections with Python, with the kernels and without them.
+
+`json.scan`, `json.get`, `json.at`, `json.index` and the projections step over arrays and objects with one [validation kernel](src/arm64/value.s) on Apple Silicon. Flat values of up to 16 bytes stay in the Vela code, which takes the same time for them. Run `python3.12 -B packages/vela-json/tests/value_test.py` after changing it. That test checks every rule of `stream_rules.py`, each depth and every truncated text, with unrelated bytes around the value.
 
 On Apple Silicon, `python3.12 -B packages/vela-json/tests/differential.py` compares every native kernel with its portable Vela body in about a minute. It places text and buffers against inaccessible pages, passes offsets, sizes and state words outside their contract, and checks results against two readers written from RFC 8259 alone. It also plants known defects and fails if it misses one. For a new kernel, add one line to `TABLE`. Use `--long CALLS --seed N` for a longer random run and `--root CHECKOUT` to test another checkout.
 
@@ -170,28 +172,100 @@ while result == 2 {
 
 To read a file in windows, set `state[14] = 1` while more text follows. The result 3 then means that the window ends inside a token or between two. Drain the columns first, because their offsets refer to the current window. Start the next window with the bytes from `state[0]` on, add at least one byte, set `state[0] = 0` and call again. Clear `state[14]` for the last window. A token that does not fit in the window returns 0 instead of asking forever. Some malformed tokens at the very end of a window are reported with the next one.
 
-A window is a string, so it has to end between two characters. A read from a file may not. Hold back the one to three bytes of an unfinished character, and put them in front of the next read together with the unread rest:
+A window of `json.stream` is a string, so it has to end between two characters. Use `json.streamBytes` for windows that end anywhere.
+
+[stream_test.py](tests/stream_test.py) ends a window at every byte of its documents and compares the result with Python. [columns.vel](../../bench/homepage/streams/columns.vel) is a complete program.
+
+## Stream bytes in windows
+
+`json.streamBytes` reads a `u8[]`, a `Blob` or a [view](../../docs/byte-views.md) with the results, columns and state words of `json.stream`. A window can end inside a token or a character.
 
 ```vela
-// Where the last complete character of the first used bytes ends.
-fn textEnd(bytes: u8[], used: u64) -> u64 {
-    lead = used
-    while lead > 0 && used - lead < 4 {
-        lead = lead - 1
-        c = bytes[lead]
-        if c < 128 { return used }
-        if c >= 192 {
-            size = 2
-            if c >= 224 { size = 3 }
-            if c >= 240 { size = 4 }
-            if used - lead < size { return lead }
-            return used
+import json
+
+// Count the numbers of a document, size bytes at a time.
+fn count(data: u8[], size: u64) -> u64 {
+    state = array(17)
+    keys = array(2048)
+    strings = array(2048)
+    numbers = array(2048)
+    total = 0
+    at = 0
+    n = 0
+    result = 3
+    while result > 1 {
+        if result == 3 {
+            n = size
+            state[14] = 1
+            if n >= data.len - at {
+                n = data.len - at
+                state[14] = 0
+            }
+            state[0] = 0
         }
+        result = json.streamBytes(view(data, at, n), mut state, mut keys, mut strings, mut numbers)
+        if result == 0 { fail("invalid JSON near byte " + text(at + state[0])) }
+        total = total + state[12]
+        state[10] = 0
+        state[11] = 0
+        state[12] = 0
+        if result == 3 { at = at + state[0] }
     }
-    return used
+    return total
 }
 ```
 
-Copy the bytes before `textEnd` into a buffer and convert it with `scan.asText`, which rejects invalid UTF-8. Check that this text is longer than the unread rest before you call again. A read that only adds part of a character leaves it unchanged, and `json.stream` would return 0 for a window that did not grow. Reads of at least four bytes always add text.
+- **The state has 17 words**, one more than for `json.stream`. A string is valid UTF-8 by its type. Bytes are not, so this function checks them, and `state[16]` counts the bytes from `state[0]` on that it has checked. A full column and the rest in the next window then need no second check. A shorter state returns 0 and stays as it is.
+- **Start each window with the unread rest, unchanged.** `state[16]` is true only for those bytes.
+- **A token has to fit in the window.** If `state[0]` is zero after the result 3, pass a longer window. Without more bytes the next call returns 0. Memory is therefore bounded by the longest token, not by the document.
+- **Invalid UTF-8 and a zero byte return 0**, where a control byte in the same place would: `state[0]` is the opening quote of the string or key around the byte, or the byte itself outside of strings.
+- The function copies each window once, in blocks of up to 64 KiB, to turn bytes into text. Only a token longer than that needs a longer block. It never copies the document as a whole.
 
-[stream_test.py](tests/stream_test.py) ends a read at every byte of its documents, inside characters as well, and compares the result with Python. Its `chunks` function is the whole loop. [columns.vel](../../bench/homepage/streams/columns.vel) is a complete program.
+To read a file in constant memory, open it once and read each window into the same [buffer](../../docs/file.md):
+
+```vela
+import fs
+import json
+
+// Count the numbers of an open file, one buffer at a time.
+fn countIn(file: u64, size: u64, mut buffer: u8[]) -> Result<u64> {
+    state = array(17)
+    keys = array(2048)
+    strings = array(2048)
+    numbers = array(2048)
+    total = 0
+    at = 0
+    n = 0
+    result = 3
+    while result > 1 {
+        if result == 3 {
+            n = fs.readAt(file, at, mut buffer)?
+            state[0] = 0
+            state[14] = 0
+            if n == buffer.len { state[14] = 1 }
+        }
+        result = json.streamBytes(view(buffer, 0, n), mut state, mut keys, mut strings, mut numbers)
+        if result == 0 { return failure("invalid JSON near byte " + text(at + state[0])) }
+        total = total + state[12]
+        state[10] = 0
+        state[11] = 0
+        state[12] = 0
+        if result == 3 {
+            if state[0] + buffer.len == n { return failure("a token is longer than the buffer at byte " + text(at)) }
+            at = at + state[0]
+        }
+    }
+    return success(total)
+}
+
+fn main() {
+    buffer = heap(1_048_576)
+    print(fs.open(arg(1), mut buffer, countIn)?)
+}
+```
+
+The unread rest is read from the file again, so nothing has to be moved. This works for regular files only, and the file must not change while it is read. A token longer than the buffer needs a larger one, and the program says so.
+
+`json.hashSpansBytes` takes the same arguments as `json.hashSpans`, with bytes in place of the string, and returns the same sums. Pass it the window that the spans refer to.
+
+[stream_bytes_test.py](tests/stream_bytes_test.py) reads every document of the other stream tests in windows of 1 to 64 and more bytes, and compares each result, position, state and column with one call over the whole document.

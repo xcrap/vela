@@ -331,6 +331,12 @@ fn statement(
     if kind == tree.kindIf() && c[15] == 1 {
         pick = reduce.choice(nodes, links, b, c, n)
         if pick.variable != 0 { return choice(words, mut d, nodes, mut kinds, links, b, mut c, n, pick) }
+        joined = reduce.joined(nodes, links, b, c, n)
+        if joined != 0 {
+            name = nameOf(words, b, joined)
+            return "compares a value with " + name + " beside another condition. Put the comparison with " + name +
+                " into an if of its own, inside the other one"
+        }
     }
     if kind == tree.kindIf() || kind == tree.kindWhile() {
         problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, first)

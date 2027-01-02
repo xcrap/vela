@@ -674,7 +674,7 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
     while i < doc.len {
         column = 0
         width = 0
-        if slot < layout.len { width = layout[slot] }
+        if slot < 160 { width = layout[slot] }
         matchPrefix = false
         if width - 8 <= 16 {
             // For a prefix of 8..24 bytes the first and last words cover
@@ -711,7 +711,7 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
                 column = fields[name.value]
             }
             i = skip(doc, colon + 1)
-            if slot < layout.len {
+            if slot < 160 {
                 width = i - prefix
                 layout[slot] = width
                 layout[slot + 1] = column
@@ -770,7 +770,7 @@ fn portableLayout(data: Blob, layout: u64[], columns: u64, mut plan: vector) -> 
     if columns > 32 { return false }
     slot = 0
     seen = 0
-    while slot < layout.len {
+    while slot < 160 {
         width = layout[slot]
         if width == 0 { break }
         if width > 24 { return false }
@@ -914,6 +914,70 @@ fn portableRepeats(doc: string, data: Blob, start: u64, count: u64, plan: vector
     return done
 }
 
+// Requested names for portableMixedRows: their number, then five words for each
+// with its length and 32 bytes. Zero stands for names that do not fit.
+fn portableNames(fields: dict, mut names: u64[], start: u64) {
+    if fields.len > 8 { return }
+    for j in 0..fields.len {
+        name = keyAt(fields, j)
+        if name.len == 0 || name.len > 32 { return }
+        slot = start + 1 + 5 * j
+        names[slot] = name.len
+        for k in 0..name.len {
+            names[slot + 1 + k / 8] = names[slot + 1 + k / 8] | (name[k] << (8 * (k % 8)))
+        }
+    }
+    names[start] = fields.len
+}
+
+// Read one record of any layout and append its row at cursor[0]. Return the
+// offset after it or 0. A required value that is no integer sets cursor[1].
+fn portableMixedRow(doc: string, start: u64, count: u64, fields: dict, mut layout: u64[], mut row: u64[], mut out: u64[], mut cursor: u64[]) -> u64 {
+    base = cursor[0]
+    if base > out.len || row.len > out.len - base { return 0 }
+    data = scan.asBytes(doc)
+    if !data.ok { return 0 }
+    end = portableRecord(doc, data.value, start, count, fields, mut layout, mut row)
+    if end == 0 { return 0 }
+    for j in 0..row.len {
+        value = row[j]
+        if j < count {
+            if value >> 63 != 0 {
+                value = ~value
+            } else if value != 0 && doc[value] - '0' <= 9 {
+                // A valid unsigned counter can exceed the signed range.
+                wide = scan.unsigned(data.value, value, numberEnd(doc, value))
+                if !wide.ok { cursor[1] = 1 }
+                value = wide.value
+            } else {
+                cursor[1] = 1
+            }
+        }
+        out[base + j] = value
+        row[j] = 0
+    }
+    cursor[0] = base + row.len
+    return end
+}
+
+// Read at most cursor[2] consecutive records of any layout. Return the
+// offset after the last one or 0. The first 160 words of layout are scratch,
+// and portableNames fills the others.
+fn portableMixedRows(doc: string, start: u64, count: u64, fields: dict, mut layout: u64[], mut row: u64[], mut out: u64[], mut cursor: u64[]) -> u64 {
+    i = start
+    done = 0
+    for n in 0..cursor[2] {
+        if i >= doc.len || doc[i] != '{' { return done }
+        end = portableMixedRow(doc, i, count, fields, mut layout, mut row, mut out, mut cursor)
+        if end == 0 { return done }
+        done = end
+        i = skip(doc, end)
+        if i >= doc.len || doc[i] != ',' { return done }
+        i = skip(doc, i + 1)
+    }
+    return done
+}
+
 fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     if start >= doc.len || doc[start] != '[' { return 0 }
     i = skip(doc, start + 1)
@@ -921,57 +985,37 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
     if fields.len > out.len { return 0 }
     data = scan.asBytes(doc)
     if !data.ok { return 0 }
-    layout = array(32 * 5)
+    layout = array(32 * 5 + 41)
+    portableNames(fields, mut layout, 160)
     plan = vector()
     row = array(fields.len)
-    // Consecutive records that differ from the plan, and how many of the
-    // next ones go to the ordinary parser before another attempt.
-    misses = 0
-    pause = 0
+    // Learn the layout of one record and read those that repeat it. After
+    // two short runs the layouts vary, so read a batch of any layout before
+    // learning again. Batches grow while that keeps happening.
+    learn = count != 0
+    short = 0
+    if count == 0 { short = 10 }
     while i < doc.len {
         base = cursor[0]
         if doc[i] != '{' || row.len > out.len - base { return 0 }
         end = 0
-        learn = count != 0 && base == 0
-        if pause != 0 { pause = pause - 1 }
-        else if count != 0 && base != 0 {
+        if !learn && count != 0 {
             end = portableRepeats(doc, data.value, i, count, plan, mut row, mut out, mut cursor)
-            if end != 0 { misses = 0 }
-            else {
-                // Keep the plan after a single odd record. Then learn the
-                // new layout, less and less often while none repeats.
-                if misses < 10 { misses = misses + 1 }
-                learn = misses > 1
-                if learn {
-                    pause = (1 << (misses - 2)) - 1
-                    for j in 0..layout.len { layout[j] = 0 }
-                }
-            }
+            if cursor[0] - base > 16 * row.len { short = 0 }
+            else if short < 10 { short = short + 1 }
         }
-        if end == 0 {
-            end = portableRecord(doc, data.value, i, count, fields, mut layout, mut row)
-            if end == 0 { return 0 }
+        if end == 0 && !learn && (short > 1 || count == 0) {
+            cursor[2] = 4 << short
+            end = portableMixedRows(doc, i, count, fields, mut layout, mut row, mut out, mut cursor)
+            learn = count != 0
+        } else if end == 0 {
+            if learn { for j in 0..160 { layout[j] = 0 } }
+            end = portableMixedRow(doc, i, count, fields, mut layout, mut row, mut out, mut cursor)
             // No record matches an empty plan. Part of one could drop a column.
             if learn && !portableLayout(data.value, layout, row.len, mut plan) { clear(mut plan) }
-            for j in 0..row.len {
-                value = row[j]
-                if j < count {
-                    if value >> 63 != 0 {
-                        value = ~value
-                    } else if value != 0 && doc[value] - '0' <= 9 {
-                        // A valid unsigned counter can exceed the signed range.
-                        wide = scan.unsigned(data.value, value, numberEnd(doc, value))
-                        if !wide.ok { cursor[1] = 1 }
-                        value = wide.value
-                    } else {
-                        cursor[1] = 1
-                    }
-                }
-                out[base + j] = value
-                row[j] = 0
-            }
-            cursor[0] = base + row.len
+            learn = false
         }
+        if end == 0 { return 0 }
         // The next two bytes are usually the separator and opening brace.
         if doc.len - end >= 2 && doc[end] == ',' && doc[end + 1] == '{' {
             i = end + 1
@@ -986,8 +1030,6 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
     return 0
 }
 
-// The last matching key wins, but every superseded value must be valid
-// JSON. Release any preceding rows before reusing the output buffer.
 fn portableTable(doc: string, key: string, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     pos = skip(doc, 0)
     if pos >= doc.len || doc[pos] != '{' { return 0 }
@@ -1031,7 +1073,7 @@ fn portableProjection(doc: string, key: string, topLevel: bool, count: u64, mut 
         name = keyAt(fields, i)
         fields[name] = i + 1
     }
-    cursor = array(2)
+    cursor = array(3)
     result = 0
     if topLevel {
         end = portableRecords(doc, skip(doc, 0), count, fields, mut out, mut cursor)
@@ -1207,6 +1249,37 @@ fn hashSpans(doc: string, mut spans: u64[], used: u64, seed: u64, factor: u64, m
             size = size + length
         } else {
             decoded = hashEscaped(doc, start, start + length, seed, factor)
+            hashes = hashes + decoded.value
+            size = size + decoded.end
+        }
+    }
+    out[0] = out[0] + hashes
+    out[1] = out[1] + size
+}
+
+// hashSpans for bytes, which can be a view, with the spans of streamBytes
+// and the same sums. Escapes are decoded from text, so a string that has one
+// and is not valid text fails before out changes.
+fn hashSpansBytes(data: u8[], mut spans: u64[], used: u64, seed: u64, factor: u64, mut out: u64[]) {
+    if used > spans.len || used % 2 != 0 || out.len < 2 { fail("invalid string spans") }
+    hashes = 0
+    size = 0
+    slot = 0
+    while slot < used {
+        start = spans[slot]
+        shape = spans[slot + 1]
+        slot = slot + 2
+        length = shape >> 1
+        if start > data.len || length > data.len - start { fail("string span out of bounds") }
+        if shape & 1 == 0 {
+            h = seed
+            for i in start..start + length { h = (h ^ data[i]) * factor }
+            hashes = hashes + h
+            size = size + length
+        } else {
+            body = scan.asText(view(data, start, length))
+            if !body.ok { fail("invalid string spans") }
+            decoded = hashEscaped(body.value, 0, length, seed, factor)
             hashes = hashes + decoded.value
             size = size + decoded.end
         }
@@ -1803,6 +1876,135 @@ fn portableStream(doc: string, mut state: u64[], mut keys: u64[], mut strings: u
     state[2] = depth
     state[3] = kinds
     state[4] = outer
+    return result
+}
+
+// The size of the character at data[i], or zero unless data[i..stop] starts
+// with a complete and valid one. A zero byte is no character of a text.
+fn portableCharacter(data: u8[], i: u64, stop: u64) -> u64 {
+    c = data[i]
+    if c < 0x80 {
+        if c == 0 { return 0 }
+        return 1
+    }
+    if c < 0xc2 || c > 0xf4 { return 0 }
+    size = 2
+    if c >= 0xe0 { size = 3 }
+    if c >= 0xf0 { size = 4 }
+    if size > stop - i { return 0 }
+    // The second byte excludes overlong forms, surrogates and large values.
+    low = 0x80
+    high = 0xbf
+    if c == 0xe0 { low = 0xa0 }
+    if c == 0xed { high = 0x9f }
+    if c == 0xf0 { low = 0x90 }
+    if c == 0xf4 { high = 0x8f }
+    if data[i + 1] < low || data[i + 1] > high { return 0 }
+    for at in i + 2..i + size {
+        if data[at] & 0xc0 != 0x80 { return 0 }
+    }
+    return size
+}
+
+// The offset of the first character in data[start..stop] that is invalid,
+// incomplete or zero, or stop.
+fn portableTextEnd(data: u8[], start: u64, stop: u64) -> u64 {
+    i = start
+    while i < stop {
+        size = portableCharacter(data, i, stop)
+        if size == 0 { return i }
+        i = i + size
+    }
+    return stop
+}
+
+// The bytes of a character that data[start..stop] begins but does not end,
+// at most three. Whether they are valid shows only with the next ones.
+fn portableTail(data: u8[], start: u64, stop: u64) -> u64 {
+    size = 0
+    while size < 3 && size < stop - start {
+        size = size + 1
+        c = data[stop - size]
+        if c < 0x80 { return 0 }
+        if c >= 0xc0 {
+            if size == 1 || (size == 2 && c >= 0xe0) || (size == 3 && c >= 0xf0) { return size }
+            return 0
+        }
+    }
+    return 0
+}
+
+// The first block that portableStreamBytes copies, and the size up to which
+// it doubles while the text goes on.
+const streamBlock = 256
+const streamBlocks = 65536
+
+// The body of json.streamBytes. Copy the text in blocks and read each one
+// with json.stream, so there is a single grammar. A block that ends inside a
+// token is a window like any other. Only a token longer than the block
+// needs a larger one. The caller has checked the encoding, and the copy
+// checks it again, because that is how bytes become text.
+fn portableStreamBytes(data: u8[], mut state: u64[], mut keys: u64[], mut strings: u64[], mut numbers: u64[]) -> u64 {
+    if state.len < 17 || keys.len < 2 || strings.len < 2 || numbers.len == 0 { return 0 }
+    more = state[14]
+    if state[0] > data.len || more > 1 || (more == 1 && state[15] > data.len - state[0]) {
+        state[1] = streamInvalid
+        return 0
+    }
+    single = state[13]
+    size = streamBlock
+    result = 3
+    while result == 3 {
+        at = state[0]
+        rest = data.len - at
+        n = rest
+        if n > size { n = size }
+        last = n == rest
+        if !last || more == 1 { n = n - portableTail(data, at, at + n) }
+        block = scan.asText(view(data, at, n))
+        bad = !block.ok
+        if bad {
+            // See streamBytes. The caller leaves only zero bytes to this.
+            n = portableTextEnd(data, at, at + n) - at
+            block = scan.asText(view(data, at, n))
+            if !block.ok { fail("invalid text block") }
+        }
+        k = state[10]
+        s = state[11]
+        state[0] = 0
+        state[13] = single
+        state[14] = 1
+        if bad || (last && more == 0) { state[14] = 0 }
+        state[15] = 0
+        result = stream(block.value, mut state, mut keys, mut strings, mut numbers)
+        paused = state[15] != 0
+        moved = state[0]
+        state[0] = at + moved
+        state[14] = more
+        state[15] = 0
+        // Offsets count from the start of the window.
+        while k < state[10] {
+            keys[k] = keys[k] + at
+            k = k + 2
+        }
+        while s < state[11] {
+            strings[s] = strings[s] + at
+            s = s + 2
+        }
+        if bad && result == 1 {
+            state[1] = streamInvalid
+            return 0
+        }
+        if result == 3 {
+            // A single step for the tests ends without asking for text.
+            if !paused { return 3 }
+            if last {
+                state[15] = rest - moved + 1
+                return 3
+            }
+            if size < streamBlocks || moved == 0 { size = size * 2 }
+        }
+    }
     return result
 }
 

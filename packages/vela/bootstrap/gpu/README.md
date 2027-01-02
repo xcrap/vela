@@ -26,21 +26,27 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `indices.vel` | Proofs about index values inside one loop |
 | `forms.vel` | The constant distance between two index expressions |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
-| `reduce.vel` | Loops that combine values into outer integers, switched off until `shader.vel` can write them |
+| `reduce.vel`, `combine.vel` | Loops that combine values into outer integers: which ones qualify, and how the threads combine them |
 | `cost.vel` | The work estimate as a Vela expression |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
 | `batch.vel` | Loops over time steps that wait for the device once |
 | `rewrite.vel` | The wrapped source and extern declarations |
 | `shader.vel` | Metal functions for a plan |
+| `budget.vel` | How much one thread may do inside its loops |
 | `prelude.vel` | Metal helpers for operations whose Vela meaning differs from the device's |
 | `table.vel` | The assembly tables |
 | `semantics.md` | CPU behavior at each edge that a shader must copy or report |
 | `testing/` | A fixture planner and a device runner for the shader tests |
 | `suite.py` | Runs the GPU test files and those of `examples/gpu` side by side and sums up what was tested |
+| `device_report.m` | Describes a Metal device and checks what the kernels rely on |
 | `metal.py` | Asks Metal, not the bridge, whether this Mac has a device that the tests must use |
 
+If the planner ends with an error or a signal, writes an invalid program or needs more than 20 seconds of CPU time, `vela build` and `vela run` print one warning with the cause and produce the ordinary program. `vela explain --with-gpu` fails. With `VELA_GPU_PLANNER=require`, the build fails too. A test must set it, or it would compare two CPU programs and pass. `environment()` in `metal.py` does that, so use it for every build and run. `suite.py` fails a test that starts `./vela` without it.
+
 A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure. `fallback_test.py` checks the programs of `examples/gpu` without a device on every Mac.
+
+GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries it anyway. It describes the first device, checks what the kernels rely on with `device_report.m` and runs only the tests that use a device. For that it makes test builds, in which `VELA_GPU_ANY_DEVICE` accepts a device of any family. Ordinary builds do not contain this switch. Mark a test that also passes without a device, but then compares less, with `uses_device`, or the trial leaves it out. A test that fails only there is a reason to keep refusing such devices, not to relax the test.
 
 ## Shader calling convention
 
@@ -50,11 +56,11 @@ A test that needs the device uses `needs_device` from `metal.py`, so a Mac witho
 - With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.
 - The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
 - The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 512 arguments.
-- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. The flag says nothing about the time of an operation. The bridge assumes the slowest kind.
+- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. A 64-bit division or remainder by anything but a constant power of two rules it out too, because it is far slower than any other operation. Apart from that the flag says nothing about the time of an operation. The bridge assumes the slowest kind.
 
 ## Reductions
 
-A loop may combine values into integer variables from outside, as in `total = total + a[i]` or `if x > best { best = x }`, if it names each of them nowhere else. The planner does not select such loops yet. Both sides follow this form.
+A loop may combine values into integer variables from outside, as in `total = total + a[i]` or `if x > best { best = x }`, if it names each of them nowhere else. The planner, the rewritten program and the shader follow this form.
 
 ```text
 gpuTotals = array(2)
@@ -67,7 +73,7 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 
 - The last array argument is the hidden `u64[]` with one slot for each reduction. The bridge treats it like any other array that a kernel loads and stores.
 - The record in `plans` ends with the number of reductions and then a name, a type and an operation for each: 1 add, 2 or, 3 xor, 4 and, 5 min, 6 max. Subtraction from the variable is operation 1. Reduction `j` owns slot `j`. Its variable is not among the arguments.
-- Every thread declares the variable itself, starts it at the identity and runs the unchanged statements of the body on it. At its end, also after `continue`, the thread adds its value to the slot with the same operation. A thread that reports a fault offers nothing. How threads, SIMD groups and thread groups share that work is up to the shader, because the order cannot change the result.
+- Every thread declares the variable itself, starts it at the identity and runs the unchanged statements of the body on it. At its end, also after `continue`, the thread adds its value to the slot with the same operation. A thread that reports a fault offers nothing. How threads, SIMD groups and thread groups share that work is up to the shader, because the order cannot change the result. Today a SIMD group combines its values first, and one of its threads changes the slot.
 - The program presets a slot to the identity: 0 for add, or, xor and max, and all bits of the type for and and min. So 4294967295 for `u32` and `~0` for `u64` and `i64`.
 - There is no 64-bit atomic addition on Apple GPUs. Two 32-bit halves with a carry give the same sum once all threads are done.
 - `u32` results are read back as `u32(slot & 4294967295)`. The upper half of a `u32` slot has no meaning.
@@ -82,3 +88,4 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 3. `f32` results must match the CPU bit for bit. Apple GPUs flush subnormal numbers and replace NaN payloads, so a shader that meets either one reports a fault. `precise::sqrt` is required. The default `sqrt` is not correctly rounded.
 4. There is no `f64` on the device. A loop that needs it stays on the CPU.
 5. Never select a loop by a function name, a file name or an input size known from a benchmark.
+6. Every loop in a shader has an end that Metal's compiler can see. It may remove a loop without one and go on with an invented number, as [semantics.md](semantics.md#loops-that-never-end) shows. So every `while` pays for each turn from a budget of its thread. In a kernel without `VELA_GPU_BOUNDED`, ranges pay from the same budget, except short ones with fixed ends. All inner loops of a thread share one budget of 2^22 operations, also those in called functions. A thread without enough left reports `VELA_GPU_FAULT_LONG`, and the original loop runs on the CPU. `budget.vel` has the share of each operation and the measurements behind it, and `trap_order.py` refuses a `while` that does not pay.

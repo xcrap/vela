@@ -98,11 +98,23 @@ class Left(Case):
                 self.assertEqual(b"if (*(const device uint *)fault != 0) return;" in text, name in LOOKS)
 
     def test_a_loop_outside_a_batch(self):
-        # The bridge clears the word before each kernel that runs alone.
-        plan = self.plan("fn work(c: u64[], mut out: u64[]) {\n    for i in 0..out.len {\n        t = 1\n"
-                         "        for j in 0..c[i] { t = t * 3 + j }\n        out[i] = t\n    }\n}\nfn main() { print(1) }\n")
-        self.assertEqual(len(KERNEL.findall(plan.assembly)), 1)
-        self.assertNotIn(b"device uint *)fault", plan.assembly)
+        # The bridge clears the word before each kernel that runs alone. Only
+        # one whose threads may use up their budget, see budget.vel, still
+        # looks at it, so that the next threads do not do the same.
+        for body, looks in {"if c[i] > 3 { for j in 0..3 { t = t * 3 + j } }": False, "for j in 0..c[i] { t = t * 3 + j }": True, "while t < c[i] { t = t * 3 }": True}.items():
+            with self.subTest(body):
+                plan = self.plan("fn work(c: u64[], mut out: u64[]) {\n    for i in 0..out.len {\n        t = 1\n        " + body +
+                                 "\n        out[i] = t\n    }\n}\nfn main() { print(1) }\n")
+                self.assertEqual(len(KERNEL.findall(plan.assembly)), 1)
+                self.assertEqual(b"device uint *)fault" in plan.assembly, looks)
+
+    def test_a_chain_of_names_takes_no_time(self):
+        # Following each name to both of its parts would take 2^60 steps.
+        chain = "v0 = i + few.len\n" + "".join(f"            v{k} = v{k-1} + v{k-1}\n" for k in range(1, 61))
+        for body in ("for j in 0..v60 & 3 { t = t * 3 + j }", "for j in v60 & 3..4 { t = t * 3 + j }", "if v60 > 3 { for j in 0..3 { t = t * 3 + j } }"):
+            with self.subTest(body):
+                plan = self.plan(FUNCTIONS + LOOP.format(k=0, body=chain + "            " + body) + "fn main() { print(1) }\n")
+                self.assertEqual(len(KERNEL.findall(plan.assembly)), 2)
 
 
 if __name__ == "__main__":

@@ -14,8 +14,9 @@
 // kinds belongs to the planner except for bit 36, set here on a node whose
 // subtree contains a check, and for bits 31 and 38, see prove. info runs parallel to the declarations d. At a
 // function it has bit 0 after emission, bit 1 if it takes the trap word, bit
-// 2 if it can set it and bit 3 if it returns a checked float. At each of its
-// parameters it has bit 0 for a checked float.
+// 2 if it can set it, bit 3 if it returns a checked float and bit 4 if it takes
+// the budget. The next word holds the operations of one call, see budget.vel.
+// At each of its parameters it has bit 0 for a checked float.
 //
 // p[0]  names in scope, listed from p[64]
 // p[1]  temporaries so far
@@ -27,11 +28,15 @@
 // p[7]  helpers used, one bit each, see prelude.vel
 // p[8]  one if the function returns a checked float
 // p[9]  one if the text so far mentions the trap word
+// p[10] one inside the body of a kernel with reductions, see combine.vel
+// p[11] one in a kernel whose ranges pay nothing, see budget.vel
+// p[12] one if the text so far mentions what is left of the budget
 // The slot of every name follows at p[4096], then a word per name that is
 // one if the name is an f32 operand in the current kernel or function. A slot
 // holds the type in its low byte, bit 8 for a checked float, bit 9 for the
 // element of a mutable loop, its index in bits 16..31 and its array above.
 // Bit 10 says that the text uses the length of an array.
+import budget
 import indices
 import spelling
 import tree
@@ -115,17 +120,17 @@ fn mentions(nodes: u64[], links: u64[], counting: u64[], n: u64, besides: u64) -
 // arguments. Besides a limit this can be a break, which may be all that ends a
 // loop with a high limit in time, a continue, which may skip a loop after it,
 // or a branch around a loop. A function that returns early is in repeats.
-fn steered(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
+fn steered(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64, mut steps: u64[]) -> bool {
     kind = nodes[5*n] & 255
     child = nodes[5*n+3]
     if kind == tree.kindWhile() || kind == tree.kindBreak() || kind == tree.kindContinue() { return true }
-    if kind == tree.kindIf() && !steady(nodes, links, b, child, start) && loops(nodes, n) { return true }
+    if kind == tree.kindIf() && !steady(nodes, links, b, child, start, mut steps) && loops(nodes, n) { return true }
     if kind == tree.kindRange() {
-        if !steady(nodes, links, b, child, start) || !steady(nodes, links, b, nodes[5*child+4], start) { return true }
+        if !steady(nodes, links, b, child, start, mut steps) || !steady(nodes, links, b, nodes[5*child+4], start, mut steps) { return true }
     }
     if kind != tree.kindRange() && kind != tree.kindEach() && kind != tree.kindIf() && kind != tree.kindBlock() { return false }
     while child != 0 {
-        if steered(nodes, links, b, child, start) { return true }
+        if steered(nodes, links, b, child, start, mut steps) { return true }
         child = nodes[5*child+4]
     }
     return false
@@ -143,7 +148,10 @@ fn repeats(d: u64[], nodes: u64[], f: u64) -> bool {
 
 // An expression over numbers, lengths, arguments and loop variables with such
 // limits. A wrong element leaves its value alone.
-fn steady(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
+fn steady(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64, mut steps: u64[]) -> bool {
+    // A chain such as b = a + a, c = b + b doubles the work with each name.
+    steps[0] = steps[0] + 1
+    if steps[0] > 1000 { return false }
     kind = nodes[5*n] & 255
     child = nodes[5*n+3]
     if kind == tree.kindNum() || kind == tree.kindLen() { return true }
@@ -152,15 +160,15 @@ fn steady(nodes: u64[], links: u64[], b: u64[], n: u64, start: u64) -> bool {
         if g == 0 { return false }
         if b[g+2] < start { return true }
         if b[g+3] & 1 != 0 || b[g+5] == 0 { return false }
-        if b[g+3] & 2 == 0 { return steady(nodes, links, b, b[g+5], start) }
+        if b[g+3] & 2 == 0 { return steady(nodes, links, b, b[g+5], start, mut steps) }
         // The variable of the planned loop or of one inside it.
         if nodes[5*b[g+5]] & 255 != tree.kindRange() { return false }
         first = nodes[5*b[g+5]+3]
-        return nodes[5*b[g+5]+1] <= start || (steady(nodes, links, b, first, start) && steady(nodes, links, b, nodes[5*first+4], start))
+        return nodes[5*b[g+5]+1] <= start || (steady(nodes, links, b, first, start, mut steps) && steady(nodes, links, b, nodes[5*first+4], start, mut steps))
     }
-    if kind == tree.kindBinary() { return steady(nodes, links, b, nodes[5*n+2], start) && steady(nodes, links, b, child, start) }
-    if kind == tree.kindUnary() { return steady(nodes, links, b, child, start) }
-    return kind == tree.kindCall() && links[n] == 0 && steady(nodes, links, b, child, start)
+    if kind == tree.kindBinary() { return steady(nodes, links, b, nodes[5*n+2], start, mut steps) && steady(nodes, links, b, child, start, mut steps) }
+    if kind == tree.kindUnary() { return steady(nodes, links, b, child, start, mut steps) }
+    return kind == tree.kindCall() && links[n] == 0 && steady(nodes, links, b, child, start, mut steps)
 }
 
 fn line(mut out: byteVector, p: u64[]) {
@@ -266,6 +274,27 @@ fn walk(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64
     }
     if traps { kinds[n] = kinds[n] | (1 << 36) }
     return traps
+}
+
+// Whether a node needs the budget of its thread.
+fn pays(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindWhile() { return true }
+    if (kind == tree.kindRange() || kind == tree.kindEach()) && budget.counted(words, nodes, kinds, info, p, n) { return true }
+    if kind == tree.kindCall() && kinds[n] >> 40 != 0 && info[kinds[n] >> 40] & 16 != 0 { return true }
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { return false }
+    if kind == tree.kindBinary() && pays(words, nodes, kinds, info, p, nodes[5*n+2]) { return true }
+    return inner(words, nodes, kinds, info, p, n)
+}
+
+// The same for what stands inside a node.
+fn inner(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
+    child = nodes[5*n+3]
+    while child != 0 {
+        if pays(words, nodes, kinds, info, p, child) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
 }
 
 fn loops(nodes: u64[], n: u64) -> bool {
