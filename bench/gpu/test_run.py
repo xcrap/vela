@@ -863,6 +863,14 @@ class FirstRuns(Workers):
         self.assertEqual(len(first_run.summary("deep 2000", found)), 4)
 
 
+class ClockTables(Workers):
+    def test_every_program_of_the_benchmark_has_a_place_in_the_clock_table(self):
+        # Blood has a second version as well, and this table had no column for it.
+        found = counted(**{"vela": (4, 4, 2), "rust_1:by": (4, 4, 2), "blood": (4, 4, 2), "blood:by": (4, 4, 2), "metal_batch": (4, 4, 2)})
+        text = report.clock_table(self.report({"size": 8, "large": True, "omitted": {}, "checksum": 1, "complete": found}))
+        self.assertRegex(text[0], r"vela \| rust-1 alt \| blood \| blood alt \| metal-batch")
+
+
 class FirstLoops(Workers):
     """first_loop.py with scripts in place of the compiled workers."""
 
@@ -897,17 +905,18 @@ class FirstLoops(Workers):
             self.assertEqual(len(attempts), kept)
 
     def test_table(self):
-        runs_ = lambda *ms: [{"program": name, "round": n, "samples": [{"wall_ns": t * 10 ** 6, "gpu_ns": 5 * (t == 9)}]}
+        runs_ = lambda *ms: [{"program": name, "round": n, "process_ns": (t + 10) * 10 ** 6, "samples": [{"wall_ns": t * 10 ** 6, "gpu_ns": 5 * (t == 9)}]}
                              for n in range(6) for name, t in zip(self.SIDES, ms)]
         lines = first_loop.table({"mandelbrot 64": [{"unequal": None, "runs": runs_(6, 2, 2)}],
                                   "mandelbrot 512": [{"unequal": "slow", "runs": runs_(1, 1, 1)}, {"unequal": None, "runs": runs_(9, 9, 90)}],
                                   "premultiply 256": [{"unequal": "slow", "runs": []}, {"unequal": "slower", "runs": []}]}, self.SIDES)
-        cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines[2:5]]
-        self.assertEqual(cells[0], ["mandelbrot", "64", "6", "2", "2", "3", "1", "3 W", "0 and 0 of 6"])
-        self.assertEqual(cells[1], ["mandelbrot", "512", "9", "9", "90", "0.1", "0.1", "1 =", "6 and 6 of 6"])
+        cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines[2:5] + lines[8:9]]
+        self.assertEqual(cells[0], ["mandelbrot", "64", "6", "2", "2", "3 W", "0 and 0 of 6"])
+        self.assertEqual(cells[1], ["mandelbrot", "512", "9", "9", "90", "1 =", "6 and 6 of 6"])
         self.assertEqual(cells[2][2], "not usable, see below")
-        self.assertEqual(lines[6:], ["- mandelbrot 512, measured once more: slow", "- premultiply 256, measured once more: slow",
-                                     "- premultiply 256, NOT USABLE: slower"])
+        self.assertEqual(cells[3], ["mandelbrot", "64", "16", "12", "12", "1.33 W", "0 and 0 of 6"])
+        self.assertEqual(lines[12:], ["- mandelbrot 512, measured once more: slow", "- premultiply 256, measured once more: slow",
+                                      "- premultiply 256, NOT USABLE: slower"])
 
 
 class FirstChanges(Workers):

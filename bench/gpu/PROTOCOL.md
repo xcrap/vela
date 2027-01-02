@@ -69,7 +69,7 @@ metal: dispatch kernel=blur place=blur n=1048576 gpu_ns=210000 wall_ns=480000 ze
 
 Two mistakes once spoiled a whole night of measurements here. **Only the device programs started after a pause, so the clock of the CPU had fallen for them alone and their CPU code looked about 2.5 times slower than the same code in the ordinary build. All programs also shared the one shader cache of macOS, which thousands of test shaders had filled to 3.5 GB, so that starting Metal took 115 ms instead of 10 to 15.** The runner now prevents both and checks the result.
 
-- **The same start for every program.** The runner waits for half a second, so that the GPU returns to its lowest clock. Then it works on one core for 50 ms, which lifts the clock of the CPU again, and starts the program. `--rest-device-only` leaves out the wait, but not the work, for programs that never use the GPU.
+- **The same start for every program.** The runner waits for half a second, so that the GPU returns to its lowest clock. Then it works on one core for 100 ms, which lifts the clock of the CPU again, and starts the program. `--rest-device-only` leaves out the wait, but not the work, for programs that never use the GPU.
 - **A shader cache for each program.** The two device programs of a domain lie in a folder like that of an app, `vela-gpu.app/Contents/MacOS/vela-gpu`, with an `Info.plist` that names an identifier made from their path. macOS then keeps their compiled shaders in a cache folder with that name. The report gives its size. For a cold start the runner deletes the folder `com.apple.metal` in it. It leaves `com.apple.metalfe`, the prepared standard library of Metal, because a shader that includes it would need another 600 ms that no user pays twice. The runner deletes nothing outside folders with such an identifier. The caches of a temporary build go with it, and those of a `--binaries` folder stay.
 - **The clock of every process.** After a program has ended, the runner reads its cycles and its CPU time from the kernel with [counters.py](../counters.py). The tables show the median clock of each program in GHz.
 
@@ -79,7 +79,7 @@ Two mistakes once spoiled a whole night of measurements here. **Only the device 
 python3 -B bench/gpu/run.py --clock --binaries .build/gpu --json .build/gpu-clock.json
 ```
 
-Run this first on a quiet Mac, always before a comparison with `--rest-device-only`. It starts the same short CPU program in turn with and without the wait, nine times each. The work is enough if the median clocks of both differ by at most 5%, before the start and in the program. It tries 50, 100 and 200 ms in this order and ends at the first length that is enough. Pass that length to the comparison with `--work-before`. If none is enough, it exits with 1. Then measure without `--rest-device-only`. A busy Mac keeps the clock up, so there this step proves nothing.
+Run this first on a quiet Mac, always before a comparison with `--rest-device-only`. It starts the same short CPU program in turn with and without the wait, nine times each. The work is enough if the median clocks of both differ by at most 5%, before the start and in the program. It tries 50, 100 and 200 ms in this order and ends at the first length that is enough. On a quiet M4 Pro, 50 ms left the clock at 3.0 GHz after the wait and 100 ms brought it to the same 4.0 GHz as without one. So 100 ms is the default. Pass another length to the comparison with `--work-before`. If none is enough, it exits with 1. Then measure without `--rest-device-only`. A busy Mac keeps the clock up, so there this step proves nothing.
 
 ### Limits
 
@@ -190,7 +190,7 @@ The question is whether a first run got longer by more than 10%, so the sign tes
 python3 -B bench/gpu/first_loop.py 50e20b7c . --json .build/loop.json
 ```
 
-In the default mode a loop can come before its shader is ready. This tool times the first loop of a process with two revisions in that mode and with the ordinary build of the new one. The three take turns in fresh processes that [start in the same way](#equal-starts). The compiled shaders are in the cache, as in every start of a program but the first. The [limits](#limits) and the one repeat are the same as in the comparison. The last column counts the processes whose loop ran on the GPU.
+In the default mode a loop can come before its shader is ready. This tool times the first loop of a process with two revisions in that mode and with the ordinary build of the new one. The three take turns in fresh processes that [start in the same way](#equal-starts). The compiled shaders are in the cache, as in every start of a program but the first. The [limits](#limits) and the one repeat are the same as in the comparison. It prints one table for that loop and one for the whole process, because a loop that prepares the input may already have waited for the shaders. The last column counts the processes whose measured loop ran on the GPU.
 
 ## Compare two revisions
 

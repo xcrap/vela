@@ -439,7 +439,7 @@ def clock_table(report):
                     continue
                 share = middles(runs, lambda run: (run.get("cpu") or {}).get("fast_share"))
                 ready, same = middles(runs, lambda run: run.get("ready_ghz")), same_code(runs)
-                cells = {name: f"{ghz:.2f}" + (f" ({share[name]:.0%})" if share[name] < 0.95 else "") for name, ghz in used.items()}
+                cells = {column(name): f"{ghz:.2f}" + (f" ({share[name]:.0%})" if share[name] < 0.95 else "") for name, ghz in used.items()}
                 names |= set(cells)
                 span = f"{min(ready.values()):.2f} to {max(ready.values()):.2f}" if ready else ""
                 rows.append(([title, row["size"], kind, span], cells, f"{same:.2f}" if same else ""))

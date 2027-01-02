@@ -154,7 +154,7 @@ def options_from(arguments):
     parser.add_argument("--cold", type=int, default=5, help="cold starts per device program")
     parser.add_argument("--rest-device-only", action="store_true",
                         help="start programs that never use the GPU without half a second of rest")
-    parser.add_argument("--work-before", type=int, default=50, metavar="MS",
+    parser.add_argument("--work-before", type=int, default=100, metavar="MS",
                         help="work on one core before every start, in milliseconds")
     parser.add_argument("--clock", action="store_true", help="find the shortest work that is enough, and measure nothing else")
     parser.add_argument("--binaries", type=Path, help="build here once and reuse the programs afterwards")

@@ -170,7 +170,7 @@ class Ready:
     of the last part shows whether that was enough.
     """
 
-    WARM = 0.05
+    WARM = 0.1
     LAST = 0.01
 
     def read(self):
