@@ -146,7 +146,7 @@ class Maps(unittest.TestCase):
         path = self.file("bounds", b"x" * (MIB + 5))
         for probe in self.probes:
             proc = self.run_probe("index", path, which=probe)
-            self.assertEqual((proc.returncode, proc.stderr), (70, b"index 1048581, length 1048581\n"))
+            self.assertEqual((proc.returncode, proc.stderr), (70, b"probe.vel:175:20 index 1048581, length 1048581\n"))
 
     def test_uses(self):
         data = random.Random(3).randbytes(2 * MIB + 12345) + b"needle at the end"
