@@ -155,9 +155,9 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
-    <article id="change-3003ca6" data-area="language">
-     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3003ca62b7e71cf783588ab303df5780b0a8655f">3003ca6 ↗</a></div>
-     <h4><a href="#change-3003ca6">Multiply matrices of f32 numbers up to 4.6 times as fast on the GPU</a></h4>
+    <article id="change-d218c8e" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/d218c8e8b4a21af56853f5262040236c5656c240">d218c8e ↗</a></div>
+     <h4><a href="#change-d218c8e">Multiply matrices of f32 numbers up to 4.6 times as fast on the GPU</a></h4>
      <p>GPU loops over integers already had a quick version that tests most things once at the start. Now loops with <code>f32</code> have one, too. On an M4 Pro, the GPU multiplied two matrices of 1,024 by 1,024 numbers in 5.0 instead of 23.1 ms, and a matrix of 2,048 by 2,048 with a vector in 0.20 instead of 0.41 ms. Loops that only add, scale or copy numbers take about as long as before.</p>
      <p>The results are still the same bits as on the CPU. If a loop compares or stores a value that is not a number, or meets a very small one, it goes back to the version that tests every step.</p><a href="../docs/gpu.html" class="under">Read how GPU loops keep their results exact <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
