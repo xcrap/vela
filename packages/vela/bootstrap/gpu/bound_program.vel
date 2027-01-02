@@ -773,4 +773,8 @@ fn strideAlone(a: u32[], mut out: u32[]) {
     for i in 0..out.len { out[i] = a[i * 3] }
 }
 
+fn lessALength(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[n - w.len + i] }
+}
+
 fn main() {}

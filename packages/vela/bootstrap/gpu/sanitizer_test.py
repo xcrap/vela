@@ -334,6 +334,19 @@ class Kernels(order_test.Generated):
         # No test has arrays that reach these.
         self.assertEqual(set(re.findall(r" > (\w+)ul\) return false;", source)), LIMITS)
         self.assertEqual(set(re.findall(r" \+ (\d+)ul > 2097152ul\)", source)), {"1048576"})
+        # No run takes 16777216 turns. So look for the limit of each inner loop
+        # outside of a branch that ends at a length or at an argument.
+        limited = {"len": 0, "wide": 0}
+        for name, text in re.findall(r"^static bool quick_(k\d+)\(.*?\n\{\n(.*?)^\}", source, re.M | re.S):
+            for line in re.findall(r"^    for \(.*", text, re.M):
+                found = re.search(r"\buint\((len)_(\w+)\)", line) or re.search(r"end\d+ = (?:vela_span\(\w+, )?(v)_(\w+)[,;]", line)
+                if not found:
+                    continue
+                kind = {"len": "len", "v": "wide"}[found[1]]
+                if f"const ulong {kind}_{found[2]} = " in text:
+                    self.assertIn(f"    if ({kind}_{found[2]} > 16777216ul) return false;", text, f"{names['vela_' + name]}: {line}")
+                    limited[kind] += 1
+        self.assertGreater(min(limited.values()), 0)
 
     def test_a_missing_check_is_noticed(self):
         path = self.work / "guarded.vel"

@@ -743,4 +743,148 @@ fn loopInFunction(a: u32[], n: u64, mut out: u32[]) {
     for i in 0..out.len { out[i] = a[climbed(i, n)] }
 }
 
+fn lengthTimesMuch(a: u32[], b: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i * (b.len * 1152921504606846976)] }
+}
+
+fn numberTimesMuch(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i * (n * 1152921504606846976)] }
+}
+
+fn sumTimesFour(a: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[(i + 4611686018427387901) * 4] }
+}
+
+fn productAndMore(a: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i * 8589934592 + 18446744047939747840] }
+}
+
+fn farInnerLoop(k: u64, mut out: u64[]) {
+    for i in 0..out.len {
+        t = 0
+        for j in k..k + 3 { t = t + j * 200 }
+        out[i] = t
+    }
+}
+
+fn changedAfterComparison(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x < a.len {
+            x = x + 3
+            t = t + a[x]
+        }
+        out[i] = t
+    }
+}
+
+fn changedLater(x: u64) -> u64 {
+    y = x & 3
+    if x > 50 { y = 100000 }
+    return 10 - y
+}
+
+fn functionThatChangesAName(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len { out[i] = a[changedLater(w[i])] }
+}
+
+fn countedThenCompared(w: u64[], mut out: u64[]) {
+    for i in 0..w.len {
+        t = 0
+        s = w[i]
+        for j in 0..4 {
+            if t < 5 {
+                t = t + 1000000
+                s = s + t * 5000
+            }
+        }
+        out[i] = s
+    }
+}
+
+fn changedBelowANumber(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..n { t = t + a[j] }
+        x = w[i]
+        if x < n {
+            x = x + 3
+            t = t + a[x]
+        }
+        out[i] = t
+    }
+}
+
+fn belowALoadedNumber(a: u32[], w: u64[], b: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = a[5]
+        x = w[i]
+        if x < b[i] & 7 { t = t * u32(3) + a[x] }
+        out[i] = t
+    }
+}
+
+fn sumBelowANumber(a: u32[], w: u64[], n: u64, p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..n { t = t + a[j] }
+        x = w[i]
+        if x + p < n { t = t * u32(3) + a[x + p] * u32(5) + a[x] }
+        out[i] = t
+    }
+}
+
+fn lessBelowANumber(a: u32[], w: u64[], n: u64, p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..n { t = t + a[j] }
+        x = w[i]
+        if x - p < n { t = t * u32(3) + a[x - p] * u32(5) + a[x] }
+        out[i] = t
+    }
+}
+
+fn productBelowANumber(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..n { t = t + a[j] }
+        x = w[i]
+        if x * 8 < n { t = t * u32(3) + a[x * 8] * u32(5) + a[x] }
+        out[i] = t
+    }
+}
+
+fn notAboveANumber(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..n { t = t + a[j] }
+        x = w[i]
+        if x <= n { t = t * u32(3) + a[x] }
+        if n >= x { t = t * u32(3) + a[x] }
+        if x > n {
+            t = t + u32(1)
+        } else {
+            t = t * u32(3) + a[x]
+        }
+        if n < x {
+            t = t + u32(2)
+        } else {
+            t = t * u32(3) + a[x]
+        }
+        out[i] = t
+    }
+}
+
+fn differenceInOrder(a: u32[], w: u64[], b: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = a[12]
+        x = w[i] & 15
+        y = (b[i] & 7) + 2
+        if y <= x { t = t * u32(3) + a[x - y] }
+        out[i] = t
+    }
+}
+
 fn main() {}
