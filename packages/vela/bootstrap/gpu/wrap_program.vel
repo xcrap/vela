@@ -581,4 +581,31 @@ fn afterLongLoop(a: u32[], w: u64[], mut out: u32[]) {
     }
 }
 
+// The first access asks for the bound 4294967301 - 4294967289. The second one
+// has the same only if u32(x) is at least 4294967289, but it may trap.
+fn narrowWithKnownBound(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        y = (x & 7) + 4294967289
+        t = a[4294967301 - y]
+        if x > 4294967288 { t = t + a[4294967301 - u64(u32(x))] }
+        out[i] = t
+    }
+}
+
+fn loadedThenUsed(a: u32[], b: u8[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = b[w[i]] & 15
+        out[i] = a[20 - x] + a[x + 5]
+    }
+}
+
+fn nearThenUsed(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = i64(w[i])
+        y = u64(x * i64(2) + i64(131072))
+        out[i] = a[y >> 15]
+    }
+}
+
 fn main() {}
