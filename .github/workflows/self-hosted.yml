@@ -142,15 +142,6 @@ jobs:
         run: |
           python3 -B tools/test_standalone.py
           python3 -B tools/test_install.py
-      # This Mac's virtual GPU lacks Apple7, so ordinary builds refuse it. The
-      # trial shows what it gets right. It comes last and has a limit of its
-      # own, because such a device may hang.
-      - name: Trial that cannot fail the job, run the device tests on a GPU that ordinary builds refuse
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          VELA_DRIVER: self-hosted
-        run: python3 -B packages/vela/bootstrap/gpu/suite.py --trial 180
 
   linux:
     strategy:

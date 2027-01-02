@@ -34,11 +34,11 @@ ROOT = Path(__file__).resolve().parents[4]
 LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
 # These take longest and start first, so that none of them is left to run alone.
 SLOW = ["edge_test.py", "failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
-# These say most about a device and start first in a trial.
-TELLING = ["divide_test.py", "constant_test.py", "helpers_test.py", "operand_test.py", "combine_test.py", "budget_test.py", "updates_test.py",
-           "numeric_test.py", "shader_test.py", "differential_test.py", "batch_test.py", "legality_test.py", "trap_test.py", "failure_test.py",
-           "matrix_test.py",
-           "worker_test.py", "plan_test.py", "bridge_test.py", "memory_test.py"]
+# The same for a trial. Starting a GPU program takes several times as long on
+# GitHub's virtual Mac, so the files with the most starts come first there.
+SLOW_IN_TRIAL = ["batch_test.py", "legality_test.py", "failure_test.py", "trap_test.py", "bridge_test.py", "shader_test.py",
+                 "updates_test.py", "constant_test.py", "memory_test.py", "divide_test.py", "combine_test.py", "operand_test.py",
+                 "particles_test.py", "numeric_test.py", "worker_test.py", "helpers_test.py", "plan_test.py", "differential_test.py"]
 # A trial has no time for these. They mostly keep the CPU busy, wait for the
 # default mode or repeat what a shorter test shows.
 LEFT_OUT = {
@@ -57,7 +57,7 @@ def every_file():
     """Find the files instead of listing them, so that a new one cannot be forgotten."""
     found = [*ROOT.glob("packages/vela/bootstrap/gpu/*_test.py"), *ROOT.glob("tools/darwin/gpu/*_test.py"),
              *ROOT.glob("examples/gpu/*/*_test.py")]
-    first = TELLING if metal.trial() else SLOW
+    first = SLOW_IN_TRIAL if metal.trial() else SLOW
     rank = {name: at for at, name in enumerate(first)}
     return [str(path.relative_to(ROOT)) for path in sorted(found, key=lambda path: (rank.get(path.name, len(first)), path))
             if (re.search("needs_device|uses_device", path.read_text()) if metal.trial() else path.name not in LAUNCHER)]
@@ -149,12 +149,19 @@ def run_one(file, report):
     return 0 if result.wasSuccessful() else 1
 
 
+def programs(group):
+    """What a file was running when it was stopped. A program that hangs is the one with the longest time."""
+    listed = subprocess.run(["ps", "-axo", "pgid=,etime=,command="], capture_output=True, text=True).stdout
+    found = [line.split(None, 1) for line in listed.splitlines()]
+    return "".join(f"was running: {text[:200]}\n" for owner, text in found if owner == str(group) and " --one " not in text)
+
+
 def launch(file, work, deadline):
     report = Path(work) / file.replace("/", "_")
     log = report.with_suffix(".log")
     began = time.monotonic()
     limit = min(LIMIT, deadline - began)
-    status = "not started"
+    status, left = "not started", ""
     if limit > 0:
         with log.open("wb") as out:
             # Stop the programs of a test as well, since they would keep the device.
@@ -164,9 +171,10 @@ def launch(file, work, deadline):
                 status = running.wait(limit)
             except subprocess.TimeoutExpired:
                 status = f"no end after {limit:.0f} s"
+                left = "\n" + programs(running.pid)
                 os.killpg(running.pid, signal.SIGKILL) if metal.trial() else running.kill()
     counts = json.loads(report.read_text()) if report.exists() else None
-    return status, log.read_text(errors="replace") if log.exists() else "", counts, time.monotonic() - began
+    return status, (log.read_text(errors="replace") if log.exists() else "") + left, counts, time.monotonic() - began
 
 
 def print_times(counts):

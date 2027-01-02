@@ -1,0 +1,40 @@
+name: GPU trial
+run-name: GPU trial of ${{ github.event.workflow_run.head_sha || github.sha }}
+
+# GitHub's Macs have a virtual GPU without Apple7, which ordinary builds refuse.
+# The trial shows what it gets right. It is a workflow of its own because Macs
+# are scarce. A job that waits 15 minutes for one is cancelled and fails its
+# run, so the trial starts when the others are done and cannot fail theirs.
+on:
+  workflow_run:
+    workflows: [Standalone Vela]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    # One Mac at most. Of several commits that wait, the newest gets its turn.
+    concurrency:
+      group: gpu-trial
+      cancel-in-progress: false
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      VELA_DRIVER: self-hosted
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Build the compiler, the GPU planner and the bridge
+        run: ./vela build examples/gpu/matrix/main.vel --with-gpu -o "$RUNNER_TEMP/matrix"
+      # The device may hang, so the limit stays below that of the job.
+      - name: Run the device tests on a GPU that ordinary builds refuse
+        continue-on-error: true
+        run: python3 -B packages/vela/bootstrap/gpu/suite.py --trial 600
