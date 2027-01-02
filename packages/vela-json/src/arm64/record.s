@@ -91,6 +91,15 @@
     record_classes 111, 116
     .quad 0x0400000065757274, 0xffffffff
     record_classes 117, 256
+
+// How far before the end of the text the last block starts at the latest. Do
+// not make this less than 128. A block has 64 bytes, so every listed offset
+// then lies more than 64 bytes before the end, and the second pass may load up
+// to 64 bytes from it. record_blank relies on that: it passes control bytes
+// and only stops behind the next listed offset, so its last load of eight
+// bytes may start right there.
+.set .Njson_record_TAIL, 128
+
 // Zero for whitespace , ] } and the quote that a string starts with.
 .Njson_record_inside:
     .byte 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1
@@ -332,7 +341,7 @@
     stp x9, x10, [x29, #160]
     stp x11, xzr, [x29, #176]
     str xzr, [x29, #296]
-    sub x9, x8, #128
+    sub x9, x8, #.Njson_record_TAIL
     stp x1, x9, [x29, #192]
 
     // Mix the bytes of each name as a lookup does, into the value slots.

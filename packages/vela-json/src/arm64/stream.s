@@ -105,6 +105,14 @@
     .byte 0, 0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .zero 128
 
+// Bytes of space behind the copy of the last bytes. Do not make this less
+// than 64. The last block is classified whole, up to 63 bytes behind the
+// text, and a number is read up to 40 bytes behind it. The first space also
+// ends the loop over the escapes of a string that the text cuts off. With a
+// backslash and a letter there instead, that loop would never end. The four
+// stores of the copy write 64 to 128 bytes.
+.set .Njson_stream_SPACES, 128
+
 .text
 .p2align 4
 
@@ -682,6 +690,12 @@
 // The list is empty, so the first stream_ready does that and sets the
 // constants. Directly after a value a separator has no offset of its own,
 // except at the end of the document.
+//
+// That exception is a second safeguard. Only .Njson_stream_end comes here
+// with position 4 and no container, and then at least six tokens follow the
+// document: stream_ready promised more than eight, and no path takes more
+// than three up to a closing bracket. Without the exception the first of them
+// could have no offset, and .Njson_stream_end would refuse the next one.
 .Njson_stream_begin:
     str x10, [x29, #8712]
     str x15, [x29, #8720]
@@ -1108,6 +1122,11 @@
 // x10 = opening quote, x12 = first special byte, w14 = that byte. Return
 // with the closing quote in x12 and 34 in w14, or any other w14 if the
 // body has to look at the string. Change x11 to x17, v0 to v3.
+//
+// A string that the end of the text cuts off has no closing quote. Then the
+// loop takes the first of the equal offsets behind the copy, and the space
+// there ends it, being neither a quote nor a backslash. Nothing else would:
+// a refill only appends the same offset again. See .Njson_stream_SPACES.
 .Njson_stream_escapes:
     str x30, [x29, #144]
 1:  cmp w14, #92
@@ -1373,8 +1392,8 @@
     sturb w12, [x16, #-1]
 7:  stp q4, q4, [x16]
     stp q4, q4, [x16, #32]
-    stp q4, q4, [x16, #64]
-    stp q4, q4, [x16, #96]
+    stp q4, q4, [x16, #.Njson_stream_SPACES - 64]
+    stp q4, q4, [x16, #.Njson_stream_SPACES - 32]
     sub x15, x14, #1
     and x15, x15, #-64
     add x15, x15, x10
