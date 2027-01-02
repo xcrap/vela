@@ -296,9 +296,9 @@ class Tables(Workers):
 
     def test_every_rival_has_a_ratio_and_a_verdict(self):
         text = report.render(self.report(*self.rows))
-        self.assertIn("| matrix/fill |    8 |          20 |  0.5 L |       0.5 L |", text)
-        self.assertIn("| matrix/fill |   32 |          20 |    3 W |       0.5 L | not run |", text)
-        self.assertIn("- rust-1 best in matrix/fill is by", text)
+        self.assertIn("| matrix/fill |    8 |          20 |  0.5 L |      0.5 L |", text)
+        self.assertIn("| matrix/fill |   32 |          20 |    3 W |      0.5 L | not run |", text)
+        self.assertIn("- rust-1 alt in matrix/fill is by", text)
         self.assertIn("- blood in matrix/fill at 32 was not run: takes an hour", text)
         self.assertIn(report.RULE, text)
         self.assertRegex(text, r"\| matrix/fill \|\s+never \|\s+16 \|\s+never \|\n")

@@ -22,7 +22,7 @@ Each domain folder (`matrix`, `image`, `particles`) holds one program per langua
 Optional keys:
 
 - `"large": [4096]` lists sizes at which the work takes seconds on a CPU. They are measured only as complete processes, to answer whether the device can outweigh its start-up.
-- `"cpu_reference": {"rust": "NAME", "vela": "NAME"}` also runs the workload `NAME` of those programs, which must give the same checksum. Use it when a CPU program can do the same work in a better order than the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too. The tables call it `rust-1 best`.
+- `"cpu_reference": {"rust": "NAME", "vela": "NAME"}` also runs the workload `NAME` of those programs, which must give the same checksum. Use it when a CPU program can do the same work faster in another way than with the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too. The tables show both and call the second one `rust-1 alt`, since it can also be the slower one, as for the counters of an image in one color.
 - `"metal_modes": ["batch"]` adds a second Metal run that passes the mode as a fourth argument, for a different way to submit the same work, such as all steps in one command buffer.
 - `"omit": {"2048": {"rust": "reason"}}` leaves a program out at one size. The tables say `not run` and print the reason. Use it only for a plain loop whose better order is measured at that size.
 
