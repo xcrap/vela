@@ -1333,7 +1333,7 @@ fn main() {
         for value in (0.0, -0.0):
             body = "\n".join(load(0, bits(5.0)) + load(1, bits(value))) + divide
             self.assertTrue(guard in self.execute(body, status=70))
-        custom = (b"vc_nonzero2:\n    cbz x2, vc_trap\n    ret",
+        custom = (b"vc_nonzero2:\n    cbz x2, .Kzero_divisor\n    ret",
                   b"vc_nonzero2:\n    mov x0, #42\n    b .Kexit")
         for divisor in (3.0, -7.0, 5e-324, float("inf"), float("nan")):
             pre = ["stp x29, x30, [sp, #-16]!", "mov x9, #0", "cmp x9, #1"]
