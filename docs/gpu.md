@@ -57,9 +57,9 @@ The program prints the same number with and without the flag.
 The trace on standard error has one line for the loop that fills `pixels`, one for `premultiply` and a summary. The times differ between runs.
 
 ```text
-vela-gpu: dispatch kernel=vela_k1 place=main n=1000000 gpu_ns=43583 wall_ns=5829083 zero_copy=1 copied_bytes=0
-vela-gpu: dispatch kernel=vela_k0 place=premultiply n=1000000 gpu_ns=81750 wall_ns=2037292 zero_copy=2 copied_bytes=0
-vela-gpu: summary device=Apple_M4_Pro dispatches=2 fallbacks=0 setup_ns=150404291
+vela-gpu: dispatch kernel=vela_k1 place=main n=1000000 gpu_ns=261749 wall_ns=2977958 zero_copy=1 copied_bytes=0
+vela-gpu: dispatch kernel=vela_k0 place=premultiply n=1000000 gpu_ns=62041 wall_ns=377791 zero_copy=2 copied_bytes=0
+vela-gpu: summary device=Apple_M4_Pro dispatches=2 fallbacks=0 setup_ns=59918708
 ```
 
 The last loop stays on the CPU, because every step needs the sum of the step before.
