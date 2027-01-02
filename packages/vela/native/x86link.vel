@@ -489,8 +489,11 @@ fn resume(next: u64, mut out: u8[], at: u64) -> u64 {
 // call handles tagged views, controls, mixed whitespace and short tails.
 fn skipToken(next: u64, mut out: u8[], at: u64) -> u64 {
     tagged = x86.op(mut out, at, 0x4885db0f88)
-    end = x86.op(mut out, tagged+4, 0x483b73f80f83)
-    space = x86.op(mut out, end+4, 0x803c332076)
+    // At or beyond the end, skip returns the original offset. Reuse
+    // the token exit without calling the scanner or loading a byte.
+    end = x86.op(mut out, tagged+4, 0x483b73f873)
+    space = x86.op(mut out, end+1, 0x803c332076)
+    out[end] = space-end
     p = x86.op(mut out, space+1, 0x4889f3)
     p = resume(next, mut out, p)
     out[space] = p-space-1
@@ -516,7 +519,6 @@ fn skipToken(next: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, mixed+1, 0x4889ceeb)
     p = x86.put(mut out, p, 1, space-p)
     x86control.rel(mut out, tagged, p)
-    x86control.rel(mut out, end, p)
     out[other] = p-other-1
     out[tail] = p-tail-1
     out[all] = p-all-1
