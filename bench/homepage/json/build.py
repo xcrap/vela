@@ -32,6 +32,30 @@ def build_vela(out, root=ROOT, name="vela-transform"):
     streams.run(["./vela", "build", out / "transform.vel", "-o", out / name], root, VELA_DRIVER="self-hosted")
 
 
+def utf8_each(text):
+    """Let transform.vel check the UTF-8 of the whole document in every round.
+
+    readFile checks it once, and the timing leaves that part out. scan.utf8 reads
+    a borrowed view, so no round copies the document.
+    """
+    for old, new in (("import json\n", "import json\nimport scan\n"),
+                     ("    doc = readFile(arg(2))?\n", "    doc = readFile(arg(2))?\n    source = scan.asBytes(doc)?\n"),
+                     ("        clear(mut out)\n", "        clear(mut out)\n"
+                      '        if !scan.utf8(source, 0, source.len) { fail("invalid UTF-8") }\n')):
+        if text.count(old) != 1:
+            raise ValueError(f"expected one {old!r}")
+        text = text.replace(old, new)
+    return text
+
+
+def build_control(out):
+    """Build the Vela program with this check, for `run.py --also`."""
+    source = out / "transform-utf8.vel"
+    source.write_text(utf8_each((HERE / "transform.vel").read_text()))
+    streams.run(["./vela", "check", source, "--json"], ROOT, VELA_DRIVER="self-hosted")
+    streams.run(["./vela", "build", source, "-o", out / "vela-transform-utf8"], ROOT, VELA_DRIVER="self-hosted")
+
+
 def build_others(out, pinned):
     """Use simdjson.h and simdjson.cpp from a directory made by streams/build.py."""
     for name in ("simdjson.h", "simdjson.cpp", "citm_catalog.json"):
@@ -50,9 +74,13 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("pinned", type=Path, help="a finished streams/build.py directory")
     parser.add_argument("--vela-only", action="store_true")
+    parser.add_argument("--control", action="store_true", help="build only vela-transform-utf8, which checks UTF-8 in every round")
     args = parser.parse_args()
     directory = args.out.resolve()
     directory.mkdir(parents=True, exist_ok=True)
+    if args.control:
+        build_control(directory)
+        raise SystemExit
     if not args.vela_only:
         build_others(directory, args.pinned.resolve())
     build_vela(directory)

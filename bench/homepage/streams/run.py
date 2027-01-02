@@ -24,6 +24,7 @@ import corpora
 
 sys.path.append(str(ROOT / "bench"))
 import counters
+from latin import orders, schedule
 import lock
 
 ROWS = {"gsoc-2018.json": 20, "canada.json": 20, "citm_catalog.json": 30}
@@ -86,32 +87,6 @@ def expected(raw, passes, hashing=True):
         n = count * passes & MASK
         parts.append(f"{name}={n}" if i < 10 else f"{name}={n:016x}")
     return (" ".join(parts) + "\n").encode()
-
-
-def orders(labels, rounds):
-    # A balanced Latin square. Over four trials each implementation comes
-    # first once and follows every other implementation exactly once. An odd
-    # number of labels needs the mirrored square as well.
-    n = len(labels)
-    row = [(i + 1) // 2 if i % 2 else (n - i // 2) % n for i in range(n)]
-    cycle = [[labels[(i + r) % n] for i in row] for r in range(n)]
-    if n % 2:
-        cycle += [turn[::-1] for turn in cycle]
-    if n < 2 or rounds <= 0 or rounds % len(cycle):
-        raise ValueError("use complete order cycles")
-    return [list(turn) for _ in range(rounds // len(cycle)) for turn in cycle]
-
-
-def schedule(labels, turns):
-    """Return one order of the programs for each turn.
-
-    Take the rows of a Latin square in turn, evenly spaced if there are more
-    rows than turns. With as many turns as rows, every program runs equally
-    often in every place.
-    """
-    square = orders(labels, len(labels) * (1 + len(labels) % 2))
-    step = max(1, len(square) / turns)
-    return [square[int(turn * step) % len(square)] for turn in range(turns)]
 
 
 def execute(command, expected_output, timed):
@@ -191,7 +166,8 @@ def sweep(report, cells, turns, save, whole=None):
     """Measure {file: {program: (command, expected output)}} into a report.
 
     All programs of one file run back to back under one lock, in an order that
-    changes from turn to turn, so a busy machine slows them alike. The report,
+    changes from turn to turn, so a busy machine slows them alike. Each of them
+    first runs once on every file without being counted. The report,
     or the whole that it is a part of, is saved after every step from the
     second turn on and keeps each sample.
     """
@@ -200,6 +176,9 @@ def sweep(report, cells, turns, save, whole=None):
     rows = report["rows"]
     samples = {file: {name: {key: [] for key in counters.KEYS} for name in labels} for file in cells}
     loads, starts = {file: [] for file in cells}, {file: [] for file in cells}
+    for command in lock.turns([command for programs in cells.values() for command in programs.values()]):
+        execute(*command, False)
+    report["uncounted_runs"] = 1
     for turn, file in lock.turns([(turn, file) for turn in range(turns) for file in cells]):
         loads[file].append(os.getloadavg()[0])
         starts[file].append(now())

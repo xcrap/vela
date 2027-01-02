@@ -23,6 +23,7 @@ from build import FLAGS, HERE, ROOT, streams
 
 sys.path.insert(0, str(ROOT / "bench"))
 import counters
+import latin
 import lock
 
 spec = importlib.util.spec_from_file_location("native_run", ROOT / "bench/run.py")
@@ -90,10 +91,8 @@ def child_cpu(command):
 def measure(table, want, rounds, turns):
     """CPU time of one case, for systems without process cycle counters."""
     samples = {name: {"cpu_ns": []} for name in table}
-    names = list(table)
-    for turn in range(turns):
-        order = names[turn % len(names):] + names[:turn % len(names)]
-        for name in order if turn % 2 else order[::-1]:
+    for order in latin.complete(list(table), turns):
+        for name in order:
             # Release the lock between programs, other work may be waiting.
             with lock.exclusive():
                 pair = [child_cpu([*table[name], str(n)]) for n in (1, rounds + 1)]
@@ -107,17 +106,16 @@ def measure(table, want, rounds, turns):
 def measure_cases(work, turns, notes=None):
     """Measure {case: (commands, expected output)} in one schedule.
 
+    Each case gets at least this many turns, filled up to complete cycles of a
+    balanced order. Cases with more programs can need more turns than others.
     Add the start and the load average of every sample to notes, if given.
     """
     samples = {case: {name: {"cycles": [], "instructions": [], "cpu_ns": []} for name in table}
                for case, (table, _) in work.items()}
     rounds = {}
-    order = []
-    for turn in range(turns):
-        for case, (table, _) in work.items():
-            names = list(table)
-            names = names[turn % len(names):] + names[:turn % len(names)]
-            order += [(case, name) for name in (names if turn % 2 else names[::-1])]
+    plan = {case: latin.complete(list(table), turns) for case, (table, _) in work.items()}
+    order = [(case, name) for turn in range(max(map(len, plan.values()))) for case, rows in plan.items()
+             if turn < len(rows) for name in rows[turn]]
     while order:
         # Hold the lock for a few seconds at most, other work may be waiting.
         pairs = []
@@ -177,7 +175,8 @@ def report(case, size, samples):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=Path, help="a finished build.py directory")
-    parser.add_argument("--turns", type=int, default=0, help="measured turns, at least 10 for a verdict")
+    parser.add_argument("--turns", type=int, default=0, help="least number of measured turns, 10 or more for a verdict. "
+                        "Each case gets as many more as a balanced order of its programs needs")
     parser.add_argument("--mib", type=int, default=DEFAULT_MIB, help="Linux target MiB per sample before rounding to 4..400 extra rounds")
     parser.add_argument("--case", action="append", help="only cases containing this text")
     parser.add_argument("--also", action="append", default=[], metavar="NAME=BINARY", help="another Vela build")
@@ -211,13 +210,13 @@ if __name__ == "__main__":
             for name, (program, *_) in table.items():
                 result["binaries_sha256"][name] = streams.digest(Path(program))
             samples = measure(table, want, count, args.turns)
-            result["cases"][case] = {"bytes": size, "rounds": count, "samples": samples,
+            result["cases"][case] = {"bytes": size, "rounds": count, "samples": samples, "order": latin.complete(list(table), args.turns),
                                      "summary": report(case, size, samples), "input_sha256": streams.digest(path),
                                      "output_sha256": hashlib.sha256(want).hexdigest()}
     notes = {}
     measured, rounds = measure_cases(work, args.turns, notes) if args.turns and counters.available else ({}, {})
     for case, samples in measured.items():
-        result["cases"][case] = {"bytes": sizes[case], "samples": samples,
+        result["cases"][case] = {"bytes": sizes[case], "samples": samples, "order": latin.complete(list(samples), args.turns),
                                  "rounds": {name: rounds[case, name] for name in samples}, "notes": notes[case],
                                  "input_sha256": streams.digest(Path(work[case][0]["vela"][2])),
                                  "summary": report(case, sizes[case], samples)}

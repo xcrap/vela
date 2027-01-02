@@ -526,10 +526,11 @@ class Controls(unittest.TestCase):
             (out / "a.json").write_text('["text"]')
             for name in ("vela-json", "blood-json", "blood-kernel", "vela-parse"):
                 (out / name).write_text(name)
-            seen = []
+            seen, uncounted = [], []
 
             def execute(command, want, timed):
-                seen.append((Path(command[0]).name, want))
+                self.assertTrue(timed or not seen)
+                (seen if timed else uncounted).append((Path(command[0]).name, want))
                 return sample
 
             names = ["vela", "blood", "blood-kernel", "vela-parse"]
@@ -546,6 +547,9 @@ class Controls(unittest.TestCase):
             self.assertRegex(row["started"][2], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
             self.assertEqual(report["hashing"], {name: name != "vela-parse" for name in names})
             self.assertEqual(len(seen), 12)
+            # Each program runs once before the first counted sample.
+            self.assertEqual([name for name, _ in uncounted], ["vela-json", "blood-json", "blood-kernel", "vela-parse"])
+            self.assertEqual(report["uncounted_runs"], 1)
             self.assertNotEqual(seen[0][0], seen[4][0])
             plain, parse = (run.expected(b'["text"]', 2, hashing) for hashing in (True, False))
             self.assertTrue(all(want == (parse if name == "vela-parse" else plain) for name, want in seen))

@@ -57,12 +57,48 @@ class TransformClock(unittest.TestCase):
 
         notes = {}
         with patch.object(run.counters, "measure", measure):
-            samples, rounds = run.measure_cases({"quote": ({"vela": ["v"], "rust": ["r"]}, b"ok")}, 3, notes)
+            samples, rounds = run.measure_cases({"quote": ({"vela": ["v"], "rust": ["r"]}, b"ok")}, 4, notes)
         self.assertEqual(rounds["quote", "vela"], 100)
         for name in ("vela", "rust"):
-            self.assertEqual(samples["quote"][name]["cpu_ns"], [1, 1, 1])
-            self.assertEqual([len(notes["quote"][name][key]) for key in ("started", "load_1m")], [3, 3])
+            self.assertEqual(samples["quote"][name]["cpu_ns"], [1, 1, 1, 1])
+            self.assertEqual([len(notes["quote"][name][key]) for key in ("started", "load_1m")], [4, 4])
             self.assertRegex(notes["quote"][name]["started"][0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def started(self, names, turns, mac):
+        """The order in which the harness really starts the programs of one case, as complete turns."""
+        seen = []
+
+        def measure(command):
+            if command[-1] == "1":
+                seen.append(command[0])
+            n = int(command[-1])
+            return 0, b"ok", b"", {"cycles": 1000000 * n, "instructions": n, "cpu_ns": n}
+
+        table = {name: [name] for name in names}
+        with patch.object(run.counters, "measure", measure), patch.object(run, "child_cpu", measure):
+            if mac:
+                with patch.object(run, "CYCLES", 1000):
+                    run.measure_cases({"case": (table, b"ok")}, turns)
+                # The first sample of a program follows its calibration, which also starts it with one round.
+                seen = [name for i, name in enumerate(seen) if i >= 2 * len(names) or i % 2]
+            else:
+                run.measure(table, b"ok", 4, turns)
+        return [seen[i:i + len(names)] for i in range(0, len(seen), len(names))]
+
+    def test_balanced_order(self):
+        """Every program comes first equally often, and equally often right after every other one."""
+        for mac in (True, False):
+            for mode, count in (("quote", 20), ("filter", 28), ("minify", 24)):
+                names = list(run.PROGRAMS[mode])
+                turns = self.started(names, 20, mac)
+                self.assertEqual(len(turns), count, mode)
+                self.assertTrue(all(sorted(turn) == sorted(names) for turn in turns))
+                for place in zip(*turns):
+                    self.assertEqual({place.count(name) for name in names}, {count // len(names)}, mode)
+                after = [pair for turn in turns for pair in zip(turn, turn[1:])]
+                self.assertEqual(len({after.count((a, b)) for a in names for b in names if a != b}), 1, mode)
+        # With one more Vela program, filter has eight and minify seven.
+        self.assertEqual([len(run.latin.complete(list(range(n)), 24)) for n in (8, 7)], [24, 28])
 
     def test_keep_mac_counters(self):
         values = {"cycles": [15, 25], "instructions": [30, 50], "cpu_ns": [50, 70]}

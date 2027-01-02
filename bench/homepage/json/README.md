@@ -28,6 +28,10 @@ multi-byte text, strings of 0 to 16 bytes, a mixture, and one string of 4 MB.
   [documented](../../../packages/vela-json/README.md), while the other
   libraries write `\n` for a newline, so their bytes differ.
 
+`build.py DIR STREAMS --control` builds `vela-transform-utf8`, a control that
+also checks the UTF-8 of the whole document in every round. Add it to a run with
+`--also "vela utf8=DIR/vela-transform-utf8"`.
+
 ## What is timed
 
 The [runner](run.py) takes the counters of whole processes. The clock of a
