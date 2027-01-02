@@ -867,7 +867,7 @@ vc_reset_dict:
 
 vc_pop:
     ldr x1, [x0]
-    cbz x1, vc_trap
+    cbz x1, .Kpop_empty
     sub x1, x1, #1
     str x1, [x0]
     ldr x2, [x0, #16]
@@ -876,7 +876,7 @@ vc_pop:
     ret
 vc_pop_byte:
     ldr x1, [x0]
-    cbz x1, vc_trap
+    cbz x1, .Kpop_empty
     sub x1, x1, #1
     str x1, [x0]
     ldr x0, [x0, #16]
@@ -894,7 +894,16 @@ vc_pop_byte:
 .Kalloc_msg:
     .ascii "allocation failed"
 .Kalloc_msg_end:
+.p2align 3
+    .quad .Kpop_msg_end - .Kpop_msg
+.Kpop_msg:
+    .ascii "cannot pop an empty vector"
+.Kpop_msg_end:
 .text
+.Kpop_empty:
+    adrp x1, .Kpop_msg
+    add x1, x1, :lo12:.Kpop_msg
+    b .Kdiagnostic
 .Kdict_bounds:
     adrp x1, .Kdict_msg
     add x1, x1, :lo12:.Kdict_msg

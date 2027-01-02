@@ -36,7 +36,7 @@ fields and returning a record list are unsupported. See
 
 ## Checked operations
 
-- `push(mut v, x)` appends one element. `pop(mut v)` removes the last element and returns it as a `u64`. Check `v.len > 0` before popping if the vector might be empty.
+- `push(mut v, x)` appends one element. `pop(mut v)` removes the last element and returns it as a `u64`. Check `v.len > 0` before popping if the vector might be empty. Popping an empty vector stops a standalone program with `cannot pop an empty vector`.
 - Indexes start at zero and must be less than `v.len`. Reading and writing use `v[i]` and `v[i] = x`. Byte writes and appends require values from 0 to 255. An invalid constant is diagnosed when the compiler can prove the error. A failed runtime check or allocation exits with status 70.
 - `for x in v` borrows the vector for reading. `for mut x in v` gives exclusive access through the current element. Both prevent resizing during iteration.
 - Parameters of type `vector` and `byteVector` borrow the collection. Mark both sides of a mutable borrow with `mut`. Use `next = move v` in the declaring block to transfer ownership. The original name becomes invalid. Scope exit and early return free the current allocation once.

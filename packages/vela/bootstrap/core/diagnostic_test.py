@@ -262,6 +262,14 @@ fn main() {
         self.entry.write_text("fn main() {\n    v = byteVector()\n    print(v[0])\n}")
         self.assertEqual(self.vela("run", status=70).stderr, "main.vel:3:13 index 0, length 0\n")
 
+    def test_empty_pop_explains_the_failure(self):
+        for constructor in ("vector()", "byteVector()", "stringVector()", "vector(Row)"):
+            with self.subTest(constructor=constructor):
+                self.entry.write_text("struct Row { n: u64 }\nfn main() {\n"
+                                      f"  rows = {constructor}\n  row = pop(mut rows)\n}}\n")
+                self.assertEqual(self.vela("run", status=70).stderr,
+                                 "cannot pop an empty vector\n")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
