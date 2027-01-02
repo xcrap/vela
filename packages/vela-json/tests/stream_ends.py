@@ -1,0 +1,139 @@
+"""Check the copy in which the json.stream kernel reads the end of a text.
+
+The kernel copies up to 512 bytes at the end of a text into its frame and
+puts space behind them. That space must not complete a token which the text
+cuts off, and nothing else may follow from it: a caller sees the same result,
+cursor, state words and columns as from the portable Vela body. differential.py
+compares the two, with each text against a protected page on either side, and
+Python's parser confirms the verdicts.
+"""
+import json
+import os
+from pathlib import Path
+import random
+import sys
+import tempfile
+import unittest
+
+from differential import Probe, build
+from stream_test import events
+
+ROOT = Path(__file__).resolve().parents[3]
+SHORT, COPY = 176, 512  # a rest that is copied at once, and the longest copy
+COLUMNS = ((600, 600, 600), (16, 16, 8), (2, 2, 1))
+# Every kind of token, in both containers.
+SAMPLES = (b"[]", b"{}", b"[0.1]", b'{"lat":52.520008,"lon":-13.404954}', b'[true,false,null,"s",{"k":[1,-2.5e3,[]]}]',
+           b'{"id":17,"price":19.99,"tags":["a\\n","\\u00e9\\ud83d\\ude00",""],"ok":true}', b"[[1.5,2.5],[3.5,4.5],[5.5,6.5]]",
+           b"[[1.5,2.5,3.5],[4.5,5.5,6.5],[7.5,8.5,9.5]]", b"[1, 2, 3.25, 4.5, 6e7]", b' { "a" : [ 1 , 2 ] , "b" : { } } ',
+           b"[12345678901234567890123,0.30000000000000004441,1e400]", b"3.25", b'"text"', b"null", b"\n\t[\r\n1\n]\n")
+
+
+class StreamEnds(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if sys.platform != "darwin" or os.uname().machine != "arm64":
+            raise unittest.SkipTest("the kernels need Apple Silicon")
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.probe = Probe(*build(ROOT, work.name))
+
+    def compare(self, docs, more=0, columns=COLUMNS):
+        """Run each text as text and as bytes, in turns against the page in
+        front and behind, and return the results of the kernel."""
+        docs, results = list(docs), []
+        for name, size in (("stream", 16), ("portableStreamBytes", 17)):
+            cases = [(doc, mode, some) for i, doc in enumerate(docs) for mode, some in ((0, columns[i % len(columns)]), (1 + i % 2, columns[0]))]
+            requests = [self.probe.request(name, doc, [0] * 14 + [more, 0] + [0] * (size - 16), *some, mode=mode, salt=i * 0x9E3779B97F4A7C15 % (1 << 64), counts={1: 0, 2: 0, 3: 0})
+                        for i, (doc, mode, some) in enumerate(cases)]
+            for (doc, mode, some), (kernel, portable, reason) in zip(cases, self.probe.call(requests), strict=True):
+                self.assertFalse(reason, (name, doc, mode, some, reason))
+                self.assertEqual(kernel[:3], portable[:3], (name, doc, mode, some))
+                if name == "stream" and mode:
+                    results.append(kernel[1])
+        return results
+
+    def verdicts(self, docs):
+        docs = list(docs)
+        for doc, result in zip(docs, self.compare(docs), strict=True):
+            # Python would take some texts with a zero byte for UTF-16.
+            self.assertEqual(result, int(b"\0" not in doc and events(doc) != "0"), doc)
+
+    def test_every_cut(self):
+        """Each text cut after every byte, alone and behind other values."""
+        for head in b"", b"[" + b"7," * 40, b"[" + b'"a long string in front",' * 9, b"[" + b"1.5," * 200:
+            tail = b"]" if head else b""
+            whole = [head + s + tail for s in SAMPLES]
+            self.verdicts(doc[:n] for doc in whole for n in range(len(head), len(doc) + 1))
+
+    def test_cut_tokens(self):
+        """Space behind a cut token does not make it whole."""
+        cut = [b"-", b"1.", b"1e", b"1e+", b"1.5e-", b"t", b"tru", b"fals", b"nul", b'"', b'"ab', b'"a\\', b'"\\u', b'"\\u12', b'"\\u123', b'"\\ud83d', b'"\\ud83d\\', b'"\\ud83d\\ude0', b"00", b"01", b"+1", b".5", b"\0", b"1\0", b"\x0b"]
+        whole = [b"12", b"0", b"-0", b"1.5", b"1e5", b"true", b"false", b"null", b'"ab"', b'"\\u1234"', b"[]", b"{}"]
+        frames = [b"", b"[", b"[1,", b'{"k":', b'{"k":1,"l":[[', b"[" + b"3.25," * 60]
+        for end in b"", b" ", b"]", b" ]", b"}", b",", b"\n":
+            self.verdicts(frame + token + end for frame in frames for token in cut + whole)
+
+    def test_windows_with_more_text(self):
+        """A cut token asks for more where the body does."""
+        seen = set()
+        for head in b"", b"[" + b"7," * 40, b"[" + b"1.5," * 200:
+            docs = [(head + s)[:n] for s in SAMPLES for n in range(len(head), len(head + s) + 1)]
+            # A window may also end right behind the document.
+            docs += [head + s + b"]" + end for s in SAMPLES for end in (b"", b" ", b"\n" * 300, b"1")]
+            seen |= set(self.compare(docs, more=1))
+        self.assertEqual(seen, {0, 3})
+
+    def test_every_length(self):
+        """Every length up to a few blocks behind the longest copy, and each
+        number of bytes that the copy may start with."""
+        rng = random.Random(1)
+        tokens = [b"1", b"-22.5", b"0.1", b'"s"', b'"a longer string with \\" in it"', b"true", b"[]", b'{"k":1}', b"1.25", b"13.404954", b"[1.5,2.5]", b"6e7"]
+        docs = []
+        for size in range(2, 2 * COPY + 2 * SHORT):
+            items, used = [], 1
+            while True:
+                item = rng.choice(tokens)
+                if used + len(item) + 1 > size:
+                    break
+                items.append(item)
+                used += len(item) + 1
+            doc = b"[" + b",".join(items) + b"]"
+            # The missing bytes as space at the front, inside or at the end.
+            gap = b" " * (size - len(doc))
+            docs += [gap + doc, doc + gap, doc[:-1] + gap + b"]"]
+        self.assertEqual({len(doc) for doc in docs}, set(range(2, 2 * COPY + 2 * SHORT)))
+        self.verdicts(docs)
+
+    def test_bytes_behind_the_text(self):
+        """A byte that is changed close to the end."""
+        docs = []
+        for s in SAMPLES:
+            for at in range(max(0, len(s) - 24), len(s)):
+                docs += [s[:at] + bytes([c]) + s[at + 1:] for c in b"\0\x1f \"\\,:[]{}019-+.eEtnx\x7f"]
+        self.verdicts(docs)
+
+    def test_distance_from_a_comma(self):
+        """The kernel remembers how far numbers stand from their comma. The
+        pair conversion refuses a distance that reaches in front of a number,
+        so these texts only compare results. A distance longer than the stack
+        would read outside it, but the texts of the probe are too short."""
+        docs = []
+        for gap in (1, 2, 31, 32, 64, 500, 513, 5000, 20000):
+            space = b" " * gap
+            for count in (1, 2, 9, 40):
+                for end in (b"[1.5,2.5],[3.5,4.5]]", b"1.5,2.5]", b"[[1.5,2.5,3.5],[4.5,5.5,6.5]]]", b"1.5," + space + b"2.5]"):
+                    docs.append(b"[" + (b"1.5," + space) * count + end)
+                    docs.append(b"[" + b"[1.5," * 1 + space + b"2.5]," + (b"[1.5," + space + b"2.5],") * count + end)
+        self.verdicts(doc for doc in docs if len(doc) < 60000)
+
+    def test_values_of_numbers(self):
+        """The copy may not change a bit of a number next to the end."""
+        rng = random.Random(2)
+        for _ in range(3):
+            values = [rng.choice((rng.uniform(-1e3, 1e3), rng.randrange(-10 ** 6, 10 ** 6), rng.uniform(-1, 1) * 10.0 ** rng.randrange(-300, 300))) for _ in range(1500)]
+            docs = [json.dumps(values[i:i + n]).replace(", ", rng.choice((",", ", "))).encode() for i in range(0, 1400, 7) for n in (1, 2, 3, 7, 20, 50)]
+            self.verdicts(docs)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
