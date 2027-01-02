@@ -8,6 +8,10 @@ or runs on the CPU, and a short loop must not pay for that. Three programs take
 turns: the default mode of two revisions and the ordinary build of the new one.
 Every process starts in the same way, runs the loop once and ends. The compiled
 shaders are in the cache of macOS, as in every start of a program but the first.
+
+The table has the loop and the whole process. Both are needed, because the
+loops that prepare the input come first. If one of them waits for the shaders,
+the measured loop does not, and only the process shows the cost.
 """
 import argparse
 import json
@@ -25,7 +29,7 @@ from protocol import Program, Rejected
 WORKER = "image/main"
 # From loops that the CPU ends long before a shader is ready to one that is
 # worth waiting for.
-CASES = {"mandelbrot": (64, 128, 256, 512), "premultiply": (256, 1024)}
+CASES = {"mandelbrot": (64, 128, 256, 512), "premultiply": (256, 1024), "pipeline:24": (256,)}
 
 
 def programs(old, new, folder):
@@ -64,25 +68,32 @@ def measured(made, name, size, rounds, turn):
     return attempts
 
 
-def line(name, size, attempts, sides):
-    """One row of the table: times, ratios to the ordinary build, and how often the loop used the GPU."""
+KINDS = (("loop", lambda run: run["samples"][0]["wall_ns"]), ("process", lambda run: run["process_ns"]))
+
+
+def line(name, size, attempts, sides, value):
+    """One row of a table: times, and how long the old version took against the new one."""
     if attempts[-1]["unequal"]:
-        return [name, size, "not usable, see below"] + [""] * 6
-    first = report.by_program(attempts[-1]["runs"], lambda run: run["samples"][0])
-    old, new, plain = ([s["wall_ns"] for s in first[side]] for side in sides)
-    middle = [statistics.median(times) for times in (old, new, plain)]
+        return [name, size, "not usable, see below"] + [""] * 4
+    runs = attempts[-1]["runs"]
+    times = report.by_program(runs, value)
+    old, new, plain = (times[side] for side in sides)
     gain = report.compare(new, old)
-    used = " and ".join(str(sum(s["gpu_ns"] > 0 for s in first[side])) for side in sides[:2])
-    return [name, size, *map(report.milliseconds, middle), *(report.ratio(t / middle[2]) for t in middle[:2]),
-            f"{report.ratio(middle[0] / middle[1])} {report.MARKS[gain['verdict']]}", f"{used} of {len(new)}"]
+    used = report.by_program(runs, lambda run: run["samples"][0]["gpu_ns"] > 0)
+    return [name, size, *(report.milliseconds(statistics.median(side)) for side in (old, new, plain)),
+            f"{report.ratio(statistics.median(old) / statistics.median(new))} {report.MARKS[gain['verdict']]}",
+            f"{' and '.join(str(sum(used[side])) for side in sides[:2])} of {len(new)}"]
 
 
 def table(cases, sides):
-    head = ["workload", "size", *(f"{side} ms" for side in sides), "old / vela", "new / vela", "old / new", "on the GPU, old and new"]
-    lines = report.markdown(head, [line(*title.split(), attempts, sides) for title, attempts in cases.items()])
+    lines = []
+    for kind, value in KINDS:
+        head = [f"first {kind}" if kind == "loop" else "whole process", "size", *(f"{side} ms" for side in sides), "old / new",
+                "loop on the GPU, old and new"]
+        lines += report.markdown(head, [line(*title.split(), attempts, sides, value) for title, attempts in cases.items()]) + [""]
     notes = [f"- {title}, {'measured once more' if number == 0 else 'NOT USABLE'}: {attempt['unequal']}"
              for title, attempts in cases.items() for number, attempt in enumerate(attempts) if attempt["unequal"]]
-    return lines + ([""] + notes if notes else [])
+    return lines + notes
 
 
 def main(arguments=None):
@@ -92,7 +103,7 @@ def main(arguments=None):
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--only", action="append", choices=CASES)
     parser.add_argument("--size", type=int, action="append", help="measure only these sizes")
-    parser.add_argument("--work-before", type=int, default=50, metavar="MS", help="see run.py")
+    parser.add_argument("--work-before", type=int, default=100, metavar="MS", help="see run.py")
     parser.add_argument("--json", type=Path, help="a new file for every sample")
     parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)

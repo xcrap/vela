@@ -2,6 +2,7 @@
 """Check the GPU runner with fake workers. Nothing here measures anything."""
 import contextlib
 import fcntl
+import gzip
 import io
 import json
 import os
@@ -863,6 +864,52 @@ class FirstRuns(Workers):
         self.assertEqual(len(first_run.summary("deep 2000", found)), 4)
 
 
+class ClockTables(Workers):
+    def test_every_program_of_the_benchmark_has_a_place_in_the_clock_table(self):
+        # Blood has a second version as well, and this table had no column for it.
+        found = counted(**{"vela": (4, 4, 2), "rust_1:by": (4, 4, 2), "blood": (4, 4, 2), "blood:by": (4, 4, 2), "metal_batch": (4, 4, 2)})
+        text = report.clock_table(self.report({"size": 8, "large": True, "omitted": {}, "checksum": 1, "complete": found}))
+        self.assertRegex(text[0], r"vela \| rust-1 alt \| blood \| blood alt \| metal-batch")
+
+
+class ShortTables(Workers):
+    """The tables for readers who want the outcome."""
+
+    def made(self, **programs):
+        runs = [{"program": name.replace("_", "-"), "round": number, "position": 0, "load": 1, "process_ns": ms * 1000000 + number,
+                 "samples": [{"wall_ns": ms * 1000, "gpu_ns": 900 * (name == "vela_auto"), "mhz": 338, "steady": True}]}
+                for number in range(9) for name, ms in programs.items()]
+        rows = [{"size": size, "large": False, "omitted": {}, "checksum": 1, "complete": runs} for size in (8, 16)]
+        return {"domains": {"matrix": {"workloads": [{"workload": "multiply", "rows": rows}]}}}
+
+    def test_each_group_is_judged_by_its_fastest_program(self):
+        made = self.made(vela_auto=40, vela=80, rust_1=60, blood=50, rust_14=20, **{"rust_14:byRows": 10})
+        self.assertEqual(report.tally(made, "complete", "vela-auto"),
+                         {"ordinary Vela": (2, 0, 0), "best on one thread": (2, 0, 0), "Rust on all cores": (0, 2, 0)})
+        line = report.short_table(made, "complete", "vela-auto")[-1]
+        self.assertEqual([cell.strip() for cell in line.strip("|").split("|")],
+                         ["matrix/multiply", "16", "40", "2 W", "1.25 W", "0.25 L", "338 MHz"])
+
+    def test_a_loop_that_stayed_on_the_cpu_has_no_gpu_clock(self):
+        made = self.made(vela_auto=40, vela=40)
+        for run_ in made["domains"]["matrix"]["workloads"][0]["rows"][1]["complete"]:
+            run_["samples"][0]["gpu_ns"] = 0
+        self.assertIn(" CPU |", report.short_table(made, "complete", "vela-auto")[-1])
+
+    def test_an_unusable_size_counts_nowhere(self):
+        made = self.made(vela_auto=40, vela=80)
+        made["domains"]["matrix"]["workloads"][0]["rows"][1]["unequal"] = {"complete": "clock"}
+        self.assertEqual(report.tally(made, "complete", "vela-auto")["ordinary Vela"], (1, 0, 0))
+        self.assertIn("|    8 |", report.short_table(made, "complete", "vela-auto")[-1])
+
+    def test_published_samples_are_a_compressed_list_of_parts(self):
+        path = self.tmp / "samples.json.gz"
+        path.write_bytes(gzip.compress(b'[{"kind": 1}, {"kind": 2}]'))
+        self.assertEqual(report.read(path), [{"kind": 1}, {"kind": 2}])
+        path.write_text('{"kind": 1}')
+        self.assertEqual(report.read(path), [{"kind": 1}])
+
+
 class FirstLoops(Workers):
     """first_loop.py with scripts in place of the compiled workers."""
 
@@ -897,17 +944,18 @@ class FirstLoops(Workers):
             self.assertEqual(len(attempts), kept)
 
     def test_table(self):
-        runs_ = lambda *ms: [{"program": name, "round": n, "samples": [{"wall_ns": t * 10 ** 6, "gpu_ns": 5 * (t == 9)}]}
+        runs_ = lambda *ms: [{"program": name, "round": n, "process_ns": (t + 10) * 10 ** 6, "samples": [{"wall_ns": t * 10 ** 6, "gpu_ns": 5 * (t == 9)}]}
                              for n in range(6) for name, t in zip(self.SIDES, ms)]
         lines = first_loop.table({"mandelbrot 64": [{"unequal": None, "runs": runs_(6, 2, 2)}],
                                   "mandelbrot 512": [{"unequal": "slow", "runs": runs_(1, 1, 1)}, {"unequal": None, "runs": runs_(9, 9, 90)}],
                                   "premultiply 256": [{"unequal": "slow", "runs": []}, {"unequal": "slower", "runs": []}]}, self.SIDES)
-        cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines[2:5]]
-        self.assertEqual(cells[0], ["mandelbrot", "64", "6", "2", "2", "3", "1", "3 W", "0 and 0 of 6"])
-        self.assertEqual(cells[1], ["mandelbrot", "512", "9", "9", "90", "0.1", "0.1", "1 =", "6 and 6 of 6"])
+        cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines[2:5] + lines[8:9]]
+        self.assertEqual(cells[0], ["mandelbrot", "64", "6", "2", "2", "3 W", "0 and 0 of 6"])
+        self.assertEqual(cells[1], ["mandelbrot", "512", "9", "9", "90", "1 =", "6 and 6 of 6"])
         self.assertEqual(cells[2][2], "not usable, see below")
-        self.assertEqual(lines[6:], ["- mandelbrot 512, measured once more: slow", "- premultiply 256, measured once more: slow",
-                                     "- premultiply 256, NOT USABLE: slower"])
+        self.assertEqual(cells[3], ["mandelbrot", "64", "16", "12", "12", "1.33 W", "0 and 0 of 6"])
+        self.assertEqual(lines[12:], ["- mandelbrot 512, measured once more: slow", "- premultiply 256, measured once more: slow",
+                                      "- premultiply 256, NOT USABLE: slower"])
 
 
 class FirstChanges(Workers):

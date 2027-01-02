@@ -22,9 +22,10 @@
 // string, where the walker needs one to see that the string has escapes.
 //
 // The portable body handles everything unusual: corrupt state, columns too
-// small for one item, malformed input, a scalar document and the last bytes
-// of a window that more text follows. The last bytes of the whole text are
-// read from a copy with space behind it. The state words have the same
+// small for one item, malformed input, a scalar document above 512 bytes and
+// the last bytes of a window that more text follows. The last bytes of the
+// whole text are read from a copy with space behind it, and so is a scalar
+// document of up to 512 bytes. The state words have the same
 // meaning on both sides, so the kernel stores them and branches to the body
 // from any token boundary.
 //
@@ -57,7 +58,9 @@
 //   8728  copy of x1
 //   8736  nonzero while the numbers of an array have exponents, 8744 place of
 //         the number after the last one that had one
-//   8752  the first argument as it came, 8760 nonzero for portableStreamBytes
+//   8752  the first argument as it came, 8760 whose call it is: 0 for
+//         portableStream, 1 for portableStreamBytes, 2 for streamBytes and
+//         6 if the encoding is still to be checked
 //   8768  nonzero while windows hold long stretches of plain text
 //   8776  length of the text
 //   8784  offsets of the blocks behind the bitmaps of a filtered window
@@ -67,6 +70,7 @@
 //
 // hook user_9600_json_portableStream .Njson_portableStream
 // hook user_9600_json_portableStreamBytes .Njson_portableStreamBytes
+// hook user_9600_json_streamBytes .Njson_streamBytes
 
 .section .rodata
 .p2align 4
@@ -112,6 +116,11 @@
 // backslash and a letter there instead, that loop would never end. The four
 // stores of the copy write 64 to 128 bytes.
 .set .Njson_stream_SPACES, 128
+
+// A rest of fewer bytes is read from the copy at once. .Njson_stream_bytes and
+// the code behind it have to agree on that: the one leaves the encoding of such
+// a rest to the other.
+.set .Njson_stream_SHORT, 176
 
 .text
 .p2align 4
@@ -543,17 +552,25 @@
 // it. A view has bit 63 set and is the address of a word with the address of
 // the data, behind the length. Nothing in front of the data or behind it
 // belongs to the view.
+//
+// json.streamBytes enters here as well, and then .Njson_stream_bytes makes the
+// two checks that only its body has: the count of bytes that were checked
+// before, and the encoding of the others. Anything unusual goes to that body,
+// which makes all of its own checks again.
+.Njson_streamBytes:
+    mov x14, #2
+    b 1f
 .Njson_portableStreamBytes:
-    fmov d0, x0
     mov x14, #1
+1:  fmov d0, x0
     mov v0.d[1], x14
     ldur x10, [x1, #-8]
     cmp x10, #17
     b.lo .Njson_stream_body
-    tbnz x0, #63, 1f
+    tbnz x0, #63, 2f
     ldur x9, [x0, #-8]
     b .Njson_stream_enter
-1:  and x14, x0, #0x7fffffffffffffff
+2:  and x14, x0, #0x7fffffffffffffff
     ldur x9, [x14, #-8]
     ldr x0, [x14]
     b .Njson_stream_enter
@@ -564,12 +581,12 @@
 .Njson_portableStream:
     fmov d0, x0
     ldur x9, [x0, #-8]
-.Njson_stream_enter:
-    // Accept only a state that the body accepts as well. Offsets take 32
-    // bits. Short remainders are not worth a window.
     ldur x10, [x1, #-8]
     cmp x10, #16
     b.lo .Njson_stream_body
+.Njson_stream_enter:
+    // Accept only a state that the body accepts as well. Offsets take 32
+    // bits. Short remainders are not worth a window.
     ldur x11, [x2, #-8]
     ldur x12, [x3, #-8]
     ldur x13, [x4, #-8]
@@ -598,7 +615,7 @@
     b.hi .Njson_stream_body
     // The last bytes are read from a copy, unless more text follows.
     sub x14, x9, x5
-    cmp x14, #176
+    cmp x14, #.Njson_stream_SHORT
     ccmp x16, #0, #4, lo
     b.ne .Njson_stream_body
     cbz x14, .Njson_stream_body
@@ -617,10 +634,15 @@
     b.eq 2f
     lsr x14, x15, x7
     cbnz x14, .Njson_stream_body
-2:  // Outside a container only the start of a document is handled here, unless
-    // it begins with a scalar.
+2:  // Outside a container only the start of a document is handled here. Unless
+    // the copy of the last bytes has room for all of it, it may not begin with
+    // a scalar. Leading space hides one from this test, which costs only time.
     cbnz x7, 3f
     cbnz x6, .Njson_stream_body
+    sub x14, x9, x5
+    cmp x14, #512
+    ccmp x16, #0, #0, ls
+    b.eq 3f
     ldrb w14, [x0, x5]
     cmp w14, #32
     b.ls 3f
@@ -636,7 +658,10 @@
     and w16, w8, #1
     cmp w14, w16
     b.ne .Njson_stream_body
-4:  ldp x14, x16, [x1, #80]
+4:  mov x14, v0.d[1]
+    tbnz x14, #1, .Njson_stream_bytes
+.Njson_stream_columns:
+    ldp x14, x16, [x1, #80]
     ldr x17, [x1, #96]
     cmp x14, x11
     ccmp x16, x12, #2, ls
@@ -683,8 +708,8 @@
     str x0, [x29, #8920]
     str xzr, [x29, #8928]
     sub x14, x9, x10
-    cmp x14, #176
-    b.lo .Njson_stream_copy
+    cmp x14, #.Njson_stream_SHORT
+    b.lo .Njson_stream_short
     sub x15, x9, #112
 // Classify from x10 on, up to the block at x15, and start at position w13.
 // The list is empty, so the first stream_ready does that and sets the
@@ -721,15 +746,55 @@
 .Njson_stream_start_value:
     tbnz x21, #0, .Njson_stream_value
     cbnz x23, .Njson_stream_item
-    // The document itself. Leave a scalar to the body.
+    // The document itself.
     stream_ready start
     stream_take 10, 11
     cmp w11, #91
     b.eq .Njson_stream_open_array
     cmp w11, #123
     b.eq .Njson_stream_open_object
+    // A scalar. Take it only from the copy of the last bytes: no more text
+    // follows there, all of it is classified, and the space behind it ends a
+    // token that the text cuts off. Without the copy, make one or leave. A
+    // column without room is left to the body as well.
     mov w13, #0
-    b .Njson_stream_leave
+    ldr x14, [x29, #8928]
+    cbz x14, .Njson_stream_rest
+    cmp w11, #34
+    b.eq .Njson_stream_start_string
+    sub w12, w11, #45
+    cmp w12, #12
+    b.hi .Njson_stream_nested
+    cmp x4, x7
+    b.hi .Njson_stream_leave
+    stream_number start
+// Only space may follow a scalar document. The byte directly behind a value
+// has no offset, so look at it here. .Njson_stream_end finds any other. An 'e'
+// belongs to a number, or the code for exponents refuses it.
+.Njson_stream_after_document:
+    ldrb w11, [x0, x10]
+    orr w12, w11, #32
+    cmp w12, #101
+    b.eq .Njson_stream_start_exponent
+    stream_space .Njson_stream_bad_end
+    b .Njson_stream_end
+
+.Njson_stream_start_string:
+    cmp x3, x6
+    b.hi .Njson_stream_leave
+    ldr w12, [x19], #4
+    ldrb w14, [x0, x12]
+    cmp w14, #34
+    b.ne .Njson_stream_start_escaped
+    stream_span x3, 0
+    b .Njson_stream_after_document
+
+.Njson_stream_start_escaped:
+    bl .Njson_stream_escapes
+    cmp w14, #34
+    b.ne .Njson_stream_bad_value
+    stream_span x3, 1
+    b .Njson_stream_after_document
 
 // ---- Arrays ----
 .p2align 4
@@ -892,7 +957,7 @@
     cmp w12, #12
     b.ls .Njson_stream_value_number
 
-// Anything but a string or number, in either container.
+// Anything but a string or number, in either container or outside of them.
 .Njson_stream_nested:
     cmp w11, #91
     b.eq .Njson_stream_open_array
@@ -929,8 +994,9 @@
     str x12, [x14, #64]
     add x10, x10, #1
 3:  add x10, x10, #4
-    tbz x21, #0, .Njson_stream_after_item
-    b .Njson_stream_after_value
+    tbnz x21, #0, .Njson_stream_after_value
+    cbnz x23, .Njson_stream_after_item
+    b .Njson_stream_after_document
 .p2align 2
 .Njson_stream_null:
     .word 0x6c6c756e
@@ -1211,6 +1277,7 @@
 // ---- Numbers ----
     stream_number_rest item
     stream_number_rest value
+    stream_number_rest start
 
 // x10 = token, x16 = 1 after a sign. Return the magnitude in d0 and its
 // length in x12, or leave for the body.
@@ -1239,8 +1306,10 @@
     b .Njson_stream_decided
 
 // Everything else goes to the exact reader in the body. It wants a string,
-// so bytes leave for their own body in front of this number.
+// so bytes leave for their own body in front of this number. So does a number
+// outside of containers: it may end with the text, which is refused below.
 .Njson_stream_decimal:
+    cbz x23, .Njson_stream_bad_value
     ldr x16, [x29, #8760]
     cbnz x16, .Njson_stream_bad_value
     ldr x16, [x29, #152]
@@ -1334,7 +1403,7 @@
 // so each offset stays what it is in the document of x9 bytes. 1 to 512 bytes
 // are classified in one window and need at most 2112 bytes of offsets, those
 // of the space included. Keep w13.
-.Njson_stream_copy:
+.macro stream_copy checked
     add x11, x0, x10
     add x12, x11, x14           // ends of the text and of the copy
     add x15, x29, #1, lsl #12
@@ -1348,40 +1417,71 @@
     movi v4.16b, #32
     subs x17, x14, #64
     b.lo 2f
+    .if \checked
+    movi v5.16b, #0
+    .endif
 1:  ldp q0, q1, [x11], #32
     ldp q2, q3, [x11], #32
     stp q0, q1, [x15], #32
     stp q2, q3, [x15], #32
+    .if \checked
+    orr v0.16b, v0.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    orr v5.16b, v5.16b, v0.16b
+    orr v5.16b, v5.16b, v2.16b
+    .endif
     subs x17, x17, #64
     b.hs 1b
     ldp q0, q1, [x12, #-64]
     ldp q2, q3, [x12, #-32]
     stp q0, q1, [x16, #-64]
     stp q2, q3, [x16, #-32]
+    .if \checked
+    orr v0.16b, v0.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    orr v5.16b, v5.16b, v0.16b
+    orr v5.16b, v5.16b, v2.16b
+    .endif
     b 7f
 2:  tbz x14, #5, 3f
     ldp q0, q1, [x11]
     ldp q2, q3, [x12, #-32]
     stp q0, q1, [x15]
     stp q2, q3, [x16, #-32]
+    .if \checked
+    orr v0.16b, v0.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    orr v5.16b, v0.16b, v2.16b
+    .endif
     b 7f
 3:  tbz x14, #4, 4f
     ldr q0, [x11]
     ldr q1, [x12, #-16]
     str q0, [x15]
     str q1, [x16, #-16]
+    .if \checked
+    orr v5.16b, v0.16b, v1.16b
+    .endif
     b 7f
 4:  tbz x14, #3, 5f
     ldr x11, [x11]
     ldur x12, [x12, #-8]
     str x11, [x15]
     stur x12, [x16, #-8]
+    .if \checked
+    orr x11, x11, x12
+    fmov d5, x11
+    .endif
     b 7f
 5:  tbz x14, #2, 6f
     ldr w11, [x11]
     ldur w12, [x12, #-4]
     str w11, [x15]
     stur w12, [x16, #-4]
+    .if \checked
+    orr w11, w11, w12
+    fmov s5, w11
+    .endif
     b 7f
 6:  lsr x17, x14, #1
     ldrb w1, [x11, x17]
@@ -1390,6 +1490,11 @@
     strb w11, [x15]
     strb w1, [x15, x17]
     sturb w12, [x16, #-1]
+    .if \checked
+    orr w11, w11, w12
+    orr w11, w11, w1
+    fmov s5, w11
+    .endif
 7:  stp q4, q4, [x16]
     stp q4, q4, [x16, #32]
     stp q4, q4, [x16, #.Njson_stream_SPACES - 64]
@@ -1397,7 +1502,42 @@
     sub x15, x14, #1
     and x15, x15, #-64
     add x15, x15, x10
+.endm
+
+.Njson_stream_short:
+    ldr x17, [x29, #8760]
+    tbnz x17, #2, .Njson_stream_copy_checked
+.Njson_stream_copy:
+    stream_copy 0
     b .Njson_stream_begin
+
+// The same copy, which also collects the bits of all bytes in v5. If one is
+// not ASCII, check the copy and 32 bytes of the space behind it, which do not
+// change the answer. .Uvalidate changes x0, x10, x11, x13 and vectors. For
+// invalid text leave the state as it was: the body finds the place.
+.Njson_stream_copy_checked:
+    stream_copy 1
+    umaxv b5, v5.16b
+    fmov w11, s5
+    tbz w11, #7, .Njson_stream_begin
+    mov x26, x2
+    mov x27, x10
+    mov w28, w13
+    add x1, x29, #1, lsl #12
+    add x2, x14, #32
+    mov x12, #0
+    bl .Uvalidate
+    mov x11, x0
+    mov x2, x26
+    mov x10, x27
+    mov w13, w28
+    ldr x0, [x29, #8920]
+    cbnz x11, .Njson_stream_begin
+    mov w12, #0
+    ldr x1, [x29, #8]
+    ldp x14, x15, [x29, #16]
+    ldr x16, [x29, #32]
+    b .Njson_stream_unwind
 
 // Store position w13 with the cursor x10 and continue in the body.
 .Njson_stream_leave:
@@ -1409,7 +1549,14 @@
 .Njson_stream_store:
     ldr x1, [x29, #8]
     str xzr, [x1, #120]
-    stp x10, x13, [x1]
+    // json.streamBytes has checked the whole text. Count what is left of it.
+    ldr x14, [x29, #8760]
+    tbz x14, #1, 1f
+    ldr x14, [x29, #8776]
+    subs x14, x14, x10
+    csel x14, x14, xzr, hs
+    str x14, [x1, #128]
+1:  stp x10, x13, [x1]
     stp x23, x21, [x1, #16]
     stp x22, x24, [x1, #32]
     str x25, [x1, #48]
@@ -1423,6 +1570,7 @@
     lsr x4, x4, #3
     stp x2, x3, [x1, #80]
     str x4, [x1, #96]
+.Njson_stream_unwind:
     mov x2, x14
     mov x3, x15
     mov x4, x16
@@ -1443,7 +1591,68 @@
     mov x14, v0.d[1]
     cbnz x14, 1f
     b .Njson_portableStream_body
-1:  b .Njson_portableStreamBytes_body
+1:  tbnz x14, #1, 2f
+    b .Njson_portableStreamBytes_body
+2:  b .Njson_streamBytes_body
+
+// What json.streamBytes checks besides, for a text of x9 bytes at x0 that is
+// read from x5 on, with x5 <= x9. state[16] counts the bytes from there on
+// that an earlier call has checked. Leave a window that more text follows to
+// the body: it may end inside a character, and would then be read twice. For a
+// long text, leave a first byte that is zero or not ASCII there too. The body
+// stops in front of a zero byte and does not count it as checked. It looks at
+// any other character alone before it reads on, so that a bad one costs little
+// however often it is met.
+//
+// .Uscan_plain returns the answer in x0. It changes x0 to x2, x9 to x14 and
+// vectors, but not x3 to x8 and x15 to x17.
+.Njson_stream_bytes:
+    ldr x16, [x1, #112]
+    cbnz x16, .Njson_stream_body
+    ldr x16, [x1, #128]
+    sub x17, x9, x5
+    subs x14, x17, x16
+    b.lo .Njson_stream_body
+    b.eq .Njson_stream_columns
+    add x16, x16, x5
+    ldrb w10, [x0, x16]
+    // The copy of a short rest shows whether it is ASCII. That checks again
+    // what an earlier call has checked, which is little. But the body stops
+    // in front of a zero byte here, and of 0x80 to 0xbf: then the count is
+    // wrong and ends inside a character, or the text is invalid.
+    cmp x17, #.Njson_stream_SHORT
+    b.hs 1f
+    cbz w10, .Njson_stream_body
+    lsr w14, w10, #6
+    cmp w14, #2
+    b.eq .Njson_stream_body
+    mov x14, #6
+    mov v0.d[1], x14
+    b .Njson_stream_columns
+1:  sub w10, w10, #1
+    cmp w10, #126
+    b.hi .Njson_stream_body
+    mov x17, x14
+    fmov x14, d0
+    stp x0, x1, [sp, #-48]!
+    stp x2, x9, [sp, #16]
+    stp x14, x30, [sp, #32]
+    mov x9, x0
+    mov x1, x16
+    mov x11, x17
+    bl .Uscan_plain
+    mov x16, x0
+    ldp x14, x30, [sp, #32]
+    ldp x2, x9, [sp, #16]
+    ldp x0, x1, [sp], #48
+    fmov d0, x14
+    mov x14, #2
+    mov v0.d[1], x14
+    cbz x16, .Njson_stream_body
+    ldur x11, [x2, #-8]
+    ldur x12, [x3, #-8]
+    ldur x13, [x4, #-8]
+    b .Njson_stream_columns
 
 // ---- Classification ----
 // Keep the offsets from x19 on, at most eight, and append those of the

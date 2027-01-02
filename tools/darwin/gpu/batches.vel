@@ -1,0 +1,156 @@
+// Step loops of the examples for batches.py, each timed a few times in one
+// process. batches.py puts particles.vel, scene.vel and pixels.vel from
+// examples/gpu next to this file.
+//
+//     batches KIND SIZE STEPS REPS REST
+//
+// As in thresholds.vel, the first run waits for its shaders and belongs to the
+// setup. Then the GPU rests for REST milliseconds. Each run goes on where the
+// last one ended.
+import linuxsys
+import particles
+import pixels
+import scan
+import scene
+
+// The clock of a CPU that had a pause is low and rises slowly. So the program
+// computes for this many milliseconds before its first loop.
+const awake = 100
+
+fn nanos() -> u64 {
+    clock = heap(16)
+    if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
+    seconds = 0
+    rest = 0
+    for i in 0..8 {
+        seconds = seconds | (u64(clock[i]) << (i * 8))
+        rest = rest | (u64(clock[i + 8]) << (i * 8))
+    }
+    return seconds * 1000000000 + rest
+}
+
+fn number(s: string) -> u64 {
+    n = scan.integer(s, 0)
+    if n.end != s.len || n.end == 0 || n.value < 0 { fail("expected a whole number, got " + s) }
+    return u64(n.value)
+}
+
+fn wait(milliseconds: u64) {
+    now = nanos()
+    end = now + milliseconds * 1000000
+    while now < end { now = nanos() }
+}
+
+fn report(run: u64, start: u64) {
+    spent = text(nanos() - start)
+    if run == 0 { print("setup " + spent) } else { print("sample " + spent) }
+}
+
+// fall and orbit are the step loops of examples/gpu/particles/main.vel.
+fn fall(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[], steps: u64) {
+    for step in 0..steps {
+        particles.drift(mut x, mut y, mut z, mut vx, mut vy, mut vz,
+            f32(3.0), f32(1.25), f32(0.1), f32(9.8125), f32(16.0), f32(0.015625))
+    }
+}
+
+fn orbit(mut x: f32[], mut y: f32[], mut z: f32[], mut vx: f32[], mut vy: f32[], mut vz: f32[],
+         mass: f32[], mut ax: f32[], mut ay: f32[], mut az: f32[], steps: u64) {
+    for step in 0..steps {
+        particles.attract(x, y, z, mass, f32(0.0009765625), mut ax, mut ay, mut az)
+        particles.advance(mut x, mut y, mut z, mut vx, mut vy, mut vz, ax, ay, az, f32(0.0078125))
+    }
+}
+
+// Three steps of the image pipeline that can wait for the device together. The
+// blurs cannot, because they add up their weights on the CPU in each call.
+fn layers(top: u32[], mut a: u32[], mut b: u32[], mut out: u32[], steps: u64) {
+    for step in 0..steps {
+        pixels.adjust(out, mut a, i64(3), i64(260))
+        pixels.premultiply(a, mut b)
+        pixels.over(top, b, mut out)
+    }
+}
+
+fn floatLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
+    x = f32s(n)
+    y = f32s(n)
+    z = f32s(n)
+    vx = f32s(n)
+    vy = f32s(n)
+    vz = f32s(n)
+    mass = f32s(n)
+    ax = f32s(n)
+    ay = f32s(n)
+    az = f32s(n)
+    wait(awake)
+    // The first loop that is offered waits for the device to get ready.
+    start = nanos()
+    if kind == "bodies" {
+        scene.cloud(mut x, mut y, mut z, mut vx, mut vy, mut vz, mut mass)
+    } else {
+        scene.scatter(mut x, mut y, mut z, mut vx, mut vy, mut vz)
+    }
+    for r in 0..reps + 1 {
+        if r == 1 { wait(rest) }
+        if r > 0 { start = nanos() }
+        if kind == "bodies" {
+            orbit(mut x, mut y, mut z, mut vx, mut vy, mut vz, mass, mut ax, mut ay, mut az, steps)
+        } else {
+            fall(mut x, mut y, mut z, mut vx, mut vy, mut vz, steps)
+        }
+        report(r, start)
+    }
+    sum = scene.sumFloats(scene.newSum(), x)
+    sum = scene.sumFloats(sum, y)
+    sum = scene.sumFloats(sum, z)
+    sum = scene.sumFloats(sum, vx)
+    sum = scene.sumFloats(sum, vy)
+    sum = scene.sumFloats(sum, vz)
+    print(sum)
+}
+
+fn wordLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
+    x = u32s(n)
+    y = u32s(n)
+    vx = u32s(n)
+    vy = u32s(n)
+    wait(awake)
+    start = nanos()
+    scene.spread(mut x, mut y, mut vx, mut vy)
+    if kind == "layers" {
+        for i in 0..n { vx[i] = u32((i * 2654435761 >> 7) & 4294967295) }
+        pixels.premultiply(vx, mut x)
+        for i in 0..n { y[i] = vx[i] }
+    }
+    for r in 0..reps + 1 {
+        if r == 1 { wait(rest) }
+        if r > 0 { start = nanos() }
+        if kind == "layers" {
+            layers(x, mut vx, mut vy, mut y, steps)
+        } else {
+            particles.tumble(mut x, mut y, mut vx, mut vy, u32(1114112), u32(512), steps)
+        }
+        report(r, start)
+    }
+    sum = scene.sumWords(scene.newSum(), x)
+    sum = scene.sumWords(sum, y)
+    sum = scene.sumWords(sum, vx)
+    sum = scene.sumWords(sum, vy)
+    print(sum)
+}
+
+fn main() {
+    kind = arg(1)
+    n = number(arg(2))
+    steps = number(arg(3))
+    reps = number(arg(4))
+    rest = number(arg(5))
+    if kind == "drift" || kind == "bodies" {
+        floatLoops(kind, n, steps, reps, rest)
+    } else if kind == "tumble" || kind == "layers" {
+        wordLoops(kind, n, steps, reps, rest)
+    } else {
+        fail("expected drift, bodies, tumble or layers")
+    }
+}

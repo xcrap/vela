@@ -27,7 +27,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 32
     env:
       VELA_DRIVER: self-hosted
     steps:
@@ -38,7 +38,8 @@ jobs:
           submodules: false
       - name: Build the compiler, the GPU planner and the bridge
         run: ./vela build examples/gpu/matrix/main.vel --with-gpu -o "$RUNNER_TEMP/matrix"
-      # The device may hang, so the limit stays below that of the job.
+      # Judging by a trial that was stopped after 10 minutes, all files need 15 to
+      # 20. The device may hang, so the limit stays below that of the job.
       - name: Run the device tests on a GPU that ordinary builds refuse
         continue-on-error: true
-        run: python3 -B packages/vela/bootstrap/gpu/suite.py --trial 600
+        run: python3 -B packages/vela/bootstrap/gpu/suite.py --trial 1500

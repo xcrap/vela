@@ -26,6 +26,9 @@ SAMPLES = (b"[]", b"{}", b"[0.1]", b'{"lat":52.520008,"lon":-13.404954}', b'[tru
            b'{"id":17,"price":19.99,"tags":["a\\n","\\u00e9\\ud83d\\ude00",""],"ok":true}', b"[[1.5,2.5],[3.5,4.5],[5.5,6.5]]",
            b"[[1.5,2.5,3.5],[4.5,5.5,6.5],[7.5,8.5,9.5]]", b"[1, 2, 3.25, 4.5, 6e7]", b' { "a" : [ 1 , 2 ] , "b" : { } } ',
            b"[12345678901234567890123,0.30000000000000004441,1e400]", b"3.25", b'"text"', b"null", b"\n\t[\r\n1\n]\n")
+# Documents of one value, or close to one.
+VALUES = (b"1", b"0", b"-0", b"-1", b"12", b"01", b"-", b"1e", b"1e5", b"1E+5", b"1.5", b"-2.5e-3", b"1.", b"1e400", b"5e-324", b"0.1", b"9007199254740993", b"1" * 19, b"1" * 31, b"0." + b"7" * 40,
+          b"true", b"false", b"null", b"tru", b"nulL", b'""', b'"a"', b'"', b'"\\"', b'"\\n"', b'"\\u00e9\\ud83d\\ude00"', b'"\\ud83d"', '"é京🌊"'.encode(), b'"\x01"')
 
 
 class StreamEnds(unittest.TestCase):
@@ -41,7 +44,7 @@ class StreamEnds(unittest.TestCase):
         """Run each text as text and as bytes, in turns against the page in
         front and behind, and return the results of the kernel."""
         docs, results = list(docs), []
-        for name, size in (("stream", 16), ("portableStreamBytes", 17)):
+        for name, size in (("stream", 16), ("portableStreamBytes", 17), ("streamBytes", 17)):
             cases = [(doc, mode, some) for i, doc in enumerate(docs) for mode, some in ((0, columns[i % len(columns)]), (1 + i % 2, columns[0]))]
             requests = [self.probe.request(name, doc, [0] * 14 + [more, 0] + [0] * (size - 16), *some, mode=mode, salt=i * 0x9E3779B97F4A7C15 % (1 << 64), counts={1: 0, 2: 0, 3: 0})
                         for i, (doc, mode, some) in enumerate(cases)]
@@ -51,6 +54,16 @@ class StreamEnds(unittest.TestCase):
                 if name == "stream" and mode:
                     results.append(kernel[1])
         return results
+
+    def calls(self, forms, calls):
+        """Calls are (text, state, columns, result), None for any result."""
+        for name, size in forms:
+            requests = [self.probe.request(name, doc, state[:size], *columns, mode=at % 3, counts={1: 0, 2: 0, 3: 0}) for at, (doc, state, columns, _) in enumerate(calls)]
+            for (doc, state, columns, result), (kernel, portable, reason) in zip(calls, self.probe.call(requests), strict=True):
+                self.assertFalse(reason, (name, doc, state, columns, reason))
+                self.assertEqual(kernel[:3], portable[:3], (name, doc, state, columns))
+                if result is not None:
+                    self.assertEqual(kernel[:2], ("returned", result), (name, doc, state, columns))
 
     def verdicts(self, docs):
         docs = list(docs)
@@ -73,6 +86,60 @@ class StreamEnds(unittest.TestCase):
         for end in b"", b" ", b"]", b" ]", b"}", b",", b"\n":
             self.verdicts(frame + token + end for frame in frames for token in cut + whole)
 
+    def test_scalar_documents(self):
+        """Nothing but space may follow a value outside of containers."""
+        ends = [b"", b" ", b"\n\t\r ", b" " * 180, b" " * 520]
+        ends += [gap + text for gap in (b"", b" ") for text in (b"1", b"2", b"-", b",", b"]", b"}", b":", b'"', b'"b"', b"[", b"{", b"[]", b"e", b"E5", b"e5e5", b".", b".5",
+                                                               b"x", b"true", b"false", b"null", b"\x01", b"\x1f", b"\0", b"\x7f", b"\\", b", 1", b" " * 200 + b"1")]
+        fronts = b"", b" ", b"\r\n\t" * 6
+        self.verdicts(front + value + end for front in fronts for value in VALUES for end in ends)
+
+    def test_scalar_lengths(self):
+        """Lengths around the sizes that the copy takes at once and at most,
+        and numbers of several hundred digits."""
+        docs = []
+        for size in (*range(1, 70), 100, *range(SHORT - 3, SHORT + 4), 300, *range(COPY - 4, COPY + 5), 700, 2200):
+            docs += [b"1" * size, b"-" + b"9" * size, b"0." + b"3" * size, b"0." + b"0" * size + b"1", b"1" * size + b".5", b"7" * size + b"e-5", b"1." + b"2" * size + b"E+10",
+                     b'"' + b"x" * size + b'"', b'"' + b"\\n" * size + b'"', b'"' + b"x" * size + b'\\u00e9"', b'"' + "é".encode() * size + b'"', b" " * size + b"true", b"null" + b" " * size]
+        # And the same behind a space, or with something behind the value. Many
+        # tokens there keep the kernel from making a copy first.
+        docs += [b" " + doc for doc in docs]
+        docs += [doc + end for doc in docs for end in (b",", b" 1", b"\0", b" 1" * 60)]
+        self.verdicts(docs)
+
+    def test_cut_scalars(self):
+        """The end of the text, or of the longest copy, inside a token."""
+        tokens = [b'"ab\\n\\\\\\"\\u00e9\\ud83d\\ude00z"', "\"é京🌊\"".encode(), b"-12.50e+10", b"false"]
+        docs = []
+        for token in tokens:
+            quote = token[:1] == b'"'
+            for size in (0, 20, SHORT - 20, COPY - 30, COPY + 20):
+                filled = token[:1] + b"y" * size + token[1:] if quote else b" " * size + token
+                docs += [filled[:n] for n in range(len(filled) - len(token) + 1, len(filled) + 1)]
+        # A character that is cut is no text, so these are only for the two readers of bytes.
+        text = [doc for doc in docs if doc.decode(errors="ignore").encode() == doc]
+        self.verdicts(text)
+        self.calls((("portableStreamBytes", 17), ("streamBytes", 17)), [(doc, [0] * 17, COLUMNS[0], None) for doc in docs])
+
+    def test_scalars_and_more_text(self):
+        """A scalar may go on in the next window, or has ended already."""
+        docs = [front + value + end for value in VALUES for front in (b"", b" " * 200) for end in (b"", b" ", b" " * 200, b"1", b",", b'"')]
+        docs += [front + b'"' + b"\\n" * size + end for front in (b"", b" ") for size in (5, 100, 150, 400) for end in (b"", b'"', b'" ', b'" 1', b"\\", b'"' + b" " * 200, b'"' + b" 1" * 90)]
+        docs += [front + value + b" 1" * 300 for front in (b"", b" ") for value in VALUES]
+        self.assertEqual(set(self.compare(docs, more=1)), {0, 3})
+
+    def test_scalars_and_full_columns(self):
+        """Without room for the value the cursor stays in front of it."""
+        calls = []
+        for doc, slot, words in ((b'"ab"', 11, 2), (b' "a\\n" ', 11, 2), (b"12", 12, 1), (b" -1.5e3 ", 12, 1), (b"true", 12, 1)):
+            for size in (2, 16):
+                for left in range(4):
+                    state = [0] * 17
+                    state[slot] = size - left if size >= left else 0
+                    room = size - state[slot]
+                    calls.append((doc, state, (size, size, size), 1 if room >= words or doc == b"true" else 2))
+        self.calls((("stream", 16), ("portableStreamBytes", 17), ("streamBytes", 17)), calls)
+
     def test_windows_with_more_text(self):
         """A cut token asks for more where the body does."""
         seen = set()
@@ -94,6 +161,17 @@ class StreamEnds(unittest.TestCase):
             for (doc, least), (kernel, _, reason) in zip(calls, self.probe.call(requests), strict=True):
                 self.assertFalse(reason, (name, doc, least, reason))
                 self.assertEqual(kernel[:2], ("returned", int(events(doc) != "0")), (name, doc, least))
+
+    def test_checked_bytes(self):
+        """state[16] counts bytes behind the cursor. It cannot exceed the rest."""
+        far = (1 << 32, 1 << 63, 2 ** 64 - 1)
+        calls = []
+        for doc in (b"[1]", b'["ab",{"k":[]}]', b"[" + b"1.5," * 40 + b"2]", b"[" + b'"abc",' * 90 + b"2]"):
+            for front in (b"", b"  ", b"x" * 200):
+                n, at = len(doc), len(front) if front[:1] == b"x" else 0
+                rest = n + len(front) - at
+                calls += [(front + doc, [at] + [0] * 15 + [some], COLUMNS[0], int(some <= rest)) for some in (0, 1, rest - 1, rest, rest + 1, rest + 2, *far)]
+        self.calls((("streamBytes", 17),), calls)
 
     def test_every_length(self):
         """Every length up to a few blocks behind the longest copy, and each
@@ -201,6 +279,45 @@ class StreamEnds(unittest.TestCase):
             values = [rng.choice((rng.uniform(-1e3, 1e3), rng.randrange(-10 ** 6, 10 ** 6), rng.uniform(-1, 1) * 10.0 ** rng.randrange(-300, 300))) for _ in range(1500)]
             docs = [json.dumps(values[i:i + n]).replace(", ", rng.choice((",", ", "))).encode() for i in range(0, 1400, 7) for n in (1, 2, 3, 7, 20, 50)]
             self.verdicts(docs)
+
+    def test_encoding_of_short_documents(self):
+        """The kernel checks the encoding of a short text in its copy, and of a
+        longer one before. Put characters, good and bad, at every place. A
+        count of checked bytes that ends inside a character is refused."""
+        calls = []
+        # One to four bytes, where the copy takes the first, middle and last.
+        # A count may not go beyond the first bad byte: that is a promise of
+        # the caller, and the kernel does not look at it again.
+        for byte in range(256):
+            one = bytes([byte])
+            for doc in (one, b'"' + one, one + b"1", b'"' + one + b'"', b"1" + one + b" ", b'"' + one + b'\x80"', b'"\xc3' + one + b'"', b'"a' + one + b'"', b'"' + one + b'a"'):
+                good = next(n for n in range(len(doc), -1, -1) if doc[:n].decode(errors="ignore").encode() == doc[:n] and b"\0" not in doc[:n])
+                calls += [(doc, [0] * 16 + [checked], COLUMNS[0], None if checked else int(good == len(doc) and events(doc) != "0")) for checked in range(good + 1)]
+        for size in (*range(5, 70), 127, 128, 129, *range(SHORT - 2, SHORT + 3), 190):
+            whole = b'["' + b"x" * (size - 4) + b'"]'
+            for part in (b"\xff", b"\x80", b"\xc3", b"\xe4\xba", b"\xed\xa0\x80", b"\0", *(c.encode() for c in "é京🌊")):
+                good = len(part) > 1 and part.decode(errors="ignore").encode() == part
+                for at in range(size - len(part) + 1):
+                    doc = whole[:at] + part + whole[at + len(part):]
+                    inside = 2 <= at and at + len(part) <= size - 2
+                    calls += [(doc, [0] * 16 + [checked], COLUMNS[0], int(good and inside)) for checked in {0, at}]
+                    if good:
+                        calls += [(doc, [0] * 16 + [at + some], COLUMNS[0], int(inside and some == len(part))) for some in range(1, len(part) + 1)]
+        calls += [(b"\0" * n + doc, [0] * 17, COLUMNS[0], 0) for n in (1, 2, 200) for doc in (b"", b"1", b"[1]", b"[" + b"1," * 100 + b"1]")]
+        self.calls((("streamBytes", 17),), calls)
+
+    def test_windows_cut_anywhere(self):
+        """A window that more text follows may end inside a character. Then
+        the count of checked bytes ends in front of it."""
+        calls = []
+        for size in (SHORT - 20, 260, 700):
+            whole = b'["' + b"x" * size + "é京🌊z🌊".encode() + b'",12,"' + "京é".encode() + b'"]'
+            for bad in b"", b"\x80", b"\xe4\xba", b"\xf0\x9f\x8c", b"\0":
+                for at in {0, 1, 3, 6, 10} if bad else {0}:
+                    doc = whole[:size + 2 + at] + bad + whole[size + 2 + at:]
+                    for end in range(size, len(doc) + 1):
+                        calls += [(doc[:end], [0] * 14 + [1, 0, checked], columns, None) for checked in (0, 1, size) for columns in (COLUMNS[0], COLUMNS[2])]
+        self.calls((("streamBytes", 17),), calls)
 
 
 if __name__ == "__main__":

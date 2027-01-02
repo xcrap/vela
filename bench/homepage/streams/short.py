@@ -135,14 +135,14 @@ def count(judged):
     return f"{listed(parts)} of {len(found)}"
 
 
-def summary(kind, judged, before, title):
+def summary(label, judged, before, title, rivals=RIVALS, then="first runs"):
     """Count the results of one group, and name every comparison that Vela does not win."""
     title = brief(title)
-    lines = [f"- **{TITLES[kind]}:** Vela {count(judged)} comparisons. " +
-             (f"In the first runs, it {count(before).replace('loses', 'lost').replace('has no', 'had no').replace('wins', 'won')}." if before else
-              "These were not in the first runs.")]
+    lines = [f"- **{label}:** Vela {count(judged)} comparisons. " +
+             (f"In the {then}, it {count(before).replace('loses', 'lost').replace('has no', 'had no').replace('wins', 'won')}." if before else
+              f"These were not in the {then}.")]
     for verdict, words in (("loss", "Loses to"), ("inconclusive", "No clear lead over")):
-        for r, rival in RIVALS.items():
+        for r, rival in rivals.items():
             found = [f"{title[file]} ({times(cells[r]['ratios']) if 'ratios' in cells[r] else 'cannot read it'})"
                      for file, cells in judged.items() if r in cells and cells[r]["verdict"] == verdict]
             if found:
@@ -168,7 +168,7 @@ def changes(pairs):
     return "\n".join(lines)
 
 
-def compared(kind, now, old, judged, before, title):
+def compared(kind, now, old, judged, before, title, then="first runs"):
     """Show the verdicts and the times of both sets side by side."""
     ours, unit = OURS.get(kind, "vela"), 1e6 if kind in OURS else 1
 
@@ -183,10 +183,10 @@ def compared(kind, now, old, judged, before, title):
         return shift([b / a for a, b in zip(medians(old, file, ours, "cpu_ns"), medians(now, file, ours, "cpu_ns"))])
 
     return "\n\n".join([
-        grid(["Document", *(f"vs {r}, {when}" for r in RIVALS.values() for when in ("first runs", "now"))],
+        grid(["Document", *(f"vs {r}, {when}" for r in RIVALS.values() for when in (then, "now"))],
              [[title[file], *(cell(found[file][r]) for r in RIVALS for found in (before, judged))] for file in judged]),
         f"Medians of the CPU time in {'ns' if kind in OURS else 'ms'}, for run one and run two of each set:",
-        grid(["Document", *(f"{r}, {when}" for r in ("Vela", *RIVALS.values()) for when in ("first runs", "now")), "Vela against itself"],
+        grid(["Document", *(f"{r}, {when}" for r in ("Vela", *RIVALS.values()) for when in (then, "now")), "Vela against itself"],
              [[title[file], *(cost(rs, file, n) for n in (ours, *RIVALS) for rs in (old, now)), itself(file)] for file in judged])])
 
 
@@ -202,8 +202,8 @@ def drift(first, now):
         if kind not in first or len(reports) < 2:
             continue
         for file, row in reports[0]["rows"].items():
-            for r in RIVALS:
-                if r in row["median"]:
+            for r in row["median"]:
+                if not r.startswith("vela"):
                     a, b = (statistics.mean(medians(rs, file, r, "cpu_ns")) for rs in (first[kind], reports))
                     moved.append(b / a - 1)
     return (f"The rivals are the same programs as before. Their CPU time differs between the two sets by {statistics.median(map(abs, moved)):.1%} in the "
@@ -255,7 +255,7 @@ def fill(first, now, text, broken, search, folder):
         title, ours = titles(kind, full[kind][0]), OURS.get(kind, "vela")
         judged = judge(full[kind], ours, list(RIVALS))
         before = judge(first[kind], ours, list(RIVALS)) if kind in first else None
-        lines.append(summary(kind, judged, before, title))
+        lines.append(summary(TITLES[kind], judged, before, title))
         if before:
             pairs.append((judged, before, title))
             values[kind] = compared(kind, full[kind], first[kind], judged, before, title)
@@ -286,4 +286,5 @@ if __name__ == "__main__":
     beside = args.folder.resolve().parent / FIRST
     found = fill(load(beside), load(args.folder), (args.folder / "conditions.txt").read_text(), json.loads((args.folder / "broken.json").read_text()),
                  json.loads((beside / "variants.json").read_text()), f"bench/results/{args.folder.resolve().name}")
+    found["newer"] = report.newer(args.folder, "v0.9-mac-json-third", "the same rivals", "the second official runs")
     report.finish(args.folder, report.render(found, "short.md"), args.check)

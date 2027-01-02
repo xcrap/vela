@@ -2,7 +2,8 @@
 // lookup method of Keiser and Lemire, "Validating UTF-8 In Less Than One
 // Instruction Per Byte". Three nibble tables classify each adjacent pair
 // of bytes. A bit survives only if all three nibbles agree on the error.
-// kernel.s and values.s keep their scalar loops for short ranges.
+// kernel.s and values.s keep their scalar loops for short ranges. scan.utf8
+// has a short path of its own.
 .section .rodata
 .p2align 4
 // Bits: 1 stray continuation, 2 missing continuation, 4 C0 and C1, 8 E0,
@@ -262,10 +263,10 @@
     b .Vtext_error
 
 // scan.utf8(data, start, stop) calls this before its Vela body, with
-// x11 = stop - start and at least 19. Return x13 = 1 and the answer in x0,
-// or x13 = 0 with x0 to x2 unchanged. The body then handles a start beyond
-// the stop or a stop beyond the data. A tagged view carries its own length
-// and address, as in vc_byte_data. NUL is valid here.
+// x11 = stop - start. Return x13 = 1 and the answer in x0, or x13 = 0 with
+// x0 to x2 unchanged. The body then handles a start beyond the stop or a
+// stop beyond the data. A tagged view carries its own length and address,
+// as in vc_byte_data. NUL is valid here.
 .Uscan:
     mov x13, #0
     cmp x1, x2
@@ -276,13 +277,93 @@
     b.hi .Uscan_return
     tbz x0, #63, .Uscan_plain
     ldr x9, [x9]
+// The JSON stream kernel enters here, with x1 = start of x11 bytes at least 1,
+// relative to x9. It relies on x3 to x8 and x15 to x17 staying as they are.
 .Uscan_plain:
-    stp x29, x30, [sp, #-16]!
     add x1, x9, x1
+    cmp x11, #19
+    b.lo .Ushort
+    stp x29, x30, [sp, #-16]!
     mov x2, x11
     mov x12, #0
     bl .Uvalidate
     ldp x29, x30, [sp], #16
     mov x13, #1
 .Uscan_return:
+    ret
+
+// The rest of .Uscan for the x11 < 19 bytes at x1. Loads that overlap cover
+// the range without a loop and never leave it. They are 8, 4 or 1 byte wide,
+// and the one in the middle moves with the length.
+.Ushort:
+    mov x13, #1
+    mov x0, #1
+    add x10, x1, x11
+    cmp x11, #8
+    b.lo 1f
+    sub x2, x11, #8
+    mov x12, #8
+    cmp x2, x12
+    csel x2, x2, x12, lo
+    ldr x9, [x1]
+    ldr x12, [x1, x2]
+    ldur x2, [x10, #-8]
+    orr x9, x9, x12
+    b 4f
+1:  tbz x11, #2, 2f
+    ldr w9, [x1]
+    ldur w2, [x10, #-4]
+    b 4f
+2:  cbz x11, 3f
+    lsr x2, x11, #1
+    ldrb w9, [x1]
+    ldrb w12, [x1, x2]
+    ldurb w2, [x10, #-1]
+    orr x9, x9, x12
+    b 4f
+3:  ret
+4:  orr x9, x9, x2
+    tst x9, #0x8080808080808080
+    b.ne .Ushort_mixed
+    ret
+// Not all ASCII. Copy the range to the end of 32 bytes of space, which do
+// not change the answer, and use the routine above for those.
+.Ushort_mixed:
+    stp x29, x30, [sp, #-48]!
+    movi v0.16b, #32
+    stp q0, q0, [sp, #16]
+    add x9, sp, #48
+    sub x9, x9, x11
+    cmp x11, #8
+    b.lo 1f
+    sub x2, x11, #8
+    mov x12, #8
+    cmp x2, x12
+    csel x2, x2, x12, lo
+    ldr x0, [x1]
+    ldr x12, [x1, x2]
+    ldur x10, [x10, #-8]
+    str x0, [x9]
+    str x12, [x9, x2]
+    str x10, [sp, #40]
+    b 3f
+1:  tbz x11, #2, 2f
+    ldr w0, [x1]
+    ldur w10, [x10, #-4]
+    str w0, [x9]
+    str w10, [sp, #44]
+    b 3f
+2:  lsr x2, x11, #1
+    ldrb w0, [x1]
+    ldrb w12, [x1, x2]
+    ldurb w10, [x10, #-1]
+    strb w0, [x9]
+    strb w12, [x9, x2]
+    strb w10, [sp, #47]
+3:  add x1, sp, #16
+    mov x2, #32
+    mov x12, #0
+    bl .Uvalidate
+    ldp x29, x30, [sp], #48
+    mov x13, #1
     ret

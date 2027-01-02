@@ -202,6 +202,20 @@ static void rollback(void) {
         }
 }
 
+// The CPU saves an array of 16 MiB itself, and the device one that is larger.
+// Only the device's way asks at "save".
+static void limit(void) {
+    size_t n = (16 << 20) / 4;
+    uint32_t *a = mapped(n + 1, 2);
+    for (int more = 0; more < 2; more++) {
+        fill(a, 2, n + 1, 1);
+        struct vela_gpu_array one = array(a, n + (size_t)more, ROLE(READ_WRITE, 2));
+        CHECK(run("update", 2, n, NEVER, &one, 1) == DONE);
+        CHECK(use.zero_copy == 1 && point("save")->seen == more);
+        CHECK(!wrong(a, 2, n, 1, true));
+    }
+}
+
 // An array that is only stored to keeps partial results. The original loop
 // makes them complete. A call that was never committed changes nothing.
 static void replay(void) {
@@ -401,7 +415,7 @@ int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } cases[] = {
         { "unaligned", unaligned }, { "partial", partial }, { "sizes", sizes }, { "overlapping", overlapping },
         { "reuse", reuse }, { "eviction", eviction }, { "announced", announced }, { "unannounced", unannounced },
-        { "rollback", rollback }, { "replay", replay }, { "failures", failures },
+        { "rollback", rollback }, { "limit", limit }, { "replay", replay }, { "failures", failures },
         { "literals", literals }, { "pressure", pressure }, { "footprint", footprint }, { "leaks", leaks },
         { "sliding", sliding }, { "forked", forked },
     };

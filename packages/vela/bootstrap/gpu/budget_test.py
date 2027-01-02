@@ -102,6 +102,7 @@ def prices():
     frame = [turn + 2 * w for w in word]
     divide = lambda count: "while n < k { " + "x = f32(3.0) / (x + f32(1.5))\n" * count + " n = n + 1 }"
     divided = lambda count: [f + count * (q + r) for f, q, r in zip(frame, quotient, real)]
+    signed = lambda by: slowly(*(f + w + TIME[f"division(2, {by}, true)"] + TIME["conversion(1, 2, true)"] + TIME["conversion(2, 1, true)"] for f, w in zip(frame, word)))
     return {
         "additions": ("while n < k { n = n + 1 }", slowly(*frame, 4)),
         "one quotient": (divide(1), slowly(*divided(1), 4)),
@@ -109,6 +110,11 @@ def prices():
         "forty quotients": (divide(40), slowly(*divided(40))),
         "64-bit division": ("while n < k { n = n + 1 + k / (n + 1) }", slowly(*(f + 2 * w + TIME["division(1, 0, true)"] for f, w in zip(frame, word)))),
         "64-bit shift": ("while n < k { n = n / 4 + 1 }", slowly(*(f + TIME["shift(1)"] for f in frame), 4)),
+        "signed 64-bit shift": ("while n < k { t = u64(i64(t) >> 8) + n\n n = n + 1 }",
+                                slowly(*(f + w + TIME["shift(2)"] + TIME["conversion(1, 2, true)"] + TIME["conversion(2, 1, true)"] for f, w in zip(frame, word)), 4)),
+        # Metal's compiler makes no shift of it, see weights.vel.
+        "signed 64-bit division by a power of two": ("while n < k { t = u64(i64(t) / 256) + n\n n = n + 1 }", signed(256)),
+        "signed 64-bit remainder by a power of two": ("while n < k { t = u64(i64(t) % i64(2)) + n\n n = n + 1 }", signed(2)),
         "32-bit division": ("while n < k { y = y / d\n n = n + 1 }", slowly(*(f + q for f, q in zip(frame, narrow)), 4)),
         # A load always pays as one that misses every cache.
         "load": ("while n < k { t = t + a[n]\n n = n + 1 }", slowly(*(f + w + far for f, w in zip(frame, word)), 4)),
@@ -260,8 +266,29 @@ class Budget(unittest.TestCase):
                     self.assertIn(want, trace)
                     self.assertEqual("fallback " in trace, want == TOO_LONG, trace)
 
-    def both(self, flagged, plain, *arguments):
-        runs = [subprocess.run([program, *map(str, arguments)], env=environment(VELA_GPU="force", VELA_GPU_TRACE="1"), capture_output=True, text=True, timeout=120)
+    @needs_device()
+    def test_signed_divisions_by_a_power_of_two(self):
+        """They once counted as shifts and took up to 150 times as long, so an
+        iteration of many seconds looked short before and while it ran. The sizes
+        lie close to both limits, and the numbers divided here are small, which
+        is faster. So this test holds no device for long if that comes back."""
+        turn = TIME["division(2, 256, true)"]
+        bodies = ["t = i64(i) - 9\n n = 0\n while n < k { t = t / 256 + i64(n)\n n = n + 1 }\n out[i] = u64(t)",
+                  "t = i64(i) - 9\n for j in 0..k { t = t / 256 + i64(j) }\n out[i] = u64(t)"]
+        flagged, plain = build(self.work / "signed", source(bodies), "--with-gpu"), build(self.work / "signed-plain", source(bodies))
+        with self.subTest("budget"):
+            self.assertIn(" dispatch ", self.both(flagged, plain, 0, BUDGET // turn * 3 // 4)[1])
+            trace = self.both(flagged, plain, 0, BUDGET // turn + 1)[1]
+            self.assertIn(f"place=work0 {TOO_LONG}\n", trace)
+            self.assertNotIn(" dispatch ", trace)
+        with self.subTest("estimate"):
+            # Half a second is the limit in the default mode.
+            trace = self.both(flagged, plain, 1, 500_000_000 // turn + 1, mode={})[1]
+            self.assertIn("place=work1 reason=cost code=0 detail=long_iterations\n", trace)
+            self.assertNotIn(" dispatch ", trace)
+
+    def both(self, flagged, plain, *arguments, mode={"VELA_GPU": "force"}):
+        runs = [subprocess.run([program, *map(str, arguments)], env=environment(VELA_GPU_TRACE="1", **mode), capture_output=True, text=True, timeout=120)
                 for program in (flagged, plain)]
         self.assertEqual([runs[0].stdout, runs[0].returncode], [runs[1].stdout, 0], runs[0].stderr)
         return runs[0].stdout, runs[0].stderr

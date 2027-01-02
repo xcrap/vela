@@ -92,14 +92,15 @@ class Memory(unittest.TestCase):
     def run_case(self, name, driver="memory_test"):
         # Metal stops the process at the first misuse of its API.
         env = dict(os.environ, MTL_DEBUG_LAYER="1", MTL_DEBUG_LAYER_ERROR_MODE="assert")
-        done = subprocess.run([self.work / driver, name], env=env, capture_output=True, text=True, timeout=120)
+        # "leaks" took 95 s on a Mac of GitHub.
+        done = subprocess.run([self.work / driver, name], env=env, capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
 
 
 # "unannounced" breaks the rules on purpose, to show that "announced" would
 # notice stale pages.
 for name in ("unaligned", "partial", "sizes", "overlapping", "reuse", "eviction", "announced",
-             "unannounced", "rollback", "replay", "failures", "literals", "pressure",
+             "unannounced", "rollback", "limit", "replay", "failures", "literals", "pressure",
              "footprint", "leaks", "sliding", "forked"):
     setattr(Memory, "test_" + name, lambda self, name=name: self.run_case(name))
 for name in "steps", "rollback", "find", "proof", "vanished", "refused":

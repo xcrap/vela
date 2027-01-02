@@ -77,10 +77,28 @@ def valid(data):
         return False
 
 
+def incomplete(data):
+    """Whether more bytes could turn this into valid text."""
+    try:
+        return codecs.utf_8_decode(data, "strict", False)[1] < len(data)
+    except UnicodeDecodeError:
+        return False
+
+
 def verdicts():
-    """Decode every sequence up to three bytes, and four at the boundaries."""
+    """Decode every sequence up to three bytes, and four at the boundaries.
+    Then every sequence of four whose first two bytes can start a character."""
     two, three, four = 1 << 8, (1 << 8) + (1 << 16), (1 << 8) + (1 << 16) + (1 << 24)
-    bits = bytearray((four + 8192 * len(EDGES) ** 2 + 7) // 8)
+    whole = four + 8192 * len(EDGES) ** 2
+    pairs = [bytes((a, b)) for a in range(0xf0, 256) for b in range(256) if incomplete(bytes((a, b)))]
+    if len(pairs) != 256:
+        raise ValueError("unexpected starts of four bytes")
+    bits = bytearray((whole + (len(pairs) << 16) + 7) // 8)
+    for i, pair in enumerate(pairs):
+        for rest in range(1 << 16):
+            if valid(pair + rest.to_bytes(2, "big")):
+                at = whole + (i << 16 | rest)
+                bits[at >> 3] |= 1 << (at & 7)
 
     def possible(data):
         # An invalid prefix makes the decoder fail before it sees the rest.
@@ -148,7 +166,7 @@ class Utf8(unittest.TestCase):
         table.write_bytes(verdicts())
         records.write_bytes(b"".join(len(data).to_bytes(2, "little") + bytes((valid(data),)) + data
                                      for data in corpus()))
-        run = subprocess.run([probe, table, records], capture_output=True, text=True, timeout=300)
+        run = subprocess.run([probe, table, records], capture_output=True, text=True, timeout=1200)
         print(run.stdout, end="", flush=True)
         self.assertEqual(run.returncode, 0, run.stderr[-6000:])
         used = {}
@@ -160,6 +178,8 @@ class Utf8(unittest.TestCase):
         # that the routine leaves alone. The new code must leave it alone too.
         for name in ("text", "as_text"):
             self.assertEqual(used["new_" + name][0] & ~used["old_" + name][0], 0, name)
+        # packages/vela-json/src/arm64/stream.s keeps values in the others.
+        self.assertEqual(used["new_scan"][0] & ~sum(1 << r for r in range(9, 15)), 0)
         saved = sum(1 << r for r in range(19, 30))
         for name in ("new_text", "new_as_text", "new_scan", "new_core"):
             self.assertEqual(used[name][0] & saved, 0, name)

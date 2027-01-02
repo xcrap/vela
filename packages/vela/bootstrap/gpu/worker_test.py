@@ -11,7 +11,7 @@ import subprocess
 import unittest
 
 from flag_test import Case
-from metal import mac, settings, uses_device
+from metal import CACHE, caches, empty_cache, mac, settings, uses_device
 
 LOOPS = """
 fn step(mut a: u32[], k: u32) {
@@ -87,7 +87,8 @@ fn main() {
 """
 
 # In the default mode the first loop only starts the device setup on another
-# thread. The worker then starts in the middle of it.
+# thread. The worker then starts in the middle of it, as long as setup takes
+# longer than that loop on the CPU. With shaders to compile it clearly does.
 EARLY = "import net\n" + LOOPS + """
 fn handle(mut channel: Socket) {
     buf = bytes(1)
@@ -168,7 +169,7 @@ fn main() {
 
 @uses_device
 class Workers(Case):
-    def compare(self, text, *args, workers, repeat=1):
+    def compare(self, text, *args, workers, compiling=0):
         file = self.write("workers.vel", text)
         with ThreadPoolExecutor(2) as pool:
             list(pool.map(lambda flags: self.vela("build", file, *flags), (["-o", "cpu"], ["--with-gpu", "-o", "gpu"])))
@@ -181,8 +182,12 @@ class Workers(Case):
         cpu = run("cpu")
         self.assertEqual(cpu.returncode, 0, cpu.stderr)
         gpu, skipped = self.work / "gpu", mac().reason
-        for mode in ["off", "force", "force"] + [""] * repeat:
-            done = run("gpu", VELA_GPU_TRACE="1", VELA_GPU=mode)
+        starts = [(mode, {}) for mode in ("off", "force", "force", "")] + [("", empty_cache()) for _ in range(compiling)]
+        for mode, cache in starts:
+            # On an M4 Pro, setup takes 8 ms with known shaders and 55 with new ones.
+            # bridge_test.py checks that they do go to this folder.
+            self.assertFalse(cache and (caches() / cache[CACHE]).exists(), "the shaders may be known already")
+            done = run("gpu", VELA_GPU_TRACE="1", VELA_GPU=mode, **cache)
             self.assertEqual((done.returncode, sorted(done.stdout.split("\n"))), (0, sorted(cpu.stdout.split("\n"))),
                              f"{mode}\n{done.stderr}")
             lines = [line for line in done.stderr.split("\n") if "vela-gpu: " in line]
@@ -192,6 +197,9 @@ class Workers(Case):
                 self.assertIn(len(reasons), workers, done.stderr)
                 self.assertEqual(set(reasons), {"fork"}, done.stderr)
                 self.assertTrue(any("vela-gpu: dispatch " in line for line in lines), done.stderr)
+            if cache and not skipped:
+                # Setup still ran at the first loop, and the worker starts right after that.
+                self.assertEqual(reasons[:1], ["compiling"], done.stderr)
         if skipped:
             self.skipTest("compared on the CPU only, " + skipped)
         # A worker cannot give what require promises.
@@ -206,7 +214,7 @@ class Workers(Case):
         self.compare(SPAWN, "late", workers=[3])
 
     def test_worker_during_setup(self):
-        self.compare(EARLY, workers=[2], repeat=12)
+        self.compare(EARLY, workers=[2], compiling=11)
 
     def test_pool(self):
         self.compare(POOL, workers=[3])

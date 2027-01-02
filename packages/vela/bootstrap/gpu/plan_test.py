@@ -423,6 +423,8 @@ class Bounded(Case):
         for least, most, loops in (
             (slow, slow + 500, ("sums[i] = w[i] / k", "sums[i] = w[i] % k", "sums[i] = 7 / (w[i] | 1)", "sums[i] = u64(i64(w[i]) / z)",
                 "sums[i] = w[i] / 3", "sums[i] = w[i] % 1000003", "sums[i] = u64(i64(w[i]) / 3)", "m = 7\n sums[i] = w[i] / m",
+                # Metal's compiler makes no shift of a signed division.
+                "sums[i] = u64(i64(w[i]) / 256)", "sums[i] = u64(i64(w[i]) % 2)", "sums[i] = u64(i64(w[i]) / i64(4096))", "sums[i] = u64(z / -2)",
                 "sums[i] = w[i] / 18446744073709551615", "sums[i] = part(w[i], 3)", "sums[i] = outer(w[i])",
                 "if i == 9 { sums[i] = w[i] / k } else { sums[i] = 1 }", "sums[i] = w[i] / (k & 7 | 8)")),
             (0, 300, ("sums[i] = w[i] / 8", "sums[i] = w[i] % 65536", "sums[i] = w[i] / 1", "m = 4096\n sums[i] = w[i] / m", "sums[i] = half(w[i])")),

@@ -54,6 +54,7 @@
 <a href="jobs.html">Background jobs</a>
 <a href="taskgroup.html">Task groups</a>
 <a href="native.html" aria-current="page">Native adapters</a>
+<a href="gpu.html">GPU loops</a>
 <a href="linux.html">Linux</a>
 <p>Project</p>
 <a href="tooling.html">Compiler tools</a>
@@ -250,7 +251,7 @@ net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?</code></pre></
 <p>A <code>vx_buffer</code> contains a writable, fully initialized allocation compatible with C <code>free</code> and its byte count. Allocate at least one byte for an empty buffer. A null pointer or a length above <code>PTRDIFF_MAX</code> stops execution. Returning a loan, static data, an interior pointer or a Vela string violates this contract.</p>
 <p>Vela takes ownership immediately. Bind the buffer to a fresh local or return the call directly. The scope frees the allocation automatically. Use <code>return move name</code> to transfer an existing heap allocation. To keep immutable bytes inside records or checked results, use a <a href="bytes.html#owned-binary-fields">Blob</a>.</p>
 
-<nav class="turn" aria-label="Adjacent guides"><a href="taskgroup.html">← Task groups</a><a href="linux.html">Linux ARM64 →</a></nav></main>
+<nav class="turn" aria-label="Adjacent guides"><a href="taskgroup.html">← Task groups</a><a href="gpu.html">GPU loops →</a></nav></main>
 <aside><p>On this page</p><a href="#exporting-a-static-c-library">Exporting a static C library</a>
 <a href="#sqlite">SQLite</a>
 <a href="#explicit-linking">Explicit linking</a>

@@ -29,6 +29,7 @@ SECTIONS = (
             ("jobs", "Background jobs"),
             ("taskgroup", "Task groups"),
             ("native", "Native adapters"),
+            ("gpu", "GPU loops"),
             ("linux", "Linux"),
         )),
         ("Project", (

@@ -2699,7 +2699,7 @@ static int find(const char *name);
 // takes its random numbers from a state of its own.
 static int swept(int e) {
     static const char *const more[] = {"numberEnd", "portableDigits", "portableFixed", "portableBinary", "portableNumber", "portableNumberRows",
-        "portableHashRun", "portableHashSimple", "hashSpans", "hashSpansBytes", "portableRepeats", "portableRepeat", "portableUnescape", "hashDecode", "portableScan", "x_rows", "x_named"};
+        "portableHashRun", "portableHashSimple", "hashSpans", "hashSpansBytes", "portableRepeats", "portableRepeat", "portableUnescape", "hashDecode", "portableScan", "x_rows", "x_mixed", "x_named"};
     for (size_t i = 0; i < sizeof more / sizeof *more; i++) if (!strcmp(entries[e].name, more[i])) return 1;
     return entries[e].hooked;
 }
@@ -2985,6 +2985,166 @@ static void named_sweep(int only) {
         put_text(&c);
         if (fails(&c, 0)) report(&c, 0, (u64)round);
     }
+}
+// The text in doc from a brace on through both ways into the record kernel.
+static void record_case(int mixed, int named, size_t start, size_t records, u64 i) {
+    Case c = {.text = doc, .n = docLen, .mode = chance(70) ? AT_END : (int)below(3), .salt = rnd()};
+    put_text(&c);
+    u64 wanted = below(4), most = chance(70) ? 40 : below(records + 2);
+    if (mixed >= 0) {
+        c.entry = mixed;
+        c.value[1] = start;
+        c.value[2] = wanted;
+        c.value[3] = most;
+        if (fails(&c, 0)) report(&c, 0, i);
+    }
+    if (named < 0) return;
+    c.entry = named;
+    c.keyLen = 5;
+    memcpy(c.key, "n\np\nx", 5);
+    c.value[1] = 0;
+    c.value[2] = start;
+    c.value[3] = wanted;
+    c.value[4] = 201;
+    c.value[5] = 3;
+    c.value[6] = 3 * records;
+    c.value[7] = 3;
+    memset(contents[4], 0, 8 * 201);
+    memset(contents[5], 0, 8 * 4);
+    for (u64 j = 0; j < c.value[6]; j++) contents[6][j] = mix(c.salt + j);
+    contents[7][0] = contents[7][1] = 0;
+    contents[7][2] = most;
+    if (fails(&c, 0)) report(&c, 0, i);
+}
+// Records with a value that fills the list of a kernel many times over, so the
+// list runs out at any point of a string or of nested containers.
+static void long_member_sweep(int only, u64 count) {
+    static const char *const escapes[] = {"\\\"", "\\\\", "\\n", "\\/", "\\\" ", "\\\\x", "\\\"\\\\", "\\u0041", "\\ud83d\\ude00", "a\\t", "\\\"  \\\\", ", \\\"", "]\\\"", "\\b:", "\\\":"};
+    static const char *const items[] = {"1,", "[],", "{},", "\"a\",", "[1,2],", "{\"n\":5},", "{\"p\":[1]},", "\"\\\"\",", "[[1]],", "true,", "{\"k\":\"]\"},",
+        // A requested name in an inner object, with space that the fast path leaves out.
+        "{  \"n\" : 5},", "{\"k\":1,\n  \"p\" :  2},", "{ \"x\"  :{\t\t\"n\":1 } },", "[  1 , 2 ],", "{  },"};
+    enum { ITEMS = sizeof items / sizeof *items };
+    int mixed = chosen("x_mixed", only), named = chosen("x_named", only);
+    if (mixed < 0 && named < 0) return;
+    for (u64 i = 0; i < count; i++) {
+        state = mix(i + 0x10e6);
+        size_t k = 16 + below(chance(50) ? 64 : 1);
+        memset(doc, ' ', k);
+        size_t start = k, records = 1 + below(3);
+        for (size_t r = 0; r < records; r++) {
+            if (r) doc[k++] = ',';
+            doc[k++] = '{';
+            static const char *const names[] = {"n", "p", "x", "s", "long"};
+            size_t turn = below(5), members = 2 + below(4), at = below(members);
+            for (size_t m = 0; m < members; m++) {
+                k += (size_t)sprintf((char *)doc + k, "%s\"%s\":", m ? "," : "", names[(m + turn) % 5]);
+                if (m != at) { k += (size_t)sprintf((char *)doc + k, "%d", (int)below(5000)); continue; }
+                // Few kinds of parts, and now and then any other.
+                size_t parts = below(chance(50) ? 130 : 1400), first = below(15), second = below(15), rare = chance(50) ? 0 : 1 + below(40), kinds[] = {below(ITEMS), below(ITEMS)};
+                if (chance(75)) {
+                    doc[k++] = '"';
+                    for (size_t z = below(70); z--;) doc[k++] = 'a';
+                    for (size_t z = 0; z < parts; z++) k += (size_t)sprintf((char *)doc + k, "%s", escapes[rare && !below(rare) ? below(15) : z & 1 ? first : second]);
+                    for (size_t z = below(70); z--;) doc[k++] = 'b';
+                    doc[k++] = '"';
+                } else {
+                    size_t deep = chance(80) ? below(6) : 58 + below(10);
+                    if (chance(40)) parts = below(4);
+                    for (size_t z = 0; z < deep; z++) doc[k++] = '[';
+                    doc[k++] = '[';
+                    for (size_t z = 0; z < parts; z++) k += (size_t)sprintf((char *)doc + k, "%s", items[rare && !below(rare) ? below(ITEMS) : z & 1 ? kinds[0] : kinds[1]]);
+                    k += (size_t)sprintf((char *)doc + k, "0]");
+                    for (size_t z = 0; z < deep; z++) doc[k++] = ']';
+                }
+            }
+            doc[k++] = '}';
+        }
+        if (chance(30)) { size_t at = start + below(k - start); doc[at] = (u8)"\"\\,:]}{[ x1\nu"[below(13)]; }
+        doc[k++] = ']';
+        size_t rest = chance(80) ? 192 + below(300) : below(200);
+        memset(doc + k, ' ', rest);
+        docLen = k + rest;
+        record_case(mixed, named, start, records, i);
+    }
+}
+// One value of a record, most of them no JSON, with good records behind it. A
+// kernel leaves the last records to its body, which would hide what it accepts.
+static void odd_member_sweep(int only, u64 count) {
+    static const char *const values[] = {
+        "1.", "1.e5", "1e", "1e+", "1e-", "-", "-.5", ".5", "01", "-01", "00", "0.", "-0.", "0e", "0.5", "0e5", "1.5.2", "1..2", "1e5e1", "1e5.5",
+        "12345678.", "12345678e", "12345678.5e", "12345678.5e+", "12345678.5", "12345678e5", "123456789012345678901.", "123456789012345678901e-",
+        "-12345678.", "+1", "0x1", "1a", "12345678a", "1 2", "1\0112", "1-2", "1+2", "1.5-", "--1", "-a", "-\"a\"", "tru", "truee", "true1", "nul",
+        "nulll", "fals", "falsee", "TRUE", "t", "true false", "null\"a\"", "\"a", "a\"", "\"a\"b", "\"a\"\"b\"", "\"a\" \"b\"", "\"a\"\\n\"",
+        "\"a\"\"\\n\"", "\"a\" \\\"", "\"a\" \\\"b\"", "\"a\\nb\"c\\n\"", "\"a\\\"b\" \"c\"", "\"a\\\"\" \"", "\"a\\\"\"", "\"\\\"\"", "\"\\\"\\\"",
+        "\"\\\\\"", "\"\\\\\\\"", "\"\\\\\" \"\\\\\"", "\"\\x\"", "\"\\0\"", "\"\\a\"", "\"\\A\"", "\"\\ \"", "\"\\\"", "\"\\u\"", "\"\\u12\"",
+        "\"\\u12g4\"", "\"\\u0041\"", "\"\\U0041\"", "\"\\ud800\"", "\"\\ud83d\\ude00\"", "\"\\ude00\"", "\"\\ud83d\\n\"", "\"\\n\\u004\"",
+        "\"\\n\\ud800\"", "\"\001\"", "\"a\037\"", "\"\\\001\"", "\"a\012b\"", "\"\\n\011\"", "\001", "\\", "\\n", "\\\"a\"", "\"\\\303\251\"",
+        "\"\\\342\202\254\"", "\"\\\334\200\"", "\"\\\346\227\245\"", "\"\\\356\200\200\"", "\"\\\362\200\200\200\"", "\"\\\364\200\200\200\"",
+        "\"a\\n\\\342\202\254\"", "\"\303\251\"", "\"\177\"", "\"\\\177\"", "[", "{", "[1", "{\"a\":1", "[1}", "{\"a\":1]", "[[1}]", "[[1]", "[1]]",
+        "{\"a\":[1}]", "[1,]", "[,1]", "[,]", "[1 2]", "[1,,2]", "[:1]", "[1:2]", "[}", "[1,}", "{]", "{1}", "{\"a\"}", "{\"a\":}", "{\"a\":1,}",
+        "{,\"a\":1}", "{\"a\":1 \"b\":2}", "{\"a\" 1}", "{\"a\"::1}", "{\"a\":1:2}", "{a:1}", "{\"a\":1,\"b\"}", "{\"a\":1,2}", "[{}]", "[[],]",
+        "[{},]", "[{},{}]", "[[]]", "{\"a\":{}}", "{}{}", "[][]", "[] []", "{} []", "[]1", "{}\"a\"", "[1]x", "[]x", "[ ]", "{ }", "{\"n\":1}",
+        "{  \"n\" : 5 }", "{\"k\":1,  \"p\" :2}", "[{  \"x\" :1}]", "[  ]", "{ \"n\":1, \"n\" :2}", "", " ", "  ", ",", ":", "}", "]",
+    };
+    static const char *const names[] = {"n", "p", "x", "s", "long", "N"}, *const spaces[] = {"", "", "", " ", "  ", "\n\t ", "         "};
+    enum { VALUES = sizeof values / sizeof *values };
+    int mixed = chosen("x_mixed", only), named = chosen("x_named", only);
+    if (mixed < 0 && named < 0) return;
+    for (u64 i = 0; i < count; i++) {
+        state = mix(i + 0x0dd5);
+        size_t k = 16 + below(chance(50) ? 260 : 1);
+        memset(doc, ' ', k);
+        size_t start = k, good = below(4), records = good + 1 + below(8), at = below(4), wide = chance(30);
+        for (size_t r = 0; r < records; r++) {
+            if (r) doc[k++] = ',';
+            doc[k++] = '{';
+            size_t turn = below(6), members = r == good ? at + 1 + below(3) : 1 + below(4);
+            for (size_t m = 0; m < members; m++) {
+                int odd = r == good && m == at;
+#define GAP (wide ? spaces[below(7)] : "")
+                k += (size_t)sprintf((char *)doc + k, "%s%s\"%s\"%s:%s", m ? "," : "", GAP, names[(m + turn) % 6], GAP, GAP);
+                static const char *const around[] = {"%s", "%s", "%s", "[%s]", "[1,%s]", "[%s,2]", "{\"n\":%s}", "{\"k\":1,\"p\":%s}", "[[%s]]"};
+                if (odd) k += (size_t)sprintf((char *)doc + k, around[below(9)], values[i % VALUES]);
+                else k += (size_t)sprintf((char *)doc + k, "%d", (int)below(chance(50) ? 100 : 100000000));
+                k += (size_t)sprintf((char *)doc + k, "%s", GAP);
+            }
+            doc[k++] = '}';
+        }
+        doc[k++] = ']';
+        size_t rest = chance(90) ? 192 + below(300) : below(200);
+        memset(doc + k, ' ', rest);
+        docLen = k + rest;
+        record_case(mixed, named, start, records, i);
+    }
+}
+// A string that ends around the end of a window of the record kernel, where it
+// carries its state over, with each end and what follows at each place there.
+static void window_edge_sweep(int only) {
+    static const char *const tails[] = {
+        "\\\",\"n\":5}", "\\\"\",\"n\":5}", "\\\\\",\"n\":5}", "\\\\\\\",\"n\":5}", "\\\\\\\"\",\"n\":5}", "\\u0041\",\"n\":5}", "\\n\\\",\"n\":5}",
+        "\\x\",\"n\":5}", "\",\"n\":5}", "\" , \"n\" : 5 }", "\"  ,  \"n\"  :  5  }", "\",\"n\":  12345}", "\",\"x\":[1 , 2],\"n\":7}",
+        "\",\"x\":{ \"n\" :1},\"n\":7}", "\",\"x\":[  ],\"n\":7}", "\",\"n\":12 34}", "\",\"n\":5 5}", "\" x,\"n\":5}", "\" \"n\":5}", "\",\"n\":5,}",
+        "\",  ,\"n\":5}", "\",\"n\":123456789012}", "\",\"x\":\"\\\"\",\"n\":5}", "\",\"x\":\"\\\\\",\"n\":5}", "\",\"n\" 5}", "\",\"n\":1  ]",
+        "\"  }",
+    };
+    static const size_t edges[] = {64, 256, 768, 1792, 3840, 5888};
+    int mixed = chosen("x_mixed", only), named = chosen("x_named", only);
+    if (mixed < 0 && named < 0) return;
+    for (size_t e = 0; e < sizeof edges / sizeof *edges; e++)
+        for (size_t t = 0; t < sizeof tails / sizeof *tails; t++)
+            for (size_t pad = edges[e] - 60; pad < edges[e] + 4; pad++)
+                for (int filler = 0; filler < 3; filler++) {
+                    state = mix(pad * 64 + t * 4 + (size_t)filler + 0xed9e);
+                    memset(doc, ' ', 16);
+                    size_t k = 16 + (size_t)sprintf((char *)doc + 16, "{\"s\":\"");
+                    // Plain bytes, escapes throughout, or some of both.
+                    for (size_t z = 0; z < pad; z++) doc[k++] = filler == 1 || (filler == 2 && z < 90 + (pad & 1)) ? (pad - z) & 1 ? 'n' : '\\' : 'a';
+                    if ((pad & 1) && filler) doc[22] = 'n';
+                    k += (size_t)sprintf((char *)doc + k, "%s,{\"n\":1,\"p\":2},{\"p\":3},{\"s\":4}]", tails[t]);
+                    memset(doc + k, ' ', 260);
+                    docLen = k + 260;
+                    record_case(mixed, named, 16, 4, pad);
+                }
 }
 // Strings with escapes in rows, decoded into buffers with little room.
 static size_t some_escape(size_t k, int kind) {
@@ -3291,6 +3451,9 @@ static int sweep(int only) {
     hash_sweep(only);
     record_sweep(only);
     named_sweep(only);
+    long_member_sweep(only, 20000);
+    odd_member_sweep(only, 60000);
+    window_edge_sweep(only);
     escape_sweep(only);
     scan_sweep(only);
     near_sweep(only);

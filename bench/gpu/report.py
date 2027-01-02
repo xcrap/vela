@@ -2,10 +2,13 @@
 """Turn the raw runs of one or more reports into tables.
 
     python3 -B bench/gpu/report.py PART.json... [--subject metal]
+    python3 -B bench/gpu/report.py SAMPLES.json.gz... --short
 
-Parts of one plan can be combined. They must come from the same binaries.
+Parts of one plan can be combined. They must come from the same binaries. A
+file of published samples is a list of such parts, compressed with gzip.
 """
 import argparse
+import gzip
 import json
 import math
 from pathlib import Path
@@ -382,6 +385,77 @@ def crossings(report, kind, ours):
     return markdown(["workload", *names], [[t, *(c.get(n, "") for n in names)] for t, c in rows]) if rows else []
 
 
+# For a short table the rivals form three groups. The fastest program of a group
+# counts, in whichever order it does the work.
+GROUPS = {"ordinary Vela": lambda name: name.partition(":")[0] == "vela",
+          "best on one thread": lambda name: name.startswith(("rust", "blood")) and threads(name) == 1,
+          "Rust on all cores": lambda name: threads(name) > 1}
+
+
+TITLES = {"vela-auto": "`--with-gpu`"}
+
+
+def against_groups(row, kind, ours):
+    """One verdict for each group, or nothing if this size cannot be used."""
+    runs = by_program(row.get(kind, []), VALUES[kind]) if usable(row, kind) else {}
+    if ours not in runs:
+        return None
+    found = {}
+    for group, belongs in GROUPS.items():
+        times = [runs[name] for name in runs if belongs(name)]
+        if times:
+            found[group] = compare(runs[ours], min(times, key=statistics.median))
+    return found
+
+
+def used_clock(runs):
+    """Where the loops ran and the clock of the GPU meanwhile."""
+    samples = [s for run in runs for s in run["samples"][1:] or run["samples"]]
+    share, found = sum(s["gpu_ns"] > 0 for s in samples), clocks(runs)
+    if not share:
+        return "CPU"
+    text = "GPU" if not found else f"{min(found)} to {max(found)} MHz" if mixed(runs) else f"{statistics.median(found):.0f} MHz"
+    return text + (f", {share} of {len(samples)}" if share < len(samples) else "")
+
+
+def short_table(report, kind, ours):
+    """The largest size of each workload against the best of each group."""
+    rows = []
+    for title, result in workloads(report):
+        largest = [(row, got) for row in result["rows"] if (got := against_groups(row, kind, ours))][-1:]
+        for row, got in largest:
+            runs = by_program(row[kind], lambda run: run)[ours]
+            cells = [f"{ratio(1 / got[g]['time_over_rival'])} {MARKS[got[g]['verdict']]}" if g in got else "" for g in GROUPS]
+            rows.append([title, row["size"], milliseconds(statistics.median(map(VALUES[kind], runs))), *cells, used_clock(runs)])
+    return markdown(["workload", "size", f"{TITLES.get(ours, ours)}, ms", *GROUPS, "GPU clock"], rows) if rows else []
+
+
+def tally(report, kind, ours):
+    """Wins, losses and undecided comparisons over every usable size."""
+    found = {group: [] for group in GROUPS}
+    for _, result in workloads(report):
+        for row in result["rows"]:
+            for group, got in (against_groups(row, kind, ours) or {}).items():
+                found[group].append(got["verdict"])
+    return {group: tuple(verdicts.count(v) for v in ("win", "loss", "inconclusive")) for group, verdicts in found.items()}
+
+
+def short(reports, ours="vela-auto"):
+    """The two tables for readers who want the outcome, over all domains."""
+    lines, counted = [], []
+    for kind, text in (("complete", "Whole process"), ("warm", "One warm repetition")):
+        tables = [short_table(report, kind, ours) for report in reports]
+        rows = [[c.strip() for c in line.strip("|").split("|")] for table in tables if table for line in table[2:]]
+        head = next(([c.strip() for c in table[0].strip("|").split("|")] for table in tables if table), None)
+        if not head:
+            continue
+        lines += [f"### {text}, largest size", "", *markdown(head, rows), ""]
+        for group in GROUPS:
+            wins, losses, others = (sum(tally(report, kind, ours)[group][i] for report in reports) for i in range(3))
+            counted.append([f"{text}, {group}", wins, losses, others])
+    return "\n".join(["### All sizes", "", *markdown(["compared with", "wins", "losses", "undecided"], counted), "", *lines]).rstrip() + "\n"
+
+
 def cold_table(report):
     rows = []
     for title, result in workloads(report):
@@ -439,7 +513,7 @@ def clock_table(report):
                     continue
                 share = middles(runs, lambda run: (run.get("cpu") or {}).get("fast_share"))
                 ready, same = middles(runs, lambda run: run.get("ready_ghz")), same_code(runs)
-                cells = {name: f"{ghz:.2f}" + (f" ({share[name]:.0%})" if share[name] < 0.95 else "") for name, ghz in used.items()}
+                cells = {column(name): f"{ghz:.2f}" + (f" ({share[name]:.0%})" if share[name] < 0.95 else "") for name, ghz in used.items()}
                 names |= set(cells)
                 span = f"{min(ready.values()):.2f} to {max(ready.values()):.2f}" if ready else ""
                 rows.append(([title, row["size"], kind, span], cells, f"{same:.2f}" if same else ""))
@@ -664,13 +738,25 @@ def combine(reports):
     return joined
 
 
+def read(path):
+    """The parts in a file, which holds one of them or a list."""
+    data = path.read_bytes()
+    found = json.loads(gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data)
+    return found if isinstance(found, list) else [found]
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description="Combine GPU comparison reports into tables.")
     parser.add_argument("parts", nargs="+", type=Path)
     parser.add_argument("--subject", action="append", choices=SUBJECTS)
+    parser.add_argument("--short", action="store_true",
+                        help="only the largest sizes of the default mode, where each file has its own domain")
     options = parser.parse_args(arguments)
     try:
-        report = combine([json.loads(path.read_text()) for path in options.parts])
+        if options.short:
+            sys.stdout.write(short([combine(read(path)) for path in options.parts]))
+            return
+        report = combine([part for path in options.parts for part in read(path)])
     except ValueError as error:
         parser.error(str(error))
     sys.stdout.write(render(report, options.subject or SUBJECTS[:2]))

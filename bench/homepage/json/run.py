@@ -180,6 +180,7 @@ if __name__ == "__main__":
     parser.add_argument("--mib", type=int, default=DEFAULT_MIB, help="Linux target MiB per sample before rounding to 4..400 extra rounds")
     parser.add_argument("--case", action="append", help="only cases containing this text")
     parser.add_argument("--also", action="append", default=[], metavar="NAME=BINARY", help="another Vela build")
+    parser.add_argument("--also-for", default=",".join(PROGRAMS), help="modes that it takes part in, such as filter,minify")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if args.mib <= 0:
@@ -198,7 +199,7 @@ if __name__ == "__main__":
         if args.case and not any(text in case for text in args.case):
             continue
         sizes[case] = path.stat().st_size
-        table = commands(directory, mode, path, extra)
+        table = commands(directory, mode, path, extra if mode in args.also_for.split(",") else ())
         verify(table, want, 3)
         print(f"{case}: {len(table)} programs match the oracle", flush=True)
         work[case] = table, want

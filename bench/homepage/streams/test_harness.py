@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ import run
 import rerun
 import short
 import small
+import third
 import verdict
 
 sys.path.append(str(build.ROOT / "bench"))
@@ -791,7 +793,7 @@ class Pages(unittest.TestCase):
 
     def test_filter(self):
         one, two = self.filter(10), self.filter(11)
-        page = results.render({**pages.filter_values([one, two]), "folder": "F", "background": "Quiet.", "doubts": "Some."}, "filter.md")
+        page = results.render({**pages.filter_values([one, two]), "folder": "F", "newer": "", "background": "Quiet.", "doubts": "Some."}, "filter.md")
         self.assertNotIn("{{", page)
         self.assertIn("- **`array`:** Vela wins against all four. It uses 50% less CPU time than Rust, the fastest rival.", page)
         self.assertIn("only finds where values end.** It never checks UTF-8. It accepts 2 of our 3 malformed documents: x and y.", page)
@@ -896,7 +898,7 @@ class Pages(unittest.TestCase):
         self.assertIn("4.0 / 4.0% for filter a and 4.0 / 4.0% for minify a, in run one and run two.", text)
         self.assertIn("fseventsd, a macOS service, used 17% of one core in run one and 17% in run two.", text)
         self.assertIn("| minify a | Blood Pull | win, 50% less | win, 50% less | win, 48% less |", text)
-        page_text = results.render({**values, "folder": "F", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
+        page_text = results.render({**values, "folder": "F", "newer": "", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
         self.assertIn("around both runs.\n\n## Limits\n", page_text)
         self.assertNotIn("With a UTF-8 check", values["headline"])
         # If the check alone costs Vela the result against On-Demand, the top of the page says so.
@@ -925,7 +927,7 @@ class Pages(unittest.TestCase):
     def test_transforms(self):
         fast = {"simdjson minify": 10}
         values = pages.transform_values([self.transforms(10, **fast), self.transforms(11, **fast)], self.malformed())
-        page = results.render({**values, "folder": "F", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
+        page = results.render({**values, "folder": "F", "newer": "", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
         self.assertNotIn("{{", page)
         # A program that checks less decides nothing, but the list names it with what it leaves out.
         self.assertIn("- **quote a:** Vela wins against all four. It uses", page)
@@ -1046,7 +1048,7 @@ class Short(unittest.TestCase):
         return first, now, "\n".join(lines) + "\n", broken_, None, "folder"
 
     def page(self, *args):
-        return results.render(short.fill(*args), "short.md")
+        return results.render({**short.fill(*args), "newer": ""}, "short.md")
 
     def test_page(self):
         page = self.page(*self.sets())
@@ -1127,6 +1129,143 @@ class Short(unittest.TestCase):
                 self.page(first, now, "\n".join(wrong), *rest)
 
 
+class Third(unittest.TestCase):
+    """The third official runs, beside the published files of the first two."""
+
+    def invented(self, kind, old, hour, factors):
+        """A report with the medians of a published one, times a factor for each program."""
+        rows = {}
+        for file, row in old["rows"].items():
+            programs = list(row["counters"])
+            if kind == "transforms" and not file.startswith("quote"):
+                programs.append(third.CONTROL)
+            turns = len(third.latin.complete(programs, 24)) if kind == "transforms" else third.TURNS[kind]
+            cost = {n: row["median"]["vela" if n == third.CONTROL else n]["cpu_ns"] * factors.get(n, 1) for n in programs}
+            samples = {n: {"cpu_ns": [c * (1 + k / 1e5) for k in range(turns)], "cycles": [4 * c * (1 + k / 1e5) for k in range(turns)]} for n, c in cost.items()}
+            rows[file] = {**row, "counters": samples, "started": [f"2027-01-03T{hour:02}:00:{k:02}Z" for k in range(turns)], "load_1m": [3.0] * turns,
+                          "median": {n: {key: statistics.median(v) for key, v in s.items()} for n, s in samples.items()}}
+            if kind == "transforms":
+                rows[file]["order"] = third.latin.complete(programs, 24)
+        hashes = {n: "new" if n.startswith("vela") else d for n, d in old["binaries_sha256"].items()}
+        data = {**old, "rows": rows, "rounds": third.TURNS[kind], "revision": "c" * 40, "priority": {"nice": 0}, "binaries_sha256": hashes}
+        if kind == "transforms":
+            hashes[third.CONTROL] = "new"
+            data["commands"] = {**old["commands"], third.CONTROL: None}
+        else:
+            data["order"] = run.schedule(list(old["commands"]), third.TURNS[kind])
+        return data
+
+    def sets(self, kinds=tuple(third.TURNS), **factors):
+        here = build.ROOT / "bench/results"
+        before = {kind: third.load(here / folder, [kind])[kind] for kind, folder in third.PREVIOUS.items()}
+        now = {kind: [self.invented(kind, before[kind][0], 2 * n + k, factors.get(kind, {})) for k in (0, 1)] for n, kind in enumerate(third.TURNS) if kind in kinds}
+        for r in now.get("values", ()):
+            r["binaries_sha256"][third.BEFORE] = before["small"][0]["binaries_sha256"]["vela-small"]
+        for r in now.get("filter", ()):
+            r["builds"] = {**r["builds"], "vela": {"binary_sha256": "new"}}
+        text = "".join(f"{when} {kind}-{word} 2027-01-03T{2 * n + k:02}:{at}Z fseventsd {2 * n + k}:{part}.00 load 2 3 3\n" for n, kind in enumerate(third.TURNS)
+                       if kind in kinds for k, word in enumerate(("one", "two")) for when, at, part in (("before", "00:00", "00"), ("after", "00:50", "50")))
+        control, (broken_, wrong) = ([pages.adapt(json.loads((here / third.PREVIOUS["transforms"] / f"balanced-{n}.json").read_text())) for n in ("one", "two")],
+                                     (json.loads((here / name).read_text()) for name in ("v0.9-mac-json-short/broken.json", "v0.9-mac-json-transforms/malformed.json")))
+        broken_["binaries_sha256"]["stream"]["vela-small"] = "new"
+        for programs in wrong["programs"].values():
+            programs["vela"]["sha256"] = "new"
+        return before, control, now, text, broken_, wrong, json.loads((here / short.FIRST / "variants.json").read_text()), "folder"
+
+    def page(self, *args):
+        return results.render(third.fill(*args), "third.md")
+
+    def test_page(self):
+        page = self.page(*self.sets())
+        self.assertNotIn("{{", page)
+        # The same medians give the published verdicts, in every group.
+        self.assertIn("- **Small documents:** Vela loses 17, has no clear lead in 2 and wins 8 of 27 comparisons. In the published runs, it lost 17, had no clear lead in 2 and won 8 of 27.\n"
+                      "  - Loses to Blood: `[]` (6.23× / 6.23×)", page)
+        self.assertIn("- **Single values:** Vela loses 12 of 12 comparisons. In the published runs, it lost 12 of 12.", page)
+        # The same medians with more turns turn a near miss into a loss. The rules on the page say that this can happen.
+        self.assertIn("- **Record filter:** Vela loses 1, has no clear lead in 1 and wins 26 of 28 comparisons. In the published runs, it had no clear lead in 2 and won 26 of 28.\n"
+                      "  - Loses to Rust with LTO: `mixed` (1.03× / 1.03×)", page)
+        self.assertIn("- **Transforms, programs that check less:** Vela loses 3 and has no clear lead in 1 of 4 comparisons. In the published runs, it lost 3 and had no clear lead in 1 of 4.\n"
+                      "  - Loses to `simdjson::minify`: minify records (3.63× / 3.63×)", page)
+        self.assertIn("- **Worse:**\n  - Record filter against Rust with LTO: `mixed` (from no clear lead to loss)\n- **Better:**\n  - With a UTF-8 check in every pass, transforms against simdjson On-Demand: filter records (from loss to no clear lead)\n", page)
+        self.assertIn("The published ones", self.page(*self.sets(("small", "values", "filter", "transforms"))).replace("[published ones]", "The published ones"))
+        self.assertIn("`ccccccc`", page)
+        self.assertIn("No run was stopped or repeated.", page)
+
+    def test_losses(self):
+        """A loss in any group stands at the top, with its name."""
+        page = self.page(*self.sets(filter={"blood": 0.1, "vela": 0.9}, transforms={"rust raw": 0.1, third.CONTROL: 20}))
+        self.assertIn("- **Record filter:** Vela loses 7 and wins 21 of 28 comparisons. In the published runs, it had no clear lead in 2 and won 26 of 28.\n  - Loses to Blood: `array`", page)
+        self.assertRegex(page, r"- \*\*Transforms:\*\* Vela loses 1 and wins 40 of 41 comparisons\..*\n  - Loses to Rust, raw: filter records \(")
+        self.assertRegex(page, r"- \*\*Transforms with a UTF-8 check in every pass:\*\* Vela loses \d+ ")
+        self.assertRegex(page, r"- \*\*Worse:\*\*\n  - Record filter against Blood: `array` \(from win to loss\)")
+
+    def test_groups_left_out(self):
+        page = self.page(*self.sets(("small", "values", "filter", "transforms")))
+        self.assertNotIn("{{", page)
+        self.assertIn("We did not run these groups again: public files and number files.", page)
+        self.assertNotIn("- **Public files:**", page)
+        page = self.page(*self.sets(("small",)))
+        self.assertNotIn("{{", page)
+        self.assertIn("[published ones](../v0.9-mac-json-filter/README.md) stay the latest", page)
+        args = self.sets()
+        args[2]["transforms"].pop()
+        args = [*args[:3], "".join(line for line in args[3].splitlines(True) if "transforms-two" not in line), *args[4:]]
+        page = self.page(*args)
+        self.assertIn("only one run, which is not enough for a verdict: transforms.", page)
+        self.assertNotIn("- **Transforms:**", page)
+
+    def test_refused(self):
+        def change(work):
+            args = self.sets()
+            work(args)
+            return args
+
+        def each(kind, key, **new):
+            def work(args):
+                for r in args[2][kind]:
+                    r[key] = {**r[key], **new}
+            return work
+
+        for work, text in ((each("filter", "binaries_sha256", blood="x"), "a rival is another program"), (each("transforms", "binaries_sha256", rust="x"), "a rival is another"),
+                           (each("small", "binaries_sha256", **{"vela-small": self.sets()[0]["small"][0]["binaries_sha256"]["vela-small"]}), "newer Vela"),
+                           (each("values", "binaries_sha256", **{third.BEFORE: "new"}), "small program of the second"),
+                           (each("filter", "inputs_sha256", **{"filter-array.json": "x"}), "documents of the published runs"),
+                           (each("filter", "builds", rust={}), "built in another way"),
+                           (lambda args: args[2]["filter"][0].update(revision="d" * 40), "one revision"),
+                           (lambda args: [r["rows"]["minify records"].update(order=pages.rotation(list(r["rows"]["minify records"]["counters"]), 28)) for r in args[2]["transforms"]], "not balanced"),
+                           (lambda args: args[4]["binaries_sha256"]["stream"].update({"vela-small": "x"}), "other programs"),
+                           (lambda args: args[5]["programs"]["minify"]["vela"].update(sha256="x"), "another build")):
+            with self.assertRaisesRegex(ValueError, text):
+                self.page(*change(work))
+
+    def test_rules(self):
+        """The turns that a program has to lead come from the sign test and the size of the group."""
+        text = (Path(third.__file__).parent / "third.md").read_text()
+        compare = verdict.native().compare
+
+        def least(pairs, turns):
+            return next(k for k in range(turns // 2, turns + 1) if compare([1] * k + [3] * (turns - k), [2] * turns, 0.05 / pairs)["sign_test_p"] <= 0.05 / pairs)
+
+        self.assertEqual([least(28, 30), least(28, 24)], [24, 20])
+        self.assertIn("ahead in 24 of 30 turns, and before in 20 of 24", text)
+        self.assertEqual([least(41, n) for n in (30, 24, 28, 20)], [25, 21, 23, 18])
+        self.assertIn("ahead in 25, 21 or 23 of them, and before in 18 of 20", text)
+        self.assertEqual([len(third.latin.complete(range(n), third.TURNS["transforms"])) for n in (5, 8, 7)], [30, 24, 28])
+        for kind, programs in (("small", 5), ("values", 6), ("filter", 5), ("public", 4), ("numbers", 4)):
+            third.latin.orders(list(range(programs)), third.TURNS[kind])
+        # 24 turns are no complete order for the five programs of the filter.
+        with self.assertRaises(ValueError):
+            third.latin.orders(list(range(5)), pages.TURNS["filter"])
+
+    def test_link_to_later_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(results.newer(Path(d) / "old", "new", "x", "y"), "")
+            (Path(d) / "new").mkdir()
+            (Path(d) / "new/small-one.json").write_text("{}")
+            self.assertIn("**[Later runs](../new/README.md)", results.newer(Path(d) / "old", "new", "x", "y"))
+
+
 class Rerun(unittest.TestCase):
     def measure(self, folder, out, commands, minutes=None, stop=None):
         """Run the real loop with programs that only write their report, and take the expected time."""
@@ -1135,7 +1274,7 @@ class Rerun(unittest.TestCase):
         def python(*args, **_):
             path = Path(args[-1])
             commands.append(path.name)
-            clock[0] += rerun.EXPECTED[path.name.split("-")[1]]
+            clock[0] += third.EXPECTED[path.name.split("-")[1]]
             path.write_text("{}")
             if path.name == stop:
                 raise KeyboardInterrupt
@@ -1148,7 +1287,7 @@ class Rerun(unittest.TestCase):
 
         with mock.patch.multiple(rerun, python=python, revision=lambda: "r", hashes=lambda _: {}, rivals=lambda _: 0,
                                  subprocess=mock.Mock(run=inspect)), \
-                mock.patch.object(run.lock, "refuse_held_back"), \
+                mock.patch.object(run.lock, "refuse_held_back"), mock.patch.object(run.lock, "PATH", str(out / "lock")), \
                 mock.patch.object(rerun.time, "monotonic", lambda: clock[0]), contextlib.redirect_stdout(io.StringIO()) as said:
             rerun.measure(out, folder, minutes)
         return said.getvalue()
@@ -1160,19 +1299,63 @@ class Rerun(unittest.TestCase):
             out.mkdir()
             (out / "rerun.json").write_text('{"revision": "r", "binaries_sha256": {}}')
             (out / "broken.json").write_text("{}")
+            (out / "malformed.json").write_text("{}")
             with self.assertRaises(KeyboardInterrupt):
-                self.measure(folder, out, commands, stop="measured-public-two.json")
-            self.assertEqual(sorted(p.name for p in folder.glob("*.json")), ["broken.json", "one.json", "small-one.json", "small-two.json"])
+                self.measure(folder, out, commands, stop="measured-filter-two.json")
+            self.assertEqual(sorted(p.name for p in folder.glob("*.json")), ["broken.json", "filter-one.json", "malformed.json", "small-one.json", "small-two.json", "values-one.json", "values-two.json"])
             commands.clear()
             self.assertIn("all done", self.measure(folder, out, commands))
-            self.assertEqual(commands[0], "measured-public-two.json")
-            self.assertEqual(len(commands), 2 * len(short.TURNS) - 3)
-            self.assertTrue((out / "measured-public-two-stopped-1.json").exists())
+            self.assertEqual(commands[0], "measured-filter-two.json")
+            self.assertEqual(len(commands), 2 * len(third.TURNS) - 5)
+            self.assertTrue((out / "measured-filter-two-stopped-1.json").exists())
             done, stopped = short.spans((folder / "conditions.txt").read_text())
-            self.assertEqual((len(done), stopped), (12, ["public-two"]))
-            self.assertEqual(set(short.load(folder)), set(short.TURNS))
+            self.assertEqual((len(done), stopped), (12, ["filter-two"]))
+            self.assertEqual(len(list(folder.glob("*-one.json")) + list(folder.glob("one.json"))), len(third.TURNS))
             self.measure(folder, out, commands)
-            self.assertEqual(len(commands), 9)
+            self.assertEqual(len(commands), 7)
+
+    def test_taken_lock(self):
+        """Nothing starts while another program holds the lock, and no start is noted."""
+        with tempfile.TemporaryDirectory() as d:
+            out, commands, path = Path(d), [], str(Path(d) / "lock")
+            (out / "rerun.json").write_text('{"revision": "r", "binaries_sha256": {}}')
+            (out / "broken.json").write_text("{}")
+            (out / "malformed.json").write_text("{}")
+            hold = "import fcntl, sys; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); sys.stdin.read()"
+            with subprocess.Popen([sys.executable, "-c", hold, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as other:
+                other.stdout.readline()
+                with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stopped:
+                    self.measure(out / "folder", out, commands)
+                other.stdin.close()
+            self.assertEqual((stopped.exception.code, commands, (out / "folder").exists()), (4, [], False))
+            self.assertIn("another program holds the benchmark lock", said.getvalue())
+            self.assertIn("all done", self.measure(out / "folder", out, commands))
+
+    def test_clean_checkout(self):
+        """A change, a staged change and a new file all stop the runs. Only new results may lie around."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(build, "ROOT", Path(d)):
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=d, check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q")
+            source, results_ = Path(d) / "docs/a.md", Path(d) / "bench/results/new/one.json"
+            for path in (source, results_):
+                path.parent.mkdir(parents=True)
+            source.write_text("a")
+            git("add", ".")
+            git("commit", "-qm", "a")
+            results_.write_text("{}")
+            self.assertEqual(rerun.revision(), git("rev-parse", "HEAD"))
+            source.write_text("b")
+            with self.assertRaisesRegex(SystemExit, "docs/a.md"):
+                rerun.revision()
+            git("add", "docs")
+            with self.assertRaisesRegex(SystemExit, "docs/a.md"):
+                rerun.revision()
+            git("commit", "-qm", "b")
+            (Path(d) / "docs/new.vel").write_text("")
+            with self.assertRaisesRegex(SystemExit, "docs/new.vel"):
+                rerun.revision()
 
     def test_too_little_time(self):
         """The last groups of the fixed order go first, and both runs of a group have to fit."""
@@ -1180,15 +1363,16 @@ class Rerun(unittest.TestCase):
             out, commands = Path(d), []
             (out / "rerun.json").write_text('{"revision": "r", "binaries_sha256": {}}')
             (out / "broken.json").write_text("{}")
-            self.assertIn("no time for extended, controls.", self.measure(out / "folder", out, commands, minutes=4))
+            (out / "malformed.json").write_text("{}")
+            self.assertIn("no time for public, numbers.", self.measure(out / "folder", out, commands, minutes=6))
             self.assertEqual(len(commands), 8)
-        self.assertLess(2 * sum(rerun.EXPECTED.values()), 10 * 60)
-        self.assertEqual(list(rerun.EXPECTED), list(short.TURNS))
+        self.assertLess(2 * sum(third.EXPECTED.values()), 7 * 60)
+        self.assertEqual(list(third.EXPECTED), list(third.TURNS))
 
     def test_commands(self):
-        for kind, turns in short.TURNS.items():
+        for kind, turns in third.TURNS.items():
             words = list(map(str, rerun.command(kind, Path("o"), Path("p"))))
-            self.assertEqual(words[words.index("--repeat") + 1], str(turns))
+            self.assertEqual(words[words.index("--turns" if kind == "transforms" else "--repeat") + 1], str(turns))
             self.assertEqual(words[-1], "p")
 
 
