@@ -294,6 +294,15 @@ class FlatRows(NativeCase):
                 cases.append((b'{"x":[1,' + word + b"]}", 0, 14))
         for n in range(16):
             cases.append((rows.encode(), 0, n))
+        # Compare the native path with Python at every possible stop in
+        # a repeated escaped string. Include overlapping head/tail blocks,
+        # a late collision and a duplicate after a number and a long key.
+        key = b'"0123456789ABCDEF' + b"x" * 101 + br'\uD83C\uDF0A\n"'
+        repeated = b'[' + key + b',0,{' + key + b':' + key + b'}]'
+        cases.extend((repeated[:cut], 0, 14) for cut in range(len(repeated) + 1))
+        for i in range(1, len(key) - 1):
+            other = key[:i] + b"!" + key[i+1:]
+            cases.append((b'[' + key + b',' + other + b',' + key + b']', 0, 13))
         # Warm the dispatch on the first token. Test both sides of the
         # 20-byte lookahead, and every position of the point in the prefix.
         for value in (b"1.2", b"12.3456", b"123.456789012345678", b"-22.45e-2",

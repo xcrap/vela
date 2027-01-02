@@ -238,6 +238,84 @@ fn emit(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// RAX is the opening quote. Fold the first two words to select one
+// of 128 slots. This index alone never decides whether strings match.
+fn stringSlot(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488b4c0301)
+    p = x86.op(mut out, p, 0x48334c0309)
+    p = x86.op(mut out, p, 0x4869c93b9f5d04)
+    return x86.op(mut out, p, 0x48c1e939)
+}
+
+// Reuse a long string only after comparing every raw byte, including
+// both quotes, against a validated value from this traversal. The seed,
+// multiplier and source are constant for its duration. Each slot stores
+// the offset, two 32-bit lengths (raw and decoded), and the full hash.
+fn stringValue(mut out: u8[], at: u64, hash: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4889b42400010000) // saved opening quote
+    p = x86.op(mut out, p, 0x488d8680000000)
+    tail = x86.op(mut out, p, 0x4c39e00f87)
+    // Until the first long string there are no slots to probe.
+    p = x86.op(mut out, tail+4, 0x488b8424f0000000)
+    p = x86.op(mut out, p, 0x480b8424f8000000)
+    cold = x86.op(mut out, p, 0x0f84)
+    p = stringSlot(mut out, x86.op(mut out, cold+4, 0x4889f0))
+    p = x86.op(mut out, p, 0x480fa38c24) // bt [rsp+240],rcx
+    p = x86.put(mut out, p, 4, 240)
+    unused = x86.op(mut out, p, 0x73)
+    p = x86.op(mut out, unused+1, 0x488d0c49)
+    p = x86.op(mut out, p, 0x488d94cc10010000) // rdx = slot
+    p = x86.op(mut out, p, 0x8b4a084c8d140e)
+    short = x86.op(mut out, p, 0x4d39e277) // end exceeds input
+    p = x86.op(mut out, short+1, 0x488b3a4801df)
+    p = x86.op(mut out, p, 0x4c8d1433)
+    // Compare the first 16 bytes, then every full block from the end.
+    // The overlap at the front avoids any load outside either value.
+    p = x86.op(mut out, p, 0xf30f6f07)
+    p = x86.op(mut out, p, 0xf3410f6f0a)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    changed = x86.op(mut out, p, 0x3dffff000075)
+    loop = x86.op(mut out, changed+1, 0x83e910)
+    p = x86.op(mut out, loop, 0xf30f6f040f)
+    p = x86.op(mut out, p, 0xf3410f6f0c0a)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    different = x86.op(mut out, p, 0x3dffff000075)
+    p = x86.op(mut out, different+1, 0x83e91077)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x8b42084801c6)
+    hit = x86.op(mut out, p, 0x488b7a108b520ce9)
+    p = hit+4
+    x86control.rel(mut out, tail, p)
+    x86control.rel(mut out, cold, p)
+    out[unused] = p-unused-1
+    out[short] = p-short-1
+    out[changed] = p-changed-1
+    out[different] = p-different-1
+    p = quoted(mut out, p, hash, mut misses)
+    p = x86.op(mut out, p, 0x488b842400010000)
+    p = x86.op(mut out, p, 0x4989f24929c2)
+    small = x86.op(mut out, p, 0x4981fa8000000072)
+    // Decoding can only shorten the raw span. Check the larger length.
+    large = x86.op(mut out, small+1, 0x4489d14c39d175)
+    p = stringSlot(mut out, large+1)
+    p = x86.op(mut out, p, 0x480fab8c24) // bts [rsp+240],rcx
+    p = x86.put(mut out, p, 4, 240)
+    p = x86.op(mut out, p, 0x488d0c49)
+    p = x86.op(mut out, p, 0x488d8ccc10010000)
+    // BTS leaves carry clear for an empty slot. On a collision keep
+    // the more expensive span and replace only on equal or greater size.
+    vacant = x86.op(mut out, p, 0x73)
+    longer = x86.op(mut out, vacant+1, 0x4439510877)
+    out[vacant] = longer-vacant
+    p = x86.op(mut out, longer+1, 0x48890144895108)
+    p = x86.op(mut out, p, 0x89510c48897910)
+    out[small] = p-small-1
+    out[large] = p-large-1
+    out[longer] = p-longer-1
+    x86control.rel(mut out, hit, p)
+    return p
+}
+
 // Indented containers often start the next token more than one SIMD
 // block after a newline. Check both blocks in parallel, but only when
 // all 32 bytes following LF are in range. A tab, CR, another newline
@@ -341,7 +419,9 @@ fn compactRoot(mut out: u8[], at: u64, read: u64) -> u64 {
 
 // Fold an arbitrary subtree without unwinding between object members.
 // The escape counter, 13 private totals and 128 closing delimiters fit
-// in 240 bytes. R14 retains the output and EBP counts open containers.
+// in 240 bytes. The next 32 hold a validity bitmap and a saved cursor,
+// followed by 128 private string slots of 24 bytes each. The 3344-byte
+// frame never grows with depth. R14 retains the output, EBP the depth.
 // Neither a failed speculation nor malformed input may publish totals.
 fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 8, 4)
@@ -357,7 +437,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = compactRoot(mut out, p, read)
     p = x86.op(mut out, p, 0x55415141544155)
     p = x86.op(mut out, p, 0x415656)
-    p = x86.op(mut out, p, 0x4881ecf0000000)
+    p = x86.op(mut out, p, 0x4881ec100d0000)
     p = x86.op(mut out, p, 0x4d89c64989e0)
     p = x86.op(mut out, p, 0x4c8d4c240831ed)
     p = x86.op(mut out, p, 0x4c8b63f84989fd)
@@ -365,6 +445,8 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x660fefc0)
     for i in 0..6 { p = x86.op(mut out, p, 0xf3410f7f4100 | (16*i)) }
     p = x86.op(mut out, p, 0x49896960)
+    p = x86.op(mut out, p, 0xf30f7f8424)
+    p = x86.put(mut out, p, 4, 240) // all string slots invalid
     p = x86json.repeatByte(mut out, p, 2, 32)
     p = x86json.repeatByte(mut out, p, 3, 2)
     p = x86json.repeatByte(mut out, p, 4, 92)
@@ -385,7 +467,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     value = p
     x86control.rel(mut out, root, value)
     other = x86.op(mut out, p, 0x3c220f85)
-    p = quoted(mut out, other+4, hash, mut misses)
+    p = stringValue(mut out, other+4, hash, mut misses)
     p = x86.op(mut out, p, 0x49ff411849015148)
     textDone = x86.op(mut out, p, 0x49017958e9)
     x86control.rel(mut out, other, textDone+4)
@@ -459,7 +541,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
         p = x86.op(mut out, p, 0x49014600 | (8*i))
     }
     p = x86.op(mut out, p, 0x4889f3)
-    p = x86.op(mut out, p, 0x4881c4f8000000)
+    p = x86.op(mut out, p, 0x4881c4180d0000)
     p = x86.op(mut out, p, 0x415e415d415c4159)
     p = x86.op(mut out, p, 0x5d41ffa7f0000000)
     for miss in misses { x86control.rel(mut out, miss, p) }
@@ -467,7 +549,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.store(mut out, p, 11, 3)
     p = x86.store(mut out, p, 14, 4)
     p = x86.op(mut out, p, 0x4c89ef)
-    p = x86.op(mut out, p, 0x4881c4f0000000)
+    p = x86.op(mut out, p, 0x4881c4100d0000)
     p = x86.op(mut out, p, 0x5e415e415d415c)
     p = x86.op(mut out, p, 0x41595d)
     x86control.rel(mut out, tagged, p)

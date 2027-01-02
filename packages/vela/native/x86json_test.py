@@ -158,7 +158,7 @@ class JsonScans(NativeCase):
                                      (name, width, at))
                 self.assertEqual(len(values), (len(raw) + 3) * 8)
 
-    def test_subtree_indentation(self):
+    def build_subtree(self):
         src = self.base / "probe.vel"
         src.write_text("""
 import json
@@ -184,6 +184,8 @@ fn main() {
             loads = bytes.fromhex("f3 0f 6f 44 33 01 f3 0f 6f 4c 33 11")
             self.assertEqual(loads in exe.read_bytes(), label != "slow")
 
+    def test_subtree_indentation(self):
+        self.build_subtree()
         for width in (*range(34), 47, 48, 63, 64):
             gap = "\n" + " " * width
             row = gap.join(("{", '"name"', ":", '"a long example with multiple words"', ",", '"ids": []', "}"))
@@ -192,6 +194,39 @@ fn main() {
                 want = self.run_cmd(self.base / "slow", doc).stdout
                 self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout, want, doc)
             for doc in ("[" + gap, row.replace(gap, gap + "\x0b", 1), row[:-1] + "]"):
+                self.assertEqual(self.run_cmd(self.base / "fast", doc).stdout,
+                                 self.run_cmd(self.base / "slow", doc).stdout, doc)
+
+    def test_repeated_string_values(self):
+        self.build_subtree()
+        image = (self.base / "fast").read_bytes()
+        load = bytes.fromhex("8b 42 08 48 01 c6 48 8b 7a 10 8b 52 0c")
+        self.assertEqual(image.count(load), 1)
+        # Substitute the raw size for the decoded size only on a hit.
+        fault = self.base / "fault"
+        fault.write_bytes(image.replace(load, load[:-1] + b"\x08"))
+        fault.chmod(0o700)
+
+        for width in range(125, 137):
+            text = br'\n\uD83C\uDF0A\t'
+            word = b'"' + b"x" * (width - len(text)) + text + b'"'
+            other = word[:65] + b"y" + word[66:]
+            smaller = other[:49] + other[50:]
+            for parts, hits in (([word, word], 1), ([word, other, word], 0),
+                                ([word, other, other], 1), ([word, smaller, word], 1)):
+                doc = (b"[" + b",".join(parts) + b"]").decode()
+                want = self.run_cmd(self.base / "slow", doc).stdout
+                self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout, want)
+                values = list(map(int, want.split()))
+                if len(word) >= 128:
+                    values[10] += hits * (len(text) + 2 - 6)
+                self.assertEqual(list(map(int, self.run_cmd(fault, doc).stdout.split())), values)
+
+            # Colliding prefixes with a changed middle, escape, quote or
+            # truncated input must never inherit the first string's result.
+            for second in (word[:80] + b"\x1f" + word[81:], word.replace(br"\n", br"\q"),
+                           word[:-1] + b'x"', word[:-1], word[:-7], word[:18] + b'"'):
+                doc = (b"[" + word + b"," + second + b"]").decode()
                 self.assertEqual(self.run_cmd(self.base / "fast", doc).stdout,
                                  self.run_cmd(self.base / "slow", doc).stdout, doc)
 
