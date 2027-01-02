@@ -277,6 +277,11 @@ class Report(unittest.TestCase):
         self.assertIn("the Blood build used here, `a`, was 0.9% slower than `b`.**", values["public"])
         self.assertIn("inconclusive, 0.97× / 0.97×", values["public"])
         self.assertIn("`b` was ahead of `a` in 30 trials and behind in 18. **That order is not stable.**", values["search"])
+        # Two builds with the same code show how large the noise is.
+        same = self.search("a", "b", "c", b=1.002, c=1.2)
+        self.assertNotIn("the same machine code", self.fill(None, same)["search"])
+        same["blood"]["code_sha256"] = {"a": "1", "b": "1", "c": "2"}
+        self.assertIn("- Blood: `a` and `b` contain the same machine code, so the difference between them is noise.\n\n|", self.fill(None, same)["search"])
         # A search at a lowered priority chooses nothing.
         slow = self.search("a", "b", b=1.2)
         slow["blood"]["priority"] = {"nice": 5}

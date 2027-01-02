@@ -6,10 +6,12 @@ serve every file, so the ranking is the geometric mean of the median cycles.
 Use the result to choose the flags in build.py, never to pick a slower rival.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import shutil
 import statistics
+import subprocess
 
 import build
 import corpora
@@ -89,6 +91,11 @@ def build_all(out, languages, wanted=None, make=True):
     return built
 
 
+def code(path):
+    """Hash the machine code alone. Builds with the same code can only differ by noise."""
+    return hashlib.sha256(subprocess.check_output(["otool", "-X", "-t", str(path)])).hexdigest()
+
+
 def compare(out, commands, files, trials, report=None, save=None, whole=None):
     """Measure every variant in alternating trials. Return {file: {variant: [cycles]}}."""
     report = {} if report is None else report
@@ -145,6 +152,7 @@ if __name__ == "__main__":
     for lang, commands in build_all(out, args.languages, wanted, not args.no_build).items():
         print(f"\n{lang}, {args.trials} trials", flush=True)
         part = report[lang] = {"priority": lock.priority(), "binaries_sha256": {name: build.digest(command[0]) for name, command in commands.items()}}
+        part["code_sha256"] = {name: code(command[0]) for name, command in commands.items()}
         rows = compare(out, commands, files, args.trials, part, args.json, report)
         order, score, _ = ranking(rows)
         flags = {"simdjson": SIMDJSON, "rust": RUST, "blood": BLOOD}[lang]

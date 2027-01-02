@@ -225,6 +225,14 @@ def searched(search, used):
         if lead := found.get("lead"):
             text.append(f"- {RIVALS[lang]}: `{lead['first']}` was ahead of `{lead['second']}` in {lead['ahead']} trials and behind in "
                         f"{lead['behind']}. " + ("That order is stable." if lead["settled"] else "**That order is not stable.**"))
+    for lang, found in search.items():
+        alike = {}
+        for name in found["order_by_speed"]:
+            alike.setdefault(found.get("code_sha256", {}).get(name, name), []).append(name)
+        for names in alike.values():
+            if len(names) > 1:
+                text.append(f"- {RIVALS[lang]}: {listed(f'`{n}`' for n in names)} contain the same machine code, so the difference "
+                            "between them is noise.")
     return text[0] + "\n\n" + "\n".join(text[1:]) + "\n\n" + grid(["Build", *FILES.values(), "Relative"], rows)
 
 
