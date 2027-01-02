@@ -627,14 +627,13 @@ class Steps(unittest.TestCase):
             cpu, gpu = Path(folder) / "cpu", Path(folder) / "gpu"
             run([ROOT / "vela", "build", source, "-o", cpu], env=environment())
             run([ROOT / "vela", "build", source, "--with-gpu", "-o", gpu], env=environment())
-            clean = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
             for name in ("integers", "reals"):
                 seen = set()
                 for at in ("0", "4", "8", "20"):
                     with self.subTest(name, at=at):
                         want = run([cpu, name, at])
                         done = subprocess.run([gpu, name, at], capture_output=True, timeout=60,
-                                              env={**clean, "VELA_GPU": "force", "VELA_GPU_TRACE": "1"})
+                                              env=environment(VELA_GPU="force", VELA_GPU_TRACE="1"))
                         self.assertEqual(done.stdout, want, done.stderr.decode())
                         self.assertNotIn(b"reason=fault", done.stderr)
                         self.assertRegex(done.stderr, rb"vela-gpu: (batch|dispatch) ")
@@ -695,10 +694,9 @@ class Hold(unittest.TestCase):
             source.write_text(HOLD)
             run([ROOT / "vela", "build", source, "-o", cpu], env=environment())
             run([ROOT / "vela", "build", source, "--with-gpu", "-o", gpu], env=environment())
-            clean = {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
 
             def on_device(name, count):
-                done = subprocess.run([gpu, name, str(count)], capture_output=True, timeout=60, env={**clean, "VELA_GPU_TRACE": "1"})
+                done = subprocess.run([gpu, name, str(count)], capture_output=True, timeout=60, env=environment(VELA_GPU_TRACE="1"))
                 self.assertEqual(done.stdout, run([cpu, name, str(count)]), done.stderr.decode())
                 lines = [line for line in done.stderr.decode().splitlines() if f"place={name} " in line]
                 if any("dispatch kernel=" in line for line in lines): return True

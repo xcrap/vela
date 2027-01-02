@@ -155,6 +155,18 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-066cb34" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/066cb34170939be840469fdd81d3b9ea2e1f2194">066cb34 ↗</a></div>
+     <h4><a href="#change-066cb34">Build --with-gpu programs again: some loops read and wrote bytes at a wrong place</a></h4>
+     <p>A loop on the GPU could read or write an element of an array at a wrong place, and the program continued without an error message. Results could be wrong, and a byte written to the wrong place could overwrite other data of the program. If you built a program with the experimental <code>--with-gpu</code> flag from a version before this commit, update Vela and build it again. Until then, <code>VELA_GPU=off</code> keeps the program on the CPU. Builds without the flag were never affected, and versions up to 0.8 do not have it.</p>
+     <p>Affected were positions that subtract a number known only at run time, such as <code>a[i - u64(a[i])]</code>, <code>a[u64(last) + 400 - i]</code> with a <code>u32</code> named <code>last</code>, or <code>a[i + 7 - j]</code> with the counter <code>j</code> of an inner loop. We saw it only with <code>u8[]</code> in Vela programs, and rarely with larger elements in test shaders of our own. Apple’s Metal compiler calculated the address wrongly on an M4 Pro with macOS 27.2, and the test of the bounds did not notice it. A random test found the fault. Vela now writes these positions in a form that came out right in every test, and the random tests use them much more often.</p><a href="../docs/gpu.html#results-stay-exact" class="under">Read what the GPU guarantees <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-214e0ee" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/214e0ee628aafea80977eebd9348853e5f9d8aca">214e0ee ↗</a></div>
+     <h4><a href="#change-214e0ee">Read single JSON values and very short documents faster on Apple Silicon</a></h4>
+     <p>Values without brackets, such as <code>true</code> or <code>0.1</code>, now use the fast assembly too. They took 55 to 66% less CPU time than in the last version, and documents of 2 to 33 bytes 15 to 38% less. At 602 bytes Vela now beats Blood, Rust and simdjson. It still loses most comparisons below that, and every one on single values.</p>
+     <p>The last version had made a single value with spaces around it slower. It now needs 773 instead of 2,616 instructions for <code> true </code>, but we have not timed that case again.</p><a href="../docs/measurements.html#apple-json-small" class="under">See every size and the losses <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-cf94efb" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/cf94efb8adfc8eba50a13a195b9a9f9906feb659">cf94efb ↗</a></div>
      <h4><a href="#change-cf94efb">Build --with-gpu programs again: some long loops could freeze the screen</a></h4>

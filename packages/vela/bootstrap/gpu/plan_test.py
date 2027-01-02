@@ -448,6 +448,30 @@ class Bounded(Case):
         names = {"gpuWork": int, "gpuTimes": int.__mul__, "gpuPlus": int.__add__}
         return [fixed + eval(work, {"n": x, "k": y, **names}) / x * rate for x, y in zip(n, k)]
 
+    def test_conversion(self):
+        """From 64 bits to f32 the device rounds in several steps, unless a u64 is certain to be below 2^53."""
+        parameters = "a: u32[], w: u64[], z: i64, n: u64, k: u64, mut out: f32[]"
+        few, many, short = TIME["conversion(1, 3, false)"], TIME["conversion(1, 3, true)"], TIME["conversion(24, 3, false)"]
+        self.assertGreater(few, 2 * short)
+        for large in ("false", "true"): self.assertGreater(TIME[f"conversion(2, 3, {large})"], TIME[f"conversion(1, 3, {large})"])
+        for value, slow in (("w[i]", True), ("i", True), ("w[i] + 1", True), ("w[i] >> 10", True), ("w[i] & k", True), ("u64(a[i]) * w[i]", True),
+                            ("w[i] >> 11", False), ("w[i] & 1048575", False), ("w[i] % 1000", False), ("u64(a[i])", False), ("i64(w[i])", True), ("z", True)):
+            with self.subTest(value):
+                (_, fixed, _), = self.times(f"for i in 0..n {{ out[i] = f32(f64({value})) }}", parameters=parameters)
+                one, = self.times(f"for i in 0..n {{ v = {value}\n out[i] = f32(f64(v)) }}", parameters=parameters)
+                self.assertEqual(one[1], fixed)
+                # The load takes up to 128 and the store 50. The remainder is a
+                # slow operation itself.
+                if slow: self.assertGreaterEqual(fixed, few)
+                elif "%" not in value: self.assertLess(fixed, 128 + 50 + short + 60)
+                line = f"out[i] = f32(f64({value}))\n " * 60
+                (_, fixed, _), = self.times(f"for i in 0..n {{ {line} }}", parameters=parameters)
+                if slow: self.assertGreaterEqual(fixed, 60 * many)
+        # The same inside a function, which cannot know its argument.
+        top = "fn real(x: u64) -> f32 { return f32(f64(x)) }"
+        (_, fixed, _), = self.times("for i in 0..n { out[i] = real(w[i] & 7) }", top=top, parameters=parameters)
+        self.assertGreaterEqual(fixed, few)
+
     def test_longest_iteration(self):
         """No iteration takes longer than the two numbers say, and where the
         text promises it they are exact. The times here are worked out by hand."""
@@ -1389,6 +1413,14 @@ class Rounding(Case):
                 self.assertEqual(decision, "refused")
                 self.assertIn("calculates with f64", reason)
 
+    def test_integers_that_an_f64_does_not_hold(self):
+        # An ordinary build rounds them twice, first to f64. Up to 2^53 once is enough.
+        for limit, helper in ((1 << 53, 0), ((1 << 53) + 1, 1)):
+            with self.subTest(limit):
+                plan = self.body(f"for i in 0..n {{ r[i] = f32(f64(w[i] % {limit})) }}", parameters="n: u64, w: u64[], mut r: f32[]")
+                self.assertEqual(plan.loops[0][1], "accepted")
+                self.assertEqual(plan.assembly.count(b"(vela_float("), helper)
+
 
 class Updates(Case):
     """Stores that combine a value with an element that iterations may share."""
@@ -1410,13 +1442,15 @@ class Updates(Case):
             "for i in 0..n { wide[w[i] >> 6] = wide[w[i] >> 6] | (1 << (w[i] & 63)) }": 1,
             "for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1)\n bins[i] = bins[i] - a[i] }": 2,
             "for x in a { bins[u64(x)] = bins[u64(x)] + u32(1) }": 1,
+            "for i in 0..n { wide[u64(a[i])] = wide[u64(a[i])] + 1 }": 1,
+            "for i in 0..n { j = w[i] % k\n wide[j] = w[i] + wide[j] - 7 }": 1,
         }.items():
             with self.subTest(loop):
                 plan = self.planned(loop)
                 name = "wide" if "wide" in loop else "bins"
                 self.assertEqual(plan.loops, [("work", "accepted", f"one dimension, first saves a copy of {name} because iterations may share its elements")])
                 text = plan.assembly.decode()
-                self.assertEqual(len(re.findall(r'^\s*\.ascii " *vela_change_', text, re.M)), calls)
+                self.assertEqual(len(re.findall(r'^\s*\.ascii " *vela_change_(?!halves)', text, re.M)), calls)
                 # The bridge saves an array that is read and changed.
                 self.assertRegex(plan.rewritten.decode(), rf"!vx_gpu_0\(.*, mut {name}[,)]")
                 self.assertEqual([flag & ~1 for flag in self.flags(plan)], [16])
@@ -1472,12 +1506,31 @@ class Updates(Case):
             "j = w[i]\n bins[j] = (bins[j] ^ a[i]) + u32(1)": unproved,
             "j = w[i]\n bins[j] = bins[j] + bins[j]": "uses bins while combining values with its elements",
             "j = w[i]\n if a[i] > bins[j] { bins[j] = a[i] }": unproved,
-            # The index changes between the two places.
+            # Something between the two places could tell them apart. First the
+            # index changes, by itself or through an array.
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { j = 7 }\n bins[j] = x + u32(1)": unproved,
+            "x = bins[small[i]]\n small[i] = 7\n bins[small[i]] = x + u32(1)": unproved,
+            # Another update could mean the same element.
+            "j = w[i]\n l = w[i + 1]\n x = bins[j]\n y = bins[l]\n bins[j] = x + u32(1)\n bins[l] = y + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n bins[i & 7] = bins[i & 7] + u32(1)\n bins[j] = x + u32(1)": unproved,
+            # The store runs several times, or not at all after a load that may trap.
+            "j = w[i]\n x = bins[j]\n for m in 0..k { bins[j] = x + u32(1) }": unproved,
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { bins[j] = x + u32(1) }": unproved,
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { continue }\n bins[j] = x + u32(1)": unproved,
+            # The value is used elsewhere, or is not the one read.
+            "j = w[i]\n x = bins[j]\n out[i] = x\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n bins[j] = x + x": unproved,
+            "j = w[i]\n x = bins[j]\n x = x + u32(1)\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n bins[j] = a[i] - x": unproved,
+            # Read once, but it has another value by then.
+            "j = w[i]\n x = bins[j]\n x = a[i]\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { x = a[i] }\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j] * u32(3)\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[i]\n bins[j] = x + u32(1)": unproved,
             "j = w[i]\n x = bins[j]\n j = j + 1\n bins[j] = x + u32(1)": unproved,
             "j = w[i]\n small[j] = u64(u32(small[j]) + u32(1)) & 255": "cannot prove that each iteration stores to its own element of small",
             "j = w[i]\n small[j] = small[j] | 1": "which the device cannot do for u8[]. Use u32[]",
             "j = w[i]\n g[j] = g[j] + f32(1.0)": "adds up f32 values in elements of g, and their sum depends on the order",
-            "j = w[i]\n wide[j] = wide[j] + 1": "adds up u64 values in elements of wide that iterations may share, which the device can do only for u32[]",
         }.items():
             with self.subTest(loop):
                 plan = self.planned(f"for i in 0..n {{ {loop} }}")

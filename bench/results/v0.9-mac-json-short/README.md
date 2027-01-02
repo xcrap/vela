@@ -1,5 +1,7 @@
 # JSON streams on Apple Silicon, second official runs
 
+**[Later runs](../v0.9-mac-json-third/README.md) measured a newer Vela against the same rivals.** This page keeps the results of the second official runs.
+
 We ran the comparisons of our [first official runs](../v0.9-mac-json-streams/README.md) again with a newer Vela. Its JSON kernel now reads short documents, and the last 512 bytes of longer ones, from a copy with free space behind it. Everything else is the same: the builds of Blood, Rust's serde_json and simdjson, the documents, the rules and the Mac. The first runs used Vela at `be71a81` and these use `bb4196c`.
 
 The first results stay as they are, and this page shows both. **A faster Vela is not a win.** A win needs a rival that is slower in the same runs.

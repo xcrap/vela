@@ -57,7 +57,7 @@ fn operation(name: string, symbol: string, lost: string) -> string {
 }
 
 // The word behind the last of n arguments. The bridge always writes zero
-// there, and nothing else in a kernel may read it. So Metal's compiler cannot
+// there, and only divisions and indices may use it. So Metal's compiler cannot
 // learn that it is zero. It learned that of a length from if x.len == 100, and
 // could learn it of a limit from a test at the start of the quick version.
 fn zero(n: u64) -> string { return "const uint zero = uint(args[" + text(n) + "]);" }

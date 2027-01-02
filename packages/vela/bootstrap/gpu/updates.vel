@@ -13,6 +13,10 @@
 // the shader. What remains is exactly the value to combine, also for
 // a[j] = a[j] - x + y. shared marks both nodes in kinds, see plan.vel.
 //
+// The element may also be read into a local first, as in old = bins[v] and then
+// bins[v] = old + 1, or the new value may have a name of its own. This is the
+// same update if nothing between the two can tell them apart, see together.
+//
 // An array that an iteration both reads and changes is saved before the loop
 // starts, so a fault leaves no trace of the updates that happened before it.
 import indices
@@ -30,33 +34,102 @@ struct Update {
     element: u64
 }
 
+// The value of a local that is assigned once and read only here, or n.
+fn held(nodes: u64[], links: u64[], b: u64[], c: u64[], start: u64) -> u64 {
+    n = start
+    while indices.kindAt(nodes, n) == tree.kindVar() {
+        g = links[n]
+        if g == 0 || !indices.inside(b, c, g) || b[g+3] != 0 || b[g+5] == 0 { return n }
+        for m in c[49]..c[50] {
+            if m != n && indices.kindAt(nodes, m) == tree.kindVar() && links[m] == g { return n }
+        }
+        n = b[g+5]
+    }
+    return n
+}
+
+// Whether an index has the same value wherever an iteration evaluates it after
+// its locals exist.
+fn steady(nodes: u64[], links: u64[], b: u64[], c: u64[], n: u64) -> bool {
+    kind = indices.kindAt(nodes, n)
+    if kind == tree.kindNum() || kind == tree.kindLen() { return true }
+    if kind == tree.kindVar() {
+        g = links[n]
+        return g != 0 && (!indices.inside(b, c, g) || b[g+3] & typing.reassigned() == 0)
+    }
+    if kind == tree.kindBinary() { return steady(nodes, links, b, c, nodes[n*5+2]) && steady(nodes, links, b, c, nodes[n*5+3]) }
+    if kind == tree.kindUnary() { return steady(nodes, links, b, c, nodes[n*5+3]) }
+    if kind == tree.kindIndex() {
+        for i in 0..c[7] {
+            at = indices.argumentStart() + 3 * i
+            if c[at] == links[n] && c[at+2] & 2 != 0 { return false }
+        }
+        return steady(nodes, links, b, c, nodes[n*5+3])
+    }
+    if kind != tree.kindCall() { return false }
+    item = nodes[n*5+3]
+    while item != 0 {
+        if !steady(nodes, links, b, c, item) { return false }
+        item = nodes[item*5+4]
+    }
+    return true
+}
+
+// Whether the element found for a store is read in the same statement, or in a
+// declaration before it with nothing but assignments and stores in between. So
+// the store always follows, once, and an index past the end stops the device
+// there as well. The index still means the same element then, and no other
+// statement in between may name the array.
+fn together(nodes: u64[], links: u64[], b: u64[], c: u64[], store: u64, found: u64) -> bool {
+    place = nodes[found*5+1]
+    if place >= nodes[store*5+1] { return true }
+    if !steady(nodes, links, b, c, nodes[found*5+3]) { return false }
+    for n in c[49]..c[50] {
+        if indices.kindAt(nodes, n) != tree.kindAssign() || nodes[n*5+1] > place { continue }
+        at = nodes[n*5+4]
+        if at == 0 || nodes[at*5+1] <= place { continue }
+        while at != 0 && at != store && (indices.kindAt(nodes, at) == tree.kindAssign() || indices.kindAt(nodes, at) == tree.kindSetIndex()) {
+            at = nodes[at*5+4]
+        }
+        if at != store { continue }
+        for m in c[49]..c[50] {
+            if m != found && mentions(nodes, links, c, m, links[store]) && nodes[m*5+1] >= nodes[n*5+1] && nodes[m*5+1] < nodes[store*5+1] { return false }
+        }
+        return true
+    }
+    return false
+}
+
 fn element(nodes: u64[], links: u64[], n: u64, g: u64, index: u64) -> bool {
     return indices.kindAt(nodes, n) == tree.kindIndex() && links[n] == g && reduce.alike(nodes, links, nodes[n*5+3], index)
 }
 
 // The element a[j] in a chain of operations that belong together, as the
 // value of a store to a[j]. It may not stand on the right of a subtraction.
-fn chain(nodes: u64[], links: u64[], n: u64, g: u64, index: u64) -> Update {
+fn chain(nodes: u64[], links: u64[], b: u64[], c: u64[], value: u64, g: u64, index: u64) -> Update {
     none = Update(0, 0)
+    n = held(nodes, links, b, c, value)
     if indices.kindAt(nodes, n) != tree.kindBinary() { return none }
     op = indices.operatorAt(nodes, n)
     own = reduce.operation(op)
     if own == 0 { return none }
-    left = nodes[n*5+2]
-    right = nodes[n*5+3]
+    left = held(nodes, links, b, c, nodes[n*5+2])
+    right = held(nodes, links, b, c, nodes[n*5+3])
     if element(nodes, links, left, g, index) { return Update(own, left) }
     if op != '-' && element(nodes, links, right, g, index) { return Update(own, right) }
-    found = chain(nodes, links, left, g, index)
+    found = chain(nodes, links, b, c, left, g, index)
     if found.operation == own { return found }
     if op == '-' { return none }
-    found = chain(nodes, links, right, g, index)
+    found = chain(nodes, links, b, c, right, g, index)
     if found.operation == own { return found }
     return none
 }
 
-fn update(nodes: u64[], links: u64[], n: u64) -> Update {
+fn update(nodes: u64[], links: u64[], b: u64[], c: u64[], n: u64) -> Update {
     index = nodes[n*5+3]
-    return chain(nodes, links, nodes[index*5+4], links[n], index)
+    found = chain(nodes, links, b, c, nodes[index*5+4], links[n], index)
+    if found.operation != 0 && !together(nodes, links, b, c, n, found.element) { return Update(0, 0) }
+    return found
 }
 
 fn mentions(nodes: u64[], links: u64[], c: u64[], n: u64, g: u64) -> bool {
@@ -85,7 +158,7 @@ fn shared(
         if !mentions(nodes, links, c, n, g) { continue }
         places = places + 1
         if indices.kindAt(nodes, n) != tree.kindSetIndex() { continue }
-        found = update(nodes, links, n)
+        found = update(nodes, links, b, c, n)
         // What comes before the inner loop of a kernel with two dimensions is
         // repeated by every thread. So far plan.vel allows only locals there.
         if found.operation == 0 || (c[2] == 2 && nodes[n*5+1] < c[11]) { return otherwise }
@@ -100,12 +173,9 @@ fn shared(
     t = b[g+1]
     if t == 27 { return "adds up f32 values in elements of " + name + ", and their sum depends on the order" }
     if t == 9 { return "combines values with elements of " + name + " that iterations may share, which the device cannot do for u8[]. Use u32[]" }
-    if t == 8 && op == 1 {
-        return "adds up u64 values in elements of " + name + " that iterations may share, which the device can do only for u32[]"
-    }
     for n in c[49]..c[50] {
         if !mentions(nodes, links, c, n, g) || indices.kindAt(nodes, n) != tree.kindSetIndex() { continue }
-        found = update(nodes, links, n)
+        found = update(nodes, links, b, c, n)
         kinds[n] = kinds[n] | mark(op)
         kinds[found.element] = kinds[found.element] | mark(op)
     }

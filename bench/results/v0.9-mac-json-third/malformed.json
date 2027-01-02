@@ -1,0 +1,233 @@
+{
+ "started": "2027-01-02T11:46:08+00:00",
+ "took_s": 0.4,
+ "waited_s": 0.0,
+ "seconds": 5,
+ "valid_sha256": "78ae1f954cdca017a8f2f183eeef46c7c9e7ecb2b67461642a1bb83d2615cec3",
+ "documents_sha256": {
+  "the number `1-2e+`": "f76b8eaa92c8c384b1b16592bc3df47cc0deb41ae51280f58dfdc341b632e06c",
+  "the number `01`": "f4e330a51edfe51e227baef5f8cc2c85ec0fee4fe07b5933891b89134a0afd6f",
+  "the number `1.`": "decf4e8bf825ddcb3d009000b80261d58e28420c1d1ffbc5b313bee4712ab651",
+  "a control byte in a string": "636f9cdb5afbb25308861c9e543b35a6c4b569808ed0dd0244999b21229e1419",
+  "the escape `\\q`": "a0a50f01c43d8098b822d0d1e6fe5015b9a106c6aaa6c657fdb7bac0a1b3d607",
+  "the escape `\\u12x4`": "82aebb2e12ad8c77eaa9d7ebd4e1fb0b3e33425b1ad3ed9011c2b5196e052d36",
+  "invalid UTF-8": "6d97a1d855323b01cf480b64cf678855c65982c6a6ef9dc1763edf51f308cf6b",
+  "a missing colon": "1e486326658c2d2c8017f981127844f679570b877d3beedf42361e9248054b2c",
+  "a document that stops early": "97309351a34aff8268323cd69579c88cb2d1af1ac67e8e489464a34ffd35a1b0",
+  "a comma after the last record": "c9929159c07133334865d12c49e31dce41feb1f117a92db3ff300e8ddfa2ae40"
+ },
+ "programs": {
+  "filter": {
+   "vela": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "f8279346f9b858c7b144991acee8f73c1b69c669d774179f38ddf3b0c0acf152"
+   },
+   "rust raw": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "f684a327d9a13ab545f2d69f1b08c9627d404896bff1554b385275c41ced4beb"
+   },
+   "rust typed": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "f684a327d9a13ab545f2d69f1b08c9627d404896bff1554b385275c41ced4beb"
+   },
+   "blood raw": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "b956f95180f3c46668a207059b808ac582b48d5f0d3d7f4d2c60369f2fee7188"
+   },
+   "blood typed": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "b956f95180f3c46668a207059b808ac582b48d5f0d3d7f4d2c60369f2fee7188"
+   },
+   "simdjson dom": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "a1598764d73284be1ba1ebc58eb91264d1cc8e65af0cdb63552c8de0a06d08d2"
+   },
+   "simdjson on-demand": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "accepted",
+     "the number `01`": "accepted",
+     "the number `1.`": "accepted",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "accepted",
+     "the escape `\\u12x4`": "accepted",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "a1598764d73284be1ba1ebc58eb91264d1cc8e65af0cdb63552c8de0a06d08d2"
+   }
+  },
+  "minify": {
+   "vela": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "f8279346f9b858c7b144991acee8f73c1b69c669d774179f38ddf3b0c0acf152"
+   },
+   "rust": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "f684a327d9a13ab545f2d69f1b08c9627d404896bff1554b385275c41ced4beb"
+   },
+   "blood doc": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "accepted",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "b956f95180f3c46668a207059b808ac582b48d5f0d3d7f4d2c60369f2fee7188"
+   },
+   "blood pull": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "b956f95180f3c46668a207059b808ac582b48d5f0d3d7f4d2c60369f2fee7188"
+   },
+   "simdjson parse + minify": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "refused",
+     "the number `01`": "refused",
+     "the number `1.`": "refused",
+     "a control byte in a string": "refused",
+     "the escape `\\q`": "refused",
+     "the escape `\\u12x4`": "refused",
+     "invalid UTF-8": "refused",
+     "a missing colon": "refused",
+     "a document that stops early": "refused",
+     "a comma after the last record": "refused"
+    },
+    "sha256": "a1598764d73284be1ba1ebc58eb91264d1cc8e65af0cdb63552c8de0a06d08d2"
+   },
+   "simdjson minify": {
+    "valid": "accepted",
+    "found": {
+     "the number `1-2e+`": "accepted",
+     "the number `01`": "accepted",
+     "the number `1.`": "accepted",
+     "a control byte in a string": "accepted",
+     "the escape `\\q`": "accepted",
+     "the escape `\\u12x4`": "accepted",
+     "invalid UTF-8": "accepted",
+     "a missing colon": "accepted",
+     "a document that stops early": "accepted",
+     "a comma after the last record": "accepted"
+    },
+    "sha256": "a1598764d73284be1ba1ebc58eb91264d1cc8e65af0cdb63552c8de0a06d08d2"
+   }
+  }
+ }
+}

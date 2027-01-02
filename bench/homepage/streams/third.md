@@ -87,6 +87,7 @@ The rivals of the record filter and the transforms have the settings that their 
 - The two runs of a group followed each other directly, so they show repeatability only.
 - {{clock}}
 - Before its first counted turn, every program ran at least once on each file without being counted.
+- We added this point after the runs: on `48213`, `0.1` and `[0.1]`, Vela ran at two speeds. In 5 to 11 of the 30 turns of a run, its process needed 20 to 31% more cycles for the same instructions. The medians show the faster state. Rust did the same on `[6.02214076e23]` and the two coordinates, with 11 to 20% more cycles in 3 to 7 turns. We do not know the cause.
 - We did not repeat the larger documents or the controls of the stream programs. The [second runs](../v0.9-mac-json-short/README.md#more-documents) have the latest ones.
 - We did not measure branch misses. macOS gives these counters only to privileged tools.
 
