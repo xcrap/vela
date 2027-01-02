@@ -715,7 +715,8 @@ class Hold(unittest.TestCase):
                     else: too_long = middle
                 return fits, too_long
 
-            twice, once = edge("signed", 150_000, 400_000), edge("unsigned", 300_000, 800_000)
+            # A step takes 290 ns by weights.vel, and the limit is half a second.
+            twice, once = edge("signed", 600_000, 1_200_000), edge("unsigned", 1_200_000, 2_400_000)
             self.assertLess(2 * twice[0], once[1])
             self.assertGreater(2 * twice[1], once[0])
 
