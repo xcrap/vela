@@ -1253,12 +1253,15 @@ fn kernel(
             if typing.isArray(plans[r+10+3*i]) { declareWide(mut out, body, conditions, "len_" + name, word) }
             else { declareWide(mut out, body, conditions, "wide_" + name, word) }
         }
+        // A bound may divide, which needs the zero and its helper.
+        if mentions(conditions, prelude.called(prelude.divide())) {
+            q[7] = q[7] | 1 << prelude.divide()
+            q[9] = q[9] | 8
+        }
+        if q[9] & 8 != 0 { spelling.add(mut out, "\n    " + prelude.zero(1 + 2*plans[r+4] + free)) }
         spelling.append(mut out, conditions)
         if q[9] & 1 != 0 { spelling.add(mut out, "\n    uint trap = 0;") }
         if q[9] & 2 != 0 { spelling.add(mut out, "\n    uint low = ~0u;") }
-        if q[9] & 8 != 0 {
-            spelling.add(mut out, "\n    " + prelude.zero(1 + 2*plans[r+4] + free))
-        }
         spelling.append(mut out, body)
         spelling.add(mut out, "\n}\n")
         return true

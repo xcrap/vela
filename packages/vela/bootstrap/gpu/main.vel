@@ -7,6 +7,7 @@
 // of the program and OUT.s is empty.
 import explain
 import indices
+import libraries
 import plan
 import program
 import rewrite
@@ -86,8 +87,9 @@ fn main() {
     metal = byteVector()
     assembly = byteVector()
     if plans[0] != 0 {
-        shader.source(words, d, nodes, mut kinds, links, b, mut plans, mut metal)
-        table.assembly(words, plans, metal, mut assembly)
+        pieces = array(libraries.room(d, plans))
+        shader.source(words, d, nodes, mut kinds, links, b, mut plans, mut metal, mut pieces)
+        table.assembly(words, plans, metal, pieces, mut assembly)
     }
     saveText(arg(2), rewrite.rewritten(source, words, plans, sites, h, copies))
     save(arg(3), assembly)

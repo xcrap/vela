@@ -19,7 +19,7 @@ static const double SHORT_HOLD_NS = 100e6, LONG_HOLD_NS = 500e6, GAIN = 10;
 // time of one iteration. More of them than run at once take longer, but the CPU
 // loses even more on those.
 bool vela_gpu_holds_too_long(uint64_t index, uint64_t work, MTLSize grid) {
-    double hold = vela_gpu_hold_ns(index, work, grid);
+    double hold = vela_gpu_hold_ns(index, work, grid, 1);
     return hold > LONG_HOLD_NS ||
         (hold > SHORT_HOLD_NS && vela_gpu_cpu_ns(work) < GAIN * vela_gpu_thread_ns(work, grid));
 }
@@ -96,7 +96,7 @@ static struct vela_gpu_refusal execute(uint64_t index, const uint64_t *args, MTL
         return (struct vela_gpu_refusal){ .reason = VELA_GPU_MEMORY };
     struct vela_gpu_progress done;
     vela_gpu_stream_open();
-    vela_gpu_stream_add(index, args[0], grid, pipeline, &call);
+    vela_gpu_stream_add(index, args[0], vela_gpu_threads(index, args[0], grid, &call), pipeline, &call);
     struct vela_gpu_refusal refusal = vela_gpu_stream_close(&done);
     if (refusal.reason) {
         vela_gpu_memory_rollback();
@@ -159,7 +159,11 @@ uint64_t vela_gpu_run(uint64_t index, const uint64_t *args) {
     // An empty loop has nothing to run anywhere. It is neither a dispatch nor
     // a fallback, and the caller's own loop ends at once.
     if (!grid.width || !grid.height) return 0;
-    struct vela_gpu_refusal refusal = offer(index, args, grid);
+    uint64_t version = vela_gpu_version(index, args, grid);
+    struct vela_gpu_refusal refusal = offer(version, args, grid);
+    if (version != index && (refusal.reason == VELA_GPU_PIPELINE || refusal.reason == VELA_GPU_COMPILING))
+        refusal = offer(index, args, grid);
+    else index = version;
     // The end of a batch decides whether its device run counts as a success.
     if (!refusal.reason && vela_gpu_kernels[index].flags & VELA_GPU_BEGIN) return 1;
     return answer(index, refusal);

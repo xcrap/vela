@@ -62,6 +62,9 @@ SPARE(few, 5) SPARE(many, 32) SPARE(most, 511)
 );
 #endif
 const uint64_t vela_gpu_source_size = sizeof vela_gpu_source - 1;
+// Both libraries hold every kernel, and the bridge may take any of the two.
+const struct vela_gpu_piece vela_gpu_pieces[] = {{ sizeof vela_gpu_source - 1, 3 }};
+const uint64_t vela_gpu_piece_count = 1;
 
 enum { U8 = 0 << VELA_GPU_SIZE_SHIFT, U32 = 2 << VELA_GPU_SIZE_SHIFT, U64 = 3 << VELA_GPU_SIZE_SHIFT };
 static const uint8_t scale_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };
@@ -78,23 +81,23 @@ static const uint8_t most_roles[511] = { [510] = U64 | VELA_GPU_WRITE };
 static const uint8_t over_roles[512] = { [511] = U64 | VELA_GPU_WRITE };
 enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER, FEW, MANY, MOST, OVER };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
-    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
-    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120 },
-    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
-    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0, 0, 120 },
-    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN, 0, 120 },
-    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END, 0, 120 },
-    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0, 0, 120 },
-    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0, 0, 120 },
-    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED, 0, 120 },
-    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE, 0, 120 },
-    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120 },
-    { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60 },
-    { "spin", "later", spin_roles, sizeof spin_roles, 1, 0, 90000000, 0 },
-    { "few", "spare5", few_roles, sizeof few_roles, 1, 0, 0, 120 },
-    { "many", "spare32", many_roles, sizeof many_roles, 1, 0, 0, 120 },
-    { "most", "spare511", most_roles, sizeof most_roles, 1, 0, 0, 120 },
-    { "most", "spare512", over_roles, sizeof over_roles, 1, 0, 0, 120 },
+    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120, 0 },
+    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120, 0 },
+    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT, 0, 120, 0 },
+    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0, 0, 120, 0 },
+    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN, 0, 120, 0 },
+    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END, 0, 120, 0 },
+    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0, 0, 120, 0 },
+    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0, 0, 120, 0 },
+    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED, 0, 120, 0 },
+    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE, 0, 120, 0 },
+    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120, 0 },
+    { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60, 0 },
+    { "spin", "later", spin_roles, sizeof spin_roles, 1, 0, 90000000, 0, 0 },
+    { "few", "spare5", few_roles, sizeof few_roles, 1, 0, 0, 120, 0 },
+    { "many", "spare32", many_roles, sizeof many_roles, 1, 0, 0, 120, 0 },
+    { "most", "spare511", most_roles, sizeof most_roles, 1, 0, 0, 120, 0 },
+    { "most", "spare512", over_roles, sizeof over_roles, 1, 0, 0, 120, 0 },
 };
 const uint64_t vela_gpu_kernel_count = 17;
 

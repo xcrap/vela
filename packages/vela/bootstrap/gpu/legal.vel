@@ -452,6 +452,23 @@ fn combined(
     return reduce.add(words, b, mut c, g, op)
 }
 
+// An upper bound like indices.top, which also knows the result of a function
+// that only names a few values and returns one.
+fn offered(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], c: u64[], start: u64
+) -> u64 {
+    n = indices.resolved(nodes, links, b, c, start)
+    f = links[n]
+    if indices.kindAt(nodes, n) != tree.kindCall() || f == 0 || f >= d[0] || d[f+5] != 3 {
+        return indices.top(words, nodes, kinds, links, b, c, n, 6)
+    }
+    at = nodes[d[f+4]*5+3]
+    while at != 0 && indices.kindAt(nodes, at) == tree.kindAssign() { at = nodes[at*5+4] }
+    if at == 0 || indices.kindAt(nodes, at) != tree.kindReturn() { return ~0 }
+    own = array(indices.contextWords())
+    return indices.top(words, nodes, kinds, links, b, own, nodes[at*5+3], 6)
+}
+
 // if x > best { best = x }
 fn choice(
     words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[], n: u64,
@@ -460,7 +477,7 @@ fn choice(
     g = pick.variable
     problem = combined(words, nodes, b, mut c, g, pick.operation, n)
     if problem != "" { return problem }
-    if b[g+1] == 1 && indices.top(words, nodes, kinds, links, b, c, pick.offered, 6) > 0xffffffff {
+    if b[g+1] == 1 && offered(words, d, nodes, kinds, links, b, c, pick.offered) > 0xffffffff {
         return "compares u64 values with " + nameOf(words, b, g) + ", which the device can do only if they are certain to be below 2^32"
     }
     problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, pick.test)
@@ -496,9 +513,14 @@ fn stores(
         }
         if g == owner { continue }
         needed = stringVector()
-        problem = own(h, words, nodes, kinds, links, b, mut c, g, index, name, mut needed)
+        problem = own(h, words, nodes, kinds, links, b, mut c, g, index, name, 1 << 32, mut needed)
         if problem == "" {
             for i in 0..needed.len { indices.guard(mut guards, needed[i]) }
+            continue
+        }
+        apart = stringVector()
+        if own(h, words, nodes, kinds, links, b, mut c, g, index, name, 0, mut apart) == "" {
+            for i in 0..apart.len { indices.guard(mut guards, apart[i]) }
             continue
         }
         problem = updates.shared(nodes, mut kinds, links, b, c, g, name, problem)
@@ -511,21 +533,42 @@ fn stores(
 
 // Every access has to stay within a block that no other iteration touches.
 // Measure it from the first store.
+//
+// There may be a few more elements at a distance that only the running program
+// knows, as in out[i] and out[count + i]. Call it d, and let r be the larger
+// coefficient of the index times the steps of its loop. The first index differs
+// by at most r minus the smaller coefficient between two iterations, and a
+// block is narrower than that coefficient. So any two elements of the blocks
+// lie less than r apart, and the others are somewhere else if neither d nor
+// 0 - d is below r. A literal distance above far counts as unknown, too.
 fn own(
     h: indices.Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
-    g: u64, index: u64, name: string, mut guards: stringVector
+    g: u64, index: u64, name: string, far: u64, mut guards: stringVector
 ) -> string {
     problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, 0, name, mut guards)
     if problem != "" { return problem }
     below = 0
     above = 0
+    others = array(3)
+    count = 0
+    row = indices.row(h, words, nodes, kinds, links, b, mut c, index)
     for i in 0..c[8] {
         entry = indices.accessStart() + 3 * i
         if c[entry] != g { continue }
         if c[entry+1] == 0 { return "reads all of " + name + " while storing to it" }
         apart = forms.distance(words, nodes, kinds, links, b, mut c, index, c[entry+1])
-        far = 1 << 32
         if !apart.ok || (apart.value > far && 0 - apart.value > far) {
+            known = false
+            for k in 0..count {
+                again = forms.distance(words, nodes, kinds, links, b, mut c, others[k], c[entry+1])
+                if again.ok && again.value == 0 { known = true }
+            }
+            if known { continue }
+            if count < others.len && forms.between(words, nodes, kinds, links, b, mut c, index, c[entry+1], row.size) != "" {
+                others[count] = c[entry+1]
+                count = count + 1
+                continue
+            }
             if c[entry+2] == writeAccess() {
                 return "cannot prove that each iteration stores to its own elements of " + name
             }
@@ -533,6 +576,17 @@ fn own(
         }
         if apart.value <= far && apart.value > above { above = apart.value }
         if apart.value > far && 0 - apart.value > below { below = 0 - apart.value }
+    }
+    range = indices.product(h, row.size, indices.endOf(words, nodes, kinds, links, b, mut c, row.loop))
+    for k in 0..count {
+        for j in 0..k + 1 {
+            first = index
+            if j != 0 { first = others[j-1] }
+            gap = forms.between(words, nodes, kinds, links, b, mut c, first, others[k], row.size)
+            if gap == "" { return "cannot prove that each iteration stores to its own elements of " + name }
+            indices.guard(mut guards, gap + " < " + range)
+            indices.guard(mut guards, "0 - " + gap + " < " + range)
+        }
     }
     return indices.distinct(h, words, nodes, kinds, links, b, mut c, index, below + above, name, mut guards)
 }

@@ -56,7 +56,7 @@ _Noreturn void vela_gpu_stop(const char *message);
 
 // A build with -DVELA_GPU_TEST can be told to fail with VELA_GPU_FAIL=POINT or
 // POINT:N, where N is the occurrence that fails and 0 means every one. The point
-// "slow" only makes setup take 200 ms longer.
+// "slow" only makes setup take 200 ms longer. VELA_GPU_TABLES is in encode.m.
 #ifdef VELA_GPU_TEST
 bool vela_gpu_fails(const char *point);
 #else
@@ -86,11 +86,16 @@ struct vela_gpu_call {
     struct vela_gpu_array arrays[VELA_GPU_ARRAYS];
     struct vela_gpu_slot slots[VELA_GPU_ARRAYS];
     size_t count; // of arrays
+    uint64_t share; // iterations of each thread, 1 except in a version with tables
 };
 // Read the arguments of a call, with views resolved to their elements. words
 // may be NULL. Returns the number of arrays and stores at most limit of them.
 size_t vela_gpu_gather(uint64_t index, const uint64_t *args, uint64_t *words,
                        struct vela_gpu_array *arrays, size_t limit);
+// The version of a kernel that suits these arguments, which may be itself.
+uint64_t vela_gpu_version(uint64_t index, const uint64_t *args, MTLSize grid);
+// The threads for a grid of iterations. This also tells the shader their share.
+MTLSize vela_gpu_threads(uint64_t index, uint64_t work, MTLSize grid, struct vela_gpu_call *call);
 // The same for one kernel, without its slots. False if Metal cannot bind them.
 bool vela_gpu_prepare_call(uint64_t index, const uint64_t *args, struct vela_gpu_call *call);
 // A command buffer that first saves what has to be saved, and its encoder.
@@ -106,8 +111,8 @@ struct vela_gpu_refusal vela_gpu_command_failure(id<MTLCommandBuffer> commands);
 // each thread has to finish its own iteration. In nanoseconds.
 double vela_gpu_thread_ns(uint64_t work, MTLSize grid);
 // The same if the loop consists of the slowest operations and its threads
-// start over where they may.
-double vela_gpu_hold_ns(uint64_t index, uint64_t work, MTLSize grid);
+// start over where they may. Each thread of the grid runs share iterations.
+double vela_gpu_hold_ns(uint64_t index, uint64_t work, MTLSize grid, uint64_t share);
 // Open a stream, add loops to it, then close it and learn whether the device
 // completed all of them. The caller binds the arrays before and publishes or
 // restores them after.

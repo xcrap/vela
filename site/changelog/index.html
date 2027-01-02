@@ -155,6 +155,18 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-3b87e0c" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3b87e0c7a29279f18282f08f7c926a5f82e4cd2c">3b87e0c ↗</a></div>
+     <h4><a href="#change-3b87e0c">Count pixels and other values much faster on the GPU</a></h4>
+     <p>A loop that counts, such as <code>bins[v] = bins[v] + u32(1)</code>, used to change the same few elements from all threads at once. Now each group of threads counts in a small table of its own and adds it to the array at the end. On an M4 Pro, the GPU counted the brightness of a mixed picture of 1,024 by 1,024 pixels in 0.15 instead of 0.98 ms, and one of 4,095 by 4,095 in 0.46 instead of 4.10 ms. Metal written by hand took 0.08 and 0.31 ms.</p>
+     <p>Small pictures of a single color became up to 8 microseconds slower, and the first start of a program that only counts about 4 ms. Matrix products and images written as one flat loop run faster again, too: a product of 1,000 by 1,000 took 4.4 instead of 14.9 ms.</p><a href="../docs/gpu.html" class="under">Read which loops can run on the GPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-6cd06af" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/6cd06af66f685fd6608947a9081ed7732107bc69">6cd06af ↗</a></div>
+     <h4><a href="#change-6cd06af">Start GPU programs sooner the first time, and run more loops there</a></h4>
+     <p>The first time a Mac runs a program built with <code>--with-gpu</code>, it has to compile its shaders. Vela now divides them into up to four parts that compile at the same time. On an M4 Pro the first start of our image program took 99 instead of 140 ms, that of the particles 94 instead of 120 and that of the matrices 91 instead of 106. Later starts take as long as before.</p>
+     <p>Dividing an <code>i64</code> by a power of two no longer costs a real division on the GPU, which took more than 50 times as long in a small test. Iterations may now add to shared elements of a <code>u64[]</code>, and the old or new value of a shared element may have a name.</p><a href="../docs/gpu.html" class="under">Read which loops can run on the GPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-066cb34" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/066cb34170939be840469fdd81d3b9ea2e1f2194">066cb34 ↗</a></div>
      <h4><a href="#change-066cb34">Build --with-gpu programs again: some loops read and wrote bytes at a wrong place</a></h4>

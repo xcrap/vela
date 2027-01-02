@@ -6,6 +6,7 @@ plan_test.py checks which of these loops the planner accepts. Here a thread
 with a fault must never add to a result, and a failed dispatch must leave the
 variables as they were, whatever other threads have already combined.
 """
+import itertools
 from pathlib import Path
 import re
 import subprocess
@@ -144,8 +145,12 @@ class Programs(unittest.TestCase):
         """Compare the two programs and return the trace."""
         want = self.run_one(programs[0], *arguments)
         got = self.run_one(programs[1], *arguments, **{"VELA_GPU": "force", "VELA_GPU_TRACE": "1", **variables})
-        self.assertEqual((got.returncode, got.stdout, TRACE.sub("", got.stderr)), (want.returncode, want.stdout, want.stderr),
-                         f"{arguments} {variables}\n{got.stderr}")
+        ours, theirs = ((run.returncode, run.stdout, errors) for run, errors in ((got, TRACE.sub("", got.stderr)), (want, want.stderr)))
+        if ours != theirs:
+            # unittest would take minutes to show how thousands of lines differ.
+            lines = itertools.zip_longest(*("\n".join(map(str, run)).split("\n") for run in (ours, theirs)))
+            at, (one, other) = next((at, pair) for at, pair in enumerate(lines) if pair[0] != pair[1])
+            self.fail(f"line {at} differs, where line 0 is the status: {one!r} != {other!r}\n{arguments} {variables}\n{got.stderr}")
         return got.stderr
 
 

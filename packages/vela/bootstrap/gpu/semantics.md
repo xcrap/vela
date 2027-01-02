@@ -158,7 +158,7 @@ Four things hold for all of them:
 | Name that is never assigned again | Bound of its value. No name in that value may change either | Yes | `remainder`, `changedEnd` |
 | `x + y`, `x * y`, `x << literal` | Sum or product of the bounds. Wrapping only makes the result smaller | `<<` | `stride`, `strideFixed`, `sumAsIndex`. The numbers in `productWithLargeNumber` and `shiftAsIndex` could wrap, so these keep their tests |
 | `x - y` | Bound of `x`, less a lower bound of `y`. A difference that wraps is large, so this needs `x >= y`. Either the ranges show it, or a test at the start compares a lower bound of `x` with the bound of `y`. Under a condition there is no such test and no bound | Yes | `away`, `fromEnd`, `beforeStart`. `window` and `lessThenSum` keep their tests |
-| `x / y` | Bound of `x`, divided by `y` if that is a literal | Variable `y` | `halves` |
+| `x / y` | Bound of `x`, divided by `y` if that is a literal, or else by a lower bound of `y`. A test at the start refuses a lower bound of zero before anything is divided by it. The division itself uses `vela_divide` with the hidden zero, like all others. Under a condition there is no such test, and the bound is that of `x` | Variable `y` | `halves`, `flatRows`, `flatProduct`, `rowsByCall`, `rowsOfLength`, `rowsOfNumber`. `rowsOfSum` and `rowsInBranch` are not divided |
 | `x % y` | Bound of `y`, less one. If `y` may be zero, `max(y, 1) - 1`, see below | Variable `y` | `rest`, `restOfLength`, `zeroDivisor` |
 | `x & y` | Bound of either side | No | `mask`, `maskOnTheLeft` |
 | `popcount(x)` | 64 | No | `ones` |
@@ -167,7 +167,7 @@ Four things hold for all of them:
 | `x` after `x < y` | Bound of `y`, less one. `x` is the same expression over names that do not change, so a wrapped sum has the same value in the comparison and in the index | Yes | `limits`, `changedName`. `sumThenParts` keeps its tests |
 | Call of a function | The highest bound of all values that it returns. A function with a loop has none | Yes | `edge`, `picked`, `sumInFunction` |
 
-**Lower bounds**, which only differences need
+**Lower bounds**, which differences and quotients need
 
 | Expression | Bound, and why a wrapped value cannot lie below it | New | Loops |
 | --- | --- | --- | --- |
@@ -249,11 +249,16 @@ Metal's compiler gets some addresses wrong if the index subtracts something. In 
 
 The counter need not have 32 bits, and no loop is necessary. Of 292 small kernels with bytes, 63 were wrong. Among them were some with `ulong j`, and `w[(len - 1ul) - ulong(at)]` with the position of the thread, if an early `return` tested the length before. Negations, `~j + 1` and products with 2^64 - 1 failed as well. All 24 forward indices were right.
 
-It does not help to put `vela_apart` around the index or to give it a name. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
+It does not help to put `vela_apart` around the index, to give it a name or to calculate it as an `int`. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
 
 - Both versions write `^ zero` behind every index except a literal, also in loops over arrays and for updates of shared elements.
 - This includes the indices that the quick version calculates in 32 bits. In an inner loop, `x[(a[i] & 7) + ((a[i] & 4095) + 500 - (i % 9 ^ 1))]` loaded the wrong byte where `a[i] & 4095` was less than `i % 9 ^ 1`. Nothing wraps there. The compiler probably adds the 500 last, and what it has before that is below zero.
 - Cutting an index to 32 bits after its check is not enough. In `w[i] % 5000 - (90 - i % 9) + 900` the compiler knows that the cut changes nothing, drops it, and loads from the wrong address again.
+
+The guard has a price, and only indices in 32 bits pay it. At a size of 1,024 on an M4 Pro, `sobel` became 9% slower, `productWords` 7% and `convolve` 6%. `blurColumns` lost 2 to 3%, and the other loops of the benchmarks at most 1%. Two ways to save it are not safe:
+
+- **No guard for a counter, or a counter plus a literal.** Such an index subtracts nothing. But the compiler knows how the counter runs and may count from the end of the loop, and then a part of the address is below zero after all. Nobody has seen that happen to such an index, but nothing rules it out, and a test that finds no mistake is no proof.
+- **`a[int(i)]` instead of `a[i ^ zero]`.** Every index of the quick version is below 2^30, so a part below zero would do no harm in an `int`. But the complete program of [address_test.py](address_test.py) gave wrong results with it.
 
 [undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fifteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
 
@@ -271,14 +276,21 @@ Each row is one operation and an addition on an M4 Pro, in nanoseconds, in chain
 
 A division by 1 or -1 costs nothing. Negative powers stay real divisions, and so does a divisor with a name, as in `m = 4096`, because the helpers hide it. File constants are literals here. In the quick version, a dividend and a divisor that fit in 32 bits are divided as `int`. [divide_test.py](divide_test.py) compares every power of both signs with the CPU in both versions. It does the same for dividends of which the compiler knows a range, a sign or some bits, for constants on the left, and for results that go into an index, a branch or another division.
 
-## A measured idea that nobody has built
+## Several Metal libraries
 
-**Several Metal libraries instead of one.** The bridge compiles the whole source at once and only then the kernels side by side. Metal also compiles libraries side by side. A small program of its own, not the bridge, compiled the sources of the three benchmark programs twelve times each with an empty shader cache, and these are the medians of the whole process in milliseconds:
+Metal reads the text of a library on a single core, and it compiles several libraries side by side. So [libraries.vel](libraries.vel) divides the source of a program into up to four, one for each 6,000 bytes, and the bridge compiles them at the same time and then all kernels side by side as before. Each library has the helpers and one or more kernels, with the functions that they call. This shortens the first start of a program on a Mac, before Metal's shader cache knows it.
 
-| Source | One library | Four at once | One for each kernel |
+Whole processes through the bridge on an M4 Pro, in milliseconds, as the median of 12 starts with the lowest and the highest:
+
+| Program | Cache | One library | Up to four |
 | --- | --- | --- | --- |
-| Image, 17 kernels | 140 | 108 | 101 |
-| Particles, 9 kernels | 115 | 88 | 84 |
-| Matrix, 15 kernels | 89 | 79 | 84 |
+| Image, `sobel` | empty | 139.8 (132.4 to 153.4) | 99.1 (95.8 to 112.5) |
+| Particles, `tumble` | empty | 119.5 (114.3 to 123.6) | 93.7 (91.4 to 96.2) |
+| Matrix, `product` | empty | 106.3 (102.0 to 111.7) | 91.3 (88.4 to 93.3) |
+| Image, `sobel` | filled | 23.7 (21.1 to 28.5) | 23.0 (21.4 to 26.7) |
+| Particles, `tumble` | filled | 23.8 (20.6 to 706.6) | 23.1 (21.5 to 25.5) |
+| Matrix, `product` | filled | 32.4 (30.9 to 38.5) | 33.2 (30.9 to 37.8) |
 
-Each library repeats the helpers that its kernels need. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing. This only helps the first start of a program on a Mac. Nobody has measured it with a filled cache or on busy cores.
+With a filled cache, the differences are smaller than the spread. A small program without the bridge also tried one library for each kernel. That was 7 ms faster than four for the image program, 4 ms faster for the particles and 5 ms slower for the matrices, and it needs up to four times as much work on all cores. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing.
+
+An error in one library refuses every kernel, as with a single one, and names the line of the whole source. [libraries_test.py](libraries_test.py) checks that, and that each library has all that its kernels need.

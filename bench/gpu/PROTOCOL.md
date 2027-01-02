@@ -69,7 +69,7 @@ metal: dispatch kernel=blur place=blur n=1048576 gpu_ns=210000 wall_ns=480000 ze
 
 Two mistakes once spoiled a whole night of measurements here. **Only the device programs started after a pause, so the clock of the CPU had fallen for them alone and their CPU code looked about 2.5 times slower than the same code in the ordinary build. All programs also shared the one shader cache of macOS, which thousands of test shaders had filled to 3.5 GB, so that starting Metal took 115 ms instead of 10 to 15.** The runner now prevents both and checks the result.
 
-- **The same start for every program.** The runner waits for half a second, so that the GPU returns to its lowest clock. Then it works on one core for 100 ms, which lifts the clock of the CPU again, and starts the program. `--rest-device-only` leaves out the wait, but not the work, for programs that never use the GPU.
+- **The same start for every program.** The runner leaves the GPU alone for 0.6 seconds, so that it returns to its lowest clock. In the last 100 ms of them it works on one core, which lifts the clock of the CPU again, and then it starts the program. `--rest-device-only` leaves out the wait, but not the work, for programs that never use the GPU. `--rest 500` shortens the time, if the next step shows that this is enough.
 - **A shader cache for each program.** The two device programs of a domain lie in a folder like that of an app, `vela-gpu.app/Contents/MacOS/vela-gpu`, with an `Info.plist` that names an identifier made from their path. macOS then keeps their compiled shaders in a cache folder with that name. The report gives its size. For a cold start the runner deletes the folder `com.apple.metal` in it. It leaves `com.apple.metalfe`, the prepared standard library of Metal, because a shader that includes it would need another 600 ms that no user pays twice. The runner deletes nothing outside folders with such an identifier. The caches of a temporary build go with it, and those of a `--binaries` folder stay.
 - **The clock of every process.** After a program has ended, the runner reads its cycles and its CPU time from the kernel with [counters.py](../counters.py). The tables show the median clock of each program in GHz.
 
@@ -79,7 +79,7 @@ Two mistakes once spoiled a whole night of measurements here. **Only the device 
 python3 -B bench/gpu/run.py --clock --binaries .build/gpu --json .build/gpu-clock.json
 ```
 
-Run this first on a quiet Mac, always before a comparison with `--rest-device-only`. It starts the same short CPU program in turn with and without the wait, nine times each. The work is enough if the median clocks of both differ by at most 5%, before the start and in the program. It tries 50, 100 and 200 ms in this order and ends at the first length that is enough. On a quiet M4 Pro, 50 ms left the clock at 3.0 GHz after the wait and 100 ms brought it to the same 4.0 GHz as without one. So 100 ms is the default. Pass another length to the comparison with `--work-before`. If none is enough, it exits with 1. Then measure without `--rest-device-only`. A busy Mac keeps the clock up, so there this step proves nothing.
+Run this first on a quiet Mac, always before a comparison with `--rest-device-only`. It starts the same short CPU program in turn with and without the wait, nine times each. The work is enough if the median clocks of both differ by at most 5%, before the start and in the program. It tries 50, 100 and 200 ms in this order and ends at the first length that is enough. On a quiet M4 Pro, 50 ms left the clock at 3.0 GHz after the wait and 100 ms brought it to the same 4.0 GHz as without one. So 100 ms is the default. Pass another length to the comparison with `--work-before`. If none is enough, it exits with 1. Then measure without `--rest-device-only`. The same step lifts the clock of the GPU with a long run, leaves it alone for 500, 600 or 1,500 ms and reads the clock of the next short loop, six times each. It names the first time after which that clock is never higher than after 1,500 ms. A busy Mac keeps the clock up, so there this step proves nothing.
 
 ### Limits
 
@@ -92,7 +92,7 @@ A case is one workload at one size in one kind of measurement. The limits apply 
 | The same between a device program and any other one, on fast cores only, since the clock falls while it waits for the GPU | 15% |
 | Loops of the default mode against the ordinary build, in processes that never offered a loop to the GPU, if a loop takes at least 0.1 ms | 10% |
 
-A case beyond a limit is measured once more with all of its rounds. If it is beyond a limit again, it is not usable. The report lists it with both reasons and leaves it out of the other tables. It also lists the cases whose repeat was fine. The samples of both measurements are kept. A case within the limits cannot be repeated this way, so nobody can replace a result only because they do not like it.
+A case beyond a limit is measured once more with all of its rounds. If it is beyond a limit again, it is not usable. There is one exception. Some programs wait for the GPU so often that their own clock always falls, for example hand-written Metal that waits after each of 20 steps. If only such a program is beyond the 15%, only that program is left out, and the others are compared as usual. A CPU program is never left out alone, because without it the GPU could look better than it is. The first comparison did not have this exception and dropped the whole case. The report lists it with both reasons and leaves it out of the other tables. It also lists the cases whose repeat was fine. The samples of both measurements are kept. A case within the limits cannot be repeated this way, so nobody can replace a result only because they do not like it.
 
 Programs with a thread on every core are shown but not judged, because their clock is lower by design. Where the shader of the default mode was not ready and the CPU ran the loop, a longer first loop has a real reason. The report has a table of its own for these sizes, and [first_loop.py](#the-first-loop-without-vela_gpu) compares two revisions.
 
@@ -140,6 +140,14 @@ python3 -B bench/gpu/report.py .build/gpu-parts/*.json
 
 A part that already has a report is skipped, so the second command continues after an interruption. `--part 7` measures only that part. The third command, with `--again`, repeats the cases beyond a [limit](#limits) after the last part. Run a second time, it only reports. Without parts, the runner does this at the end by itself.
 
+### Save time
+
+Most of a comparison is waiting and the work before each start. These options shorten it. The plan records them and decides every detail before anything is measured.
+
+- **`--spare`** lets slow CPU programs do less. A warm process repeats a loop until the repetitions after the first one have taken 0.3 seconds, with at least five repetitions. A CPU program that needs more than half a second runs in the first six rounds only, which is enough for a win or a loss if all six agree. In the samples of the first comparison, neither rule would have changed a verdict of the default mode. Programs that may use the GPU always do all repetitions and rounds.
+- **`--no-forced-process`** leaves Vela forced onto the GPU and hand-written Metal out of the whole processes. They are compared warm. As whole processes they say little about each other, since Metal prepares its input on the CPU and Vela partly on the GPU.
+- **`--cold-workload NAME`** measures cold starts only for the named workloads. What a start without compiled shaders costs depends mostly on the program, which is the same for a whole domain.
+
 The load average is recorded before every process. It says nothing about the clock. A busy machine keeps that up, and a quiet one lets it fall. The tables list each size that was measured while it was above the number of cores. `--repeat-above LOAD` measures the parts again in which it was higher than `LOAD` and keeps the old samples in a `.disturbed-1` file, which the tables do not read.
 
 Every round runs each program once. Every second round reverses the order of the one before. A win or loss needs an exact sign test over the rounds with p <= 0.05 and medians that differ by at least 3%. Everything else is inconclusive.
@@ -152,7 +160,7 @@ macOS changes the clock of the GPU with its load. On an M4 Pro it runs between 3
 - Dispatches of 2 ms stayed there even when 60 of them followed each other. Dispatches that need 20 ms at the lowest clock ran at a medium one from the second on, and one of 100 ms reached the highest before it ended.
 - The state belongs to the device. Work of any other program raises it too.
 
-A program that runs one loop after an idle time therefore usually meets the lowest clock. That is the normal case for a user and not a disturbance. Cold and complete processes are measured this way, without any warm-up of the GPU. Before every program, warm ones included, the runner leaves the GPU alone for half a second, so that the clock follows from the program's own work and not from the program before it.
+A program that runs one loop after an idle time therefore usually meets the lowest clock. That is the normal case for a user and not a disturbance. Cold and complete processes are measured this way, without any warm-up of the GPU. Before every program, warm ones included, the runner leaves the GPU alone for at least half a second, so that the clock follows from the program's own work and not from the program before it.
 
 A short warm-up of the GPU does not help, because it does not raise the clock. Equal programs do not end at the same clock either. In 24 processes of one blur program 7 reached 1578 MHz, 11 stayed near 1056 MHz and 6 below that. A faster kernel can also stay at a lower clock because it is shorter. So the runner records the clock of every repetition next to its device time, as `mhz`, with `steady` if it did not change meanwhile. It reads the clock when the line that ends a repetition arrives.
 

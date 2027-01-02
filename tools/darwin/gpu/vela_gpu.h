@@ -14,6 +14,7 @@ enum {
     VELA_GPU_READ_WRITE = 3, // loads and stores only at the same index
     VELA_GPU_ACCESS = 3,
     VELA_GPU_SIZE_SHIFT = 2,
+    VELA_GPU_SHARED = 16, // iterations change elements of it together
 };
 
 // Kernel flags.
@@ -66,6 +67,13 @@ struct vela_gpu_kernel {
     // BOUNDED an iteration can therefore take longer, by VELA_GPU_THREAD_NS at
     // most, because then its thread has used up its budget.
     uint64_t fixed_ns, operation_ns;
+    // Zero, or the index of a version that first counts in the memory of each
+    // thread group and has room there for every array with VELA_GPU_SHARED. The
+    // record of that version holds its own index. It takes the same arguments,
+    // but each thread runs several iterations, and the grid consists of whole
+    // groups. So the version itself compares with the ends of the ranges. The
+    // memory for the arrays follows in the order of their roles.
+    uint64_t table;
 };
 enum { VELA_GPU_THREAD_NS = 160000000 };
 
@@ -73,6 +81,15 @@ extern const struct vela_gpu_kernel vela_gpu_kernels[];
 extern const uint64_t vela_gpu_kernel_count;
 extern const char vela_gpu_source[]; // NUL terminated Metal source
 extern const uint64_t vela_gpu_source_size;
+
+// The source divides into libraries, which the bridge compiles at the same
+// time. Its pieces follow one another without a gap, and each begins a line. Bit
+// i of libraries says that library i needs the piece. Each kernel is in one of
+// them, together with everything that it uses.
+enum { VELA_GPU_LIBRARIES = 4 }; // at most, without a gap from the first one
+struct vela_gpu_piece { uint64_t size, libraries; };
+extern const struct vela_gpu_piece vela_gpu_pieces[];
+extern const uint64_t vela_gpu_piece_count;
 
 // Argument i is at args[-2 * i], because the compiler saves one word per
 // 16-byte stack slot. Argument 0 is an estimate of the scalar operations in
@@ -88,7 +105,8 @@ extern const uint64_t vela_gpu_source_size;
 // of an array. The bridge adds one more behind the last: args[count] is zero.
 // No program can ask for it, so Metal's compiler never learns what it is. The
 // divisions of prelude.vel need such a number. It is not an argument of the
-// call and has no role.
+// call and has no role. A version with tables finds its iterations for each
+// thread behind that zero, in args[count + 1].
 //
 // Return 1 after the device wrote every result. Return 0 to have the caller
 // run the loop on the CPU. All arrays then hold what the loop must see.

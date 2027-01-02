@@ -43,6 +43,9 @@ class Turn:
     rest, and no program gets one without the other. A rest before the device
     programs alone once made their CPU code look two to six times slower.
 
+    The GPU has nothing to do during that work, so it is a part of the rest and
+    does not come on top of it.
+
     A program that never uses the GPU needs only the work and not the rest.
     With EVERY = False it starts without one, which saves much time. The
     clocks in the report show whether that made a difference.
@@ -52,7 +55,7 @@ class Turn:
     """
 
     BUDGET = 20
-    REST = 0.5
+    REST = 0.6
     EVERY = True
     UNTIL = None
 
@@ -104,7 +107,7 @@ class Turn:
         """Bring the machine into the state in which every program starts.
         Return the clock that the CPU reached."""
         if self.EVERY or program.evidence:
-            time.sleep(max(0, self.used + self.REST - time.monotonic()))
+            time.sleep(max(0, self.used + self.REST - Ready.WARM - time.monotonic()))
         return self.ready()
 
     def close(self):
@@ -161,14 +164,42 @@ def timed(turn, agreement, program, workload, size, reps, **facts):
     return {**facts, **result}
 
 
-def rounds(programs, workload, size, reps, numbers, agreement, turn):
-    """Run every program once per round. Return the raw runs."""
+def rounds(programs, workload, size, reps, numbers, agreement, turn, fewer={}):
+    """Run every program once per round. Return the raw runs.
+
+    `fewer` names programs with fewer repetitions or only the first rounds."""
     runs = []
     for number in numbers:
         with turn:
             for position, program in enumerate(order(programs, f"{workload} {size} {reps}", number)):
-                runs.append(timed(turn, agreement, program, workload, size, reps, round=number, position=position))
+                own = fewer.get(program.name, {})
+                if number < own.get("rounds", number + 1):
+                    runs.append(timed(turn, agreement, program, workload, size, own.get("reps", reps), round=number,
+                                      position=position))
     return runs
+
+
+# Most of the time of a comparison once went into CPU loops of 50 to 500 ms
+# that were repeated 20 times in each of nine processes. Their median needs
+# less. The rule looks at the time alone and only at CPU programs, and the plan
+# applies it before anything is measured.
+REPEATED = 0.3  # seconds of repetitions after the first one that are enough
+LEAST = 5  # the fewest repetitions
+SLOW = 0.5  # seconds. A longer CPU process runs in the fewest rounds that can prove a win
+
+
+def fewer(reps, sample, process, count, kind):
+    """What a CPU program may leave out, from the seconds of one repetition and
+    of a process with one."""
+    found = {}
+    if kind == "warm" and sample * (reps - 1) > REPEATED and reps > LEAST:
+        # One more than the time needs, since the first one is not counted.
+        enough = min(reps, max(LEAST, 2 + int(REPEATED / sample)))
+        if enough < reps:
+            found["reps"] = enough
+    if process + sample * (found.get("reps", reps) - 1) * (kind == "warm") > SLOW and count > report.ROUNDS:
+        found["rounds"] = report.ROUNDS
+    return found
 
 
 @contextlib.contextmanager
@@ -240,6 +271,35 @@ def rested(program, workload, size, turn, count=9):
     return runs, report.unequal(runs, "complete")
 
 
+# The time without work after which the GPU counts as rested, in milliseconds.
+RESTS = (500, 600)
+
+
+def cooled(program, workload, large, small, turn, count=6):
+    """Is the GPU back at its lowest clock after each of the RESTS?
+
+    A long run lifts the clock. Then a short process starts after one of the
+    rests or after 1.5 seconds. Its first repetition shows the clock. Return
+    the clocks for each rest, and the first rest that is as good as the long
+    one, or nothing."""
+    found = {rest: [] for rest in (*RESTS, 1500)}
+    for number in range(count):
+        for rest in order(list(found), "cooled", number):
+            agreement = Agreement()
+            with turn:
+                agreement.run(program, workload, large, 12, timeout=LONGEST)
+                time.sleep(max(0, rest / 1000 - Ready.WARM))
+                turn.ready()
+                run = Agreement().run(program, workload, small, 2, turn.readings, LONGEST)
+            found[rest].append(run["samples"][0].get("mhz"))
+    # A short repetition sometimes ends between two readings.
+    known = {rest: [mhz for mhz in clocks if mhz is not None] for rest, clocks in found.items()}
+    if min(map(len, known.values())) < count // 2 + 1:
+        return found, None
+    high = {rest: max(clocks) for rest, clocks in known.items()}
+    return found, next((rest for rest in RESTS if high[rest] <= high[1500]), None)
+
+
 def chosen(programs, omitted):
     """Split off the programs that workloads.json leaves out at this size."""
     left = {p.name: omitted[p.family] for p in programs if p.family in omitted}
@@ -250,10 +310,18 @@ def pieces(plan, size, options):
     """What to measure at one size as (kind, first round, number of rounds)."""
     large, small = size in plan.get("large", []), size in plan.get("small", [])
     count = options.large_rounds if large else options.rounds
-    cold = [("cold", 0, options.cold)] if options.cold and size == min(plan["sizes"] + plan.get("small", [])) else []
+    cold = [("cold", 0, options.cold)] if options.cold and plan.get("cold", True) and \
+        size == min(plan["sizes"] + plan.get("small", [])) else []
     # A large size answers one question, whether a whole process gains. At a
     # small one it cannot, because the CPU is done before Metal has started.
     return cold + [("complete", 0, count)] * (not small) + [("warm", 0, count)] * (not large)
+
+
+def takes_part(name, kind, options):
+    """Does this program belong to a kind of measurement? In a whole process
+    hand-written Metal prepares its input on the CPU and Vela partly on the
+    GPU, so they say little about each other there."""
+    return kind != "complete" or options.forced_process or not name.startswith(("vela-gpu", "metal"))
 
 
 def measure(programs, workload, size, plan, options, turn, wanted=None):
@@ -270,7 +338,11 @@ def measure(programs, workload, size, plan, options, turn, wanted=None):
                 runs = cold_starts(programs, workload, size, numbers, agreement, turn)
             else:
                 reps = 1 if kind == "complete" else options.reps or plan["reps"]
-                runs = rounds(programs, workload, size, reps, numbers, agreement, turn)
+                less = plan.get("fewer", {}).get(f"{size} {kind}", {})
+                taking = [program for program in programs if takes_part(program.name, kind, options)]
+                runs = rounds(taking, workload, size, reps, numbers, agreement, turn, less)
+                if less:
+                    row.setdefault("fewer", {})[kind] = less
             row.setdefault(kind, []).extend(runs)
     except Rejected as error:
         turn.close()

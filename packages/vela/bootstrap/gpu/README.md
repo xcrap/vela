@@ -24,10 +24,11 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `program.vel` | Parse the flattened program into declarations, interned names and syntax trees |
 | `typing.vel` | The type and binding of every expression and name |
 | `indices.vel` | Proofs about index values inside one loop |
-| `forms.vel` | The constant distance between two index expressions |
+| `forms.vel` | The distance between two index expressions, as a number or as an expression for the running program |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
 | `reduce.vel`, `combine.vel` | Loops that combine values into outer integers: which ones qualify, and how the threads combine them |
 | `updates.vel`, `scatter.vel` | Loops that change elements which iterations may share: the proof, and the atomic operations for it |
+| `tables.vel` | A second version of such a kernel that counts in the memory of each thread group first |
 | `cost.vel` | The work estimate as a Vela expression, and the longest time of one iteration |
 | `weights.vel` | The time of each kind of operation on the device |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
@@ -41,6 +42,7 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `spelling.vel` | Names, types and literals in Metal |
 | `budget.vel` | How much one thread may do inside its loops |
 | `prelude.vel` | Metal helpers for operations whose Vela meaning differs from the device's |
+| `libraries.vel` | The division of the Metal source into libraries, which the bridge compiles at the same time |
 | `table.vel` | The assembly tables |
 | `semantics.md` | CPU behavior at each edge that a shader must copy or report |
 | `testing/` | A fixture planner and a device runner for the shader tests |
@@ -60,6 +62,8 @@ GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries 
 - `buffer(1)` is `device atomic_uint *fault`.
 - `buffer(2 + k)` is the k-th array argument in call order.
 - With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.
+- The bridge compiles the source as up to four libraries at the same time, because Metal reads the text of one on a single core. `vela_gpu_pieces` says which part of the source each of them needs. A kernel is in exactly one, with every function that it calls. Line numbers in Metal's errors count over the whole source. An error in one library refuses all kernels. A kernel that Metal does not find in any library is refused alone.
+- Only one thread of a process may call the bridge. Vela programs have one, and their workers are processes. A program that starts threads through a native link must not run GPU loops on two of them, because nothing protects the setup or a dispatch against that.
 - The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
 - The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 511 arguments.
 - The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says, or twice as many with the flag `VELA_GPU_TWICE`. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. The flag says nothing about the time of an operation. The next two numbers do.
@@ -125,9 +129,18 @@ Several iterations may change the same element of an array, as in `bins[v] = bin
 - The device adds only 32 bits at once, so a sum of `u64` takes two additions: the lower half of the value to the lower half of the element, then the upper half and the carry to the upper half. Write `v` for the lower half of a value, `b` for what the addition found in memory and `c` for its carry, which is 1 if `b + v` reached 2^32 and 0 otherwise. The addition leaves `b + v - c * 2^32`. The device performs the additions to one half in some order, and each finds what the one before it left. So after all of them the lower half is its first value plus the sum of every `v`, minus 2^32 times the sum of every `c`. It is also below 2^32, and only one number of carries makes that true. This number depends on the first value and the sum, and both are the same in any order. Each carry reaches the upper half in an addition of its own, and additions modulo 2^32 commute, so the upper half is right as well. Between the two additions an element may hold a wrong value, and nobody reads it then: the loop has no other use of the array, and the program continues after all threads are done.
 - Atomic operations alone give the right result. To keep threads from waiting for each other, those of a SIMD group that want the same element combine their values first. That must not depend on which threads the device runs together, see `scatter.vel`.
 
+If such a kernel has `VELA_GPU_BOUNDED`, `tables.vel` writes a second version of it, `vela_k<n>_table`. Every thread group counts in a table in its own memory and adds the table to the array at its end.
+
+- The record of this version stands behind those of all ordinary kernels, and both hold its index in the field `table`. Everything else in the two records is the same.
+- The role of each shared array has the bit `VELA_GPU_SHARED`. `vela_gpu_version` in `encode.m` adds up the lengths of these arrays when the loop is reached. It takes the version with tables only if they fit into the memory of a thread group and the loop is long enough to pay for clearing and adding them. The ordinary kernel serves every other call, and also those before the other pipeline is ready.
+- A thread runs several iterations, whose number is in `args[count + 1]`. It holds back its changes of one element until it gets to another one. This keeps an image in one color fast, where all threads would wait for the same element of the table.
+- The body of the loop is a function that runs once for each iteration. What ends an iteration, such as `continue` or a fault, returns from it. So every thread reaches both barriers of the kernel. After a fault the bridge restores the arrays as before.
+- The bridge starts whole groups, and the kernel compares with `args[2]` and `args[4]` itself. So they hold the end of the piece here, not of the loop.
+- The longest time of a thread is that of all its iterations and a fixed time for its part of the tables. The times in `weights.vel` for an update of the array serve for one of the table, too. All threads changing two elements in turn was the worst case found: with 64 updates of `u64` each, 4,096 threads took 0.13 ms on an M4 Pro, and the estimate for one thread is 0.28 ms.
+
 ## Rules that keep results exact
 
-1. A loop is eligible only if every store goes to an index that no other iteration can use, and no iteration loads an element that another one stores.
+1. A loop is eligible only if every store goes to an index that no other iteration can use, and no iteration loads an element that another one stores. For `out[i]` and `out[count + i]` this depends on `count`, so the program compares the distance with the length of the loop before it offers the loop.
 2. A possible trap never executes on the device. The thread stores a fault code and returns. The bridge discards the result and the original loop runs on the CPU, where it stops with the ordinary message and status.
 3. `f32` results must match the CPU bit for bit. Apple GPUs flush subnormal numbers and replace NaN payloads, so a shader that meets either one reports a fault. `precise::sqrt` is required. The default `sqrt` is not correctly rounded.
 4. There is no `f64` on the device. A loop that needs it stays on the CPU.

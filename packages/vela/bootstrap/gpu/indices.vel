@@ -433,6 +433,22 @@ fn distinct(
     return blocks(minor, spread, name, mut guards)
 }
 
+// The larger coefficient of an index that distinct has accepted, and the loop
+// that it belongs to.
+struct Row {
+    size: string
+    loop: u64
+}
+
+fn row(
+    h: Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], index: u64
+) -> Row {
+    question(mut c)
+    form = linear(h, words, nodes, kinds, links, b, mut c, index, "1")
+    if c[2] == 2 && form.outer == "1" { return Row(form.inner, c[4]) }
+    return Row(form.outer, c[3])
+}
+
 fn blocks(smaller: string, spread: u64, name: string, mut guards: stringVector) -> string {
     if spread == 0 { return "" }
     if !digits(smaller) { guard(mut guards, smaller + " <= " + text(spread))

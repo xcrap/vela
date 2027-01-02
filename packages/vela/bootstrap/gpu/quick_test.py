@@ -8,6 +8,7 @@ as generated, with the checked version alone, and with a mark for each thread
 that the quick version gave up.
 
     python3 -B quick_test.py Walks.test_random_walks
+    python3 -B quick_test.py Walks.test_backward_walks_without_f32
     WALKS=1000 WALK_SEED=5 python3 -B quick_test.py Walks
 """
 import itertools
@@ -138,6 +139,24 @@ fn c_product(a: f32[], b: f32[], width: u64, n: u64, mut out: f32[]) {
     }
 }
 
+fn c_words(a: u32[], b: u32[], width: u64, n: u64, mut out: u32[]) {
+    for i in 0..n * n {
+        y = i / n
+        x = i % n
+        total = u32(0)
+        for k in 0..width { total = total + a[y * width + k] * b[k * n + x] }
+        out[i] = total
+    }
+}
+
+fn c_rows(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i / n] }
+}
+
+fn c_quotient(a: u32[], k: u64, n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i / (k / n)] + a[i / n] }
+}
+
 fn c_blur(pixels: u8[], width: u64, radius: u64, mut out: u8[]) {
     for x in 0..width {
         sum = 0
@@ -258,6 +277,28 @@ class Shapes(Comparison):
             self.check("c_weighted", [colors, weights, divisor, [0] * 480], 480)
         self.check("c_attract", [reals(300), reals(300, 1, 2), f32(0.05), [0] * 300], 300)
         self.check("c_fused", [reals(5000), reals(5000), [0] * 5000], 5000)
+
+    def test_rows_of_a_flat_loop(self):
+        """Its start divides the last index by n, so exact lengths are enough."""
+        words = [rng.getrandbits(32) for _ in range(600)]
+        for width, n in ((30, 20), (600, 1), (1, 20)):
+            self.check("c_words", [words[:n * width], words[:width * n], width, n, [0] * n * n], n * n)
+        for n in (1, 7, 499, 500, 2**30):
+            self.check("c_rows", [words[:499 // n + 1], n, [0] * 500], 500)
+        # Too large for the quick version, but right.
+        self.check("c_rows", [words, 2**63 + 5, [0] * 500], 500, quick=False)
+        # One element too few, and no rows at all.
+        faults, _ = self.program.on_device("c_rows", [words[:71], 7, [0] * 500], 500)
+        self.assertEqual(faults, [0] * 497 + [BOUNDS] * 3)
+        faults, _ = self.program.on_device("c_rows", [words, 0, [0] * 500], 500)
+        self.assertEqual(faults, [DIVIDE] * 500)
+        # A divisor that is a quotient itself. Metal's compiler once forgot the
+        # test for zero in front of such a division.
+        for k, n in ((70, 7), (7, 7), (2**30, 1)):
+            self.check("c_quotient", [words[:500], k, n, [0] * 500], 500)
+        for k, n in ((70, 0), (0, 0), (6, 7), (0, 7)):
+            faults, _ = self.program.on_device("c_quotient", [words[:500], k, n, [0] * 500], 500)
+            self.assertEqual(faults, [DIVIDE] * 500, (k, n))
 
     def test_multiplication_and_addition_round_separately(self):
         x, y = [f32(rng.uniform(1, 2)) for _ in range(3000)], [f32(rng.uniform(1, 2)) for _ in range(3000)]
@@ -1014,6 +1055,119 @@ class Walk(Written):
                 + "\n".join(["        " + line for line in start] + body + ["        " + line for line in end]) + "\n    }\n}\n")
 
 
+class Backward(Walk):
+    """Loops that read and store from the end of an array toward its start.
+    Metal's compiler gets such an address wrong in some kernels, without a
+    fault, see semantics.md. Before the shader guarded every index, the quick
+    version was wrong in 258 of the seeds 0 to 629 without f32, and the checked
+    one in 183. The compiler does not know the ends of these loops, because it
+    would unroll them. Almost no index leaves its array: a thread that traps
+    stops the CPU, and then nothing is left to compare with."""
+    def __init__(self, number, whole=False):
+        super().__init__(number, whole)
+        self.counters = []  # each a u64 expression below 9
+
+    def start(self, array):
+        """An index between 24 and the last element, if there are 48 of them."""
+        return self.r.choice((f"{array}.len - 1 - i / 2", f"{array}.len - 1 - (i & 15)", f"{array}.len - 1 - w[i] % 24", f"{array}.len - 1",
+                              "24 + i / 3", "24 + w[i] % 24", f"clamped(i + 24, {array}.len)", "near", f"{array}.len - 1 - (w[i] >> 4)"))
+
+    def index(self, array):
+        r = self.r
+        if not self.counters or r.random() < 0.15:
+            return super().index(array) if r.random() < 0.1 else self.start(array)
+        j = r.choice(self.counters)
+        if r.random() < 0.08: return r.choice((f"{array}.len - 1 - i - {j}", f"i - {j}", f"{array}.len - {j} * k"))
+        step = r.choice((j, j, j, f"{j} * 3", f"3 * {j}", f"({j} << 1)", f"{j} * (k & 3)", f"({j} + 1) * 2", f"{j} % 4"))
+        if r.random() < 0.75: return f"{self.start(array)} - {step}"
+        # The same without a minus sign.
+        return f"{self.start(array)} + " + r.choice((f"{j} * {TOP}", f"{j} * {TOP - 2}", f"(0 - {step})", f"(~({step}) + 1)", f"({j} ^ {TOP}) + 1"))
+
+    def turn(self, pad, depth):
+        """A loop that counts up or down, in one of three types."""
+        r = self.r
+        self.names += 1
+        name = f"n{self.names}"
+        end = r.choice(("w[i] & 7", "a[i] % 6", "(w[i] - a[i]) % 6", "u64(b[i] & u32(7))", "m", "k + 1", "few.len", f"({self.value('u64', 1)}) % 6"))
+        inner = pad + "    "
+        pick = r.randrange(6)
+        if pick < 2: lines, counter = [f"{pad}for {name} in {r.choice('001')}..({end}) {{"], name
+        elif pick == 2: lines, counter = [f"{pad}{name} = {end}", f"{pad}while {name} > 0 {{", f"{inner}{name} = {name} - 1"], name
+        elif pick == 3: lines, counter = [f"{pad}{name} = 0", f"{pad}while {name} < ({end}) {{", f"{inner}{name} = {name} + 1"], f"({name} - 1)"
+        elif pick == 4:
+            lines = [f"{pad}{name} = u32({end})", f"{pad}while {name} > u32(0) {{", f"{inner}{name} = {name} - u32(1)"]
+            counter = f"u64({name})"
+        else:
+            lines = [f"{pad}{name} = i64({end})", f"{pad}while {name} > i64(0) {{", f"{inner}{name} = {name} - i64(1)"]
+            counter = f"u64({name})"
+        self.counters.append(counter)
+        for _ in range(r.randrange(1, 4)):
+            pick = r.randrange(12)
+            if pick == 0 and depth: lines += self.turn(inner, depth - 1)
+            elif pick == 1 and depth:
+                lines += [f"{inner}if {self.value('bool', 1)} {{", *self.turn(inner + "    ", depth - 1), f"{inner}}}"]
+            elif pick == 2: lines.append(f"{inner}if {self.value('bool', 1)} {{ {r.choice(('break', 'continue'))} }}")
+            elif pick < 5: lines.append(inner + self.keep())
+            # Only the last turn counts, as in the loop where the fault was found.
+            elif pick < 8: lines.append(f"{inner}" + self.allowed(lambda: r.choice((f"v_sum = ~w[i] | popcount({self.load('u64')})", f"v_sum = {self.load('u64')}",
+                                                                              f"v_word = {self.load('u32')}", f"v_real = {self.load('f32')}"))))
+            else: lines.append(f"{inner}" + self.allowed(lambda: r.choice((f"v_sum = v_sum * 3 + {self.load('u64')}", f"v_balance = v_balance - i64({self.load('u64')})",
+                                                                    f"v_word = v_word + {self.load('u32')}", f"v_real = v_real + {self.load('f32')} * {self.load('f32')}"))))
+        self.counters.pop()
+        return lines + [f"{pad}}}"]
+
+    def place(self, array):
+        """One of the three elements that belong to an iteration."""
+        r = self.r
+        first = r.choice(("3 * i", "3 * i", f"{array}.len - 3 * (z.len - i)"))
+        if not self.counters: return f"{first} + {r.randrange(3)}"
+        j = r.choice(self.counters)
+        return f"{first} + " + r.choice((f"2 - {j} % 3", f"2 - {j} % 3", f"({j} + w[i]) % 3", f"(2 - {j} % 3)", f"{j} % 3", f"2 + {j} % 3 * {TOP}"))
+
+    def keep(self):
+        """A store to one of these elements, or one that also reads another."""
+        r = self.r
+        array = r.choice(("bytes", "bytes", "three", "halves"))
+        value = self.load("u64")
+        if r.random() < 0.4: value = f"{value} + {array}[{self.place(array)}]" if array != "halves" else f"{value} + u64(halves[{self.place(array)}])"
+        value = {"bytes": f"({value}) & 127", "three": value, "halves": f"u32(({value}) & 0xffffffff)"}[array]
+        return f"{array}[{self.place(array)}] = {value}"
+
+    def statements(self, pad, depth):
+        r = self.r
+        lines = [f"{pad}near = 24 + (i & 7)"] if "near" not in self.known("u64") else []
+        self.scope[0]["u64"].append("near")
+        for _ in range(r.randrange(1, 4)):
+            lines += self.turn(pad, 2)
+            if r.random() < 0.3: lines.append(pad + self.keep())
+        return lines
+
+    def function(self, name):
+        return super().function(name).replace("mut three: u64[])", "mut three: u64[], mut bytes: u8[], mut halves: u32[])")
+
+
+class Known(Backward):
+    """The same where Metal's compiler knows the range of an index, or where a
+    u32 or a byte is a part of it. It drops a cut to 32 bits that it can see to
+    have no effect, so that is no guard."""
+    def start(self, array):
+        if self.r.random() < 0.2: return super().start(array)
+        return self.r.choice((
+            "w[i] % 16 - (20 - i % 9) + 44", "40 - (9 - i % 10) + w[i] % 5", "47 - (w[i] & 15)", "(w[i] & 3) * 5 + 30 - i % 4", "(i & 7) * 3 + 24",
+            "u64(u32(47) - u32(w[i] & 15))", f"{array}.len - 1 - u64(b[i] & u32(15))", "u64(tail) + (i & 15)", "u64(last) - i % 8", f"{array}.len - 1 - u64(tail) + 24"))
+
+    def place(self, array):
+        if self.r.random() < 0.5 or not self.counters: return super().place(array)
+        j = self.r.choice(self.counters)
+        return self.r.choice(("i * 3", "3 * i")) + self.r.choice((f" + u64(two) - {j} % 3", f" + 2 - u64(u32({j} % 3))", f" + u64(two) - ({j} + w[i]) % 3"))
+
+    def function(self, name):
+        # k is at most 6, which only the program that calls the kernel knows.
+        names = ["last = u32(k) + u32(39)", "tail = u32(24 + (w[i] & 7))", "two = u32(2 + k / 100)"]
+        start = "    for i in 0..z.len {\n"
+        return super().function(name).replace(start, start + "".join(f"        {line}\n" for line in names))
+
+
 HELPERS = MIXERS + """
 fn clamped(at: u64, size: u64) -> u64 {
     if at >= size { return size - 1 }
@@ -1044,18 +1198,37 @@ class Walks(Comparison):
                 [5] * n, [0x40400000] * n, [6] * n, [r.getrandbits(8) for _ in range(3 * n)]]
 
     def test_random_walks_without_f32(self):
-        self.walk(True)
+        self.walk(Walk, True)
 
     def test_random_walks(self):
-        if not Program.floats: self.skipTest("kernels with f32 have no quick version yet")
-        self.walk(False)
+        self.floats()
+        self.walk(Walk, False)
 
-    def walk(self, whole):
-        wanted, first = int(os.environ.get("WALKS", 60)), int(os.environ.get("WALK_SEED", 0))
+    def test_backward_walks_without_f32(self):
+        self.walk(Backward, True, 20)
+
+    def test_backward_walks(self):
+        self.floats()
+        self.walk(Backward, False, 20)
+
+    def test_known_ranges_without_f32(self):
+        self.walk(Known, True, 20)
+
+    def test_known_ranges(self):
+        self.floats()
+        self.walk(Known, False, 20)
+
+    def floats(self):
+        # Only preparing the program says whether f32 is on.
+        Program.prepare()
+        if not Program.floats: self.skipTest("kernels with f32 have no quick version yet")
+
+    def walk(self, shape, whole, usual=60):
+        wanted, first = int(os.environ.get("WALKS", usual)), int(os.environ.get("WALK_SEED", 0))
         done = [0, 0, 0, 0]
         for start in range(first, first + wanted, 30):
             seeds = range(start, min(start + 30, first + wanted))
-            program = Program(HELPERS + "\n".join(Walk(f"walk {seed}", whole).function(f"c_{seed}") for seed in seeds))
+            program = Program(HELPERS + "\n".join(shape(f"walk {seed}", whole).function(f"c_{seed}") for seed in seeds))
             for seed in seeds:
                 for trial in range(3):
                     with self.subTest(seed, trial=trial):
@@ -1067,6 +1240,8 @@ class Walks(Comparison):
     def compare(self, program, name, r, done):
         n = 48
         values = self.values(r, n)
+        if "halves" in dict.fromkeys(key for key, _, _ in program.kernels[name]):
+            values += [[r.getrandbits(7) | 128 for _ in range(3 * n)], [r.getrandbits(32) for _ in range(3 * n)]]
         faults, got = program.on_device(name, values, n)
         reasons, want = program.on_device(name, values, n, version="reasons")
         # A thread that met a NaN or a subnormal number has gone its own way since.
@@ -1075,7 +1250,7 @@ class Walks(Comparison):
         done[1] += n - program.unfinished(name, values, n)
         done[2] += sum(1 for f in sure if f)
         where = f"{name} in {program.root}"
-        before = values[-4:]
+        before = values[10:]
         exact = None
         if set(sure) <= {0, FLOAT}:
             try:
@@ -1084,10 +1259,14 @@ class Walks(Comparison):
                 # A thread stopped at a NaN that the CPU carries on to a trap.
                 if "exited 70" not in str(error) or FLOAT not in sure: raise
         for i in range(n):
-            def part(arrays): return [arrays[0][i], arrays[1][i], arrays[2][i], arrays[3][3*i:3*i+3]]
+            # Three arrays have one element for each iteration, and the others three.
+            def part(arrays): return [*(a[i] for a in arrays[:3]), *(a[3*i:3*i+3] for a in arrays[3:])]
             shown = f"thread {i} of {where}"
             if faults[i] == 0 and exact:
                 self.assertEqual(part(got), part(exact), shown + " differs from the CPU")
+            if sure[i] == 0 and exact:
+                # The quick version hides what the checked one would have given.
+                self.assertEqual(part(want), part(exact), shown + " differs from the CPU in the checked version")
             if sure[i] == 0 and faults[i] == FLOAT:
                 # Below 2^-51 and after a store the quick version cannot decide.
                 done[3] += 1
@@ -1098,9 +1277,11 @@ class Walks(Comparison):
                 # Below 2^-51 it may stop earlier, between two stores to one element.
                 if faults[i] == FLOAT: continue
                 # A thread that traps must leave alone what the CPU loop has not reached.
-                flat = [[*p[:3], *p[3]] for p in (part(got), part(want), part(before))]
+                flat = [[*p[:3], *itertools.chain(*p[3:])] for p in (part(got), part(want), part(before))]
+                # Where it does store, an earlier value of its own may be left,
+                # since the quick version joins the tests of several stores.
                 for x, y, old in zip(*flat):
-                    self.assertTrue(x in (y, old), shown + " stores after a trap")
+                    self.assertTrue(x == old or y != old, shown + " stores after a trap")
 
 
 SHARED = """
@@ -1163,6 +1344,59 @@ def renamed(name, seed):
     lines.append(f"out[i] = t * 31 + {load()}")
     return (f"fn {name}(w: u8[], mut o: u64[], mut h: u32[], mut z: u8[], mut out: u64[]) {{\n    for i in 0..out.len {{\n"
             + "".join(f"        {line}\n" for line in lines) + "    }\n}\n")
+
+
+# Each of these gave wrong results without a fault, in one version or both, on
+# an M4 Pro with macOS 27.2 before the shader hid how an index was calculated.
+# J counts up to 7 at most, in three ways.
+COUNTERS = {
+    "range": ("j", "for j in 0..w[i] & 7 {", ""),
+    "word": ("u64(own)", "own = u32(0)\n        while own < u32(w[i] & 7) {", "own = own + u32(1)"),
+    "long": ("own", "own = 0\n        while own < (w[i] & 7) {", "own = own + 1"),
+}
+BASES = {"end": "w.len - 1", "near": "64 + i", "word": "u64(last) + i"}
+FAILED = {"range": ("word",), "word": ("end", "near", "word"), "long": ("end", "word")}
+BACKWARD = {"minus": "- J", "complement": "+ (~J + 1)", "negative": "+ (0 - J)", "times": f"+ J * {TOP}", "flipped": f"+ (J ^ {TOP}) + 1"}
+ALONE = {
+    "position": "out[i] = w[u64(last) + 400 - i]",
+    "byte": "out[i] = w[u64(last) + 300 - w[i]]",
+    "branch": "if w[i] > 20 { out[i] = w[u64(last) + 300 - w[i]] }",
+    "storePosition": "bytes[u64(last) + 600 - i] = w[i]",
+}
+
+
+def backward_kernels():
+    """Name and body of each loop."""
+    yield from ALONE.items()
+    for counter, (j, head, step) in COUNTERS.items():
+        for base in FAILED[counter]:
+            for form, rest in BACKWARD.items():
+                if (base, form) == ("end", "flipped"): continue
+                work = f"s = s * 3 + w[{BASES[base]} {rest.replace('J', j)}]"
+                yield f"{counter}_{base}_{form}", f"s = 0\n        {head}\n            {work}\n            {step}\n        }}\n        out[i] = s"
+        yield f"{counter}_store", f"{head}\n            bytes[i * 8 + u64(last) - 57 - {j}] = {j} + 1\n            {step}\n        }}"
+    j, head, step = COUNTERS["word"]
+    yield "word_storeNear", f"{head}\n            bytes[i * 8 + 7 - {j}] = {j} + 1\n            {step}\n        }}"
+
+
+@needs_device()
+class Fixed(Comparison):
+    def test_backward_indices(self):
+        n = 400
+        r = random.Random(312)
+        values = [[r.randrange(256) for _ in range(2 * n)], 3, 64, [0] * n, [0] * 8 * n]
+        kernels = list(backward_kernels())
+        for start in range(0, len(kernels), 10):
+            part = kernels[start:start + 10]
+            program = Program("".join(f"fn c_{name}(w: u8[], k: u64, last: u32, mut out: u64[], mut bytes: u8[]) {{\n    for i in 0..out.len {{\n        {body}\n    }}\n}}\n" for name, body in part))
+            for name, _ in part:
+                want = program.on_cpu(f"c_{name}", values)
+                for version in (None, "checked"):
+                    with self.subTest(name, version=version or "quick"):
+                        faults, got = program.on_device(f"c_{name}", values, n, version=version)
+                        self.assertEqual(set(faults), {0})
+                        wrong = sum(x != y for mine, other in zip(got, want) for x, y in zip(mine, other))
+                        self.assertEqual(wrong, 0, "elements differ from the CPU")
 
 
 @needs_device()
@@ -1232,6 +1466,7 @@ fn c_fill(mut a: u32[], k: u32) {{
 """)
 
     def test_kernels_with_f32_have_only_the_checked_version(self):
+        Program.prepare()
         if Program.floats: self.skipTest("quick versions may use f32")
         text = metal(SHAPES)
         for k, name in enumerate(re.findall(r"^fn (c_\w+)\(", SHAPES, re.M)):
@@ -1247,7 +1482,7 @@ fn c_fill(mut a: u32[], k: u32) {{
             (work / "shared.vel").write_text(SHARED)
             run([ROOT / "vela", "build", work / "shared.vel", "--with-gpu", "-o", work / "shared"], env=environment(VELA_GPU_PLANNER="require"))
             kernels, text = Image(work / "shared").kernels()
-        self.assertEqual([place for _, place in kernels], ["fill", "count", "total"])
+        self.assertEqual(kernels, [("vela_k0", "fill"), ("vela_k1", "count"), ("vela_k2", "total"), ("vela_k1_table", "count")])
         self.assertEqual(re.findall(r"^static bool (quick_k\d+)\(", text, re.M), ["quick_k0"])
 
     def test_a_kernel_that_may_start_over_says_so(self):
@@ -1257,7 +1492,7 @@ fn c_fill(mut a: u32[], k: u32) {{
             text, flags = metal(source), flags_of(source)
             for name, body in re.findall(r"^static bool (quick_k\d+)\(.*?\n\{\n(.*?)^}", text, re.M | re.S):
                 # What comes before the first value depends on the arguments alone.
-                start = re.search(r"^    (?!const ulong \w+ = args\[\d+\];$|if \((?!low).*\) return false;$)", body, re.M).start()
+                start = re.search(r"^    (?!const ulong \w+ = args\[\d+\];$|const uint zero = uint\(args\[\d+\]\);$|if \((?!low).*\) return false;$)", body, re.M).start()
                 again = "return false;" in body[start:]
                 self.assertEqual(flags[name.replace("quick", "vela")] >> 5 & 1, again, f"{name}\n{body}")
                 seen.add(again)

@@ -5,6 +5,7 @@
 // check. Used by shader_test.py only.
 //
 // fixture PROGRAM.vel OUT.metal OUT.s
+import libraries
 import program
 import shader
 import table
@@ -152,9 +153,10 @@ fn main() {
         f = d[f]
     }
     text = byteVector()
-    shader.source(words, d, nodes, mut kinds, links, b, mut plans, mut text)
+    pieces = array(libraries.room(d, plans))
+    shader.source(words, d, nodes, mut kinds, links, b, mut plans, mut text, mut pieces)
     save(arg(2), text)
     out = byteVector()
-    table.assembly(words, plans, text, mut out)
+    table.assembly(words, plans, text, pieces, mut out)
     save(arg(3), out)
 }

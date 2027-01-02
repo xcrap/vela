@@ -55,7 +55,7 @@ def silent(assembly, source):
     The bridge does not look at the fault word after such a kernel."""
     quiet = {name for name, flag in flags_of(assembly) if flag & 1 == 0}
     # Its quick version reports for it, too.
-    found = re.findall(r"^(?:kernel void vela|static bool quick)(_k\d+)\((.*?)^}", source, re.M | re.S)
+    found = re.findall(r"^(?:kernel void vela|static bool quick|static void held)(_k\d+)\((.*?)^}", source, re.M | re.S)
     return ["vela" + name for name, body in found if "vela_report(" in body and "vela" + name in quiet]
 
 
@@ -64,7 +64,7 @@ def unpaid(assembly, source):
     or they pay from the budget, or the kernel has the flag which says that the
     bridge knows them."""
     known = {name for name, flag in flags_of(assembly) if flag & 16}
-    return [f"{reader.name}: {line}" for reader in trap_order.read(source) if reader.name.replace("quick_", "vela_") not in known for line in reader.lines
+    return [f"{reader.name}: {line}" for reader in trap_order.read(source) if re.sub("^(quick|held)_", "vela_", reader.name) not in known for line in reader.lines
             if line.startswith("for (") and not re.search(r" = vela_span\(|; vela_turn\(| end\d+ = \d+ul; | < \d+u; ", line)]
 
 
@@ -282,8 +282,24 @@ class Generated(unittest.TestCase):
             for at, loop in enumerate(loops)))
         source = self.source(path)
         kernels = re.findall(r"^kernel void .*?^}\n", source, re.M | re.S)
-        self.assertEqual(sum("vela_change_" in kernel for kernel in kernels), len(updates_test.LOOPS) + len(loops))
+        tables = [kernel for kernel in kernels if re.match(r"kernel void vela_k\d+_table\(", kernel)]
+        self.assertEqual(sum("vela_change_" in kernel for kernel in kernels if kernel not in tables), len(updates_test.LOOPS) + len(loops))
+        self.assertGreater(len(tables), len(updates_test.LOOPS))
+        # The bridge numbers the tables of a kernel in the order of their arrays.
+        for kernel in tables:
+            places = re.findall(r"threadgroup atomic_uint \*\w+ \[\[threadgroup\((\d+)\)\]\]", kernel)
+            self.assertEqual(places, [str(place) for place in range(len(places))])
         self.read("updates", source)
+        # Around the body of a loop, each barrier and each hidden index counts.
+        seen = 0
+        for kernel in {re.sub(r"\d+", "0", kernel): kernel for kernel in tables}.values():
+            body = re.search(rf"^static void held_{re.search('k[0-9]+', kernel)[0]}\(.*?^}}\n", source, re.M | re.S)[0]
+            trap_order.read(body + kernel)
+            for part in re.finditer(r" \^ zero|^    threadgroup_barrier.*\n", kernel, re.M):
+                with self.assertRaises(trap_order.Unknown, msg=part[0]):
+                    trap_order.read(body + kernel[:part.start()] + kernel[part.end():])
+                seen += 1
+        self.assertGreater(seen, 50)
 
     def test_random_programs(self):
         first, _, last = os.environ.get("ORDER_SEEDS", "1-60").partition("-")

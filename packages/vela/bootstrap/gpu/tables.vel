@@ -1,0 +1,213 @@
+// A second version of a kernel whose iterations share elements, for arrays
+// that are small enough for the memory of a thread group.
+//
+// scatter.vel changes the elements themselves, one atomic operation for each
+// update. Here every thread group counts in a table of its own and adds the
+// table to the array at its end. A thread runs several iterations, since one
+// for each thread would leave the group too few updates to be worth a table.
+// So it can also hold back its changes of one element until it gets to
+// another one. That keeps an image in one color fast, where all threads would
+// wait for the same element of the table.
+//
+// On an M4 Pro, counting the three colors of 16 million random pixels took 0.46
+// instead of 4.1 ms, and with one color 0.42 instead of 0.52 ms. Short loops over
+// one color lose a little: 50 instead of 42 microseconds for 262,144 pixels.
+//
+// The body of the loop is a function that runs once for each iteration. What
+// ends an iteration, also after a fault, returns from that function. So every
+// thread of a group reaches both barriers, and after a fault the bridge drops
+// whatever arrived in the array.
+//
+// Only kernels whose estimate is an upper bound have this version. Iterations
+// of the others take their time from the budget of their thread, and several
+// of them would have to share it.
+//
+// The bridge picks the version, see encode.m, because only it knows the length
+// of the arrays and the number of iterations. It passes the iterations of each
+// thread behind the zero that follows the arguments. The grid consists of
+// whole groups, so the kernel itself looks for the end of its range.
+//
+// Every index ends in ^ zero, as in the other versions, see semantics.md. Six
+// loops that subtract a counter were right without it, with tables and without,
+// so it is not known whether the memory of a group needs it at all.
+//
+// p[15] is one more than the updates so far, or zero in every other text. Each
+// of them has a word from p[16] on: its operation, 8 if it changes u64, and
+// the name of the array above that.
+import facts
+import prelude
+import scatter
+import spelling
+
+// The words of p from 64 on belong to the names in scope.
+fn most() -> u64 { return 40 }
+
+// Shared arrays have this bit in their role, see vela_gpu.h.
+fn role() -> u64 { return 16 }
+
+// Whether a planned kernel gets this version, unless it has too many updates.
+fn suits(plans: u64[], r: u64) -> bool { return plans[r+6] & 80 == 80 }
+
+fn tooMany(p: u64[]) -> bool { return p[15] > most() + 1 }
+
+fn suffix(wide: bool) -> string {
+    if wide { return "_wide" }
+    return ""
+}
+
+// Hold back a change of an element. at is below the length of the array.
+fn hold(words: stringVector, mut p: u64[], mut out: byteVector, target: u64, at: string, value: string, op: u64, wide: bool) {
+    k = p[15] - 1
+    p[15] = p[15] + 1
+    // Nobody uses this text then, see tooMany.
+    if k >= most() { return }
+    p[16+k] = op | (target << 8)
+    p[13] = p[13] | (1 << (op + 16))
+    if wide {
+        p[16+k] = p[16+k] | 8
+        p[13] = p[13] | (1 << (op + 24))
+        facts.helper(mut p, prelude.apart())
+    }
+    facts.line(mut out, p)
+    spelling.add(mut out, "vela_hold_" + scatter.nameOf(op) + suffix(wide) + "(t_" + words[target] + ", held.last" + text(k) +
+        ", held.change" + text(k) + ", uint(" + at + "), " + value + ");")
+}
+
+// Mark the arrays that the body changes in this way.
+fn mark(p: u64[], mut plans: u64[], r: u64) {
+    for i in 0..plans[r+7] {
+        if operation(p, plans[r+9+3*i]) != 0 { plans[r+11+3*i] = plans[r+11+3*i] | role() }
+    }
+}
+
+// What the body takes besides the arguments of the kernel.
+fn parameters(words: stringVector, plans: u64[], r: u64) -> string {
+    s = ""
+    for i in 0..plans[r+7] {
+        if plans[r+11+3*i] & role() != 0 { s = s + "threadgroup atomic_uint *t_" + words[plans[r+9+3*i]] + ", " }
+    }
+    return s + "thread vela_held" + text(plans[r+1]) + " &held, "
+}
+
+// The operation that changes an array, or zero.
+fn operation(p: u64[], name: u64) -> u64 {
+    for k in 0..p[15] - 1 {
+        if p[16+k] >> 8 == name { return p[16+k] & 7 }
+    }
+    return 0
+}
+
+// The elements that a thread holds back, one for each update in the body.
+fn record(p: u64[], k: u64, mut out: byteVector) {
+    spelling.add(mut out, "\nstruct vela_held" + text(k) + " {\n")
+    for i in 0..p[15] - 1 {
+        t = "uint"
+        if p[16+i] & 8 != 0 { t = "ulong" }
+        spelling.add(mut out, "    uint last" + text(i) + " = ~0u;\n    " + t + " change" + text(i) + ";\n")
+    }
+    spelling.add(mut out, "};\n")
+}
+
+// The kernel around the body. names are the arguments that it passes on, and
+// heading declares them as buffers.
+fn kernel(words: stringVector, plans: u64[], r: u64, p: u64[], mut out: byteVector, heading: string, names: string) {
+    id = text(plans[r+1])
+    leading = 1 + 2*plans[r+4]
+    free = plans[r+7]
+    spelling.add(mut out, "\n// " + words[plans[r+5]] + ", with tables\nkernel void vela_k" + id + "_table(" + heading)
+    passed = ""
+    clear = ""
+    merge = ""
+    j = 0
+    for i in 0..free {
+        if plans[r+11+3*i] & role() == 0 { continue }
+        name = words[plans[r+9+3*i]]
+        spelling.add(mut out, ",\n    threadgroup atomic_uint *t_" + name + " [[threadgroup(" + text(j) + ")]]")
+        passed = passed + "t_" + name + ", "
+        op = operation(p, plans[r+9+3*i])
+        wide = plans[r+10+3*i] == 8
+        size = "uint(args[" + text(leading+i) + "])"
+        none = scatter.identity(op, 24)
+        all = size
+        if wide { all = "2 * " + size }
+        clear = clear + "    for (uint k = own; k < " + all + "; k += group) atomic_store_explicit(t_" + name + " + (k ^ zero), " + none + ", memory_order_relaxed);\n"
+        load = "atomic_load_explicit(t_" + name + " + "
+        if wide && op == 1 {
+            merge = merge + "    for (uint k = own; k < " + size + "; k += group) {\n" +
+                "        const uint low = " + load + "(2 * k ^ zero), memory_order_relaxed), high = " + load + "(2 * k + 1 ^ zero), memory_order_relaxed);\n" +
+                "        vela_change_halves((device atomic_uint *)(v_" + name + " + (k ^ zero)), ulong(low) | (ulong(high) << 32));\n    }\n"
+        } else {
+            merge = merge + "    for (uint k = own; k < " + all + "; k += group) {\n" +
+                "        const uint all = " + load + "(k ^ zero), memory_order_relaxed);\n" +
+                "        if (all != " + none + ") atomic_fetch_" + scatter.nameOf(op) +
+                "_explicit((device atomic_uint *)v_" + name + " + (k ^ zero), all, memory_order_relaxed);\n    }\n"
+        }
+        j = j + 1
+    }
+    at = "uint"
+    size = ""
+    x = "at"
+    next = "uint(i)"
+    ends = "args[2] - args[1]"
+    if plans[r+4] == 2 {
+        at = "uint2"
+        size = "    const uint group = whole.x * whole.y;\n"
+        x = "at.x"
+        next = "uint2(uint(i), at.y)"
+        ends = "at.y < args[2] - args[1] ? args[4] - args[3] : 0ul"
+    }
+    whole = "group"
+    if plans[r+4] == 2 { whole = "whole" }
+    spelling.add(mut out, ",\n    " + at + " at [[thread_position_in_grid]],\n    uint own [[thread_index_in_threadgroup]],\n" +
+        "    " + at + " " + whole + " [[threads_per_threadgroup]])\n{\n" + size +
+        "    const uint zero = uint(args[" + text(leading+free) + "]);\n" + clear +
+        "    threadgroup_barrier(mem_flags::mem_threadgroup);\n    vela_held" + id + " held;\n" +
+        "    const ulong share = args[" + text(leading+free+1) + "];\n" +
+        "    for (ulong i = " + x + " * share, end = min(i + share, " + ends + "); i < end; i++) held_k" + id + "(" + passed + "held, " + names + next + ");\n")
+    for k in 0..p[15] - 1 {
+        name = scatter.nameOf(p[16+k] & 7) + suffix(p[16+k] & 8 != 0)
+        spelling.add(mut out, "    if (held.last" + text(k) + " != ~0u) vela_table_" + name + "(t_" + words[p[16+k] >> 8] +
+            ", held.last" + text(k) + ", held.change" + text(k) + ");\n")
+    }
+    spelling.add(mut out, "    threadgroup_barrier(mem_flags::mem_threadgroup);\n" + merge + "}\n")
+}
+
+// The helpers for the operations in the texts of this version. used has them
+// 16 bits above those of scatter.vel.
+fn helpers(used: u64, mut out: byteVector) {
+    for op in 1..5 {
+        if used >> (op + 16) & 1 == 1 { spelling.add(mut out, helper(op, false)) }
+        if used >> (op + 24) & 1 == 1 { spelling.add(mut out, helper(op, true)) }
+    }
+}
+
+fn helper(op: u64, wide: bool) -> string {
+    name = scatter.nameOf(op)
+    t = "uint"
+    if wide { t = "ulong" }
+    atomic = "atomic_fetch_" + name + "_explicit("
+    s = "\nstatic void vela_table_" + name + suffix(wide) + "(threadgroup atomic_uint *table, uint at, " + t + " value) {\n"
+    if !wide { s = s + "    " + atomic + "table + at, value, memory_order_relaxed);\n}\n" }
+    else if op == 1 {
+        // As in vela_change_halves, the carries arrive in any order.
+        s = s + "    const uint low = uint(value);\n" +
+            "    const uint before = low == 0u ? 0u : atomic_fetch_add_explicit(table + 2 * at, low, memory_order_relaxed);\n" +
+            "    const uint high = uint(value >> 32) + (before + low < low ? 1u : 0u);\n" +
+            "    if (high != 0u) atomic_fetch_add_explicit(table + 2 * at + 1, high, memory_order_relaxed);\n}\n"
+    } else {
+        s = s + "    " + atomic + "table + 2 * at, uint(value), memory_order_relaxed);\n" +
+            "    " + atomic + "table + 2 * at + 1, uint(value >> 32), memory_order_relaxed);\n}\n"
+    }
+    change = "held += value;"
+    // Iterations of one thread could add up their own numbers here. See sums in
+    // facts.vel for what the compiler makes of that.
+    if wide && op == 1 { change = "held += vela_apart(value);" }
+    if op == 2 { change = "held |= value;" }
+    if op == 3 { change = "held ^= value;" }
+    if op == 4 { change = "held &= value;" }
+    none = scatter.identity(op, 24)
+    if wide { none = scatter.identity(op, 1) }
+    return s + "\nstatic void vela_hold_" + name + suffix(wide) + "(threadgroup atomic_uint *table, thread uint &last, thread " + t +
+        " &held, uint at, " + t + " value) {\n    if (at != last) {\n        if (last != ~0u) vela_table_" + name + suffix(wide) +
+        "(table, last, held);\n        last = at;\n        held = " + none + ";\n    }\n    " + change + "\n}\n"
+}

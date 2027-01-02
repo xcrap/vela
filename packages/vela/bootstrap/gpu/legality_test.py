@@ -54,6 +54,20 @@ fn found(start: u64, count: u64, at: u64) -> u64 {
     return t
 }
 
+fn low(x: u32) -> u64 { return u64(x & u32(255)) }
+
+fn scaled(x: u32) -> u64 {
+    t = u64(x >> 9 & u32(4095))
+    return t * 1000 + 3
+}
+
+fn scattered(x: u64) -> u64 { return (x + 1) * 11400714819323198485 }
+
+fn oneOfTwo(x: u64) -> u64 {
+    if x & 1 == 0 { return x & 255 }
+    return x * 11400714819323198485
+}
+
 fn quotient(x: u32, d: u64) -> u32 { return u32(u64(x) / d) }
 
 fn signed(x: i64) -> u64 {
@@ -185,6 +199,50 @@ for i in 1..n {
     out[i - 1] = out[i - 1] * u32(3) + a[i]
 }""", CPU),
     "offsets on both sides": ("for i in 100..n { out[i + k] = out[i - k] * u32(3) + a[i] }", CPU + runs(0, device=False)),
+    # Elements at a distance that only the running program knows.
+    "two halves": ("for i in 0..n { out[i] = out[i] * u32(3) + a[i]\n out[k + i] = out[k + i] * u32(5) + a[i] }",
+                   runs(200, n=200) + runs(200, n=199) + runs(199, 1, 0, 7, n=200, device=False)),
+    "halves the other way round": ("for i in 0..n { out[200 + i] = out[200 + i] * u32(3) + a[i]\n out[200 + i - k] = out[200 + i - k] * u32(5) + a[i] }",
+                                   runs(100, 101, 200, HUGE - 100, n=100) + runs(99, 1, 0, HUGE - 1, HUGE - 99, n=100, device=False)),
+    "half read for the other": ("for i in 0..n { out[i] = out[i + k] * u32(3) + a[i] }", runs(200, n=200) + runs(199, 1, n=200, device=False)),
+    "three planes": ("""
+for i in 0..n {
+    x1 = w[i]
+    out[i] = out[i] * u32(3) + u32(x1)
+    out[n + i] = out[n + i] * u32(5) + u32(x1 >> 1)
+    out[2 * n + i] = out[2 * n + i] * u32(7) + u32(x1 >> 2)
+}""", runs(0, n=133) + runs(0, n=1) + [Run(n=0)]),
+    "planes that may overlap": ("""
+for i in 0..n {
+    out[i] = out[i] * u32(3) + a[i]
+    out[k + i] = out[k + i] * u32(5) + a[i]
+    out[2 * k + i] = out[2 * k + i] * u32(7) + a[i]
+    out[300 - i] = a[i] & u32(0) + out[300 - i]
+}""", CPU),
+    "planes at a distance": ("""
+for i in 0..n {
+    out[i] = out[i] * u32(3) + a[i]
+    out[k + i] = out[k + i] * u32(5) + a[i]
+    out[3 * k + i] = out[3 * k + i] * u32(7) + a[i]
+}""", runs(100, n=100) + runs(100, n=99) + runs(99, 50, 34, 1, n=100, device=False)),
+    "planes next to each other": ("""
+for i in 0..n {
+    out[i] = out[i] * u32(3) + a[i]
+    out[200 + i] = out[200 + i] * u32(5) + a[i]
+    out[k + i] = out[k + i] * u32(7) + a[i]
+}""", runs(100, 300, n=100) + runs(200, 201, 250, 299, 101, 199, n=100, device=False)),
+    # The distance itself is large enough here.
+    "neighbors at a distance": ("for i in 0..n { out[i] = out[i] * u32(3) + a[i]\n out[k + i] = out[k + i + 1] * u32(5) + a[i] }", runs(200, n=199, device=False)),
+    "neighbors of two halves": ("for i in 0..n { out[i] = out[i] * u32(3) + a[i]\n out[k + i] = out[k + i] * u32(5) + a[i]\n out[k + i + 1] = out[k + i + 1] ^ a[i] }", runs(200, n=199, device=False)),
+    "distance that changes": ("for i in 0..n { x1 = w[i] & 127\n out[i] = out[i] * u32(3) + a[i]\n out[i + 128 + x1] = out[i + 128 + x1] * u32(5) + a[i] }", CPU),
+    "pairs in two halves": ("for i in 0..n { out[i * 2] = out[i * 2] * u32(3) + a[i]\n out[i * 2 + 1] = a[i]\n out[i * 2 + k] = out[i * 2 + k] * u32(5) }",
+                            runs(200, 201, n=100) + runs(198, 203, n=99) + runs(199, 197, 1, 3, n=100, device=False)),
+    "rows in two halves": ("for i in 0..n { for j in 0..20 { out[i * 20 + j] = out[i * 20 + j] * u32(3) + a[j]\n"
+                           " out[180 + i * 20 + j] = out[180 + i * 20 + j] * u32(5) + a[i] } }",
+                           runs(0, n=9) + runs(0, n=8) + [Run(n=10), Run(n=11)]),
+    "columns in two halves": ("for i in 0..n { for j in 0..10 { out[j * n + i] = out[j * n + i] * u32(3) + a[j]\n"
+                              " out[k + j * n + i] = out[k + j * n + i] * u32(5) + a[i] } }",
+                              runs(200, 190, n=19) + runs(189, 19, 1, 0, n=19, device=False)),
     "index and its mirror image": ("for i in 0..n { out[300 + i - 200] = out[300 - i] * u32(3) + a[i] }", [Run(), Run(n=100)]),
     "shifted index and its half": ("for i in 0..n { out[i << 2] = out[i * 2] * u32(3) + a[i] }", [Run(n=100)]),
     "shifted index and its equal": ("for i in 0..n { out[i << 2] = out[i * 4] * u32(3) + a[i] }", device(n=100)),
@@ -993,6 +1051,10 @@ for i in 0..n {
 }
 print(t)
 print(u)""", [Run(), Run(n=0)]),
+    "smallest result of a function": ("t = 300\n u = 2\n for i in 0..n { x1 = low(a[i])\n if x1 < t { t = x1 }\n if x1 > u { u = x1 } }\n print(t)\n print(u)", [Run(device=True), Run(n=0)]),
+    "smallest named result": ("t = k\n for i in 0..n { x1 = scaled(a[i])\n if x1 < t { t = x1 } }\n print(t)", [Run(device=True), Run(k=10**12, device=True)]),
+    "smallest wide result": ("t = ~0\n for i in 0..n { x1 = scattered(w[i])\n if x1 < t { t = x1 } }\n print(t)", CPU),
+    "largest of two results": ("t = k\n for i in 0..n { x1 = oneOfTwo(w[i])\n if x1 > t { t = x1 } }\n print(t)", CPU),
     "signed smallest": ("t = s\n for i in 0..n { x1 = i64(w[i]) - 200\n if x1 < t { t = x1 } }\n print(u64(t))", CPU),
     "after a skipped iteration": ("""
 t = k

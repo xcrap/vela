@@ -116,6 +116,7 @@ def prices():
         "signed 64-bit division by a power of two": ("while n < k { t = u64(i64(t) / 256) + n\n n = n + 1 }", signed(256, 4)),
         "signed 64-bit remainder by a power of two": ("while n < k { t = u64(i64(t) % i64(2)) + n\n n = n + 1 }", signed(2, 4)),
         "signed 64-bit division by a negative power of two": ("while n < k { t = u64(i64(t) / -256) + n\n n = n + 1 }", signed(0, 1)),
+        "signed 64-bit division by a name": ("while n < k { m = i64(256)\n t = u64(i64(t) / m) + n\n n = n + 1 }", signed(0, 1)),
         "32-bit division": ("while n < k { y = y / d\n n = n + 1 }", slowly(*(f + q for f, q in zip(frame, narrow)), 4)),
         # A load always pays as one that misses every cache.
         "load": ("while n < k { t = t + a[n]\n n = n + 1 }", slowly(*(f + w + far for f, w in zip(frame, word)), 4)),

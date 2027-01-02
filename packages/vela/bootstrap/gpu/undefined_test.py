@@ -71,7 +71,9 @@ def operations():
 HEAD = "kernel void vela_k0(constant ulong *args [[buffer(0)]], device uint *v_a [[buffer(2)]], uint at [[thread_position_in_grid]])\n{\n"
 NAMES = "    const ulong v_n = args[1];\n    const long v_s = long(args[2]);\n    const uint v_q = uint(args[3]);\n    const float v_x = 1.5f;\n    const uint zero = uint(args[4]);\n    ulong v_t = 0ul;\n"
 HELPERS = ("#include <metal_stdlib>\n" + "template <typename T> static T vela_divide(T a, T b) { return a / b; }\n"
-           "static long vela_divide(long a, long b) { return b == -1 ? 0l : a / b; }\nstatic ulong vela_ulong(uint bits) { return 0; }\n")
+           "static long vela_divide(long a, long b) { return b == -1 ? 0l : a / b; }\nstatic ulong vela_ulong(uint bits) { return 0; }\n"
+           + "".join(f"static {kind} vela_{name}({kind} a, {kind} b, uint zero{trap}) {{ return a; }}\n"
+                     for name in ("divide", "remainder") for kind in ("uint", "ulong", "long") for trap in ("", ", thread uint &trap")))
 
 
 class Reader(unittest.TestCase):
@@ -82,7 +84,7 @@ class Reader(unittest.TestCase):
     def test_accepted(self):
         for line in ("v_t = v_n << (v_t & 63ul);", "v_t = v_n >> 63;", "v_a[at ^ zero] = v_q << (v_n & 31ul);", "v_a[3] = v_a[v_a[3] ^ zero] >> 31;",
                      "v_t = ulong(v_s >> (v_n & 63ul));", "v_t = ulong(v_s) * ulong(v_s) - 5ul;", "v_t = ulong(vela_divide(v_s, -1l));",
-                     "v_t = ulong(v_s / 3l);", "v_a[at ^ zero] = vela_divide(v_q, v_a[at ^ zero]);", "v_t = vela_ulong(as_type<uint>(v_x));", "v_t = v_n % 7ul;",
+                     "v_t = ulong(v_s / 3l);", "v_a[at ^ zero] = vela_divide(v_q, v_a[at ^ zero], zero, v_q);", "v_t = vela_ulong(as_type<uint>(v_x));", "v_t = v_n % 7ul;",
                      "if (v_s > -3l && !(v_x < -v_x)) { v_t = 0ul - ulong(v_s); } else { return; }", "const long v_y = long(0x8000000000000000ul);",
                      "for (ulong v_j = 0, end1 = v_n; v_j < end1; v_j++) { if (v_j == 3ul) { continue; } v_t = v_t ^ v_j; }",
                      "v_a[at ^ zero] = 4294967295u - v_q;", "v_t = ulong(-9223372036854775807l);"):
@@ -123,6 +125,80 @@ class Reader(unittest.TestCase):
                 found = problems(line)
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("shows an address how", found[0])
+
+    def test_helpers_that_divide(self):
+        """A helper without a trap word needs a proof that its divisor is not zero. It handles -1."""
+        def problems(line, name="quick_k0", at="uint2 at"):
+            head = f"static bool {name}(constant ulong *args, device ulong *v_a, {at})\n{{\n    const uint zero = uint(args[9]);\n    uint trap = 0;\n"
+            names = ("    const ulong v_w = args[5];\n    const ulong end_i = args[2];\n    if (v_w > 1000ul) return false;\n    if (end_i > 1000ul) return false;\n"
+                     "    if (args[4] > 1000ul) return false;\n    const uint v_n = uint(v_w);\n    const long v_s = long(v_a[3]);\n")
+            return undefined.problems(f"{HELPERS}{head}{names}    {line}\n    return true;\n}}\n")
+
+        by, row = "v_a[3] = ulong(vela_divide(7u, v_n, zero));", "const uint v_i = uint(args[1]) + at.y;\n"
+        for line in ("v_a[3] = vela_divide(v_w, 7ul, zero);", "v_a[3] = ulong(vela_divide(v_s, -1l, zero));", "v_a[3] = ulong(vela_remainder(v_s, -5l, zero));", "v_a[3] = ulong(vela_divide(v_s, long(0x8000000000000000ul), zero));", "v_a[3] = vela_remainder(7ul, v_w + 1ul, zero);",
+                     "v_a[3] = vela_divide(7ul, v_w, zero, trap);", "v_a[3] = ulong(vela_remainder(7u, (v_n & 255u) + 1u, zero));", "if (v_w < 1ul) return false;\n v_a[3] = vela_divide(7ul, v_w, zero);",
+                     f"if (v_n > 0u) {{ {by} }}", f"if ((v_s > 3l) && (v_n != 0u)) {{ {by} }}", f"if (((v_n > 0u) && (v_s > 3l)) && (v_s < 9l)) {{ {by} }}",
+                     "if ((v_n > 0u) && (vela_divide(7u, v_n, zero) > 1u)) { v_a[3] = 1ul; }", "if (((v_n > 2u) && (v_s > 3l)) && (vela_remainder(7u, v_n, zero) > 1u)) { v_a[3] = 1ul; }",
+                     row + "v_a[3] = ulong(vela_divide(7u, v_i + 1u, zero));", "const uint v_j = uint(args[3]) + at.x;\n v_a[3] = ulong(vela_divide(7u, v_j + 1u, zero));"):
+            with self.subTest(line):
+                self.assertEqual(problems(line), [])
+        for line in ("v_a[3] = vela_divide(v_w, 0ul, zero);", "v_a[3] = ulong(vela_divide(v_s, 0l, zero));", "v_a[3] = vela_divide(7ul, v_w, zero);",
+                     "v_a[3] = ulong(vela_remainder(7u, v_n & 255u, zero));", "if (v_w < 0ul) return false;\n v_a[3] = vela_divide(7ul, v_w, zero);", by,
+                     f"if (v_n > 0u) {{ v_a[3] = 1ul; }} else {{ {by} }}", f"if (v_n > 0u) {{ v_a[3] = 1ul; }} {by}", f"if ((v_s > 3l) && (v_n > 0u)) {{ v_a[3] = 1ul; }} else {{ {by} }}",
+                     f"if ((v_s > 3l) || (v_n > 0u)) {{ {by} }}", f"if (((v_s > 3l) || (v_n > 0u)) && (v_s > 4l)) {{ {by} }}", f"if (!(v_n > 0u)) {{ {by} }}",
+                     "if ((vela_divide(7u, v_n, zero) > 1u) && (v_n > 0u)) { v_a[3] = 1ul; }", "if ((v_n > 0u) || (vela_divide(7u, v_n, zero) > 1u)) { v_a[3] = 1ul; }",
+                     row + "v_a[3] = ulong(vela_divide(7u, v_i, zero));", "const uint v_i = uint(args[1]) + at.x;\n v_a[3] = ulong(vela_divide(7u, v_i + 1u, zero));",
+                     "const uint v_k = uint(args[7]) + at.x;\n v_a[3] = ulong(vela_divide(7u, v_k + 1u, zero));"):
+            with self.subTest(line):
+                found = problems(line)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("divides by what may be zero", found[0])
+        # Only a quick version has tests at its start.
+        self.assertEqual(len(problems(f"if (v_n > 0u) {{ {by} }}", name="other")), 1)
+
+    def test_shifts_that_divide(self):
+        helper = "static long vela_shift_divide(long a, uint n) { return a; }\n"
+        for line, what in {"v_t = ulong(vela_shift_divide(v_s, 1u));": None, "v_t = ulong(vela_shift_divide(long(v_n), 62u));": None,
+                           "v_t = ulong(vela_shift_divide(v_s, 0u));": "a count", "v_t = ulong(vela_shift_divide(v_s, 63u));": "a count", "v_t = ulong(vela_shift_divide(v_s, v_q));": "a count",
+                           "v_t = ulong(vela_shift_divide(v_n, 8u));": "without a sign", "v_t = ulong(vela_shift_divide(v_q, 8u));": "without a sign"}.items():
+            with self.subTest(line):
+                found = undefined.problems(HELPERS + helper + HEAD + NAMES + f"    {line}\n}}\n")
+                self.assertEqual(len(found), 0 if what is None else 1, found)
+                self.assertIn(what or "", "".join(found))
+
+    def test_addresses_in_helpers(self):
+        """Every call hides the index that it gives to these helpers."""
+        change = "static void vela_change_add(device uint *a, ulong at, uint value) { BODY }\n"
+        halves = "static void vela_change_halves(device atomic_uint *halves, ulong value) { BODY }\n"
+        load = "template <typename T> static T vela_load(const device T *data, ulong i, ulong size, thread uint &trap) { BODY }\n"
+        kept = "static uint vela_kept(const device uint *data, ulong i) { BODY }\n"
+        table = "static void vela_table_add_wide(threadgroup atomic_uint *table, uint at, ulong value) { BODY }\n"
+        hold = table.replace("BODY", "") + "static void vela_hold_add_wide(threadgroup atomic_uint *table, thread uint &last, thread ulong &held, uint at, ulong value) { BODY }\n"
+        for head, body, whole in ((table, "f(table + at, 1u);", True), (table, "f(table + 2 * at, 1u); f(table + 2 * at + 1, 1u);", True), (table, "f(table + 2 * at - 1, 1u);", False),
+                                  (table, "f(table + (at + 1u - 1u), 1u);", False), (table, "f(table + 4 * at, 1u);", False), (table, "f(table + value, 1u);", False),
+                                  (hold, "if (last != ~0u) vela_table_add_wide(table, last, held);", True), (hold, "vela_table_add_wide(table, last - 1u, held);", False), (hold, "f(table + at, held);", False),
+                                  (change, "f((device atomic_uint *)(a + 2 * at), value);", False), (load, "return data[i];", True), (load, "return data[3];", True), (load, "return data[size];", False), (load, "return data[i - 1ul];", False),
+                                  (load, "return data[uint(i)];", False), (load, "return *(data + i);", True), (load, "return *(data + i - 1ul);", False), (load, "return *(i + data);", False),
+                                  (load, "return *data;", False), (load, "if (i > 3) { return 0; } return data[i + i];", False), (kept, "return data[i];", False),
+                                  (change, "f((device atomic_uint *)(a + at), value);", True), (change, "f((device atomic_uint *)(a + value), at);", False),
+                                  (change, "f((device atomic_uint *)(a + (at - 0ul)), value);", False), (change, "device atomic_uint *halves = (device atomic_uint *)(a + at); f(halves + 1, value);", True),
+                                  (change, "device atomic_uint *halves = (device atomic_uint *)(a + at); f(halves + (2ul - value), value);", False),
+                                  (halves, "f(halves, 1u); f(halves + 1, uint(value));", True), (halves, "f(halves + value, 1u);", False), (halves, "f(halves - 1, 1u);", False)):
+            with self.subTest(head[:40] + body):
+                found = undefined.problems("#include <metal_stdlib>\n" + head.replace("BODY", body) + HEAD + "}\n")
+                self.assertEqual(len(found), 0 if whole else 1, found)
+
+    def test_zero(self):
+        """What a kernel gives to a function as the zero, and where it comes from."""
+        called = "static ulong vela_rest(ulong a, ulong b, uint zero) { return 0; }\nstatic ulong f_g(ulong v_x, uint zero)\n{\n    return vela_rest(v_x, 7ul, zero);\n}\n"
+        start = NAMES.index("    const uint zero")
+        for zero, line, whole in (("uint(args[4])", "v_t = f_g(v_n, zero);", True), ("uint(args[4])", "v_t = f_g(v_n, 0u);", False), ("uint(args[4])", "v_t = f_g(v_n, v_q);", False),
+                                  ("uint(args[4])", "v_t = f_g(v_n, zero ^ zero);", False), ("uint(args[4])", "v_t = f_g(f_g(v_n, 0u), zero);", False), ("uint(args[4])", "v_t = vela_rest(v_n, 3ul, 0u);", False),
+                                  ("0u", "v_t = f_g(v_n, zero);", False), ("uint(args[4] - args[4])", "v_t = f_g(v_n, zero);", False)):
+            with self.subTest(line, zero=zero):
+                names = NAMES[:start] + f"    const uint zero = {zero};\n    ulong v_t = 0ul;\n"
+                found = undefined.problems("#include <metal_stdlib>\n" + called + HEAD + names + f"    {line}\n}}\n")
+                self.assertEqual(len(found), 0 if whole else 1, found)
 
     def test_limits_from_the_start(self):
         """What the quick version may calculate with signed numbers."""

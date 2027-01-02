@@ -34,6 +34,10 @@ LIBRARY = undefined_test.LIBRARY.replace("#include <cmath>\n", """#include <cmat
 #include <utility>
 """).replace("struct uint2 { uint low, high; uint2(uint a, uint b) : low(a), high(b) {} };", """
 struct uint2 { uint x, y; uint2(uint a, uint b) : x(a), y(b) {} };
+// A thread group has one thread, which gets to each barrier alone.
+#define threadgroup
+enum class mem_flags { mem_threadgroup };
+inline void threadgroup_barrier(mem_flags) {}
 inline uint atomic_load_explicit(atomic_uint *from, std::memory_order) { return *from; }
 inline uint atomic_fetch_add_explicit(atomic_uint *to, uint x, std::memory_order) { return to->fetch_add(x); }
 inline uint atomic_fetch_or_explicit(atomic_uint *to, uint x, std::memory_order) { return to->fetch_or(x); }
@@ -117,7 +121,7 @@ ARRAY = re.compile(r"^ *(const )?device (\w+) \*(v_\w+) \[\[buffer", re.M)
 MANY = 400  # runs for each kernel
 LONGEST = 400  # elements of an array whose shortest length is looked for
 # What a quick version tests before it does anything else.
-QUICK = r"^static bool quick_%s\(.*\)\n\{\n((?:    const ulong \w+ = args\[\d+\];\n|    if \(.*\) return false;\n)+)"
+QUICK = r"^static bool quick_%s\(.*\)\n\{\n((?:    const ulong \w+ = args\[\d+\];\n|    const uint zero = uint\(args\[\d+\]\);\n|    if \(.*\) return false;\n)+)"
 
 
 def scalar(body, n):
@@ -216,12 +220,33 @@ def driver(kernel, vela, source):
     text += ["    atomic_uint fault{0}, other{0};", "    const auto all = [&](atomic_uint &fault) {", "        turns = 0;",
              f"        for (ulong y = 0; y < {row} && y < 70; y++) for (ulong x = 0; x < {column} && x < 70; x++) {call}", "    };"]
     written = [v for _, v, stored in arrays if stored]
-    text += ["    try {", "        checked_only = false;", "        all(fault);"]
+    text += ["    try {", "        checked_only = false;", *(tabled(name, source, arrays, grid) or ["        all(fault);"])]
     text += [f"        {v}.swap();" for v in written]
     text += ["        checked_only = true;", "        all(other);", "    } catch (int) { return 1; }"]
     text += ["    if (bool(fault) != bool(other)) return -1;", "    if (fault) return 2;"]
     text += [f"    if (!{v}.same()) return -1;" for v in written]
     return "\n".join([*text, "    return 3;", "}\n"])
+
+
+def tabled(name, source, arrays, grid):
+    """Run the version with tables, if there is one, for the same iterations.
+    Such a kernel has no quick version, so this takes the place of its run."""
+    found = re.search(rf"^kernel void {name}_table\((.*?)\)\n\{{\n(.*?)^\}}", source, re.M | re.S)
+    if not found:
+        return []
+    types = {v: metal for metal, v, _ in arrays}
+    tables = re.findall(r"threadgroup atomic_uint \*t_(\w+) \[\[threadgroup\(\d+\)\]\]", found[1])
+    share = re.search(r"share = args\[(\d+)\];", found[2])[1]
+    passed = "".join([*(f"{v}.data, " for v in types), *(f"(atomic_uint *)t{v}.data, " for v in tables)])
+    text = ["        turns = 0;", "        const ulong ends[] = {args[2], args[4]};", f"        const ulong share = args[{share}] = below(20) + 1;"]
+    text += [f"        if (args[{k}] - args[{k - 1}] > 70) args[{k}] = args[{k - 1}] + 70;" for k in ((2, 4) if grid else (2,))]
+    # A group may reach behind the end of the range.
+    row, column = ("args[2] - args[1]", "args[4] - args[3]") if grid else ("0ul", "args[2] - args[1]")
+    text += [f"        for (ulong y = 0; y <= {row}; y++) for (ulong x = 0; x * share <= {column} + share; x++) {{"]
+    # Each run starts with a table full of something else.
+    text += [f"            Array<uint> t{v}(nv_{v} * {2 if types['v_' + v] == 'ulong' else 1});" for v in tables]
+    text += [f"            {name}_table(args, &fault, {passed}{'uint2(x, y), 0, uint2(1, 1)' if grid else 'x, 0, 1'});", "        }"]
+    return [*text, "        args[2] = ends[0];", "        args[4] = ends[1];"]
 
 
 def edges(source):
