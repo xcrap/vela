@@ -36,9 +36,10 @@ LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
 SLOW = ["edge_test.py", "failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
 # The same for a trial. Starting a GPU program takes several times as long on
 # GitHub's virtual Mac, so the files with the most starts come first there.
-SLOW_IN_TRIAL = ["batch_test.py", "legality_test.py", "failure_test.py", "trap_test.py", "bridge_test.py", "shader_test.py",
-                 "updates_test.py", "constant_test.py", "memory_test.py", "divide_test.py", "combine_test.py", "operand_test.py",
-                 "particles_test.py", "numeric_test.py", "worker_test.py", "helpers_test.py", "plan_test.py", "differential_test.py"]
+SLOW_IN_TRIAL = ["batch_test.py", "legality_test.py", "quick_test.py", "trap_test.py", "failure_test.py", "memory_test.py",
+                 "constant_test.py", "bridge_test.py", "shader_test.py", "divide_test.py", "updates_test.py", "combine_test.py",
+                 "operand_test.py", "particles_test.py", "worker_test.py", "numeric_test.py", "differential_test.py",
+                 "helpers_test.py", "plan_test.py"]
 # A trial has no time for these. They mostly keep the CPU busy, wait for the
 # default mode or repeat what a shorter test shows.
 LEFT_OUT = {
