@@ -122,6 +122,21 @@ The budget also limits how long one thread can hold up the screen, because the d
 
 Every load and store pays as one that jumps through a large array and misses all caches, and every division of 64 bits as the slowest that was found. So a loop over neighboring elements runs out of its budget long before that time. After a rest of the GPU, its clock starts at 338 MHz and rises while the loop runs, so the first loop can take longer.
 
+Whole budgets took these times on an M4 Pro with 4,096 threads, the longest of three runs each. The clock rises during such a run and was mostly between 1,000 and 1,500 MHz on average.
+
+| A budget spent on | Seconds |
+| --- | --- |
+| `f32` divisions, between 1 and 200 in a turn | 0.06 to 0.11 |
+| 32-bit divisions by a variable, 200 in a turn | 0.14 |
+| Square roots, 90 in a turn | 0.10 |
+| Remainders, 40 in a turn | 0.12 |
+| Loads that jump, 8 in a turn | 0.13 |
+| Divisions and loads that jump | 0.11 |
+| 64-bit divisions | 0.13 to 0.17 |
+| `u64` to `f32` for numbers that may be above 2^53, 100 in a turn | 0.21 to 0.22 |
+
+The last line is above the budget, because [weights.vel](weights.vel) gives these conversions too little time.
+
 ## Divisions that Metal's compiler gets wrong
 
 Metal's compiler makes two mistakes with `/` and `%` of integers. All numbers here are from an M4 Pro with macOS 27.2.
