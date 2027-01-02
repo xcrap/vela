@@ -192,6 +192,8 @@ def balanced_values(reports, published, conditions):
 
     They answer two questions, whether the published verdicts depend on the
     order and what the check costs. They never replace a published figure.
+    Return the section and {(case, program): sentence} for the top of the page,
+    if the check changes the result against On-Demand, which makes it as well.
     """
     names = {name: title for mode in ("filter", "minify") for name, title in TRANSFORMS[mode].items()}
     for r in reports:
@@ -228,6 +230,12 @@ def balanced_values(reports, published, conditions):
             for case in reports[0]["rows"]}
     loads = [n for r in reports for row in r["rows"].values() for n in row["load_1m"]]
     turns = {mode: len(next(row["order"] for case, row in reports[0]["rows"].items() if case.startswith(mode))) for mode in ("filter", "minify")}
+    same = PARTIAL["simdjson on-demand"]
+    words = {"win": "wins against it", "loss": "loses to it", "inconclusive": "has no clear lead over it"}
+    notes = {(case, same): f"With a UTF-8 check in every pass, as On-Demand does, Vela {words[cells['simdjson on-demand']['verdict']]} "
+                           f"({report.times(cells['simdjson on-demand']['ratios'])} the CPU time)."
+             for case, cells in checked.items() if "simdjson on-demand" in cells
+             and cells["simdjson on-demand"]["verdict"] != before[case]["simdjson on-demand"]["verdict"]}
     return "\n".join([
         "## Balanced order and a UTF-8 check in every pass", "",
         "The order of the published runs was not balanced, and their times leave out Vela's UTF-8 check. So we ran the filter and the whitespace rows "
@@ -244,7 +252,7 @@ def balanced_values(reports, published, conditions):
              [[case, everyone[n], *(describe(found[case][n]) for found in (before, now, checked))] for case, cells in now.items() for n in cells]), "",
         f"{report.clock(reports)} {report.service(conditions)} The one-minute load average ranged from {min(loads):.1f} to {max(loads):.1f}. "
         "[balanced-one.json](balanced-one.json) and [balanced-two.json](balanced-two.json) hold every sample, and "
-        "[balanced-conditions.txt](balanced-conditions.txt) the readings around both runs.", "", ""])
+        "[balanced-conditions.txt](balanced-conditions.txt) the readings around both runs.", "", ""]), notes
 
 
 def transform_values(reports, malformed, balanced=None, conditions=""):
@@ -254,7 +262,7 @@ def transform_values(reports, malformed, balanced=None, conditions=""):
     names = {name: title for mode in TRANSFORMS.values() for name, title in mode.items()}
     judged = judge(reports, names)
     less = judge(reports, PARTIAL)
-    values["balanced"] = balanced_values([adapt(r) for r in balanced], reports, conditions) if balanced else ""
+    values["balanced"], notes = balanced_values([adapt(r) for r in balanced], reports, conditions) if balanced else ("", {})
     values["utf8_cost"] = ("[Two later runs](#balanced-order-and-a-utf-8-check-in-every-pass) show what a check in every pass costs." if balanced else
                            "We did not measure what a check in every pass would cost Vela here. The "
                            "[stream results](../v0.9-mac-json-streams/README.md#utf-8-checks) show it for other work.")
@@ -263,7 +271,7 @@ def transform_values(reports, malformed, balanced=None, conditions=""):
     values["malformed"], slack = refusals(malformed, reports[0]["binaries_sha256"])
     values["headline"] = report.headline(reports, judged, {case: case for case in judged}, names,
                                          {case: {(PARTIAL[n], GAPS[n]): cell for n, cell in cells.items()} for case, cells in less.items()},
-                                         {case: slack[mode] for case in judged if (mode := case.split(" ", 1)[0]) in slack})
+                                         {case: slack[mode] for case in judged if (mode := case.split(" ", 1)[0]) in slack}, notes)
     for mode, rivals in TRANSFORMS.items():
         files = {case: f"`{case.split(' ', 1)[1]}`" for case in judged if case.startswith(mode + " ")}
         sizes = {case: reports[0]["rows"][case]["bytes"] for case in files}

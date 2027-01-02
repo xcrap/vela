@@ -893,6 +893,13 @@ class Pages(unittest.TestCase):
         self.assertIn("| minify a | Blood Pull | win, 50% less | win, 50% less | win, 48% less |", text)
         page_text = results.render({**values, "folder": "F", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
         self.assertIn("around both runs.\n\n## Limits\n", page_text)
+        self.assertNotIn("With a UTF-8 check", values["headline"])
+        # If the check alone costs Vela the result against On-Demand, the top of the page says so.
+        values, _ = page(*(self.again(hour, **{"vela utf8": 106}) for hour in (12, 13)))
+        self.assertIn("- **filter a:** Vela wins against simdjson On-Demand (0.50× / 0.50× the CPU time), which does not check the contents of fields "
+                      "that it does not read. With a UTF-8 check in every pass, as On-Demand does, Vela loses to it (1.06× / 1.06× the CPU time). "
+                      "Vela wins against all five that validate the whole document.", values["headline"])
+        self.assertEqual(values["headline"].count("With a UTF-8 check"), 1)
         # A result against Vela comes out in words.
         _, text = page(*(self.again(hour, **{"vela utf8": 120, "rust": 50}) for hour in (12, 13)))
         self.assertIn("These verdicts change: minify a against Rust (win, 50% less, now inconclusive, 1.00× / 1.00×).", text)

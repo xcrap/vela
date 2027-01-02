@@ -104,15 +104,18 @@ def one_sided(cell):
     return f"was about {percent(ratios)} {'ahead' if ratios[0] > 1 else 'behind'} in both runs, {listed(ends)}"
 
 
-def headline(reports, judged, files, rivals=RIVALS, partial=None, slack=None):
+def headline(reports, judged, files, rivals=RIVALS, partial=None, slack=None, notes=None):
     """Judge Vela against the fastest rival of every file.
 
     partial holds {file: {(program, what it leaves out): comparison}} for
     programs that check less of the document. A result against one of them
     comes first if Vela does not win it. slack holds {file: sentence} if one of
     the rivals that decide a row accepted a malformed document. They are not
-    said to validate the whole document then, and the sentence says why.
+    said to validate the whole document then, and the sentence says why. notes
+    holds {(file, program): sentence} to put right behind the result against one
+    of the programs that check less.
     """
+    notes = notes or {}
     lines, slack = [], slack or {}
     for file, title in files.items():
         cells = judged[file]
@@ -123,13 +126,14 @@ def headline(reports, judged, files, rivals=RIVALS, partial=None, slack=None):
         apart = [f"{rivals[r]} {one_sided(c)}." for r, c in cells.items() if c["verdict"] == "inconclusive" and one_sided(c)]
         less = (partial or {}).get(file, {})
         words = {"win": "wins against", "loss": "loses to", "inconclusive": "has no clear lead over"}
-        before = "".join(f"Vela {words[c['verdict']]} {name} ({times(c['ratios'])} the CPU time), which {gap}. "
+        before = "".join(f"Vela {words[c['verdict']]} {name} ({times(c['ratios'])} the CPU time), which {gap}. " +
+                         (notes[file, name] + " " if (file, name) in notes else "")
                          for (name, gap), c in less.items())
         after = f" {slack[file]}" if file in slack else ""
         if not lost and not open_ and not apart:
             group = " that decide this row" if after else " that validate the whole document" if before else ""
             count = ("none", "the rival", "both", "all three", "all four", "all five")[len(cells)]
-            lines.append(f"- **{title}:** {before}{'It' if before else 'Vela'} wins against {count}"
+            lines.append(f"- **{title}:** {before}{'It' if before and not any(f == file for f, _ in notes) else 'Vela'} wins against {count}"
                          f"{group}. It uses {percent(cells[fastest]['ratios'])} "
                          f"less CPU time than {rivals[fastest]}, the fastest {'of them' if group else 'rival'}.{after}")
         else:
