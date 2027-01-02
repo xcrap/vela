@@ -290,6 +290,39 @@ fn utf8Width(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A short range needs no padding or feature probe if all bytes are
+// ASCII. For 16..63 bytes, scan overlapping blocks at the two ends.
+// A high bit always sends the original range to the ordinary decoder.
+fn shortAscii(mut out: u8[], at: u64, success: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4a8d3c06) // rdi = rsi + r8
+    tiny = x86.op(mut out, p, 0x4183f81072)
+    p = x86.op(mut out, tiny+1, 0xf30f6f06) // first 16
+    p = x86.op(mut out, p, 0xf30f6f4ff0660feb)
+    two = x86.op(mut out, p, 0xc14183f82076)
+    p = x86.op(mut out, two+1, 0xf30f6f4e10)
+    p = x86.op(mut out, p, 0x660febc1f30f6f4f)
+    p = x86.op(mut out, p, 0xe0660febc1)
+    out[two] = p-two-1
+    p = x86.op(mut out, p, 0x660fd7c085c0)
+    high = x86.op(mut out, p, 0x75)
+    valid = high+1
+    yes = x86.op(mut out, valid, 0xb801000000e9)
+    bind(mut out, yes, success)
+    out[tiny] = yes+4-tiny-1
+    empty = x86.op(mut out, yes+4, 0x4839fe74)
+    out[empty] = (valid-empty-1) & 255
+    loop = empty+1
+    bad = x86.op(mut out, loop, 0x803e007c)
+    p = x86.op(mut out, bad+1, 0x48ffc64839fe)
+    more = x86.op(mut out, p, 0x72)
+    out[more] = (loop-more-1) & 255
+    ok = x86.op(mut out, more+1, 0xeb)
+    out[ok] = (valid-ok-1) & 255
+    out[high] = ok-high
+    out[bad] = ok-bad
+    return ok+1
+}
+
 fn utf8(mut out: u8[], at: u64) -> u64 {
     p = x86.sync(mut out, at, true)
     p = x86.op(mut out, p, 0x498b37498b7f08) // data, start
@@ -321,12 +354,14 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     bind(mut out, finish, p)
     bind(mut out, done, p)
     bind(mut out, direct, p)
+    success = p
     p = x86.sync(mut out, p, false)
     p = x86.store(mut out, p, 0, 0)
     p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
     bind(mut out, table, p)
     p = tables(mut out, p)
     bind(mut out, small, p)
+    p = shortAscii(mut out, p, success)
     bind(mut out, baseline, p)
     return x86.sync(mut out, p, false)
 }

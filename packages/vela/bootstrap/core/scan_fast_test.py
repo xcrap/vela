@@ -260,6 +260,12 @@ def hex_cases():
 
 
 def cases():
+    for length in range(64):
+        for i in range(length):
+            yield b"x" * i + b"\x80" + b"x" * (length - i - 1)
+    for text in ("a" * 27 + "é🌙世界" + "b" * 32, "𝄞" * 16):
+        for i in range(65):
+            yield text.encode()[:i]
     for n in range(260):
         yield bytes(n)
         yield b"x" * n + b"\xe2\x82"
@@ -908,11 +914,12 @@ fn main() {
         self.compare(PROGRAM, data, (
             "41 0f b6 87 1c 02 00 00 85 c0 0f 85",  # cached UTF-8 level
             "41 88 87 1c 02 00 00",  # store the selected level
+            "f3 0f 6f 4f e0 66 0f eb c1",  # last two blocks of short ASCII
             "c4 e2 35 00 c9",     # vpshufb ymm
             "62 f2 35 48 00 c9",  # vpshufb zmm
             "62 d2 75 48 8d c9",  # vpermb zmm (VBMI)
             "62 f3 75 48 25 fa f6",  # vpternlogd error accumulation
-        ), UTF8_MASKS)
+        ), UTF8_MASKS, faults=(("80 3e 00 7c", 0x7f), ("66 0f d7 c0 85 c0 75", 0x74)))
 
     @unittest.skipUnless(X86 and shutil.which("cc"), "native x86-64 bridge")
     def test_scan_guard_pages(self):
@@ -951,7 +958,7 @@ fn main() {
             limited.chmod(0o700)
             yield limited
 
-    def compare(self, program, data, instructions, masks):
+    def compare(self, program, data, instructions, masks, faults=()):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             source = folder / "main.vel"
@@ -975,6 +982,17 @@ fn main() {
                     self.assertIn(bytes.fromhex(instruction), code)
                 for limited in self.fallbacks(folder, code, masks):
                     run(limited)
+                # The short-range corpus must catch a non-ASCII byte that
+                # bypasses the decoder in either the byte or vector path.
+                for signature, branch in faults:
+                    check = bytes.fromhex(signature)
+                    self.assertEqual(code.count(check), 1)
+                    fault = folder / "fault"
+                    fault.write_bytes(code.replace(check, check[:-1] + bytes([branch])))
+                    fault.chmod(0o700)
+                    result = subprocess.run([fault, corpus], capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"range at ", result.stderr)
 
 
 if __name__ == "__main__":
