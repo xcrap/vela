@@ -265,6 +265,20 @@ class Compression(unittest.TestCase):
     def test_fixed_codes_for_every_byte(self):
         self.check_short([bytes([value]) * n for value in range(256) for n in (1, 2, 3, 10)], 1)
 
+    def test_short_messages_reuse_workspace(self):
+        # Alternate stored, fixed and dynamic blocks in one workspace,
+        # across the first search position and the segment boundary.
+        rng = random.Random(932)
+        messages = [records(rng, 200), b"", rng.randbytes(1000), b"a" * 15,
+                    records(rng, 16385), b"a" * 16, records(rng, 1000),
+                    rng.randbytes(16384), b"a" * 17, records(rng, 16383)]
+        runs = dict(self.check_short(messages + messages[::-1]))
+        for level in (1, 6, 9):
+            streams = runs[level, "flate"]
+            self.assertEqual(streams, runs[level, "plain"])
+            self.assertEqual(streams, streams[::-1])
+            self.assertEqual({raw[0] >> 1 & 3 for raw in streams}, {0, 1, 2})
+
     def test_fixed_codes_for_pairs_across_the_nine_bit_boundary(self):
         pairs = [pair for a in range(144) for b in range(144, 256) for pair in (bytes([a, b]), bytes([b, a]))]
         self.check_short(pairs, 1)
@@ -415,7 +429,7 @@ def pieces():
     for module, test in (("flate", "first"), ("plain", "!first")):
         body += f"""        if {test} {{
             if parts == 0 {{ n = {module}.deflateInto(data, level, mut out, mut work)? }} else {{
-                {module}.packReset(mut work)
+                {module}.packReset(mut work, level, data.len)
                 work[0] = 0
                 from = 0
                 for i in 0..parts {{
@@ -447,13 +461,15 @@ fn main() {
     level = u64(digit[0]) - '0'
     input = readBlob(arg(3))?
     result = heap(2 * input.len + 64)
-    out = heap(200000)
     work = flate.workspace()
     at = 0
     end = 0
     while at < input.len {
         parts = word(input, at)
         size = word(input, at + 4)
+        room = 200000
+        if parts == 0 { room = flate.bound(size) }
+        out = heap(room)
         data = snapshot(input, at + 8 + 4 * parts, size)?
         n = 0
 """ + body + """        for i in 0..4 { result[end + i] = (n >> (8 * i)) & 255 }
@@ -628,11 +644,11 @@ fn main() {
     d = 8 * (draw(mut seed) % 2)
     e = 0
     if work.len == 98328 {
-        plain.packReset(mut work)
-        work[3] = a
         level = 1
         if c == 2 { level = 5 }
         if c == 1 { level = 6 }
+        plain.packReset(mut work, level, data.len)
+        work[3] = a
         if a >= 16384 { plain.packParse(data, mut work, a - 16384, 16384, level) }
         work[3] = a
         work[4] = draw(mut seed) % 20
@@ -791,7 +807,7 @@ fn main() {
     work = flate.workspace()
     for i in 0..400 { work[46000 + i] = 1 }
     if arg(1) == "flate" {
-        flate.packReset(mut work)
+        flate.packReset(mut work, 3, data.len)
         work[3] = ~0
         if name == "greedy" { flate.packGreedy(data, mut work, 0, 200, 4) }
         if name == "part" { flate.packPart(data, mut work, 0, 200, 3) }
@@ -807,7 +823,7 @@ fn main() {
         }
     }
     if arg(1) == "plain" {
-        plain.packReset(mut work)
+        plain.packReset(mut work, 3, data.len)
         work[3] = ~0
         if name == "greedy" { plain.packGreedy(data, mut work, 0, 200, 4) }
         if name == "part" { plain.packPart(data, mut work, 0, 200, 3) }

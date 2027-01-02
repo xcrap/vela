@@ -72,6 +72,8 @@ fn main() {
 
 Memory does not grow with the input. The compressor works through it in segments of 16 KiB with a window of 32 KiB, and one call handles whatever fits in a buffer.
 
+Each message starts a new stream. The compressor clears only the match tables it will search. A message of at most 16 KiB fits in one segment, so there is no need to estimate where to split it. The compressor still compares the exact sizes of stored, fixed and dynamic blocks.
+
 ## Inside
 
 `packages/vela/src/runtime/flate.vel` defines every result. On Apple silicon the hot loops also exist as kernels in `tools/darwin/native/deflate.s`, and give the same bytes. A kernel checks its arguments and the tables it reads, and leaves anything unexpected to the Vela code. Linux runs the Vela code.

@@ -2944,9 +2944,9 @@
     b .Ndeflate_runs_body
 
 // packHeader(out, work, start, runs)
-// The longest header takes 7 + 17 + 57 + 320 * 14 bits. x8 points at the next
-// output byte, x12 holds x13 pending bits. A run that packRuns cannot produce
-// leaves for the body before the state of the stream has changed.
+// x8 points at the next output byte, x12 holds x13 pending bits.
+// A run that packRuns cannot produce leaves for the body before the
+// state of the stream has changed.
 .section .rodata
 .Ndeflate_order:
     .byte 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
@@ -2976,17 +2976,25 @@
     ldr x13, [x1, #16]
     subs x9, x9, x8
     b.lo .Ndeflate_header_leave
-    cmp x9, #600
-    b.lo .Ndeflate_header_leave
     cmp x13, #7
     b.hi .Ndeflate_header_leave
-    lsr x9, x12, x13
-    cbnz x9, .Ndeflate_header_leave
+    lsr x10, x12, x13
+    cbnz x10, .Ndeflate_header_leave
     lsr x5, x2, #13
     cmp x5, #15
     b.hi .Ndeflate_header_leave
     cmp x3, #320
     b.hi .Ndeflate_header_leave
+    // At most 7 pending bits, 17 header bits, 19 three-bit lengths and
+    // 14 bits per run. Reserve a whole DBITS store past the last full
+    // byte. A short message need not have room for all 320 runs.
+    mov x10, #14
+    mov x11, #81
+    madd x10, x3, x10, x11
+    lsr x10, x10, #3
+    add x10, x10, #8
+    cmp x9, x10
+    b.lo .Ndeflate_header_leave
     add x5, x5, #4                  // lengths of codes for lengths
     mov x6, x3
     add x8, x0, x8

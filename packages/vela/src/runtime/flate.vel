@@ -134,12 +134,20 @@ fn packMerge(mut work: u64[], to: u64, from: u64, shift: u64) {
 }
 
 // Forget the previous input and fill the constant tables once.
-fn packReset(mut work: u64[]) {
-    packZero(mut work, packRows, packFound)
+fn packReset(mut work: u64[], level: u64, length: u64) {
     for i in 0..packReady { work[i] = 0 }
+    if level == 0 { return }
+    // Searches need 16 bytes at the current position. Clear only the
+    // tables they can read, each of which is 64 KiB.
+    if length >= 16 {
+        packZero(mut work, packRows, packFound)
+        if level > 6 { packZero(mut work, packDeepRows, packDeepRows + 8192) }
+        if level > 8 { packZero(mut work, packDeepRows + 8192, packPlain) }
+    }
     work[packShift] = 0
     work[packDull] = 0
-    packZero(mut work, packTally, packPrices)
+    // packParse clears the tally before each segment.
+    packZero(mut work, packBlock, packPrices)
     if work[packReady] == 1 { return }
     for i in 3..259 { work[packLengthSlot + i] = packLengthIndex(i) }
     for i in 0..256 {
@@ -965,6 +973,10 @@ fn packPart(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
     searched = 0
     if data.len - from >= 16 { searched = data.len - from - 15 }
     if searched > count { searched = count }
+    if searched == 0 {
+        if work[packCursor] < from + count { packEmit(data, mut work, from + count, 0, 0) }
+        return
+    }
     packIndex(data, mut work, from, searched, stride, work[packShift])
     if level < 5 {
         packGreedy(data, mut work, from, count, stride)
@@ -990,6 +1002,8 @@ fn packPart(data: u8[], mut work: u64[], from: u64, count: u64, level: u64) {
     for k in (searched + stride - 1) / stride..(count + stride - 1) / stride { work[packFound + k] = 0 }
     packPrice(mut work)
     packChoose(data, mut work, from, count, stride)
+    // Only the next segment uses the revised prices and hash width.
+    if from + count == data.len { return }
     packMerge(mut work, packModel, packTally, 1)
     // Short matches pay off in binary data, whose literals are expensive.
     // Entries under the other hash turn stale, which is harmless.
@@ -1004,10 +1018,7 @@ fn packStream(data: u8[], level: u64, mut out: u8[], start: u64, mut work: u64[]
     full = "compressed output is too small"
     if level > 9 { return failure("compression level must be from 0 to 9") }
     if work.len < packWords { return failure("compression workspace is too small") }
-    packReset(mut work)
-    if level > 6 {
-        packZero(mut work, packDeepRows, packPlain)
-    }
+    packReset(mut work, level, data.len)
     work[packOut] = start
     if level == 0 {
         pieces = (data.len + 65534) / 65535
@@ -1027,17 +1038,23 @@ fn packStream(data: u8[], level: u64, mut out: u8[], start: u64, mut work: u64[]
         cursor = work[packCursor]
         packParse(data, mut work, from, count, level)
         from = from + count
-        alone = packEntropy(work, packTally, packNone)
-        joined = packEntropy(work, packTally, packBlock)
-        // A new block costs about 90 bytes of code lengths.
-        if block != cursor && (joined > cost + alone + 64 * 720 || from - block > 262144) {
-            if !packFinish(data, mut out, mut work, block, cursor, first, last, 0) { return failure(full) }
-            packZero(mut work, packBlock, packModel)
-            block = cursor
-            first = last
-            joined = alone
+        // Splitting needs at least two segments. Estimate the first
+        // segment's cost only if another one follows.
+        if block == cursor {
+            if from < data.len { cost = packEntropy(work, packTally, packNone) }
+        } else {
+            alone = packEntropy(work, packTally, packNone)
+            joined = packEntropy(work, packTally, packBlock)
+            // A new block costs about 90 bytes of code lengths.
+            if joined > cost + alone + 64 * 720 || from - block > 262144 {
+                if !packFinish(data, mut out, mut work, block, cursor, first, last, 0) { return failure(full) }
+                packZero(mut work, packBlock, packModel)
+                block = cursor
+                first = last
+                joined = alone
+            }
+            cost = joined
         }
-        cost = joined
         packMerge(mut work, packBlock, packTally, 0)
         // The next segment adds fewer than 5470 sequences.
         if work[packSequences] + 5470 > packListSize && from < data.len {

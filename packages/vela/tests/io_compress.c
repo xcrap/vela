@@ -79,9 +79,40 @@ static uint64_t call(int k, const uint64_t *args) {
     return result;
 }
 
+// Make the header as long as possible for each run count. Leave just
+// enough room for the kernel's last wide store against a guard page.
+static void short_headers(uint64_t *work) {
+    uint64_t room = 600;
+    uint8_t *out = fenced(room + 8) + 8;
+    memcpy(out - 8, &room, 8);
+    work[-1] = WORDS;
+    work[3200 + 18] = 7;  // seven bits for symbol 18, seven extra
+    for (int i = 0; i < 320; i++) work[29232 + i] = 18 | (127 << 8);
+    for (uint64_t runs = 0; runs <= 320; runs++) {
+        uint64_t bits = 7 + 17 + 3 * 19 + 14 * runs;
+        uint64_t args[8] = {(uint64_t)out, (uint64_t)work, 15 << 13, runs};
+        work[0] = room - bits / 8 - 8;
+        work[1] = 0;
+        work[2] = 7;
+        if (call(which("packHeader"), args) == MARK || work[0] != room - 8 || work[2] != bits % 8) {
+            printf("header failed with %llu runs\n", runs);
+            exit(1);
+        }
+        work[0] = room - bits / 8 + 1;  // one byte too few for the header itself
+        work[1] = 0;
+        work[2] = 7;
+        if (call(which("packHeader"), args) != MARK) {
+            printf("accepted a truncated header with %llu runs\n", runs);
+            exit(1);
+        }
+    }
+    memset(work, 0, WORDS * 8);
+}
+
 int main(void) {
     enum { SIZES = 40, ROOM = 70000 };
     uint64_t *work = (uint64_t *)fenced(8 * WORDS + 8) + 1;
+    short_headers(work);
     size_t sizes[SIZES] = {0, 1, 15, 16, 17, 18, 19, 20, 31, 32, 33, 47, 48, 49, 300, 16383, 16384, 16385, 16399, 16400, 16403, 32768, 32784, 49152, 65536, 65537, 69999};
     for (int i = 27; i < SIZES; i++) sizes[i] = draw() % ROOM;
     uint8_t *whole[SIZES], *bytes;
