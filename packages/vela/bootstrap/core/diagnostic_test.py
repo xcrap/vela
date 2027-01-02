@@ -213,6 +213,28 @@ class HostedDiagnostics(unittest.TestCase):
         self.entry.write_text("import child0\nfn main() {}\n")
         self.assertIn("import chain exceeds 64 modules", self.vela("check").stderr)
 
+    def test_module_limit_reports_the_user_import(self):
+        # The entry and four implicit modules leave room for 1,019 imports.
+        names = [f"child{i}" for i in range(1019)]
+        for name in names:
+            (self.root / f"{name}.vel").write_text("fn result() {}\n")
+        imports = "".join(f"import {name}\n" for name in names)
+        self.entry.write_text(imports + "fn main() {}\n")
+        self.vela("check", "--json", status=0)
+
+        # An implicit dependency can push the total over the limit after
+        # the entry file has already been processed.
+        self.entry.write_text(imports + "  import other\nfn main() {}\n")
+        self.other.write_text("fn result() {}\n")
+        result = json.loads(self.vela("check", "--json").stdout)
+        self.assertEqual((result["file"], result["line"], result["column"], result["code"]),
+                         (str(self.entry), 1020, 10, "module_limit"))
+        self.assertIn("limit 1024 including standard modules", result["message"])
+
+        self.entry.write_text("import other\nfn main() {}\n")
+        self.other.write_text(imports)
+        self.assertEqual(self.vela("check").stderr, f'{self.other}:1019:8 {result["message"]}\n')
+
     def test_runtime_site_uses_original_source(self):
         self.entry.write_text("import other\nfn main() { other.read() }\n")
         for expr, index, length in (("a[@a[1]]", 5, 2), ("a[a[@2]]", 2, 2), ("limit[@3]", 3, 2)):

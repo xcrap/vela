@@ -104,11 +104,12 @@ fn privateFiles() -> string {
         "gcm chacha aes hkdf sha512 qpack p384 p256 qpath qtable rsa rsaalg rsader rsaops rsapad constraints chain "
 }
 
+// Keep the driver's SQLite import scan in sync with this budget.
+const moduleLimit = 1024
+
 fn intern(target: string, mut modules: stringVector, mut index: dict) -> u64 {
     key = "+" + target
     if !hasKey(index, key) {
-        // Keep the driver's SQLite import scan in sync with this budget.
-        if modules.len >= 1024 { fail("too many modules (limit 1024 including standard modules)") }
         index[key] = modules.len
         push(mut modules, target)
     }
@@ -580,9 +581,14 @@ fn catalog(s: string, path: string, file: u64, owner: u64, hosted: bool, mut mod
                 injection.problem(path, s, begin, "duplicate_import", "duplicate import " + name)
             }
             edges = "#" + module + ":"
-            index["!import:" + edges + text(index[edges])] = (file << 32) | begin
-            if !hasKey(index, "+" + name) { index["!firstImport:" + name] = (file << 32) | begin }
+            site = (file << 32) | begin
+            index["!import:" + edges + text(index[edges])] = site
+            if !hasKey(index, "+" + name) {
+                index["!firstImport:" + name] = site
+                if userModule(module) { index["!lastImport:"] = site }
+            }
             dependency(module, name, mut modules, mut index)
+            if modules.len > moduleLimit { return }
             i = after
             continue
         }
@@ -1302,6 +1308,13 @@ fn main() {
         if module == "fs" || (module == "system" && hasKey(index, "!system")) { intern("~services", mut modules, mut index) }
         if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
         if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }
+        // Implicit dependencies can exhaust the budget after cataloging
+        // the user's imports. Point at the last one that added a module.
+        if modules.len > moduleLimit {
+            site = index["!lastImport:"]
+            injection.problem(origins[site >> 32], inputs[site >> 32], site & 0xffffffff,
+                              "module_limit", "too many modules (limit " + text(moduleLimit) + " including standard modules)")
+        }
         owner = owner + 1
     }
     if hosted && !mapping { primitives("~managed", "byteView", mut meta, mut index, mut names) }
