@@ -76,6 +76,11 @@ def filter_values(reports):
     values = {**report.conditions(reports, TURNS["filter"]), **report.machine(first)}
     files = {file: f"`{file[len('filter-'):-len('.json')]}`" for file in first["rows"]}
     judged = judge(reports, FILTERS)
+    opened = report.first_places(reports)
+    values["clock"] = report.clock(reports)
+    values["places"] = (f"Each program came first in {' or '.join(sorted({str(n) for n in opened.values()}))} of the {TURNS['filter']} turns, just after the "
+                        "harness had saved its report. In the median, that cost "
+                        + listed([f"{title} {max(0, report.first_cost(reports, n)):.1%}" for n, title in (("vela", "Vela"), *FILTERS.items())]) + ".")
     values.update(rust=first["tools"]["rust"].split(" (")[0], blood=first["tools"]["blood"].split("\n")[0],
                   headline=report.headline(reports, judged, files, FILTERS),
                   times=report.results(reports, judged, files, FILTERS),
@@ -84,6 +89,36 @@ def filter_values(reports):
                                for file, title in files.items()]),
                   checks=checks(first["malformed"]), programs=programs(first))
     return values
+
+
+def rotation(names, turns):
+    """The order of the official runs at be71a81c, which did not store it. It is not balanced."""
+    turned = [names[turn % len(names):] + names[:turn % len(names)] for turn in range(turns)]
+    return [row if turn % 2 else row[::-1] for turn, row in enumerate(turned)]
+
+
+def unbalanced(reports):
+    """Say how uneven the order of the transforms was, and how much a place in it mattered."""
+    counts, places = {}, {}
+    for r in reports:
+        for case, row in r["rows"].items():
+            names = list(row["counters"])
+            opened = [turn[0] for turn in row["order"]]
+            counts[case.split(" ", 1)[0]] = {name: opened.count(name) for name in names}
+            if any(len({b for turn in row["order"] for b, a in zip(turn, turn[1:]) if a == name}) > 2 for name in names):
+                raise ValueError("the page says that every program follows only two others")
+            for turn, order in enumerate(row["order"]):
+                for place, name in enumerate(order):
+                    places.setdefault(place, []).append(row["counters"][name]["cpu_ns"][turn] / row["median"][name]["cpu_ns"] - 1)
+    titles = {**TRANSFORMS["minify"], **PARTIAL}
+    never = [name for name, n in counts["minify"].items() if not n]
+    if "vela" not in never or len(set(counts["quote"].values())) != 1:
+        raise ValueError("the page describes another order")
+    return ("The order of the programs was not balanced. In the rows that remove whitespace, only "
+            + listed([titles[name] for name, n in counts["minify"].items() if n]) + " ever came first. In the filter row, a program came first "
+            f"{min(counts['filter'].values())} to {max(counts['filter'].values())} times, and in the quote rows {counts['quote']['vela']} times. "
+            "Every program followed only two others. In the median, the CPU time in each place of a turn was within "
+            f"{max(abs(statistics.median(n)) for n in places.values()):.1%} of the program's own median.")
 
 
 def adapt(data):
@@ -96,6 +131,7 @@ def adapt(data):
         starts = list(zip(*(note["started"] for note in notes.values())))
         loads = list(zip(*(note["load_1m"] for note in notes.values())))
         rows[case] = {"bytes": found["bytes"], "counters": samples, "started": [min(turn) for turn in starts],
+                      "order": found.get("order") or rotation(list(samples), len(starts)),
                       "load_1m": [max(turn) for turn in loads],
                       "median": {name: {key: statistics.median(n) for key, n in clocks.items()} for name, clocks in samples.items()}}
     return {"rows": rows, "commands": commands, "revision": data["revision"], "priority": data.get("priority"), "binaries_sha256": data["binaries_sha256"],
@@ -147,7 +183,7 @@ def refusals(found, hashes):
 
 def transform_values(reports, malformed):
     reports = [adapt(r) for r in reports]
-    values = report.conditions(reports, TURNS["transforms"])
+    values = {**report.conditions(reports, TURNS["transforms"]), "clock": report.clock(reports), "places": unbalanced(reports)}
     # All comparisons of equal work form one group, whatever the mode.
     names = {name: title for mode in TRANSFORMS.values() for name, title in mode.items()}
     judged = judge(reports, names)

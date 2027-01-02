@@ -52,6 +52,8 @@ All five programs were built from source before the first turn. The source hash 
 
 - {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn.
 - The two runs followed each other directly on the same Mac, so they show repeatability only.
+- {{clock}}
+- {{places}}
 - {{doubts}} The search used the stream documents, not this work.
 - A process includes startup, reading the file and printing.
 

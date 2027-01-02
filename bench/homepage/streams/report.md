@@ -98,6 +98,9 @@ Every rival has the fastest compiler and settings of our search, even where the 
 
 - {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn. Turns keep the programs of one file next to each other, so they share most of the noise that is left.
 - The two runs followed each other directly on the same Mac, so they show repeatability only.
+- {{clock}}
+- For the public files, the number files and the controls, {{warmup}}.
+- The order in the table of all programs was not balanced: {{places}}
 - {{doubts}}
 - A process includes startup, reading the file and printing.
 - We did not measure branch misses. macOS gives these counters only to privileged tools.

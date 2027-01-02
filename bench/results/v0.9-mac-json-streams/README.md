@@ -248,6 +248,9 @@ Cycles are in millions, medians of 48 alternating trials on the three files abov
 
 - fseventsd, a macOS service, kept one of the 14 cores busy the whole time. It used 4:00.6 minutes of processor time in run one and 4:00.5 in run two. The runs took 4:00 and 3:59 minutes. That was the same for all programs, but we do not know what it costs them. Our other projects on this Mac paused for both runs. [conditions.txt](conditions.txt) holds these readings. The runs took place between 2027-01-02 05:08 and 2027-01-02 05:16 UTC. The one-minute load average ranged from 2.4 to 3.8 in that time. The reports hold the start and the load of every turn. Turns keep the programs of one file next to each other, so they share most of the noise that is left.
 - The two runs followed each other directly on the same Mac, so they show repeatability only.
+- The programs ran one after the other without a pause. We recomputed the clock speed from the cycles and the CPU time of every sample. Its median was 4.03 to 4.05 GHz for every program, and the slowest single sample ran at 3.60 GHz.
+- For the public files, the number files and the controls, no uncounted run came first. The first sample of a program took 0.2% more CPU time than its own median in the middle case and 7.6% more in the worst.
+- The order in the table of all programs was not balanced: 18 of its 21 programs came first in 1 or 2 of the 24 turns and 3 never did. In the tables with four programs, each came first 6 times. With the small documents, it was 4 or 5 times.
 - The search for the rival builds ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided builds were not tried.
 - A process includes startup, reading the file and printing.
 - We did not measure branch misses. macOS gives these counters only to privileged tools.

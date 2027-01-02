@@ -82,6 +82,8 @@ All five programs were built from source before the first turn. The source hash 
 
 - fseventsd, a macOS service, kept one of the 14 cores busy the whole time. It used 4:00.6 minutes of processor time in run one and 4:00.5 in run two. The runs took 4:00 and 3:59 minutes. That was the same for all programs, but we do not know what it costs them. Our other projects on this Mac paused for both runs. [conditions.txt](conditions.txt) holds these readings. The runs took place between 2027-01-02 05:10 and 2027-01-02 05:14 UTC. The one-minute load average ranged from 2.7 to 3.2 in that time. The reports hold the start and the load of every turn.
 - The two runs followed each other directly on the same Mac, so they show repeatability only.
+- The programs ran one after the other without a pause. We recomputed the clock speed from the cycles and the CPU time of every sample. Its median was 4.03 to 4.05 GHz for every program, and the slowest single sample ran at 3.67 GHz.
+- Each program came first in 4 or 5 of the 24 turns, just after the harness had saved its report. In the median, that cost Vela 1.0%, Rust 0.4%, Rust with LTO 0.9%, Blood 0.1% and Blood with LTO 0.5%.
 - The search for the rival builds ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided builds were not tried. The search used the stream documents, not this work.
 - A process includes startup, reading the file and printing.
 

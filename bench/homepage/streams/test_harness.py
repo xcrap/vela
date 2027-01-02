@@ -252,7 +252,7 @@ class Report(unittest.TestCase):
         return {"rounds": results.TURNS, "priority": {"nice": 0}, "revision": "abcdef123456", "simdjson": "v1", "commands": dict.fromkeys(base, []),
                 "machine": {"cpu": "CPU", "performance_cores": 10, "efficiency_cores": 4, "macos": "1", "flags": build.DARWIN, "cxx": [build.DARWIN["compiler"]]},
                 "tools": {"blood": "blood 1", "rust": "rustc 1 (x)", "rust_llvm": "LLVM version: 2", "cxx": "Homebrew clang version 3", "assembler": "Apple clang 4"},
-                "binaries_sha256": dict.fromkeys(base, "same"), "inputs_sha256": {}, "rows": rows}
+                "binaries_sha256": dict.fromkeys(base, "same"), "inputs_sha256": {}, "rows": rows, "order": run.schedule(list(base), results.TURNS)}
 
     def fill(self, *more, **cycles):
         pairs = [[self.data(hour + n, **cycles) for n in (0, 1)] for hour in (10, 12)]
@@ -265,6 +265,30 @@ class Report(unittest.TestCase):
         return {"blood": {"priority": {"nice": 0}, "order_by_speed": list(names), "relative": {**dict.fromkeys(names, 1.0), **relative}, "rows": rows,
                           "flags": {n: build.DARWIN if n == "a" else other for n in names},
                           "lead": {"first": names[0], "second": names[-1], "ahead": 30, "behind": 18, "p": 0.11, "settled": False}}}
+
+    def test_clock_and_order(self):
+        """The limits show the clock, the first samples and who came first."""
+        one, two = self.data(), self.data(11)
+        for row in one["rows"].values():
+            for n in row["counters"].values():
+                n["cycles"] = [4.0 * t for t in n["cpu_ns"]]
+        with self.assertRaisesRegex(ValueError, "clock differed"):
+            results.clock([one, two])
+        one["rows"]["canada.json"]["counters"]["rust"]["cycles"][3] /= 2
+        self.assertIn("Its median was 4.00 GHz for every program, and the slowest single sample ran at 2.00 GHz.", results.clock([one]))
+        first = one["rows"]["canada.json"]["counters"]["rust"]["cpu_ns"]
+        first[0] *= 1.5
+        self.assertRegex(results.warmup([one]), r"^no uncounted run came first\. .* and 50\.0% more in the worst$")
+        with self.assertRaisesRegex(ValueError, "had an uncounted run"):
+            results.warmup([{**one, "uncounted_runs": 1}])
+        two["order"] = one["order"] = [["vela", "rust"], ["rust", "vela"]] * 12
+        self.assertEqual(results.first_places([one, two]), {"vela": 12, "rust": 12})
+        for row in two["rows"].values():
+            row["counters"]["vela"]["cpu_ns"] = [110.0, 100.0] * 12
+        self.assertAlmostEqual(results.first_cost([two], "vela"), 0.1)
+        two["order"] = two["order"][::-1]
+        with self.assertRaisesRegex(ValueError, "order of the programs"):
+            results.first_places([one, two])
 
     def test_faster_build_found_later(self):
         """A win has to hold against the fastest known build of a rival."""
@@ -754,7 +778,7 @@ class Pages(unittest.TestCase):
         taken = {"vela": [], **dict.fromkeys(("rust", "rust-lto"), ["x", "y"]), **dict.fromkeys(("blood", "blood-lto"), ["y"])}
         return {"rounds": turns, "priority": {"nice": 0}, "revision": "abcdef123", "simdjson": "v1", "commands": dict.fromkeys(cpu, []), "inputs_sha256": {},
                 "binaries_sha256": {name: name * 9 for name in cpu}, "machine": {"cpu": "CPU", "performance_cores": 10, "efficiency_cores": 4, "macos": "1"}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
-                "malformed": {"documents": ["x", "y", "z"], "accepted": taken}, "rows": {"filter-array.json": row},
+                "malformed": {"documents": ["x", "y", "z"], "accepted": taken}, "rows": {"filter-array.json": row}, "order": run.schedule(list(cpu), turns),
                 "builds": {name: {"compiler": "compiler 1 (x)", "settings": f"--{name}", "source_sha256": "a" * 64,
                                   "binary_sha256": name * 9} for name in cpu}}
 
@@ -842,6 +866,15 @@ class Pages(unittest.TestCase):
                       "invalid documents. It wins against all four that validate the whole document. It uses", page)
         self.assertIn("simdjson On-Demand", page.split("Times are medians")[0])
         self.assertIn("| minify a | `simdjson::minify` | 50.00 / 50.00 | 10.00 / 10.00 | loss, 5.00× / 5.00× |", page)
+        # The official runs had this order. A report that holds its own order is used as it is.
+        self.assertIn("only Rust, Blood Pull and `simdjson::minify` ever came first.", page)
+        self.assertIn("a program came first 2 to 4 times, and in the quote rows 4 times.", page)
+        names = ["vela", *pages.TRANSFORMS["minify"], "simdjson minify"]
+        balanced = [self.transforms(10), self.transforms(11)]
+        for r in balanced:
+            r["cases"]["minify a"]["order"] = run.schedule(names, 20)
+        with self.assertRaisesRegex(ValueError, "follows only two|another order"):
+            pages.transform_values(balanced, self.malformed())
         slow = pages.transform_values([self.transforms(10, blood=45), self.transforms(11, blood=45)], self.malformed())["headline"]
         self.assertIn("- **quote a:** Vela loses to Blood (1.11× / 1.11× the CPU time).", slow)
         with self.assertRaisesRegex(ValueError, "20 complete turns"):

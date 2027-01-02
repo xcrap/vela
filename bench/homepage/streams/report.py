@@ -315,6 +315,49 @@ def conditions(every, turns):
             "from": min(map(min, starts)).replace("T", " ")[:16], "to": max(map(max, starts)).replace("T", " ")[:16]}
 
 
+def clock(every):
+    """Say how fast the processor ran, from the cycles and the CPU time of every sample."""
+    speeds = {}
+    for i, r in enumerate(every):
+        for row in r["rows"].values():
+            for name, samples in row["counters"].items():
+                speeds.setdefault((i, name), []).extend(c / t for c, t in zip(samples["cycles"], samples["cpu_ns"]))
+    middle = [statistics.median(n) for n in speeds.values()]
+    if max(middle) > 1.01 * min(middle):
+        raise ValueError("the clock differed between programs")
+    return (f"The programs ran one after the other without a pause. We recomputed the clock speed from the cycles and the CPU time of every sample. "
+            f"Its median was {' to '.join(sorted({f'{n:.2f}' for n in (min(middle), max(middle))}))} GHz for every program, and the slowest "
+            f"single sample ran at {min(map(min, speeds.values())):.2f} GHz.")
+
+
+def warmup(every):
+    """Say what the first counted sample of a program cost if no uncounted run came before it."""
+    if any("uncounted_runs" in r for r in every):
+        raise ValueError("these reports had an uncounted run")
+    over = [n["cpu_ns"][0] / statistics.median(n["cpu_ns"]) - 1 for r in every for row in r["rows"].values() for n in row["counters"].values()]
+    return (f"no uncounted run came first. The first sample of a program took {statistics.median(over):.1%} more CPU time than its own median "
+            f"in the middle case and {max(over):.1%} more in the worst")
+
+
+def first_places(reports):
+    """Return {program: turns in which it came first} for reports with one order."""
+    if any(r["order"] != reports[0]["order"] for r in reports):
+        raise ValueError("the runs differ in the order of the programs")
+    opened = [turn[0] for turn in reports[0]["order"]]
+    return {name: opened.count(name) for name in reports[0]["order"][0]}
+
+
+def first_cost(reports, name):
+    """The relative CPU time of a program in the turns that it opens, in the median over all files and runs."""
+    found = []
+    for r in reports:
+        opens = [turn[0] == name for turn in r["order"]]
+        for row in r["rows"].values():
+            first, rest = ([n for n, is_first in zip(row["counters"][name]["cpu_ns"], opens) if is_first == want] for want in (True, False))
+            found.append(statistics.median(first) / statistics.median(rest) - 1)
+    return statistics.median(found)
+
+
 def background(text, machine):
     """Describe what conditions.txt holds: date, CPU time of fseventsd and uptime, before and after both runs."""
     clocks = [3600 * int(h) + 60 * int(m) + int(s) for h, m, s in re.findall(r"^\w{3} \w{3} +\d+ (\d+):(\d+):(\d+) ", text, re.M)]
@@ -394,7 +437,17 @@ def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, contro
     """Return the value of every placeholder."""
     reports = [one, two]
     every = [*reports, *(numbers or ()), *(small or ()), *(more or ()), *(controls or ())]
-    values = {**conditions(every, TURNS), **machine(one), "folder": folder}
+    values = {**conditions(every, TURNS), **machine(one), "folder": folder, "clock": clock(every),
+              "warmup": warmup([*reports, *(numbers or ()), *(controls or ())])}
+    if controls:
+        opened = list(first_places(controls).values())
+        values["places"] = (f"{len(opened) - opened.count(0)} of its {len(opened)} programs came first in {min(n for n in opened if n)} or "
+                            f"{max(opened)} of the {TURNS} turns and {opened.count(0)} never did.")
+        others = {n for pair in (reports, numbers, more) if pair for n in first_places(pair).values()}
+        if len(others) == 1:
+            values["places"] += f" In the tables with four programs, each came first {others.pop()} times."
+        if small:
+            values["places"] += f" With the small documents, it was {' or '.join(sorted({str(n) for n in first_places(small).values()}))} times."
     if any(r["binaries_sha256"][name] != one["binaries_sha256"][name] for r in every for name in ("vela", *RIVALS)):
         raise ValueError("every run needs the same programs as the public files")
     compare = verdict.native().compare
