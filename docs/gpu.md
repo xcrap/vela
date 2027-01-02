@@ -122,7 +122,7 @@ Programs built with `--with-gpu` from the versions of 1 January 2027 and the mor
 
 - A known number just below 2^32 divided by an unknown one, such as `u32(4294967295) / d[i]`, could give a wrong quotient or remainder.
 - A division whose divisor is itself the result of a division, such as `a[i] / (a[i] / b[i])`, could continue with a wrong number where the program has to stop because `b[i]` is zero.
-- A position in a `u8[]` that subtracts a small number known only at run time, such as `a[i - u64(a[i])]`, or `a[i + 7 - j]` with the counter `j` of an inner loop, could lead to a wrong address. The device then read another element, or wrote the byte exactly 4 GiB behind its place, where it can overwrite other data of the program. There was no error message.
+- A position in an array that subtracts a number known only at run time, such as `a[i - u64(a[i])]`, `a[u64(last) + 400 - i]` with a `u32` named `last`, or `a[i + 7 - j]` with the counter `j` of an inner loop, could lead to a wrong address. The device then read another element, or wrote the byte exactly 4 GiB behind its place, where it can overwrite other data of the program. There was no error message. We saw this only with `u8[]` in Vela programs, and rarely with larger elements in test shaders of our own.
 
 Builds without the flag were never affected.
 
