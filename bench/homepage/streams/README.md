@@ -43,9 +43,11 @@ The generator shuffles the raw records of fifteen documents into one array, in a
 
 ## Linux x86-64 reader
 
-The self-hosted compiler folds a string's decoded UTF-8 bytes directly into its hash, including surrogate pairs. It reads batches of numeric values, adjacent numeric arrays and simple objects. Each batch stops at the last complete item. The surrounding traversal checks separators, nesting and trailing bytes and handles other value types.
+The self-hosted compiler folds decoded UTF-8 bytes directly into each string hash, including surrogate pairs. It can work on two adjacent plain strings at once, with a separate running hash for each. The object reader batches consecutive members with scalar values, empty objects or flat arrays of strings or numbers. The outer traversal checks the nesting limit and the separator after every batch. If a batch stops partway through an object, the ordinary reader resumes at the first uncommitted key.
 
-The number reader uses a table of powers of ten to convert up to 19 significant digits. It checks the rounding interval and delegates uncertain values, unusual exponents and longer coefficients to the existing Vela reader. The tests compare individual binary64 patterns, including signed zero and subnormals, in addition to the 13 totals for each file.
+The [decimal reader](../../../packages/vela/native/x86parsefloat.vel) estimates the result from up to 19 significant digits and a table of powers of ten. For longer fractions, it tests whether the remaining digits could affect rounding. When they can, it compares them with the midpoint between adjacent binary64 values. The portable reader handles cases outside the fast path. Tests compare individual bit patterns, including signed zero and subnormal numbers, as well as all 13 totals per document.
+
+On Linux x86-64, the runtime requests transparent huge pages for private anonymous read/write mappings of at least 8 MiB. This can reduce page faults while loading large files. The kernel may decline the hint. Page allocation, UTF-8 validation and file loading all count toward elapsed time.
 
 ## Record filter
 

@@ -154,6 +154,21 @@ class Checks(unittest.TestCase):
                                   ("." + digits[split:] if split < n else ""))
             check("[" + ",".join(values) + "]", DRIVERS)
 
+            # Resume the general traversal at every kind of nested value.
+            # Count duplicate keys and preserve signed zero at batch edges.
+            members = r'"a":true, "a":-0, "b":null, "c":false, "d":"\u0078", "e":[], "f":{}'
+            for sep in ('', ' ', '\r\n\t'):
+                for value in ('["x", "y",{"z":0}]', '{"n":[-1,2]}', '1e308', '-2.5e-324',
+                              '123456789012345678901', '"京"', '0.125'):
+                    check('{' + members + ',' + sep + '"g":' + value + ',' + members + '}', ["vela"])
+            check('[' * 127 + '{' + '"k":123,"k":"v","k":false}' + ']' * 127, ["vela"])
+            for count in (1, 2, 15, 16, 17, 255, 256, 257, 513):
+                strings = json.dumps(['"\\京🌊'] * count, ensure_ascii=count % 2 == 0)
+                numbers = "[" + ",".join(["-0.12345678901234567e-240"] * count) + "]"
+                for batch in (strings, numbers):
+                    check('{"a":' + batch + ',"b":[0, {}],"c":' + batch + '}', ["vela"])
+                    check("[" * 126 + '{"a":' + batch + '}' + "]" * 126, ["vela"])
+
             # Consecutive escaped keys and values alternate scalar widths.
             # Check repeated traversals for scratch bytes leaking into hashes.
             check("{" + ",".join([r'"\n":"\ud83d\ude00\r"', r'"\t":"\u20ac\u00e9"',
@@ -245,7 +260,12 @@ class Checks(unittest.TestCase):
                          b'{"k":}', b'{"x":1]', b"{true:1}", b"null false", b"[,]", b"[1, ]",
                          b'["\\uDC00"]', b'["\\uD800\\u1234"]', b'["\\uFFFF\\"]',
                          b'{"k":[' * 64 + b"{}" + b"]}" * 64]
-            malformed.append(b"[" * 127 + b'{"a":[]}' + b"]" * 127)
+            prefix = ('{' + members + ',').encode()
+            for tail in (b'null:0}', b'"a":1e+}', b'"b":"abc" trailing}', b'"b":-01}',
+                         b'"c":[1,]}', b'"d":true,}', b'"e":', b'"x": [ "ok", "a" 0 ]}'):
+                malformed.append(prefix + tail)
+            for child in (b'[]', b'["x"]', b'[1.234e45]'):
+                malformed.append(b"[" * 127 + b'{"a":' + child + b'}' + b"]" * 127)
             for tail in (b'01}', b'1e}', b'1.}', b'0,}', b'[]x}', b'1, "b":}', b'1}[]', b'[]'):
                 malformed.append(b'{"a":3, "a":' + tail)
             for width in (15, 16, 31, 32):

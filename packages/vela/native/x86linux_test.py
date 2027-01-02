@@ -69,6 +69,42 @@ vc_main:
 """)
         self.assertEqual(self.invoke(program, source.name), (expected + b"\xff" * 16) * 2)
 
+    def test_large_anonymous_map(self):
+        # Advisory paging must preserve mmap's return value and the source
+        # register bank, even when the kernel refuses the mapping.
+        self.probe("""
+    mov x0, #0
+    mov x1, #8388608
+    mov x2, #3
+    mov x3, #34
+    mov x4, #-1
+    mov x5, #1
+    mov x8, #222
+    svc #0
+    cmn x0, #22
+    b.ne vc_trap
+    mov x0, #0
+    mov x5, #0
+    svc #0
+    tbnz x0, #63, vc_trap
+    cmp x2, #3
+    b.ne vc_trap
+    cmp x3, #34
+    b.ne vc_trap
+    mov x9, #8388608
+    cmp x1, x9
+    b.ne vc_trap
+    mov x10, #123
+    sub x9, x9, #1
+    strb w10, [x0, x9]
+    ldrb w11, [x0, x9]
+    cmp x11, x10
+    b.ne vc_trap
+    mov x8, #215
+    svc #0
+    cbnz x0, vc_trap
+""")
+
     def test_drain_restore_and_unknown_numbers(self):
         self.probe(f"""
     {call("osPid")}

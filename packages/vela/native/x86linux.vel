@@ -158,7 +158,9 @@ fn emit(mut out: u8[], at: u64) -> u64 {
     byName = x86.op(mut out, p, 0x0f84)
     p = x86.op(mut out, byName + 4, 0x83f80d)   // rt_sigaction
     action = x86.op(mut out, p, 0x0f84)
-    p = x86.op(mut out, action + 4, 0x83f838)   // clone
+    p = x86.op(mut out, action + 4, 0x83f809)   // mmap
+    mapping = x86.op(mut out, p, 0x0f84)
+    p = x86.op(mut out, mapping + 4, 0x83f838)   // clone
     ordinary = x86.op(mut out, p, 0x0f85)
     // x86-64 orders child_tid before tls. Both are zero for osFork.
     submit = x86.op(mut out, ordinary + 4, 0x4d87c2) // xchg r10, r8
@@ -167,6 +169,26 @@ fn emit(mut out: u8[], at: u64) -> u64 {
     p = x86.access(mut out, result, 0, 0, 0x89)
     p = x86.sync(mut out, p, false)
     p = x86.op(mut out, p, 0xc3)
+    // Give large anonymous, writable buffers a chance to fault in as
+    // transparent huge pages. Ignore a refused hint and always return
+    // mmap's original result. No change to file maps or small allocations.
+    bind(mut out, mapping, p)
+    p = x86.op(mut out, p, 0x4983fa22) // MAP_PRIVATE | MAP_ANONYMOUS
+    private = x86.op(mut out, p, 0x0f85)
+    bind(mut out, private, submit)
+    p = x86.op(mut out, private + 4, 0x4883fa03) // PROT_READ | PROT_WRITE
+    writable = x86.op(mut out, p, 0x0f85)
+    bind(mut out, writable, submit)
+    p = x86.op(mut out, writable + 4, 0x4881fe00008000) // 8 MiB
+    small = x86.op(mut out, p, 0x0f82)
+    bind(mut out, small, submit)
+    p = x86.op(mut out, small + 4, 0x0f054885c0) // syscall / test rax,rax
+    failed = x86.op(mut out, p, 0x0f88)
+    bind(mut out, failed, result)
+    p = x86.op(mut out, failed + 4, 0x4889c7ba0e000000) // rdi = address, MADV_HUGEPAGE
+    p = x86.op(mut out, p, 0xb81c0000000f05) // madvise(rdi, rsi, edx)
+    p = x86.op(mut out, p, 0x4889f8)
+    p = jump(mut out, p, result)
     bind(mut out, beyond, p)
     bind(mut out, missing, p)
     p = x86.op(mut out, p, 0x48c7c0daffffff) // -ENOSYS

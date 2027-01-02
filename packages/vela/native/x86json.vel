@@ -16,6 +16,7 @@ const numberEnd = 127
 const atom = 128
 const repeated = 129
 const events = 133
+const stringRun = 165
 const textHash = 162
 const fixedLines = 163
 const simple = 134
@@ -29,6 +30,10 @@ fn index(symbols: dict, mut scans: u64[]) {
     lines = symbols["user_9600_json_portableFixedLines"]
     if lines >= 320 && (lines & 3) == 0 && lines / 4 < scans.len - 1 {
         scans[lines / 4] = fixedLines
+    }
+    strings = symbols["user_9600_json_portableStringRun"]
+    if strings >= 320 && (strings & 3) == 0 && strings / 4 < scans.len - 1 {
+        scans[strings / 4] = stringRun
     }
     hash = symbols["user_9600_json_portableHashText"]
     if hash >= 320 && (hash & 3) == 0 && hash / 4 < scans.len - 1 {
@@ -116,7 +121,7 @@ fn hashGroup(mut out: u8[], at: u64, n: u64) -> u64 {
 // block, leaving at most 15 bytes. A digit run may have any length.
 fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = at
-    if kind == hashed || kind == simple {
+    if kind == hashed {
         p = x86.op(mut out, p, 0x4889f24c29d2)     // rdx = rsi - r10
         // At most fifteen ordinary bytes remain. Test each bit of the
         // length once and advance only across bytes actually folded.
@@ -138,7 +143,6 @@ fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = x86.put(mut out, p, 1, loop - p - 1)
         out[empty] = p - empty - 1
     }
-    if kind == simple { return p }
     return x86.op(mut out, p, 0x4889fb)            // value in x0, end already in x1
 }
 
@@ -821,10 +825,10 @@ fn repeatRow(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// R8 points to a nonempty counter. Leave Unicode and invalid escapes
-// unconsumed for the caller. A zero table byte is never a valid escape.
-fn escapedByte(mut out: u8[], at: u64, block: u64, unicode: bool) -> u64 {
-    p = x86.op(mut out, at, 0x488b53f8488d4602) // reload length after reduce
+// Leave invalid escapes and, for the simple reader, Unicode escapes
+// unconsumed. A zero table byte is never a valid single-byte escape.
+fn escapedByte(mut out: u8[], at: u64, block: u64, local: bool, unicode: bool) -> u64 {
+    p = x86.op(mut out, at, 0x488d4602) // never read past the final byte
     short = x86.op(mut out, p, 0x4839d077)
     other = x86.op(mut out, short+1, 0x803c335c75)
     p = x86.op(mut out, other+1, 0x0fb64c3301)
@@ -842,8 +846,12 @@ fn escapedByte(mut out: u8[], at: u64, block: u64, unicode: bool) -> u64 {
     out[other] = p-other-1
     out[unknown] = p-unknown-1
     stop = p
-    p = x86.op(mut out, p, 0x4889fb)
-    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    if local {
+        p = x86.op(mut out, p, 0xc3)
+    } else {
+        p = x86.op(mut out, p, 0x4889fb)
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+    }
     x86control.rel(mut out, table, p)
     for i in 0..256 { out[p+i] = 0 }
     out[p+'n'] = 10
@@ -861,12 +869,173 @@ fn escapedByte(mut out: u8[], at: u64, block: u64, unicode: bool) -> u64 {
     return p+256
 }
 
+// RBX = input, RSI = position, RDX = length, RDI = running hash,
+// R8 = removed count, R11 = multiplier. XMM2..4 hold the three
+// blockMask constants. A local caller keeps these across strings,
+// and gets the hash in RDI and first unconsumed position in RSI.
+fn hashBody(mut out: u8[], at: u64, local: bool, unicode: bool) -> u64 {
+    p = x86.op(mut out, at, 0x488d46104839d0)
+    short = x86.op(mut out, p, 0x0f87)
+    p = blockMask(simple, mut out, short+4)
+    hit = x86.op(mut out, p, 0x0f85)
+    p = hashGroup(mut out, x86.op(mut out, hit+4, 0x4989f2), 16)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x4883c610e9), at)
+    x86control.rel(mut out, hit, p)
+    // A mixed block has at most fifteen ordinary bytes. Count them
+    // down once, including zero on adjacent escapes or an empty string.
+    p = x86.op(mut out, p, 0x0fbcc0)
+    empty = x86.op(mut out, p, 0x85c074)
+    loop = empty+1
+    p = x86.op(mut out, loop, 0x0fb60c33)
+    p = x86.op(mut out, p, 0x4831cf490faffb)
+    p = x86.op(mut out, p, 0x48ffc6ffc875)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[empty] = p-empty-1
+    // A hit always names an in-range byte.
+    special = p
+    p = escapedByte(mut out, p, at, local, unicode)
+    // No spare bytes are required at the end of a string or Blob.
+    x86control.rel(mut out, short, p)
+    tail = p
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x4839d60f83), special)
+    p = x86.op(mut out, p, 0x0fb60c3389c8)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x3c5c0f84), special)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x34023c200f86), special)
+    p = x86.op(mut out, p, 0x4831cf490faffb)
+    return x86control.rel(mut out, x86.op(mut out, p, 0x48ffc6e9), tail)
+}
+
+// A speculative read for a pair of ordinary strings. Return the first
+// special byte or set carry when the last load would cross the document.
+fn plainStop(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488d46104c39e0)
+    tail = x86.op(mut out, p, 0x77)
+    p = blockMask(simple, mut out, tail+1)
+    first = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, first+1, 0x4883c610eb)
+    p = x86.put(mut out, p, 1, at-p-1)
+    out[first] = p-first-1
+    p = x86.op(mut out, p, 0x0fbcc04801c6f8c3)
+    out[tail] = p-tail-1
+    return x86.op(mut out, p, 0xf9c3)
+}
+
+// Advance two independent hash chains until the shorter string ends.
+// Validate both spans and their delimiter before committing either one.
+// On a miss [r8] still holds the first start for the full escape reader.
+fn pairHashes(mut out: u8[], at: u64, scan: u64, mut misses: vector) -> u64 {
+    p = x86control.rel(mut out, x86.op(mut out, at, 0xe8), scan)
+    p = fallback(mut out, p, 0x0f82, mut misses)
+    p = x86.op(mut out, p, 0x488d4604)
+    p = fallback(mut out, p, 0x4c39e00f87, mut misses)
+    p = x86.op(mut out, p, 0x8b043325ffffff00)
+    p = fallback(mut out, p, 0x3d222c22000f85, mut misses) // exact quote, comma, quote
+    p = x86.op(mut out, p, 0x4889f2492b10) // length of the first string
+    p = x86.op(mut out, p, 0x4883c6034989f2) // r10 = second start
+    p = x86control.rel(mut out, x86.op(mut out, p, 0xe8), scan)
+    p = fallback(mut out, p, 0x0f82, mut misses)
+    p = fallback(mut out, p, 0x803c33220f85, mut misses)
+    // Both quotes have checked. Save the end, sum the byte lengths,
+    // then track the shorter length and signed difference separately.
+    p = x86.op(mut out, p, 0x48897424084c29d6)
+    p = x86.op(mut out, p, 0x488d041649014108)
+    p = x86.op(mut out, p, 0x4889d04829f0) // rax = first - second
+    p = x86.op(mut out, p, 0x480f47d6) // rdx = min(first, second)
+    p = x86.op(mut out, p, 0x4c89d64d8b10) // rsi = second, r10 = first
+    p = x86.op(mut out, p, 0x498900) // save difference
+    p = x86.op(mut out, p, 0x4c89ef4c89e9) // independent seeds
+    empty = x86.op(mut out, p, 0x4885d274)
+    loop = empty+1
+    p = x86.op(mut out, loop, 0x420fb604134831c7)
+    p = x86.op(mut out, p, 0x490faffb)
+    p = x86.op(mut out, p, 0x0fb604334831c1)
+    p = x86.op(mut out, p, 0x490fafcb)
+    p = x86.op(mut out, p, 0x49ffc248ffc6)
+    p = x86.op(mut out, p, 0x48ffca75)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[empty] = p-empty-1
+    // Finish a longer first string at R10 or a longer second at RSI.
+    same = x86.op(mut out, p, 0x498b104885d274)
+    second = x86.op(mut out, same+1, 0x78)
+    first = x86.op(mut out, second+1, 0x4c89d6eb)
+    out[second] = first-second
+    p = x86.op(mut out, first+1, 0x48f7da4887cf)
+    out[first] = p-first-1
+    tail = p
+    p = x86.op(mut out, p, 0x0fb604334831c7)
+    p = x86.op(mut out, p, 0x490faffb48ffc6)
+    p = x86.op(mut out, p, 0x48ffca75)
+    p = x86.put(mut out, p, 1, tail-p-1)
+    out[same] = p-same-1
+    p = x86.op(mut out, p, 0x488b742408) // restore second closing quote
+    p = x86.op(mut out, p, 0x4801cf490139)
+    return x86.op(mut out, p, 0x4883c50248ffc6)
+}
+
+// Hash adjacent strings using a single set of constants. RBP holds
+// the number of committed strings. [rsp+8] tracks their end separately
+// from RSI, which can run past a separator or into a malformed token.
+fn strings(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 8, 4)
+    p = x86.op(mut out, p, 0x4889d84c09c0)
+    tagged = x86.op(mut out, p, 0x0f88)
+    small = x86.op(mut out, tagged+4, 0x498378f8020f82)
+    enter = x86.op(mut out, small+4, 0xe9)
+    skip = enter+4
+    plain = flatSkip(mut out, skip)
+    hash = plainStop(mut out, plain)
+    p = hashBody(mut out, hash, true, true)
+    x86control.rel(mut out, enter, p)
+    p = x86.op(mut out, p, 0x55415141544155) // save rbp,r9,r12,r13
+    p = x86.op(mut out, p, 0x31ed5555) // zero count, end and escape scratch
+    p = x86.op(mut out, p, 0x4d89c14989e0) // r9 = scratch, r8 = rsp
+    p = x86.op(mut out, p, 0x49892949896908) // clear both words
+    p = x86.op(mut out, p, 0x4c8b63f84989fd) // r12 = length, r13 = seed
+    p = x86.load(mut out, p, 11, 3)
+    p = repeatByte(mut out, p, 2, 32)
+    p = repeatByte(mut out, p, 3, 2)
+    p = repeatByte(mut out, p, 4, 92)
+    exits = vector()
+    p = fallback(mut out, p, 0x4c39e60f83, mut exits)
+    quote = p
+    p = fallback(mut out, p, 0x803c33220f85, mut exits)
+    // The escape counter starts at the first unquoted byte, so a
+    // single subtraction gives the decoded length at the closing quote.
+    p = x86.op(mut out, p, 0x48ffc6498930)
+    misses = vector()
+    p = pairHashes(mut out, p, plain, mut misses)
+    pair = x86.op(mut out, p, 0xeb)
+    for miss in misses { x86control.rel(mut out, miss, pair+1) }
+    p = x86.op(mut out, pair+1, 0x498b30)
+    p = x86.op(mut out, p, 0x4c89ef4c89e2e8)
+    p = x86control.rel(mut out, p, hash)
+    p = fallback(mut out, p, 0x4c39e60f83, mut exits)
+    p = fallback(mut out, p, 0x803c33220f85, mut exits)
+    p = x86.op(mut out, p, 0x4889f2492b10)
+    p = x86.op(mut out, p, 0x49013949015108)
+    p = x86.op(mut out, p, 0x48ffc548ffc6)
+    out[pair] = p-pair-1
+    p = x86.op(mut out, p, 0x4889742408)
+    p = flatToken(mut out, p, skip, mut exits)
+    p = fallback(mut out, p, 0x3c2c0f85, mut exits)
+    p = flatToken(mut out, x86.op(mut out, p, 0x48ffc6), skip, mut exits)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0xe9), quote)
+    for exit in exits { x86control.rel(mut out, exit, p) }
+    p = x86.op(mut out, p, 0x4889eb585e) // rbx = count, rsi = last end
+    p = x86.op(mut out, p, 0x415d415c41595d)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, small, p)
+    return p
+}
+
 // RBX = input, RSI = offset, RDI = optional seed, XMM2 = optional factor.
 // Preserve all arguments on fallback. Only full unaligned 16-byte loads
 // are allowed. The scalar tail also handles the last byte of a page.
 fn emit(request: u64, mut out: u8[], at: u64) -> u64 {
     kind = request
     if request == textHash { kind = simple }
+    if kind == stringRun { return strings(mut out, at) }
     if kind == flat || kind == flatRows { return flatObject(kind == flatRows, mut out, at) }
     if kind == fixedLines {
         labels = array(3)
@@ -945,8 +1114,16 @@ fn emit(request: u64, mut out: u8[], at: u64) -> u64 {
         p = repeatByte(mut out, p, 3, 2)
         p = repeatByte(mut out, p, 4, '\\')
     }
+    if kind == simple {
+        p = hashBody(mut out, p, false, request == textHash)
+        x86control.rel(mut out, taggedCounter, p)
+        x86control.rel(mut out, emptyCounter, p)
+        x86control.rel(mut out, tagged, p)
+        x86control.rel(mut out, outside, p)
+        return p
+    }
     block = p
-    if kind == hashed || kind == simple { p = x86.op(mut out, p, 0x4989f2) } // r10 = checked block start
+    if kind == hashed { p = x86.op(mut out, p, 0x4989f2) } // r10 = checked block start
     p = x86.op(mut out, p, 0x4889d04829f0)          // remaining length
     short = x86.op(mut out, p, 0x4883f8100f82)
     p = blockMask(kind, mut out, short + 4)
@@ -954,7 +1131,7 @@ fn emit(request: u64, mut out: u8[], at: u64) -> u64 {
     p = hit + 4
     // Fold each ordinary block before advancing the scan. A mixed block
     // goes directly to the prefix reducer without touching its stop byte.
-    if kind == hashed || kind == simple { p = hashGroup(mut out, p, 16) }
+    if kind == hashed { p = hashGroup(mut out, p, 16) }
     p = x86.op(mut out, p, 0x4883c610e9)
     p = x86control.rel(mut out, p, block)
     x86control.rel(mut out, hit, p)
@@ -1007,15 +1184,6 @@ fn emit(request: u64, mut out: u8[], at: u64) -> u64 {
         out[other] = p - other - 1
         p = x86.op(mut out, p, 0x4c89d6)             // rsi = original start
         x86control.rel(mut out, notQuote, p)
-        x86control.rel(mut out, tagged, p)
-        x86control.rel(mut out, outside, p)
-        return p
-    }
-    if kind == simple {
-        p = reduce(kind, mut out, p)
-        p = escapedByte(mut out, p, block, request == textHash)
-        x86control.rel(mut out, taggedCounter, p)
-        x86control.rel(mut out, emptyCounter, p)
         x86control.rel(mut out, tagged, p)
         x86control.rel(mut out, outside, p)
         return p
@@ -1199,7 +1367,7 @@ fn flatSkip(mut out: u8[], at: u64) -> u64 {
     block = single+1
     tail = x86.op(mut out, block, 0x488d46104c39e077)
     p = x86.op(mut out, tail+1, 0xf30f6f0433)
-    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    p = x86.op(mut out, p, 0x660f74c2660fd7c0)
     found = x86.op(mut out, p, 0x35ffff000075)
     p = x86.op(mut out, found+1, 0x4883c610eb)
     p = x86.put(mut out, p, 1, block-p-1)
@@ -1257,7 +1425,7 @@ fn flatObject(batch: bool, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x415141544155) // save r9,r12,r13
     p = x86.op(mut out, p, 0x4c8b63f84989fd)
     p = x86.load(mut out, p, 11, 3)
-    p = repeatByte(mut out, p, 1, 32)
+    p = repeatByte(mut out, p, 2, 32)
     misses = vector()
     if batch {
         // Six running totals plus the last committed end and row count.

@@ -526,6 +526,33 @@ fn portableHashText(doc: string, start: u64, seed: u64, factor: u64, mut removed
     return Scanned(h, i)
 }
 
+// Read consecutive string values starting at the first opening quote.
+// Stop just after the last complete token, leaving its separator to the
+// caller. The two output words hold the hash sum and decoded byte count.
+// A short buffer is untouched. An empty prefix has count and end zero.
+fn portableStringRun(s: string, start: u64, seed: u64, factor: u64, mut scratch: u64[]) -> Scanned {
+    if scratch.len < 2 { return Scanned(0, 0) }
+    scratch[0] = 0
+    scratch[1] = 0
+    removed = array(1)
+    count = 0
+    end = 0
+    i = start
+    while i < s.len && s[i] == '"' {
+        removed[0] = 0
+        token = portableHashText(s, i+1, seed, factor, mut removed)
+        if token.end >= s.len || s[token.end] != '"' { break }
+        scratch[0] = scratch[0] + token.value
+        scratch[1] = scratch[1] + token.end - i - 1 - removed[0]
+        count = count + 1
+        end = token.end + 1
+        i = skip(s, end)
+        if i >= s.len || s[i] != ',' { break }
+        i = skip(s, i+1)
+    }
+    return Scanned(count, end)
+}
+
 // Append every consecutive decimal digit, wrapping modulo 2^64. Callers
 // check leading zeroes, sign and overflow according to the surrounding
 // grammar. A coefficient with at most 19 digits always fits.
@@ -1208,6 +1235,130 @@ fn portableFlatRows(s: string, start: u64, seed: u64, factor: u64, mut scratch: 
     return Scanned(rows, end)
 }
 
+// A member can hold one array of numbers or one array of strings. Keep
+// its count, sum and decoded length private until the closing bracket.
+// No array can consume a nested container or publish a partial prefix.
+fn memberArray(s: string, start: u64, seed: u64, factor: u64, mut scratch: u64[]) -> u64 {
+    i = skip(s, start + 1)
+    if i >= s.len { return 0 }
+    if s[i] == ']' { return i + 1 }
+    quoted = s[i] == '"'
+    count = 0
+    sum = 0
+    length = 0
+    while i < s.len {
+        if quoted {
+            if s[i] != '"' { return 0 }
+            scratch[0] = 0
+            value = portableHashText(s, i + 1, seed, factor, mut scratch)
+            if value.end >= s.len || s[value.end] != '"' { return 0 }
+            length = length + value.end - i - 1 - scratch[0]
+            sum = sum + value.value
+            i = value.end + 1
+        } else {
+            sign = 0
+            if s[i] == '-' {
+                sign = 1 << 63
+                i = i + 1
+            }
+            n = portableNumber(s, i)
+            if n.end == 0 || n.value >= 0x7ff0000000000000 { return 0 }
+            sum = sum + (sign | n.value)
+            i = n.end
+        }
+        count = count + 1
+        i = skip(s, i)
+        if i >= s.len { return 0 }
+        if s[i] == ']' {
+            if quoted {
+                scratch[3] = scratch[3] + count
+                scratch[9] = scratch[9] + length
+                scratch[11] = scratch[11] + sum
+            } else {
+                scratch[4] = scratch[4] + count
+                scratch[12] = scratch[12] + sum
+            }
+            return i + 1
+        }
+        if s[i] != ',' { return 0 }
+        i = skip(s, i + 1)
+    }
+    return 0
+}
+
+// Summarize consecutive members starting exactly at a quoted key. Accept
+// strings, literals, finite numbers, empty objects and flat arrays of
+// strings or numbers. The caller allows one more level of nesting, checks
+// the separator and resumes at an unsupported value's key. Only complete
+// pairs contribute, even when a later key or value is malformed.
+//
+// Return the pair count and the byte just after the last value. The first
+// 13 words hold counts (objects, arrays, keys, strings, numbers, true,
+// false, null), decoded lengths and hash sums (keys then strings in each
+// pair) and the sum of binary64 bits. Short buffers are left untouched.
+fn portableMembers(s: string, start: u64, seed: u64, factor: u64, mut scratch: u64[]) -> Scanned {
+    if scratch.len < 13 { return Scanned(0, 0) }
+    for j in 0..13 { scratch[j] = 0 }
+    // Use the object slot as the escape counter until the final store.
+    objects = 0
+    end = 0
+    i = start
+    while i < s.len && s[i] == '"' {
+        scratch[0] = 0
+        key = portableHashText(s, i + 1, seed, factor, mut scratch)
+        if key.end >= s.len || s[key.end] != '"' { break }
+        length = key.end - i - 1 - scratch[0]
+        i = skip(s, key.end + 1)
+        if i >= s.len || s[i] != ':' { break }
+        i = skip(s, i + 1)
+        if i >= s.len { break }
+        tag = s[i]
+        if tag == '"' {
+            scratch[0] = 0
+            value = portableHashText(s, i + 1, seed, factor, mut scratch)
+            if value.end >= s.len || s[value.end] != '"' { break }
+            scratch[3] = scratch[3] + 1
+            scratch[9] = scratch[9] + value.end - i - 1 - scratch[0]
+            scratch[11] = scratch[11] + value.value
+            i = value.end + 1
+        } else if tag == 't' || tag == 'f' || tag == 'n' {
+            i = portableAtom(s, i, tag)
+            if i == 0 { break }
+            if tag == 't' { scratch[5] = scratch[5] + 1 }
+            else if tag == 'f' { scratch[6] = scratch[6] + 1 }
+            else { scratch[7] = scratch[7] + 1 }
+        } else if tag == '[' {
+            i = memberArray(s, i, seed, factor, mut scratch)
+            if i == 0 { break }
+            scratch[1] = scratch[1] + 1
+        } else if tag == '{' {
+            if i + 1 >= s.len || s[i + 1] != '}' { break }
+            objects = objects + 1
+            i = i + 2
+        } else {
+            sign = 0
+            if tag == '-' {
+                sign = 1 << 63
+                i = i + 1
+            }
+            n = portableNumber(s, i)
+            if n.end == 0 || n.value >= 0x7ff0000000000000 { break }
+            i = n.end
+            scratch[4] = scratch[4] + 1
+            scratch[12] = scratch[12] + (sign | n.value)
+        }
+        scratch[2] = scratch[2] + 1
+        scratch[8] = scratch[8] + length
+        scratch[10] = scratch[10] + key.value
+        end = i
+        i = skip(s, end)
+        if i >= s.len || s[i] != ',' { break }
+        i = skip(s, i + 1)
+    }
+    scratch[0] = objects
+    return Scanned(scratch[2], end)
+}
+
 // Decode for hashSpans. Its kernel may be linked without the one that serves
 // portableUnescape, so it calls the body of this function instead.
 fn hashDecode(doc: string, start: u64, end: u64, mut out: u8[], at: u64) -> u64 {
@@ -1628,6 +1779,33 @@ fn portableFixedLines(data: u8[], start: u64, mut values: u64[]) -> Scanned {
         if !token.ok { break }
         n = portableBinary(token.value, 0)
         if n.end != stop - i { break }
+        values[used] = sign | n.value
+        used = used + 1
+        end = stop + 1
+        i = end
+    }
+    return Scanned(used, end)
+}
+
+// Read a prefix of LF-terminated finite JSON numbers, including
+// exponents and long fractions. As with portableFixedLines, the caller
+// can resume at the first uncommitted byte with its full reader.
+fn portableDecimalLines(data: u8[], start: u64, mut values: u64[]) -> Scanned {
+    used = 0
+    end = 0
+    i = start
+    while i < data.len && used < values.len {
+        sign = 0
+        if data[i] == '-' {
+            sign = 1 << 63
+            i = i + 1
+        }
+        stop = scan.findByte(data, i, 10)
+        if stop == i || stop == data.len { break }
+        token = scan.asText(view(data, i, stop - i))
+        if !token.ok { break }
+        n = portableNumber(token.value, 0)
+        if n.end != stop - i || n.value >= 0x7ff0000000000000 { break }
         values[used] = sign | n.value
         used = used + 1
         end = stop + 1

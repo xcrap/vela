@@ -1,10 +1,12 @@
-// Public: index emit
+// Public: index emit local
 // Only the reserved standard JSON reader has these managed entry points.
 import x86
 import x86control
 import x86json
 
 const number = 157
+const lines = 158
+const leaf = 159
 const numbers = 160
 
 fn mark(address: u64, kind: u64, mut scans: u64[]) {
@@ -16,6 +18,7 @@ fn mark(address: u64, kind: u64, mut scans: u64[]) {
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
     mark(symbols["user_9600_json_portableNumber"], number, mut scans)
+    mark(symbols["user_9600_json_portableDecimalLines"], lines, mut scans)
     mark(symbols["user_9600_json_portableNumbers"], numbers, mut scans)
 }
 
@@ -66,13 +69,13 @@ fn miss(mut out: u8[], at: u64, code: u64, mut misses: vector) -> u64 {
 }
 
 fn finish(kind: u64, mut out: u8[], at: u64) -> u64 {
-    if kind == numbers { return x86.op(mut out, at, 0xc3) }
+    if kind != number { return x86.op(mut out, at, 0xc3) }
     return x86.op(mut out, at, 0x41ffa7f0000000)
 }
 
 // RDI holds the coefficient, R8D the decimal exponent, R10 the end.
 // Preserve RBX and RSI up to the last guard for the ordinary reader.
-fn convert(kind: u64, mut out: u8[], at: u64, mut misses: vector) -> u64 {
+fn convert(kind: u64, mut out: u8[], at: u64, mut misses: vector, mut targets: u64[]) -> u64 {
     scaled = x86.op(mut out, at, 0x4585c075)
     large = x86.op(mut out, scaled + 1, 0x4885ff78)
     p = x86.op(mut out, large + 1, 0x660fefc0)
@@ -103,6 +106,7 @@ fn convert(kind: u64, mut out: u8[], at: u64, mut misses: vector) -> u64 {
     p = x86.op(mut out, p, 0x25ff070000)
     close = x86.op(mut out, p, 0x83f8050f86)
     round = close + 4
+    targets[0] = round
     p = x86.op(mut out, round, 0x48c1ea0b4883d200) // shift before rounding to keep carry
     p = x86.op(mut out, p, 0x49c1e0344c01c2)       // carry into exponent
     ready = x86.op(mut out, p, 0xeb)
@@ -110,6 +114,7 @@ fn convert(kind: u64, mut out: u8[], at: u64, mut misses: vector) -> u64 {
     p = x86.op(mut out, ready + 1, 0x31d2)
     out[ready] = p - ready - 1
     p = x86.op(mut out, p, 0x4889d34c89d6)         // result and cursor
+    targets[1] = p
     p = finish(kind, mut out, p)
     x86control.rel(mut out, close, p)
     p = refine(mut out, p, round, mut misses)
@@ -126,6 +131,7 @@ fn convert(kind: u64, mut out: u8[], at: u64, mut misses: vector) -> u64 {
     p = x86.op(mut out, p, 0xe9)
     p = x86control.rel(mut out, p, round)
     x86control.rel(mut out, table, p)
+    targets[2] = p
     return powers(mut out, p)
 }
 
@@ -182,21 +188,300 @@ fn exponent(mut out: u8[], at: u64, mut misses: vector) -> u64 {
     return x86.op(mut out, p, 0x410fafcb4101c8)    // q += exp * sign
 }
 
-// When the whole part is zero, leading fractional zeroes do not
-// consume coefficient bits. A long decimal is still safe if all
-// digits before the last 19 are zero. Bound this extra scan.
-fn fractionWidth(mut out: u8[], at: u64, mut misses: vector) -> u64 {
-    narrow = x86.op(mut out, at, 0x4883f81476)
-    p = miss(mut out, narrow + 1, 0x4883f8400f87, mut misses)
-    p = miss(mut out, p, 0x803c33300f85, mut misses)
-    p = x86.op(mut out, p, 0x488d4e02498d42ed)    // [start+2, cursor-19)
+// Compare sixteen digits at a time with the binary remainder.
+// For a short final group, load the last sixteen bytes ending at
+// the decimal suffix. The preceding 19 digits guarantee this span
+// exists. Shuffle away earlier bytes and zero-pad on the right.
+fn packedBlocks(mut out: u8[], at: u64, tied: u64, upper: u64, lower: u64) -> u64 {
+    table = x86.op(mut out, at, 0x488d35)
+    loop = table+4
+    p = x86.op(mut out, loop, 0x488d57104c29da)
+    full = x86.op(mut out, p, 0x76)               // cut+16 <= end
+    p = x86.op(mut out, full+1, 0xc4a17a6f441bf0)
+    p = x86.op(mut out, p, 0xc5f9f806)
+    p = x86.op(mut out, p, 0xc4e27900441650)
+    grouped = x86.op(mut out, p, 0xeb)
+    out[full] = grouped-full
+    p = x86.op(mut out, grouped+1, 0xc5fa6f043b)
+    p = x86.op(mut out, p, 0xc5f9f806)
+    out[grouped] = p-grouped-1
+    p = x86.op(mut out, p, 0xc4e279044610) // decimal pairs
+    p = x86.op(mut out, p, 0xc5f9f54620)
+    p = x86.op(mut out, p, 0xc5f96bc0)
+    p = x86.op(mut out, p, 0xc5f9f54630)   // groups of eight
+    p = x86.op(mut out, p, 0xc5f97ec1)
+    p = x86.op(mut out, p, 0xc4e37916c201)
+    p = x86.op(mut out, p, 0x4869c900e1f505)
+    p = x86.op(mut out, p, 0x4801d148f76640) // rdx:rax = remainder * 10^16
+    p = x86.op(mut out, p, 0x4839d10f82)
+    p = x86control.rel(mut out, p, lower)
+    p = x86.op(mut out, p, 0x0f87)
+    p = x86control.rel(mut out, p, upper)
+    p = x86.op(mut out, p, 0x4883c7104c39df72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, tied)
+    x86control.rel(mut out, table, p)
+    for k in 0..4 {
+        value = 0x30303030
+        if k == 1 { value = 0x010a010a }
+        if k == 2 { value = 0x00010064 }
+        if k == 3 { value = 0x00012710 }
+        for i in 0..4 { p = x86.put(mut out, p, 4, value) }
+    }
+    p = x86.put(mut out, p, 8, 10000000000000000)
+    for i in 0..16 {
+        out[p+8+i] = i
+        out[p+24+i] = 128
+    }
+    return p+40
+}
+
+// A denominator of 2^64..2^80 leaves up to 16 fractional bits
+// in the high word. Each decimal digit multiplies the remainder
+// by five and removes one denominator bit. It stays odd, so a
+// matching input that runs out here must lie below the midpoint.
+fn wideFraction(mut out: u8[], at: u64, normal: u64, upper: u64, lower: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4989d349d3eb) // r11 = high >> (shift-64)
+    p = x86.op(mut out, p, 0x4c39df0f82)
+    p = x86control.rel(mut out, p, lower)
+    p = x86.op(mut out, p, 0x0f87)
+    p = x86control.rel(mut out, p, upper)
+    p = x86.op(mut out, p, 0x49d3e34c29da)
+    p = x86.op(mut out, p, 0x66480f7ec7)
+    p = x86.op(mut out, p, 0x66490f7ecb)
     loop = p
-    done = x86.op(mut out, p, 0x4839c173)
-    p = miss(mut out, done + 1, 0x803c0b300f85, mut misses)
-    p = x86.op(mut out, p, 0x48ffc1eb)
-    p = x86.put(mut out, p, 1, loop - p - 1)
-    out[done] = p - done - 1
-    out[narrow] = p - narrow - 1
+    p = x86.op(mut out, p, 0x83f9400f84)
+    p = x86control.rel(mut out, p, normal)
+    p = x86.op(mut out, p, 0x486bf205)
+    p = x86.op(mut out, p, 0xba0500000048f7e2)
+    p = x86.op(mut out, p, 0x4801f2ffc9)
+    p = x86.op(mut out, p, 0x4889d648d3ee)
+    p = x86.op(mut out, p, 0x83c6304038343b)
+    p = x86.op(mut out, p, 0x0f82)
+    p = x86control.rel(mut out, p, lower)
+    p = x86.op(mut out, p, 0x0f87)
+    p = x86control.rel(mut out, p, upper)
+    p = x86.op(mut out, p, 0x48ffc74c39df0f84)
+    p = x86control.rel(mut out, p, lower)
+    p = x86.op(mut out, p, 0x83ee3048d3e6)
+    p = x86.op(mut out, p, 0x4829f2eb)
+    return x86.put(mut out, p, 1, loop-p-1)
+}
+
+// The midpoint after the lower binary64 value, scaled by 10^k,
+// is (2*m+1)*5^k / 2^shift. Here m is its 53-bit significand,
+// k = -q and shift = 1076 - biasedExponent - k. A 128-bit product
+// gives the integral part and fractional remainder exactly.
+fn midpoint(mut out: u8[], at: u64, targets: u64[], mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x41f7db)
+    p = miss(mut out, p, 0x4183fb1f0f87, mut misses) // 0 <= k <= 31
+    p = x86.op(mut out, p, 0xb933040000)
+    p = x86.op(mut out, p, 0x4429c14429d9)        // shift in ecx
+    p = x86.op(mut out, p, 0x8d41ff)
+    p = miss(mut out, p, 0x83f84f0f87, mut misses) // 1..80
+    p = x86.op(mut out, p, 0x48c1ea0b49c1e034)
+    p = x86.op(mut out, p, 0x4901d0)              // r8 = lower bits
+    p = x86.op(mut out, p, 0x488d441201)          // 2*m+1
+    table = x86.op(mut out, p, 0x488d15)
+    // 5^27 fits in one word. Fold at most four factors of five
+    // into the 54-bit odd significand before the full multiply.
+    small = x86.op(mut out, table+4, 0x4183fb1b76)
+    p = x86.op(mut out, small+1, 0x4183eb1b)
+    p = x86.op(mut out, p, 0x4a0faf04da)
+    p = x86.op(mut out, p, 0x41bb1b000000)
+    out[small] = p-small-1
+    p = x86.op(mut out, p, 0x4af724da)     // mul [rdx+r11*8]
+    wide = x86.op(mut out, p, 0x83f9400f83)
+    p = x86.op(mut out, wide+4, 0x4989c3490fadd3)     // shrd r11,rdx,cl
+    p = x86.op(mut out, p, 0x4c39df)
+    lower = x86.op(mut out, p, 0x0f82)
+    upper = x86.op(mut out, lower+4, 0x0f87)
+    // Scale the fraction to a denominator of 2^64. Each multiply
+    // produces the next digit in RDX and the new remainder in RAX.
+    p = x86.op(mut out, upper+4, 0xf7d948d3e0)
+    p = x86.op(mut out, p, 0x66480f7ec7)          // rdi = cut
+    p = x86.op(mut out, p, 0x66490f7ecb)          // r11 = end
+    normal = p
+    p = x86.op(mut out, p, 0x4180bf1802000002)
+    packed = x86.op(mut out, p, 0x0f83)
+    loop = packed+4
+    p = loop
+    p = x86.op(mut out, p, 0xb90a00000048f7e1)
+    p = x86.op(mut out, p, 0x0fb60c3b83e930)
+    less = x86.op(mut out, p, 0x39d172)
+    greater = x86.op(mut out, less+1, 0x77)
+    p = x86.op(mut out, greater+1, 0x48ffc74c39df72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    tied = p
+    remains = x86.op(mut out, p, 0x4885c075)
+    p = x86.op(mut out, remains+1, 0x4489c083e001)
+    equal = x86.op(mut out, p, 0x4901c0eb)        // ties to even
+    x86control.rel(mut out, upper, equal+1)
+    out[greater] = equal-greater
+    p = x86.op(mut out, equal+1, 0x49ffc0)
+    out[equal] = p-equal-1
+    out[less] = p-less-1
+    out[remains] = p-remains-1
+    x86control.rel(mut out, lower, p)
+    result = p
+    p = x86.op(mut out, p, 0x4c89c34c89d6e9)
+    p = x86control.rel(mut out, p, targets[1])
+    x86control.rel(mut out, packed, p)
+    p = packedBlocks(mut out, p, tied, equal+1, result)
+    x86control.rel(mut out, wide, p)
+    p = wideFraction(mut out, p, normal, equal+1, result)
+    x86control.rel(mut out, table, p)
+    power = 1
+    for i in 0..28 {
+        p = x86.put(mut out, p, 8, power)
+        power = power * 5
+    }
+    return p
+}
+
+// A nonempty suffix after 19 significant digits contributes less
+// than (2^64 + 5) / 10^18 < 19 units to the normalized high word.
+// Together with the multiplier bound this gives an interval of 24.
+// Keep the original coefficient and q for an exact comparison.
+fn longProduct(mut out: u8[], at: u64, targets: u64[], mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x418d8056010000)
+    p = miss(mut out, p, 0x3d8a0200000f87, mut misses)
+    table = x86.op(mut out, p, 0x4c8d1d)
+    p = x86control.rel(mut out, table, targets[2])
+    p = x86.op(mut out, p, 0xc1e0044901c34150)
+    p = x86.op(mut out, p, 0x480fbdcf)
+    p = x86.op(mut out, p, 0x450fbf43084101c8)
+    p = x86.op(mut out, p, 0x83f13f4889f8)
+    p = x86.op(mut out, p, 0x48d3e049f723) // mul [r11]
+    p = x86.op(mut out, p, 0x4889d148c1e93f)
+    p = x86.op(mut out, p, 0x4101c883f101)
+    p = x86.op(mut out, p, 0x48d3e2415b)     // r11 = q
+    p = x86.op(mut out, p, 0x4181f8fd070000)
+    p = miss(mut out, p, 0x0f87, mut misses)
+    p = x86.op(mut out, p, 0x8d8218fcffff) // (high - 1000) & 2047
+    p = x86.op(mut out, p, 0x25ff070000)
+    p = x86.op(mut out, p, 0x83f8180f87)
+    p = x86control.rel(mut out, p, targets[0])
+    return midpoint(mut out, p, targets, mut misses)
+}
+
+// The signed byte range [-128,-119] after adding 80 identifies
+// exactly the decimal digits. Stop at the first other byte.
+fn tailEnd(mut out: u8[], at: u64) -> u64 {
+    table = x86.op(mut out, at, 0x488d0d)
+    loop = table+4
+    p = x86.op(mut out, loop, 0x498d4210)
+    short = x86.op(mut out, p, 0x4839d077)
+    p = x86.op(mut out, short+1, 0xf3420f6f0413)
+    p = x86.op(mut out, p, 0xf30f6f09660ffcc1)
+    p = x86.op(mut out, p, 0xf30f6f4910)
+    p = x86.op(mut out, p, 0x660f64c1660fd7c0)
+    partial = x86.op(mut out, p, 0x85c075)
+    p = x86.op(mut out, partial+1, 0x4983c210eb)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[partial] = p-partial-1
+    done = x86.op(mut out, p, 0x0fbcc04901c2eb)
+    x86control.rel(mut out, table, done+1)
+    p = done+1
+    for i in 0..2 { p = x86.put(mut out, p, 8, 0x5050505050505050) }
+    for i in 0..2 { p = x86.put(mut out, p, 8, 0x8989898989898989) }
+    out[short] = p-short-1
+    scalar = p
+    end = x86.op(mut out, p, 0x4939d273)
+    p = x86.op(mut out, end+1, 0x420fb6041383e830)
+    other = x86.op(mut out, p, 0x83f80977)
+    p = x86.op(mut out, other+1, 0x49ffc2eb)
+    p = x86.put(mut out, p, 1, scalar-p-1)
+    out[other] = p-other-1
+    out[end] = p-end-1
+    out[done] = p-done-1
+    return p
+}
+
+// RDI contains a validated prefix, R11 the fractional start. Keep at
+// most 19 significant digits even with leading zeroes, then validate
+// the entire suffix before deciding whether its value is needed.
+fn longFraction(mut out: u8[], at: u64, short: u64, targets: u64[], mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4c89d04829f0)
+    // A wide whole part can leave room for fewer than 16 digits.
+    // Rebuild the first 19 from the validated span, skipping the dot.
+    fits = x86.op(mut out, p, 0x4883f81476)
+    p = x86.op(mut out, fits+1, 0x4989f231ff)
+    p = x86.op(mut out, p, 0x488d4e14)
+    rebuild = p
+    p = x86.op(mut out, p, 0x420fb6041383e830)
+    dot = x86.op(mut out, p, 0x83f80977)
+    p = x86.op(mut out, dot+1, 0x488d3cbf488d3c78)
+    out[dot] = p-dot-1
+    p = x86.op(mut out, p, 0x49ffc24939ca72)
+    p = x86.put(mut out, p, 1, rebuild-p-1)
+    out[fits] = p-fits-1
+    p = x86.op(mut out, p, 0x49b8)
+    p = x86.put(mut out, p, 8, 1000000000000000000)
+    loop = p
+    done = x86.op(mut out, p, 0x4939d273)
+    p = x86.op(mut out, done+1, 0x420fb6041383e830)
+    other = x86.op(mut out, p, 0x83f80977)
+    tail = x86.op(mut out, other+1, 0x4c39c773)
+    p = x86.op(mut out, tail+1, 0x488d3cbf488d3c78)
+    p = x86.op(mut out, p, 0x49ffc24c89d0)
+    p = x86.op(mut out, p, 0x4829f04883f84072)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = miss(mut out, p, 0xe9, mut misses)
+    out[done] = p-done-1
+    out[other] = p-other-1
+    p = x86.op(mut out, p, 0x4d29d34589d8e9)
+    p = x86control.rel(mut out, p, short)
+    out[tail] = p-tail-1
+    p = x86.op(mut out, p, 0x4d29d34589d8)
+    p = x86.op(mut out, p, 0x4d89d3) // r11 = first omitted digit
+    p = tailEnd(mut out, p)
+    // Keep both bounds of the tail across exponent parsing.
+    p = x86.op(mut out, p, 0x66490f6ec3)
+    p = x86.op(mut out, p, 0x66490f6eca)
+    last = x86.op(mut out, p, 0x4939d20f83)
+    p = x86.op(mut out, last + 4, 0x428a04130c20)
+    plain = x86.op(mut out, p, 0x3c650f85)
+    p = exponent(mut out, plain + 4, mut misses)
+    x86control.rel(mut out, last, p)
+    x86control.rel(mut out, plain, p)
+    return longProduct(mut out, p, targets, mut misses)
+}
+
+// Read LF-terminated lines with the same converter as a JSON list.
+// R13 is the input, R12 the destination, R9 the committed count,
+// RBP the sign and R14 the end of the last complete line.
+fn decimalLines(mut out: u8[], at: u64, mut labels: u64[]) -> u64 {
+    p = x86.op(mut out, at, 0x4889d84809f8)
+    labels[0] = x86.op(mut out, p, 0x0f88)
+    labels[1] = x86.op(mut out, labels[0]+4, 0x48837ff8000f84)
+    p = x86.op(mut out, labels[1]+4, 0x55415141544155)
+    p = x86.op(mut out, p, 0x41564989dd4989fc)
+    p = x86.op(mut out, p, 0x4531c94531f656)
+    exits = vector()
+    next = p
+    p = miss(mut out, p, 0x493b75f80f83, mut exits)
+    p = x86.op(mut out, p, 0x31ed41807c35002d)
+    p = x86.op(mut out, p, 0x400f94c54801ee)
+    p = x86.op(mut out, p, 0x48c1e53f)
+    read = x86.op(mut out, p, 0x4c89ebe8)
+    p = miss(mut out, read+4, 0x4885f60f84, mut exits)
+    p = miss(mut out, p, 0x493b75f80f83, mut exits)
+    p = miss(mut out, p, 0x41807c35000a0f85, mut exits)
+    p = x86.op(mut out, p, 0x4889d848c1e834)
+    p = miss(mut out, p, 0x3dff0700000f83, mut exits)
+    p = x86.op(mut out, p, 0x4809eb4b891ccc)
+    p = x86.op(mut out, p, 0x48ffc64989f6)
+    p = x86.op(mut out, p, 0x49ffc14d3b4c24f8)
+    p = x86.op(mut out, p, 0x0f82)
+    p = x86control.rel(mut out, p, next)
+    for exit in exits { x86control.rel(mut out, exit, p) }
+    p = x86.op(mut out, p, 0x594c89cb)
+    p = x86.op(mut out, p, 0x4c89f6415e415d)
+    p = x86.op(mut out, p, 0x415c41595d)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, read, p)
     return p
 }
 
@@ -207,6 +492,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     labels = array(3)
     p = at
     if kind == numbers { p = x86json.numberList(mut out, p, mut labels) }
+    else if kind == lines { p = decimalLines(mut out, p, mut labels) }
     else { p = miss(mut out, p, 0x4885db0f88, mut misses) }
     p = x86.op(mut out, p, 0x488b53f8)
     p = miss(mut out, p, 0x4839d60f83, mut misses)
@@ -220,8 +506,15 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     point = x86.op(mut out, last + 4, 0x42803c132e0f84)
     p = x86json.packedWhole(mut out, point + 4)
     marks = vector()
+    longer = 0
+    wide = 0
     for part in 0..2 {
-        if part == 1 { p = x86json.packedFraction(mut out, p) }
+        if part == 1 {
+            p = x86json.packedFraction(mut out, p)
+            p = x86.op(mut out, p, 0x498d4310)
+            longer = x86.op(mut out, p, 0x4939c20f83)
+            p = longer + 4
+        }
         loop = p
         done = x86.op(mut out, p, 0x4939d273)
         p = x86.op(mut out, done + 1, 0x420fb60413)
@@ -244,11 +537,13 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
             push(mut marks, other)
         } else {
             p = x86.op(mut out, p, 0x4c89d04829f0)
-            p = fractionWidth(mut out, p, mut misses)
+            wide = x86.op(mut out, p, 0x4883f8140f87)
+            p = wide+4
             p = miss(mut out, p, 0x4d29d30f84, mut misses)
             p = x86.op(mut out, p, 0x4589d8)      // q = -places
         }
     }
+    short = p
     for mark in marks { x86control.rel(mut out, mark, p) }
     end = x86.op(mut out, p, 0x4939d20f83)
     p = x86.op(mut out, end + 4, 0x428a04130c20)
@@ -256,11 +551,27 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = exponent(mut out, other + 4, mut misses)
     x86control.rel(mut out, end, p)
     x86control.rel(mut out, other, p)
-    p = convert(kind, mut out, p, mut misses)
+    targets = array(3)
+    p = convert(kind, mut out, p, mut misses, mut targets)
+    x86control.rel(mut out, longer, p)
+    x86control.rel(mut out, wide, p)
+    p = longFraction(mut out, p, short, targets, mut misses)
     for branch in misses { x86control.rel(mut out, branch, p) }
+    if kind == lines {
+        p = x86.op(mut out, p, 0x31f6c3)
+        x86control.rel(mut out, labels[0], p)
+        x86control.rel(mut out, labels[1], p)
+    }
+    if kind == leaf { return x86.op(mut out, p, 0x31f6c3) }
     if kind == numbers {
         p = x86.op(mut out, p, 0x31f6c3)
         return x86json.listFallback(mut out, p, labels)
     }
     return p
+}
+
+// Parse an unsigned magnitude at RBX + RSI in a native subroutine.
+// Return the bits in RBX and the end in RSI, or zero RSI on a miss.
+fn local(mut out: u8[], at: u64) -> u64 {
+    return emit(leaf, mut out, at)
 }

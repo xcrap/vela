@@ -31,7 +31,37 @@ fn walk(s: string, mut stats: u64[]) {
     i = json.skip(s, 0)
     while i < s.len {
         tag = s[i]
-        if tag == '"' {
+        // A batch can include one more level of containers. Leave
+        // deeper values to the stack and always check the final separator.
+        end = 0
+        if key && depth < frames.len {
+            members = json.portableMembers(s, i, offsetBasis, prime, mut values)
+            end = members.end
+        }
+        if end != 0 {
+            objects = objects + values[0]
+            arrays = arrays + values[1]
+            keys = keys + values[2]
+            strings = strings + values[3]
+            numbers = numbers + values[4]
+            trues = trues + values[5]
+            falses = falses + values[6]
+            nulls = nulls + values[7]
+            keyBytes = keyBytes + values[8]
+            stringBytes = stringBytes + values[9]
+            keyHash = keyHash + values[10]
+            stringHash = stringHash + values[11]
+            numberBits = numberBits + values[12]
+            i = end
+            key = false
+        } else if tag == '"' && close == ']' {
+            group = json.portableStringRun(s, i, offsetBasis, prime, mut values)
+            if group.end == 0 { fail("invalid string") }
+            strings = strings + group.value
+            stringHash = stringHash + values[0]
+            stringBytes = stringBytes + values[1]
+            i = group.end
+        } else if tag == '"' {
             start = i + 1
             removed[0] = 0
             run = json.portableHashText(s, start, offsetBasis, prime, mut removed)

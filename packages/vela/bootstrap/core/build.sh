@@ -112,7 +112,7 @@ build_linker() {
     modules="assembler elf layout encode expand a64args a64mem a64simd"
     if [ "$target" = x86_64 ]; then
         entry=x86link
-        modules="$modules x86 x86control x86integer x86memory x86float x86fixed x86linux x86scan x86decimal x86varint x86bytes x86sort x86hex x86json x86quote x86compact x86writer x86validate x86parsefloat x86unicode x86text x86row x86choose x86period x86indexed x86loop x86fill x86reuse x86arena x86append x86drain"
+        modules="$modules x86 x86control x86integer x86memory x86float x86fixed x86linux x86scan x86decimal x86varint x86bytes x86sort x86hex x86json x86quote x86compact x86writer x86validate x86parsefloat x86members x86unicode x86text x86row x86choose x86period x86indexed x86loop x86fill x86reuse x86arena x86append x86drain"
     fi
     set -- "$1" "$native/$entry.vel" "$2" linker
     for module in $modules; do

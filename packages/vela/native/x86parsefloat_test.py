@@ -34,7 +34,22 @@ fn main() {
 """
 
 
+def midpoints():
+    # Exact binary64 halfway values and one decimal unit on either side.
+    # Include both parities, a carry, 64/65-bit denominators and every
+    # position at which the last packed block can end.
+    for shift in (24, 53, 54, 74, 91, 92, 93, 94, 95, 96):
+        for mantissa in (1 << 52, (1 << 52) + 1, (1 << 53) - 1):
+            for padding in range(17):
+                midpoint = (2 * mantissa + 1) * 5**shift * 10**padding
+                for delta in (-1, 0, 1):
+                    digits = str(midpoint + delta)
+                    q = len(digits) - 1 - shift - padding
+                    yield f"{digits[0]}.{digits[1:]}e{q:+}"
+
+
 def valid():
+    yield from midpoints()
     yield from ("0", "0e+99999", "1.25E-03", "1.25e000007", "1.0", "1e-999999",
                 "9" * 19, "9" * 20, "9" * 1300 + "e-1200", "1e" + "9" * 300,
                 "0." + "0" * 800 + "1e800", "1.7976931348623157e308",
@@ -59,6 +74,10 @@ def valid():
         for n in (1, 2, 5, 22250738585072014, 9999999999999999999):
             yield f"{n}e{q}"
     rng = random.Random(632)
+    for whole in range(1, 20):
+        for places in (1, 15, 16, 17, 18, 19, 20, 33, 75):
+            digits = str(rng.randrange(10**(whole + places - 1), 10**(whole + places)))
+            yield f"{digits[:whole]}.{digits[whole:]}e{rng.randrange(-340, 310):+}"
     for q in range(-344, 311):
         yield f"1E{q:+}"
         for _ in range(4):
@@ -84,6 +103,52 @@ class JsonNumbers(NativeCase):
             factor = (high << 64) | (low & ~65535)
             self.assertLessEqual(factor * b, a, q)
             self.assertLess(a, (factor + (1 << 18)) * b, q)
+
+    def test_decimal_lines(self):
+        src = self.base / "lines.vel"
+        src.write_text("""
+import json
+
+fn probe(data: u8[], start: u64, n: u64) {
+    values = array(n)
+    for i in 0..n { values[i] = ~i }
+    run = json.portableDecimalLines(data, start, mut values)
+    print(run.value)
+    print(run.end)
+    for value in values { print(value) }
+}
+
+fn main() {
+    doc = readBlob(arg(1))?
+    data = heap(doc.len)
+    for i in 0..doc.len { data[i] = doc[i] }
+    probe(data, ~0, 2)
+    probe(data, data.len, 1)
+    probe(data, 0, 0)
+    probe(data, 0, 1)
+    probe(data, 0, 6)
+    if data.len != 0 { probe(view(data, 1, data.len - 1), 0, 4) }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        for label in ("native", "portable"):
+            listing = self.base / "lines.s"
+            listing.write_text(asm if label == "native" else asm.replace("user_9600_json_", "user_9600_slow_"))
+            exe = self.base / label
+            self.run_cmd(LINK, listing, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+
+        path = self.base / "data"
+        for doc in (b"", b"0\n-0.00\n0.1\n93\n5.5\n4.0", b"2\n1.e7\n1.\n.1\n--2\n01\n+1\n-\n",
+                    b"2\n1\r\n3\n\xff\n", b"-65.6136169999999779999999999999\n3.1e+08\n0.1\n",
+                    b"1.012345678901234567891e-123\n0.0000000000000000001234\n3.14e-\n",
+                    b"-1.00000000000000011102230246251565404236316680908203125\n4e999\n",
+                    b"1.00000000000000011102230246251565404236316680908203125\xff\n"):
+            path.write_bytes(doc)
+            self.assertEqual(self.run_cmd(self.base / "native", path).stdout,
+                             self.run_cmd(self.base / "portable", path).stdout, doc)
 
     def test_rounding(self):
         src = self.base / "probe.vel"
@@ -132,10 +197,16 @@ class JsonNumbers(NativeCase):
         direct.chmod(0o700)
         path.write_text("0|1e100|1E-90|2.25e+01|5e-324|0.0000000000000000000000000009876543e+14")
         self.run_cmd(direct, path, "direct")
+        path.write_text("|".join(midpoints()))
+        self.assertEqual(self.run_cmd(direct, path, "direct").stdout,
+                         self.run_cmd(programs[0], path, "direct").stdout)
 
         # The prefix reader leaves delimiter handling to the caller.
         invalid = ["", "01", "00.1", "2.", "2.e+3", "+5", "-1", ".", "1.e",
                    "2e", "1E-", "1E+", "2e++3", "2e-+3", "1.0e2.3", "1_2"]
+        for pos in range(20, 65):
+            for char in ("!", "é", "E+", "."):
+                invalid.append("1." + "9" * pos + char + "0" * (65 - pos))
         for pos in range(22):
             for char in ("!", "é", "E", ".", ":", "/", " ", "\n"):
                 invalid.append("1" * pos + char + "0" * (22 - pos))
