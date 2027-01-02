@@ -49,6 +49,7 @@ fn finished(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p:
 fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut info: u64[], mut p: u64[], mut out: byteVector, f: u64) {
     reset(words, mut p)
     root = d[f+4]
+    facts.turns(words, nodes, mut p, root)
     traps = facts.survey(words, d, nodes, mut kinds, info, mut p, root)
     info[f] = 1
     if traps || facts.loops(nodes, root) { info[f] = 3 }
@@ -210,6 +211,8 @@ fn kernel(
         if facts.repeats(d, nodes, plans[r+9+3*free+j]) { steered = true }
     }
     if plans[r+6] & 16 != 0 { p[11] = 1 }
+    if nodes[5*outer] & 255 == tree.kindEach() { facts.turns(words, nodes, mut p, outer) }
+    else { facts.turns(words, nodes, mut p, bodyOf(nodes, outer)) }
     facts.survey(words, d, nodes, mut kinds, info, mut p, bodyOf(nodes, outer))
     // Write the body aside, then declare only what it uses.
     body = byteVector()

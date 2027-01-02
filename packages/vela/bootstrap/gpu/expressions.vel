@@ -352,6 +352,17 @@ fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     spelling.add(mut out, ", trap)")
 }
 
+// The index of an element. Only its value may reach the address, so the word
+// that is always zero stands between both where necessary.
+fn position(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    hidden = !facts.forward(words, nodes, p, n)
+    value(words, d, nodes, kinds, info, mut p, mut out, n, hidden)
+    if hidden {
+        spelling.add(mut out, " ^ zero")
+        p[14] = 1
+    }
+}
+
 fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
     kind = nodes[5*n] & 255
     op = (nodes[5*n] >> 8) & 65535
@@ -378,7 +389,7 @@ fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[],
         if kinds[n] >> 32 & 1 == 1 {
             spelling.variable(words, mut out, a)
             spelling.add(mut out, "[")
-            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            position(words, d, nodes, kinds, info, mut p, mut out, b)
             spelling.add(mut out, "]")
         } else {
             facts.helper(mut p, prelude.load())
@@ -386,7 +397,7 @@ fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[],
             spelling.add(mut out, "vela_load(")
             spelling.variable(words, mut out, a)
             spelling.add(mut out, ", ")
-            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            position(words, d, nodes, kinds, info, mut p, mut out, b)
             spelling.add(mut out, ", ")
             facts.lengthOf(words, mut p, mut out, a)
             spelling.add(mut out, ", trap)")

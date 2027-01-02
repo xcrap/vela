@@ -510,6 +510,9 @@ fn setIndex(
             write(mut out, q, "if (" + name + " >= " + size + ") trap |= 1u;")
             values.touch(mut q, 1)
         }
+        // The thread stores only after the test, so this cuts nothing off. See
+        // vela_far in prelude.vel.
+        if checked == 2 { place = "uint(" + name + ")" }
     }
     r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, item)
     large = b[g+1] & 255 == 9 && r.hi > 255

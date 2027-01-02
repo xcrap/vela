@@ -56,7 +56,7 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     proven = kinds[n] >> 32 & 1 == 1
     fits = facts.fitsByte(words, nodes, kinds, p, n, target, item)
     place = byteVector()
-    expressions.value(words, d, nodes, kinds, info, mut p, mut place, index, false)
+    expressions.position(words, d, nodes, kinds, info, mut p, mut place, index)
     content = byteVector()
     if facts.hides(kinds, p, n) {
         facts.helper(mut p, prelude.apart())

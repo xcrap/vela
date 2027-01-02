@@ -32,9 +32,10 @@
 // p[11] one in a kernel whose ranges pay nothing, see budget.vel
 // p[12] one if the text so far mentions what is left of the budget
 // p[13] helpers used for updates of shared elements, see scatter.vel
-// p[14] one if the text so far mentions the zero that divisions take, see prelude.vel
+// p[14] one if the text so far mentions the zero that divisions and indices take, see prelude.vel
 // The slot of every name follows at p[4096], then a word per name that is
-// one if the name is an f32 operand in the current kernel or function. A slot
+// has bit 0 if the name is an f32 operand in the current kernel or function, and
+// bits 1 and 2 for what it may bring into an index, see forward and scaled. A slot
 // holds the type in its low byte, bit 8 for a checked float, bit 9 for the
 // element of a mutable loop, its index in bits 16..31 and its array above.
 // Bit 10 says that the text uses the length of an array.
@@ -209,7 +210,82 @@ fn release(mut p: u64[], count: u64) {
     }
 }
 
-fn operand(words: stringVector, p: u64[], name: u64) -> bool { return p[4096+words.len+name] != 0 }
+fn operand(words: stringVector, p: u64[], name: u64) -> bool { return p[4096+words.len+name] & 1 != 0 }
+
+// Whether an address may contain this index as it stands. Metal's compiler gets
+// the address of (n - 1) - j wrong in some kernels, see semantics.md, so the
+// shader hides the result of every index that may subtract something, also
+// through a name or an element that the same thread has stored. A division
+// counts as well, because x / 3 * 3 becomes x - x % 3, and so does a large
+// number, because it stands for a negative one.
+fn forward(words: stringVector, nodes: u64[], p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    op = nodes[5*n] >> 8 & 65535
+    child = nodes[5*n+3]
+    if kind == tree.kindNum() { return nodes[5*n+2] < 1 << 31 }
+    if kind == tree.kindLen() { return true }
+    if kind == tree.kindVar() || kind == tree.kindIndex() { return p[4096+words.len+nodes[5*n+2]] & 2 == 0 }
+    if kind == tree.kindCall() { return words[nodes[5*n+2]] == "u64" && nodes[5*child] & 255 == tree.kindIndex() && forward(words, nodes, p, child) }
+    if kind != tree.kindBinary() { return false }
+    left = nodes[5*n+2]
+    if !forward(words, nodes, p, left) || !forward(words, nodes, p, child) { return false }
+    if op == '*' || op == ('<' | ('<' << 8)) { return !(scaled(words, nodes, p, left) && scaled(words, nodes, p, child)) }
+    return op == '+' || op == '&' || op == '|' || op == ('>' | ('>' << 8))
+}
+
+// Whether a value has a number as a factor. The product of several is a large
+// number again, and 3 * 5 * 17 * 257 * 641 * 65537 * 6700417 even stands for -1.
+fn scaled(words: stringVector, nodes: u64[], p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindNum() { return true }
+    if kind == tree.kindVar() { return p[4096+words.len+nodes[5*n+2]] & 4 != 0 }
+    if kind != tree.kindBinary() { return false }
+    op = nodes[5*n] >> 8 & 65535
+    times = op == '*' || op == ('<' | ('<' << 8))
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    // The number in i + 1 is no factor.
+    return ((times || !spelling.isNumber(nodes, left)) && scaled(words, nodes, p, left)) ||
+        ((times || !spelling.isNumber(nodes, right)) && scaled(words, nodes, p, right))
+}
+
+// Find the names and arrays for forward below a node. Each pass may find more,
+// because a name can get its value from another one.
+fn turns(words: stringVector, nodes: u64[], mut p: u64[], root: u64) {
+    more = true
+    while more { more = turn(words, nodes, mut p, root) }
+}
+
+fn mark(words: stringVector, mut p: u64[], name: u64, bits: u64) -> bool {
+    at = 4096 + words.len + name
+    if p[at] & bits == bits { return false }
+    p[at] = p[at] | bits
+    return true
+}
+
+fn turn(words: stringVector, nodes: u64[], mut p: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { return false }
+    more = false
+    name = nodes[5*n+2]
+    if kind == tree.kindAssign() || kind == tree.kindRange() {
+        if !forward(words, nodes, p, child) && mark(words, mut p, name, 2) { more = true }
+        if scaled(words, nodes, p, child) && mark(words, mut p, name, 4) { more = true }
+    }
+    if kind == tree.kindSetIndex() && mark(words, mut p, name, 2) { more = true }
+    // An assignment to the variable of a mutable loop stores an element.
+    if kind == tree.kindEach() {
+        if mark(words, mut p, name, 2) { more = true }
+        if mark(words, mut p, nodes[5*nodes[5*child+4]+2], 2) { more = true }
+    }
+    if kind == tree.kindBinary() && turn(words, nodes, mut p, nodes[5*n+2]) { more = true }
+    while child != 0 {
+        if turn(words, nodes, mut p, child) { more = true }
+        child = nodes[5*child+4]
+    }
+    return more
+}
 
 // An f32(...) call around one f64 operation that the device may do in f32.
 fn single(kinds: u64[], n: u64) -> bool { return kinds[n] >> 37 & 1 == 1 }
@@ -217,7 +293,10 @@ fn single(kinds: u64[], n: u64) -> bool { return kinds[n] >> 37 & 1 == 1 }
 // The operand of an f32 operation must be a checked float.
 fn claim(words: stringVector, nodes: u64[], mut p: u64[], n: u64) {
     kind = nodes[5*n] & 255
-    if kind == tree.kindVar() { p[4096+words.len+nodes[5*n+2]] = 1 }
+    if kind == tree.kindVar() {
+        at = 4096 + words.len + nodes[5*n+2]
+        p[at] = p[at] | 1
+    }
     if kind == tree.kindUnary() { claim(words, nodes, mut p, nodes[5*n+3]) }
     if kind == tree.kindCall() && words[nodes[5*n+2]] == "f32" {
         claim(words, nodes, mut p, spelling.origin(words, nodes, nodes[5*n+3]))

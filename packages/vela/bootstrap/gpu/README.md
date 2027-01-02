@@ -56,7 +56,7 @@ GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries 
 
 ## Shader calling convention
 
-- `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count. The first word is the work estimate. One more word follows the last argument. The bridge always writes zero there. A kernel reads it only to hide the numbers of a division from Metal's compiler, see [semantics.md](semantics.md), so nothing may compare it or calculate with it otherwise. A `string` is passed like a `u8[]`, because its length stands in the word before its first byte too. No kernel stores into one.
+- `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count. The first word is the work estimate. One more word follows the last argument. The bridge always writes zero there. A kernel reads it only to hide the numbers of a division and the calculation of an index from Metal's compiler, see [semantics.md](semantics.md), so nothing may compare it or calculate with it otherwise. A `string` is passed like a `u8[]`, because its length stands in the word before its first byte too. No kernel stores into one.
 - `buffer(1)` is `device atomic_uint *fault`.
 - `buffer(2 + k)` is the k-th array argument in call order.
 - With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.

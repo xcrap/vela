@@ -28,7 +28,8 @@ fn near() -> u64 { return 21 }
 fn apart() -> u64 { return 22 }
 fn turn() -> u64 { return 23 }
 fn span() -> u64 { return 24 }
-fn count() -> u64 { return 25 }
+fn far() -> u64 { return 25 }
+fn count() -> u64 { return 26 }
 
 // Metal fuses a product and a sum even in its safe mode unless contraction
 // is off. Vela rounds each operation.
@@ -57,7 +58,7 @@ fn operation(name: string, symbol: string, lost: string) -> string {
 }
 
 // The word behind the last of n arguments. The bridge always writes zero
-// there, and nothing else in a kernel may read it. So Metal's compiler cannot
+// there, and only divisions and indices may use it. So Metal's compiler cannot
 // learn that it is zero. It learned that of a length from if x.len == 100, and
 // could learn it of a limit from a test at the start of the quick version.
 fn zero(n: u64) -> string { return "const uint zero = uint(args[" + text(n) + "]);" }
@@ -104,6 +105,13 @@ fn code(id: u64) -> string {
     if id == load() {
         return "\ntemplate <typename T> static T vela_load(const device T *data, ulong i, ulong size, thread uint &trap) {\n" +
             "    if (i >= size) { trap |= 1u; return 0; }\n    return data[i];\n}\n"
+    }
+    if id == far() {
+        // No array of the quick version has more than 2^30 elements, so the
+        // index fits into 32 bits now. Metal's compiler gets the address wrong
+        // if it sees how 64 bits were calculated, see semantics.md.
+        return "\ntemplate <typename T> static T vela_far(const device T *data, ulong i, ulong size, thread uint &trap) {\n" +
+            "    if (i >= size) { trap |= 1u; return 0; }\n    return data[uint(i)];\n}\n"
     }
     if id == divide() { return integers("vela_divide", "/", "long(0ul - ulong(a))") }
     if id == remainder() { return integers("vela_remainder", "%", "0l") }

@@ -29,6 +29,9 @@ LOOPS = {
     "branches": "for i in 0..n { j = w[i] % m\n if a[i] & u32(1) == u32(0) { bins[j] = bins[j] + u32(5) } else { bins[m - 1 - j] = bins[m - 1 - j] + a[i] } }",
     "continue": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] + u32(1)\n if a[i] & u32(3) == u32(0) { continue }\n bins[j] = bins[j] + a[i] }",
     "inner loop": "for i in 0..n { for k in 0..w[i] & 7 { j = (w[i] >> k) % m\n bins[j] = bins[j] + u32(k + 1) } }",
+    # Metal gets such an address wrong if it sees the subtraction, see semantics.md.
+    "backwards": "for i in 0..n { for k in 0..w[i] & 7 { j = (w[i] % m + m - 1 - k % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i] } }",
+    "backwards in 32 bits": "for i in 0..n { k = u32(0)\n while k < a[i] & u32(7) { j = (w[i] % m + m - 1 - u64(k) % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i]\n k = k + u32(1) } }",
     "grid": "for y in 0..n / 50 { for x in 0..50 { j = w[y * 50 + x] % m\n bins[j] = bins[j] + a[y * 50 + x] } }",
     "before an inner loop": "for y in 0..n / 50 { j = w[y] % m\n bins[j] = bins[j] + a[y]\n for x in 0..50 { bins[x % m] = bins[x % m] + a[y * 50 + x] } }",
     "read before": "for i in 0..n { j = w[i] % m\n old = bins[j]\n bins[j] = old + a[i] }",
