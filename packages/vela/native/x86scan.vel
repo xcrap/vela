@@ -265,6 +265,31 @@ fn validate(mut out: u8[], at: u64, wide: bool, vbmi: bool, nonzero: bool) -> u6
     return x86.op(mut out, p, 0xc5f8774883c450) // vzeroupper, add rsp,80
 }
 
+// Cache the UTF-8 capability in byte 540 of the zeroed register bank.
+// Unlike scanWidth this scanner can use AVX-512BW without VL and can
+// choose a separate permutation on VBMI. Check OS state before both.
+fn utf8Width(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x410fb6871c020000) // movzx eax, byte [r15+540]
+    cached = x86.op(mut out, p, 0x85c00f85)
+    bail = vector()
+    p = x86.avx2(mut out, cached+4, mut bail)
+    p = x86.op(mut out, p, 0xb802000000) // AVX2
+    p = x86.op(mut out, p, 0x81e300000140) // AVX512F + BW
+    narrow = x86.op(mut out, p, 0x81fb0000014075)
+    p = x86.op(mut out, narrow+1, 0x4181e3e0000000)
+    noState = x86.op(mut out, p, 0x4181fbe000000075)
+    p = x86.op(mut out, noState+1, 0xf7c102000000) // AVX512VBMI
+    wide = x86.op(mut out, p, 0x0f95c083c003eb) // 3 + VBMI
+    for miss in bail { bind(mut out, miss, wide+1) }
+    p = x86.op(mut out, wide+1, 0xb801000000) // managed fallback
+    out[narrow] = p-narrow-1
+    out[noState] = p-noState-1
+    out[wide] = p-wide-1
+    p = x86.op(mut out, p, 0x4188871c020000)
+    bind(mut out, cached, p)
+    return p
+}
+
 fn utf8(mut out: u8[], at: u64) -> u64 {
     p = x86.sync(mut out, at, true)
     p = x86.op(mut out, p, 0x498b37498b7f08) // data, start
@@ -277,25 +302,17 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     outside = x86.op(mut out, p, 0x0f82)
     p = x86.op(mut out, outside + 4, 0x4801fe4929f8) // rsi += start, r8 -= start
     small = x86.op(mut out, p, 0x4983f8400f82)
-    // Check both CPU features and kernel save/restore support. All
-    // unsupported cases fall through to the ordinary managed function.
-    bail = vector()
-    p = x86.avx2(mut out, small + 4, mut bail)
-    table = x86.op(mut out, p, 0x4c8d15)
-    p = x86.op(mut out, table + 4, 0x81e300000140) // AVX512F + BW
-    noWide = x86.op(mut out, p, 0x81fb000001400f85)
-    p = x86.op(mut out, noWide + 4, 0x4181e3e0000000)
-    p = x86.op(mut out, p, 0x4181fbe0000000) // opmask + ZMM state
-    noZMM = x86.op(mut out, p, 0x0f85)
-    p = x86.op(mut out, noZMM + 4, 0xf7c102000000) // CPUID 7 ECX bit 1, AVX512VBMI
-    noVBMI = x86.op(mut out, p, 0x0f84)
+    p = utf8Width(mut out, small+4)
+    baseline = x86.op(mut out, p, 0x83f8020f82)
+    table = x86.op(mut out, baseline+4, 0x4c8d15) // lea keeps the flags
+    noWide = x86.op(mut out, table+4, 0x0f84)
+    noVBMI = x86.op(mut out, noWide+4, 0x83f8040f82)
     p = validate(mut out, noVBMI + 4, true, true, false)
     direct = x86.op(mut out, p, 0xe9)
     bind(mut out, noVBMI, direct + 4)
     p = validate(mut out, direct + 4, true, false, false)
     done = x86.op(mut out, p, 0xe9)
     bind(mut out, noWide, done + 4)
-    bind(mut out, noZMM, done + 4)
     p = validate(mut out, done + 4, false, false, false)
     finish = x86.op(mut out, p, 0xe9)
     bind(mut out, reversed, finish + 4)
@@ -310,6 +327,6 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     bind(mut out, table, p)
     p = tables(mut out, p)
     bind(mut out, small, p)
-    for i in 0..bail.len { bind(mut out, bail[i], p) }
+    bind(mut out, baseline, p)
     return x86.sync(mut out, p, false)
 }

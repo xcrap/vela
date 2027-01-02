@@ -906,6 +906,8 @@ fn main() {
             # Invalid guards must stay outside the validated range.
             data.extend(len(raw).to_bytes(2, "little") + bytes((valid, 255)) + raw + b"\xff")
         self.compare(PROGRAM, data, (
+            "41 0f b6 87 1c 02 00 00 85 c0 0f 85",  # cached UTF-8 level
+            "41 88 87 1c 02 00 00",  # store the selected level
             "c4 e2 35 00 c9",     # vpshufb ymm
             "62 f2 35 48 00 c9",  # vpshufb zmm
             "62 d2 75 48 8d c9",  # vpermb zmm (VBMI)
