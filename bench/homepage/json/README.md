@@ -37,7 +37,8 @@ rounds. On macOS, each program runs enough rounds to spend about 100 million
 cycles. That leaves only complete rounds, from clearing the buffer to the last
 byte of the output in it. These parts are in both processes and cancel out:
 
-- starting the program and reading the file
+- starting the program and reading the file, which includes the UTF-8 check of
+  Vela and Rust. The other programs that check it do so in every round
 - for `quote`, splitting the text into strings. Rust and C++ borrow the lines,
   Vela and Blood copy them
 - the first round, in which buffers and parsers grow to their final size
