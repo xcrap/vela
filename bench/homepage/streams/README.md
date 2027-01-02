@@ -116,6 +116,8 @@ python3 -B "$b/filters.py" "$d" --blood .build/homepage-blood
 python3 -B "$b/small.py" "$d" --build
 python3 -B "$j/build.py" .build/transforms "$d"
 python3 -B "$b/broken.py" "$d" .build/transforms --json "$s/broken.json"
+note() { { date; ps -o time= -p "$(pgrep -x fseventsd)"; uptime; } >> "$s/conditions.txt"; }
+note
 for n in one two; do
     python3 -B "$b/controls.py" "$d" --no-build --table --only "$public" --repeat 24 --json "$s/$n.json"
     python3 -B "$b/controls.py" "$d" --no-build --table --numbers --repeat 24 --json "$s/numbers-$n.json"
@@ -124,11 +126,16 @@ for n in one two; do
     python3 -B "$b/small.py" "$d" --repeat 24 --json "$s/small-$n.json"
     python3 -B "$b/run.py" "$d" --extended --repeat 24 --wall "$s/extended-$n.json"
     python3 -B "$b/controls.py" "$d" --no-build --table --repeat 24 --json "$s/controls-$n.json"
+    note
 done
+cp "$s/conditions.txt" "$f"
+cp "$s/conditions.txt" "$w"
 python3 -B "$b/report.py" "$s"
 python3 -B "$b/pages.py" filter "$f"
 python3 -B "$b/pages.py" transforms "$w"
 ```
+
+`conditions.txt` holds the date, the CPU time of fseventsd and the load around both runs. This macOS service kept one core busy during our runs, and the pages say so. If it uses more or less than one core in a run, they are refused and need another sentence.
 
 Start every timed run in the foreground or from bash. zsh starts commands with `&` at nice 5, and every program they run inherits that. The runners refuse to time anything at a lowered priority, each report records its priority, and the pages refuse a report without a normal one.
 

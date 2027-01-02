@@ -4,6 +4,10 @@ Each program reads an array of records and prints the `id` of every record with 
 
 {{headline}}
 
+This suite has no simdjson program, so this page says nothing about simdjson. [Filter records](../v0.9-mac-json-transforms/README.md#filter-records) on the transforms page has two.
+
+Rust checks less than Vela here, as listed below, and still counts. Every rival in this suite accepts malformed documents that Vela rejects, so nobody would be left without them. The transforms page also has programs that validate the whole document. There, only those decide whether Vela wins, and the list at the top names the result against each of the others.
+
 ## Times
 
 Medians of user and system CPU time for a whole process, for run one and run two. A win needs at least 3% less median CPU time and a repeatable lead over paired turns, in both runs. Vela has to win against both builds of a rival.
@@ -44,7 +48,7 @@ All five programs were built from source before the first turn. The source hash 
 
 ## Limits
 
-- This Mac was in use by other projects. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn.
+- {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn.
 - A process includes startup, reading the file and printing.
 
 [filter-one.json](filter-one.json) and [filter-two.json](filter-two.json) hold every sample, with the order of the programs and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py filter {{folder}} --check`. The [harness guide](../../homepage/streams/README.md) explains how to repeat the runs.

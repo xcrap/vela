@@ -10,7 +10,7 @@ On four files of numbers that we added:
 
 {{numbers_headline}}
 
-On nine small documents, from 2 to about 3,200 bytes:
+On nine small documents, from 2 to about 3,200 bytes. Vela checks UTF-8 on every pass here, and its public program once per process:
 
 {{small_headline}}
 
@@ -39,10 +39,6 @@ The measured loop is the same for all. Each pass starts a new parser state, vali
 The public Vela program checks UTF-8 once per process and keeps a second set of totals for each document. That hardly matters for a large file. These are the medians in cycles with that program beside the others:
 
 {{small_cycles}}
-
-With the public program the results would be:
-
-{{small_public}}
 
 The chat message and the order have names, escapes, integers and nested values. We wrote both before we measured them. The decimals come from a fixed seed. These rows are judged as a group of their own.
 
@@ -100,7 +96,7 @@ Profile-guided builds were not tried.
 
 ## Limits
 
-- This Mac was in use by other projects. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn. Turns keep the programs of one file next to each other, so they share most of that noise. Expect different absolute times on a quiet machine.
+- {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn. Turns keep the programs of one file next to each other, so they share most of the noise that is left.
 - A process includes startup, reading the file and printing.
 - We did not measure branch misses. macOS gives these counters only to privileged tools.
 - These results are for Apple Silicon. [Linux x86-64](../v0.9-linux-streaming/public/README.md) runs a different Vela program and has its own results.

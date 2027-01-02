@@ -84,38 +84,60 @@ def describe(cell):
     ratios = cell["ratios"]
     if cell["verdict"] == "win":
         return f"win, {percent(ratios)} less"
-    return f"{cell['verdict']}, {times(ratios)}"
+    alone = single(cell)
+    return f"{cell['verdict']}, {times(ratios)}" + (f", {alone}" if alone else "")
 
 
-def headline(reports, judged, files, rivals=RIVALS):
-    """Judge Vela against the fastest rival of every file."""
+def single(cell):
+    """Name a run that shows a win or a loss alone, which the other run does not confirm."""
+    found = [f"{run['verdict']} in run {n}" for n, run in zip(("one", "two"), cell.get("runs", ()))
+             if run["verdict"] != cell["verdict"]]
+    return " and ".join(found)
+
+
+def headline(reports, judged, files, rivals=RIVALS, partial=None):
+    """Judge Vela against the fastest rival of every file.
+
+    partial holds {file: {(program, what it leaves out): comparison}} for
+    programs that check less of the document. A result against one of them
+    comes first if Vela does not win it.
+    """
     lines = []
     for file, title in files.items():
         cells = judged[file]
         fastest = min(cells, key=lambda r: sum(medians(reports, file, r, "cpu_ns")))
         lost = [f"{rivals[r]} ({times(c['ratios'])} the CPU time)" for r, c in cells.items() if c["verdict"] == "loss"]
-        open_ = [rivals[r] for r, c in cells.items() if c["verdict"] == "inconclusive"]
+        open_ = [f"{rivals[r]} ({times(c['ratios'])} the CPU time{', a ' + single(c) if single(c) else ''})"
+                 for r, c in cells.items() if c["verdict"] == "inconclusive"]
+        less = (partial or {}).get(file, {})
+        words = {"win": "wins against", "loss": "loses to", "inconclusive": "has no clear lead over"}
+        before = "".join(f"Vela {words[c['verdict']]} {name} ({times(c['ratios'])} the CPU time), which {gap}. "
+                         for (name, gap), c in less.items())
         if not lost and not open_:
             count = ("none", "the rival", "both", "all three", "all four", "all five")[len(cells)]
-            lines.append(f"- **{title}:** Vela wins against {count}. It uses {percent(cells[fastest]['ratios'])} "
-                         f"less CPU time than {rivals[fastest]}, the fastest rival.")
+            lines.append(f"- **{title}:** {before}{'It' if before else 'Vela'} wins against {count}"
+                         f"{' that validate the whole document' if before else ''}. It uses {percent(cells[fastest]['ratios'])} "
+                         f"less CPU time than {rivals[fastest]}, the fastest {'of them' if before else 'rival'}.")
         else:
             parts = ([f"loses to {listed(lost)}"] if lost else []) + \
                     ([f"has no clear lead over {listed(open_)}"] if open_ else [])
-            lines.append(f"- **{title}:** Vela {' and '.join(parts)}.")
+            lines.append(f"- **{title}:** {before}Vela {' and '.join(parts)}.")
     return "\n".join(lines)
 
 
-def tally(judged):
-    """Count the verdicts against each rival over all documents."""
-    lines = []
-    for rival, name in RIVALS.items():
-        cells = [cells[rival] for cells in judged.values()]
-        found = [c["verdict"] for c in cells]
-        worst = max(cells, key=lambda c: max(c["ratios"]))["ratios"]
-        lines.append(f"- **{name}:** Vela wins {found.count('win')}, loses {found.count('loss')} and has no clear lead in "
-                     f"{found.count('inconclusive')} of {len(found)} documents. Its weakest result is {times(worst)} the CPU time.")
-    return "\n".join(lines)
+def tally(judged, public, sizes):
+    """Count the verdicts against each rival over all documents, for two programs of Vela."""
+    def count(cells):
+        found = [c["verdict"] for c in cells.values()]
+        parts = [f"{words} {found.count(verdict)}" for verdict, words in
+                 (("loss", "loses"), ("inconclusive", "has no clear lead in"), ("win", "wins")) if verdict in found]
+        won = [f"{sizes[file]:,}" for file, c in cells.items() if c["verdict"] == "win"]
+        where = f" It wins at {listed(won)} bytes." if 0 < len(won) < len(cells) else ""
+        worst = max(cells.values(), key=lambda c: max(c["ratios"]))["ratios"]
+        return f"{listed(parts)} of {len(found)} documents.{where} Its weakest result is {times(worst)} the CPU time."
+
+    return "\n".join(f"- **{name}:** Vela {count({f: cells[rival] for f, cells in judged.items()})} "
+                     f"The public program {count({f: cells[rival] for f, cells in public.items()})}" for rival, name in RIVALS.items())
 
 
 def small_rows(reports, judge):
@@ -128,14 +150,13 @@ def small_rows(reports, judge):
     titles = {file: f"{SMALL[file]}, {row['bytes']} bytes" for file, row in reports[0]["rows"].items()}
     passes = [n for r in reports for row in r["rows"].values() for n in row["passes"].values()]
     return {
-        "small_headline": tally(judged),
+        "small_headline": tally(judged, whole, {file: row["bytes"] for file, row in reports[0]["rows"].items()}),
         "small": grid(["Document, CPU ns", "Vela", *RIVALS.values(), *(f"vs {r}" for r in RIVALS.values())],
                       [[title, *(cost(file, n, "cpu_ns") for n in ("vela-small", *RIVALS)),
                         *(describe(judged[file][r]) for r in RIVALS)] for file, title in titles.items()]),
         "small_cycles": grid(["Document, cycles", "Vela", "Vela, public program", *RIVALS.values()],
                              [[title, *(cost(file, n, "cycles") for n in ("vela-small", "vela", *RIVALS))]
                               for file, title in titles.items()]),
-        "small_public": tally(whole),
         "small_passes": f"{min(passes):,} to {max(passes):,}",
     }
 
@@ -255,13 +276,30 @@ def conditions(every, turns):
     if any(max(first) >= min(second) for first, second in zip(starts[::2], starts[1::2])):
         raise ValueError("the second run has to start after the first one has finished")
     loads = [n for r in every for row in r["rows"].values() for n in row["load_1m"]]
-    return {"turns": str(turns), "revision": every[0]["revision"][:7], "load": f"{min(loads):.0f} to {max(loads):.0f}",
+    return {"turns": str(turns), "revision": every[0]["revision"][:7], "load": f"{min(loads):.1f} to {max(loads):.1f}",
             "from": min(map(min, starts)).replace("T", " ")[:16], "to": max(map(max, starts)).replace("T", " ")[:16]}
 
 
+def background(text, machine):
+    """Describe what conditions.txt holds: date, CPU time of fseventsd and uptime, before and after both runs."""
+    clocks = [3600 * int(h) + 60 * int(m) + int(s) for h, m, s in re.findall(r"^\w{3} \w{3} +\d+ (\d+):(\d+):(\d+) ", text, re.M)]
+    used = [6000 * int(m) + 100 * int(s) + int(part) for m, s, part in re.findall(r"^ *(\d+):(\d\d)\.(\d\d)$", text, re.M)]
+    if len(clocks) != 3 or len(used) != 3 or clocks != sorted(clocks):
+        raise ValueError("conditions.txt needs the date and the CPU time before, between and after the runs")
+    spans, cost = [b - a for a, b in zip(clocks, clocks[1:])], [b - a for a, b in zip(used, used[1:])]
+    if any(round(c / 100 / s, 1) != 1 for c, s in zip(cost, spans)):
+        raise ValueError("fseventsd did not keep one core busy in both runs")
+    tenths = [(c + 5) // 10 for c in cost]
+    one, two = (f"{n // 600}:{n % 600 // 10:02}.{n % 10}" for n in tenths)
+    return (f"fseventsd, a macOS service, kept one of the {machine['performance_cores'] + machine['efficiency_cores']} cores busy the whole time. "
+            f"It used {one} minutes of processor time in run one and {two} in run two. The runs took "
+            + " and ".join(f"{s // 60}:{s % 60:02}" for s in spans) + " minutes. That was the same for all programs, but we do not know what it "
+            "costs them. Our other projects on this Mac paused for both runs.")
+
+
 def machine(report):
-    tools = report["tools"]
-    return {"machine": f"an {report['machine']['cpu']} with macOS {report['machine']['macos']}",
+    tools, cores = report["tools"], [report["machine"][kind + "_cores"] for kind in ("performance", "efficiency")]
+    return {"machine": f"an {report['machine']['cpu']} ({cores[0]} performance and {cores[1]} efficiency cores) with macOS {report['machine']['macos']}",
             "tools": listed([tools["blood"].split("\n")[0], tools["rust"].split(" (")[0], f"simdjson {report['simdjson']}"])}
 
 
@@ -410,7 +448,7 @@ if __name__ == "__main__":
         found = [load(f"{kind}-{n}.json") for n in ("one", "two")]
         return found if all(found) else None
 
-    page = render(fill(load("one.json"), load("two.json"), both("extended"), load("variants.json"),
-                       f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small"),
-                       load("broken.json")))
-    finish(args.folder, page, args.check)
+    found = fill(load("one.json"), load("two.json"), both("extended"), load("variants.json"),
+                 f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small"), load("broken.json"))
+    found["background"] = background((args.folder / "conditions.txt").read_text(), load("one.json")["machine"])
+    finish(args.folder, render(found), args.check)

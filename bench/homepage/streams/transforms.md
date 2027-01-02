@@ -26,13 +26,13 @@ Validate a document and write it without whitespace.
 
 ## Programs that check less
 
-simdjson On-Demand skips the contents of fields it does not read, and `simdjson::minify` accepts invalid documents. They do not decide the results above. This is how Vela compares with them.
+simdjson On-Demand skips the contents of fields it does not read, and `simdjson::minify` accepts invalid documents. We fixed before the runs that they do not decide whether Vela wins a row. The list at the top names their results all the same, and these are the numbers.
 
 {{partial}}
 
 ## Limits
 
-- This Mac was in use by other projects. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every sample.
+- {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every sample.
 - The rivals use the build settings that were fastest on the stream documents. We did not search for better ones on this work.
 - The [harness guide](../../homepage/json/README.md) describes the inputs, the work of each program and how to repeat the runs.
 

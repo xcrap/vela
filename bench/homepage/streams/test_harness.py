@@ -249,7 +249,7 @@ class Report(unittest.TestCase):
                        for name, n in base.items()}
             rows[file] = {"passes": 2, "bytes": 5, **run.summary(samples, [3.0] * 23 + [9.0], [f"2027-01-02T{hour:02}:{n:02}:00Z" for n in range(results.TURNS)])}
         return {"rounds": results.TURNS, "priority": {"nice": 0}, "revision": "abcdef123456", "simdjson": "v1", "commands": dict.fromkeys(base, []),
-                "machine": {"cpu": "CPU", "macos": "1", "flags": build.DARWIN, "cxx": [build.DARWIN["compiler"]]},
+                "machine": {"cpu": "CPU", "performance_cores": 10, "efficiency_cores": 4, "macos": "1", "flags": build.DARWIN, "cxx": [build.DARWIN["compiler"]]},
                 "tools": {"blood": "blood 1", "rust": "rustc 1 (x)", "rust_llvm": "LLVM version: 2", "cxx": "Homebrew clang version 3", "assembler": "Apple clang 4"},
                 "binaries_sha256": dict.fromkeys(base, "same"), "inputs_sha256": {}, "rows": rows}
 
@@ -274,7 +274,7 @@ class Report(unittest.TestCase):
         self.assertIn("**Vela also parses this document faster.**", win["claim"])
         # Ours is 0.9% slower than the first build, so 3.5% is not enough any more.
         values = self.fill(None, self.search("b", "a", a=1.009), **close)
-        self.assertEqual(values["headline"].count("has no clear lead over Blood."), 3)
+        self.assertEqual(values["headline"].count("has no clear lead over Blood (0.97× / 0.97× the CPU time)."), 3)
         self.assertIn("the Blood build used here, `a`, was 0.9% slower than `b`.**", values["public"])
         self.assertIn("inconclusive, 0.97× / 0.97×", values["public"])
         self.assertIn("`b` was ahead of `a` in 30 trials and behind in 18. **That order is not stable.**", values["search"])
@@ -302,7 +302,7 @@ class Report(unittest.TestCase):
         self.assertIn("**Vela also parses this document faster.**", values["claim"])
         self.assertEqual(values["headline"].count("wins against all three"), 3)
         self.assertIn("50% less CPU time", values["headline"])
-        self.assertEqual(values["load"], "3 to 9")
+        self.assertEqual(values["load"], "3.0 to 9.0")
 
     def test_large_file(self):
         """Every row is judged once Vela can read it, and its reading is equal."""
@@ -328,16 +328,54 @@ class Report(unittest.TestCase):
     def test_small_documents(self):
         pairs = [self.data(), self.data(11)]
         values = results.fill(*pairs, small=[self.small(14), self.small(15)])
-        self.assertIn("- **Blood:** Vela wins 0, loses 2 and has no clear lead in 0 of 2 documents. Its weakest result is 3.99× / 3.99× the CPU time.",
-                      values["small_headline"])
-        self.assertIn("- **simdjson:** Vela wins 0, loses 0 and has no clear lead in 2 of 2", values["small_headline"])
+        self.assertIn("- **Blood:** Vela loses 2 of 2 documents. Its weakest result is 3.99× / 3.99× the CPU time. "
+                      "The public program loses 2 of 2 documents. Its weakest result is 5.99× / 5.99× the CPU time.", values["small_headline"])
+        self.assertIn("- **simdjson:** Vela has no clear lead in 2 of 2 documents.", values["small_headline"])
+        self.assertIn("- **Rust:** Vela wins 2 of 2 documents. Its weakest result is 0.80× / 0.80× the CPU time. The public program loses 2", values["small_headline"])
         self.assertIn("| `[0.1]`, 5 bytes | 200 / 200 | 50 / 50 | 250 / 250 | 199 / 199 | loss, 3.99× / 3.99× | win, 20% less |", values["small"])
-        self.assertIn("- **Rust:** Vela wins 0, loses 2", values["small_public"])
         self.assertEqual(values["small_passes"], "1,000 to 1,000")
         # A faster build of a rival found later counts here as well.
         values = results.fill(*pairs, search=self.search("b", "a", a=1.009), small=[self.small(14, blood=207), self.small(15, blood=207)])
-        self.assertIn("- **Blood:** Vela wins 0,", values["small_headline"])
-        self.assertIn("- **Blood:** Vela wins 2,", results.fill(*pairs, small=[self.small(14, blood=207), self.small(15, blood=207)])["small_headline"])
+        self.assertIn("- **Blood:** Vela has no clear lead in 2 of 2", values["small_headline"])
+        self.assertIn("- **Blood:** Vela wins 2 of 2", results.fill(*pairs, small=[self.small(14, blood=207), self.small(15, blood=207)])["small_headline"])
+
+    def test_tally(self):
+        cell = {"win": {"verdict": "win", "ratios": [0.5, 0.5]}, "loss": {"verdict": "loss", "ratios": [2, 3]},
+                "inconclusive": {"verdict": "inconclusive", "ratios": [1, 1]}}
+        judged = {f"{n}": dict.fromkeys(results.RIVALS, cell[v]) for n, v in enumerate(("loss", "inconclusive", "win", "win"))}
+        text = results.tally(judged, {"0": dict.fromkeys(results.RIVALS, cell["loss"])}, {"0": 2, "1": 30, "2": 600, "3": 3193})
+        self.assertIn("- **Rust:** Vela loses 1, has no clear lead in 1 and wins 2 of 4 documents. It wins at 600 and 3,193 bytes. "
+                      "Its weakest result is 2.00× / 3.00× the CPU time. The public program loses 1 of 1 documents. Its", text)
+
+    def test_runs_that_disagree(self):
+        """A verdict that one run shows alone stays visible."""
+        runs = [{"verdict": "loss"}, {"verdict": "inconclusive"}]
+        cell = {"verdict": "inconclusive", "ratios": [1.031, 1.026], "runs": runs}
+        self.assertEqual(results.describe(cell), "inconclusive, 1.03× / 1.03×, loss in run one")
+        self.assertEqual(results.describe({**cell, "runs": [runs[1]] * 2}), "inconclusive, 1.03× / 1.03×")
+        report = [{"rows": {"f": {"median": {"rust": {"cpu_ns": 5}}}}}] * 2
+        self.assertEqual(results.headline(report, {"f": {"rust": cell}}, {"f": "F"}),
+                         "- **F:** Vela has no clear lead over Rust (1.03× / 1.03× the CPU time, a loss in run one).")
+
+    def test_background(self):
+        text = """== before run one
+Sat Jan  2 04:08:54 -01 2027
+1719:01.21
+ 4:08  up 16 days, 20:02, 1 user, load averages: 2.85 3.39 3.15
+== after run one, exit code 0
+Sat Jan  2 04:12:54 -01 2027
+1723:01.76
+ 4:12  up 16 days, 20:06, 1 user, load averages: 2.66 3.09 3.07
+== after run two, exit code 0
+Sat Jan  2 04:16:53 -01 2027
+1727:02.23
+"""
+        mac = {"performance_cores": 10, "efficiency_cores": 4}
+        self.assertIn("kept one of the 14 cores busy the whole time. It used 4:00.6 minutes of processor time in run one and 4:00.5 in run two. "
+                      "The runs took 4:00 and 3:59 minutes.", results.background(text, mac))
+        for old, new in (("1723:01.76", "1720:01.76"), ("Sat Jan  2 04:12:54 -01 2027\n", ""), ("04:12", "04:02")):
+            with self.assertRaises(ValueError, msg=new):
+                results.background(text.replace(old, new), mac)
 
     def test_planned_turns(self):
         """A run cannot end early or go on until the result looks better."""
@@ -368,14 +406,14 @@ class Report(unittest.TestCase):
 
     def test_public_loss(self):
         values = self.fill(blood=40, rust=50)
-        self.assertIn("**GSoC:** Vela loses to Blood (1.25× / 1.25× the CPU time) and has no clear lead over Rust.", values["headline"])
+        self.assertIn("**GSoC:** Vela loses to Blood (1.25× / 1.25× the CPU time) and has no clear lead over Rust (1.00× / 1.00× the CPU time).", values["headline"])
         self.assertIn("does not win the public workload", values["claim"])
 
     def test_page(self):
         page = results.render(self.fill())
         self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {
-            "broken", "broken_count", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
-            "small", "small_cycles", "small_headline", "small_passes", "small_public"})
+            "background", "broken", "broken_count", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
+            "small", "small_cycles", "small_headline", "small_passes"})
         self.assertIn(f"- Blood: `BLOOD_CPU={build.DARWIN['blood_cpu']} --release --opt 3 --lto full`", page)
         self.assertIn("do not claim that they are the best", page)
         self.assertIn("- **simdjson:** Homebrew's Clang, Homebrew clang version 3, with `-O3 -mcpu=native -flto -fuse-ld=lld", page)
@@ -397,7 +435,8 @@ class Report(unittest.TestCase):
         pairs = [[self.data(hour), self.data(hour + 1)] for hour in (10, 12)]
         rest = {"documents": 2, "seconds": 20, "failed": [], "found": {"stream": {"vela": {"refused": [1, 2]}}},
                 "binaries_sha256": {"stream": dict.fromkeys(results.NAMES, "same")}}
-        page = results.render(results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny, rest))
+        found = results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny, rest)
+        page = results.render({**found, "background": "Quiet."})
         self.assertNotIn("{{", page)
         self.assertIn("| mixed, 0.0 MB | cannot read it |", page)
         self.assertIn("loses that row to all three", page)
@@ -606,14 +645,14 @@ class Pages(unittest.TestCase):
         row = {"bytes": 9, **run.summary(samples, [4.0] * turns, [f"2027-01-02T{hour}:{n:02}:00Z" for n in range(turns)])}
         taken = {"vela": [], **dict.fromkeys(("rust", "rust-lto"), ["x", "y"]), **dict.fromkeys(("blood", "blood-lto"), ["y"])}
         return {"rounds": turns, "priority": {"nice": 0}, "revision": "abcdef123", "simdjson": "v1", "commands": dict.fromkeys(cpu, []), "inputs_sha256": {},
-                "binaries_sha256": {name: name * 9 for name in cpu}, "machine": {"cpu": "CPU", "macos": "1"}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
+                "binaries_sha256": {name: name * 9 for name in cpu}, "machine": {"cpu": "CPU", "performance_cores": 10, "efficiency_cores": 4, "macos": "1"}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
                 "malformed": {"documents": ["x", "y", "z"], "accepted": taken}, "rows": {"filter-array.json": row},
                 "builds": {name: {"compiler": "compiler 1 (x)", "settings": f"--{name}", "source_sha256": "a" * 64,
                                   "binary_sha256": name * 9} for name in cpu}}
 
     def test_filter(self):
         one, two = self.filter(10), self.filter(11)
-        page = results.render({**pages.filter_values([one, two]), "folder": "F"}, "filter.md")
+        page = results.render({**pages.filter_values([one, two]), "folder": "F", "background": "Quiet."}, "filter.md")
         self.assertNotIn("{{", page)
         self.assertIn("- **`array`:** Vela wins against all four. It uses 50% less CPU time than Rust, the fastest rival.", page)
         self.assertIn("only finds where values end.** It never checks UTF-8. It accepts 2 of our 3 malformed documents: x and y.", page)
@@ -648,10 +687,13 @@ class Pages(unittest.TestCase):
     def test_transforms(self):
         fast = {"simdjson minify": 10}
         values = pages.transform_values([self.transforms(10, **fast), self.transforms(11, **fast)])
-        page = results.render({**values, "folder": "F"}, "transforms.md")
+        page = results.render({**values, "folder": "F", "background": "Quiet."}, "transforms.md")
         self.assertNotIn("{{", page)
-        self.assertEqual(page.count("Vela wins against"), 3)
-        # A program that checks less is shown as faster and decides nothing.
+        # A program that checks less decides nothing, but the list names it with what it leaves out.
+        self.assertIn("- **quote a:** Vela wins against all four. It uses", page)
+        self.assertIn("- **minify a:** Vela loses to `simdjson::minify` (5.00× / 5.00× the CPU time), which does not validate and accepts "
+                      "invalid documents. It wins against all four that validate the whole document. It uses", page)
+        self.assertIn("simdjson On-Demand", page.split("Times are medians")[0])
         self.assertIn("| minify a | `simdjson::minify` | 50.00 / 50.00 | 10.00 / 10.00 | loss, 5.00× / 5.00× |", page)
         slow = pages.transform_values([self.transforms(10, blood=45), self.transforms(11, blood=45)])["headline"]
         self.assertIn("- **quote a:** Vela loses to Blood (1.11× / 1.11× the CPU time).", slow)

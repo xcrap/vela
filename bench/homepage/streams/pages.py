@@ -28,6 +28,8 @@ TRANSFORMS = {
 }
 # These check less of their input. They are shown but decide nothing.
 PARTIAL = {"simdjson on-demand": "simdjson On-Demand", "simdjson minify": "`simdjson::minify`"}
+GAPS = {"simdjson on-demand": "does not check the contents of fields that it does not read",
+        "simdjson minify": "does not validate and accepts invalid documents"}
 
 
 def judge(reports, rivals):
@@ -68,6 +70,8 @@ def filter_values(reports):
         raise ValueError("the runs differ in how the programs were built")
     if first["malformed"] != reports[1]["malformed"]:
         raise ValueError("the runs differ in the malformed documents that were accepted")
+    if not all(first["malformed"]["accepted"][name] for name in FILTERS):
+        raise ValueError("the page says that every rival accepts some malformed documents")
     values = {**report.conditions(reports, TURNS["filter"]), **report.machine(first)}
     files = {file: f"`{file[len('filter-'):-len('.json')]}`" for file in first["rows"]}
     judged = judge(reports, FILTERS)
@@ -104,7 +108,9 @@ def transform_values(reports):
     # All comparisons of equal work form one group, whatever the mode.
     names = {name: title for mode in TRANSFORMS.values() for name, title in mode.items()}
     judged = judge(reports, names)
-    values["headline"] = report.headline(reports, judged, {case: case for case in judged}, names)
+    less = judge(reports, PARTIAL)
+    values["headline"] = report.headline(reports, judged, {case: case for case in judged}, names,
+                                         {case: {(PARTIAL[n], GAPS[n]): cell for n, cell in cells.items()} for case, cells in less.items()})
     for mode, rivals in TRANSFORMS.items():
         files = {case: f"`{case.split(' ', 1)[1]}`" for case in judged if case.startswith(mode + " ")}
         sizes = {case: reports[0]["rows"][case]["bytes"] for case in files}
@@ -112,7 +118,6 @@ def transform_values(reports):
             ["Document", "Vela", *rivals.values()],
             [[title, *(pair([m * 1e6 / sizes[case] for m in medians(reports, case, n, "cycles")], 2) for n in ("vela", *rivals))]
              for case, title in files.items()])
-    less = judge(reports, PARTIAL)
     values["partial"] = grid(["Work", "Program", "Vela, CPU ms", "Program, CPU ms", "Vela"],
                              [[case, PARTIAL[n], pair(medians(reports, case, "vela", "cpu_ns"), 2),
                                pair(medians(reports, case, n, "cpu_ns"), 2), describe(cell)]
@@ -128,5 +133,8 @@ if __name__ == "__main__":
     args = ap.parse_args()
     runs = [json.loads((args.folder / f"{args.page}-{n}.json").read_text()) for n in ("one", "two")]
     found = {"filter": filter_values, "transforms": transform_values}[args.page](runs)
+    # The transform reports leave the Mac to the stream report beside them.
+    machine = runs[0].get("machine") or json.loads((args.folder.resolve().parent / "v0.9-mac-json-streams/one.json").read_text())["machine"]
+    found["background"] = report.background((args.folder / "conditions.txt").read_text(), machine)
     found["folder"] = f"bench/results/{args.folder.resolve().name}"
     report.finish(args.folder, report.render(found, f"{args.page}.md"), args.check)
