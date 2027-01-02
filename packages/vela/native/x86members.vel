@@ -238,6 +238,31 @@ fn emit(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// Indented containers often start the next token more than one SIMD
+// block after a newline. Check both blocks in parallel, but only when
+// all 32 bytes following LF are in range. A tab, CR, another newline
+// or a short tail still goes through the ordinary whitespace reader.
+fn treeSkip(mut out: u8[], at: u64) -> u64 {
+    other = x86.op(mut out, at, 0x3c0a75)
+    tail = x86.op(mut out, other+1, 0x488d4e214c39e177)
+    p = x86.op(mut out, tail+1, 0xf30f6f443301)
+    p = x86.op(mut out, p, 0xf30f6f4c3311)
+    p = x86.op(mut out, p, 0x660f74c2660f74ca)
+    p = x86.op(mut out, p, 0x660fd7c0660fd7c9)
+    p = x86.op(mut out, p, 0xc1e11009c883f0ff)
+    full = x86.op(mut out, p, 0x0fbcc074)
+    p = x86.op(mut out, full+1, 0x488d740601)
+    more = x86.op(mut out, p, 0x0fb604333c2076)
+    p = x86.op(mut out, more+1, 0xc3) // token > space, carry clear
+    out[full] = p-full-1
+    p = x86.op(mut out, p, 0x4883c620b020) // last checked space
+    out[other] = p-other-1
+    out[tail] = p-tail-1
+    p = x86.op(mut out, p, 0x3c20)
+    out[more] = p-more-1
+    return x86json.flatSkip(mut out, p)
+}
+
 // Fold an arbitrary subtree without unwinding between object members.
 // The escape counter, 13 private totals and 128 closing delimiters fit
 // in 240 bytes. R14 retains the output and EBP counts open containers.
@@ -249,7 +274,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     short = x86.op(mut out, tagged+4, 0x498378f80d0f82)
     enter = x86.op(mut out, short+4, 0xe9)
     skip = enter+4
-    hash = x86json.flatSkip(mut out, skip)
+    hash = treeSkip(mut out, skip)
     read = x86json.hashBody(mut out, hash, true, true)
     p = x86parsefloat.local(mut out, read)
     x86control.rel(mut out, enter, p)

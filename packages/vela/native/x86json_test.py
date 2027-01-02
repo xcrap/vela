@@ -148,6 +148,43 @@ class JsonScans(NativeCase):
                                      (name, width, at))
                 self.assertEqual(len(values), (len(raw) + 3) * 8)
 
+    def test_subtree_indentation(self):
+        src = self.base / "probe.vel"
+        src.write_text("""
+import json
+
+fn main() {
+    stats = array(13)
+    print(json.portableSubtree(arg(1), 0, 7, 31, mut stats))
+    for value in stats { print(value) }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        symbol = "user_9600_json_portableSubtree:"
+        self.assertIn(symbol, asm)
+        for label, listing in (("fast", asm), ("slow", asm.replace("user_9600_json_", "user_9600_slow_")),
+                               ("exact", asm.replace(symbol, symbol + "\nb vc_trap"))):
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / label
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            loads = bytes.fromhex("f3 0f 6f 44 33 01 f3 0f 6f 4c 33 11")
+            self.assertEqual(loads in exe.read_bytes(), label != "slow")
+
+        for width in (*range(34), 47, 48, 63, 64):
+            gap = "\n" + " " * width
+            row = gap.join(("{", '"name"', ":", '"a long example with multiple words"', ",", '"ids": []', "}"))
+            for doc in ("[" + gap + "]", row, row.replace(gap, gap + "\t\r", 1)):
+                # Trap on any fallback in these valid cases.
+                want = self.run_cmd(self.base / "slow", doc).stdout
+                self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout, want, doc)
+            for doc in ("[" + gap, row.replace(gap, gap + "\x0b", 1), row[:-1] + "]"):
+                self.assertEqual(self.run_cmd(self.base / "fast", doc).stdout,
+                                 self.run_cmd(self.base / "slow", doc).stdout, doc)
+
     def test_tokens(self):
         # Keep every fast entry paired with its unmodified portable body.
         # Probe both successful and failing starts, including an explicit
