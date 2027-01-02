@@ -51,9 +51,11 @@ fn main() {
 
 # Disable every OSXSAVE check, including both sums and the three
 # sites that populate the shared byte and decimal reader dispatch.
+# Count every dispatch site, including the shared asText file loader.
+# Masking only the caller could leave a wide scan enabled in the cache.
 UTF8_MASKS = (("avx512bw", "f7 c1 02 00 00 00", 1),
               ("avx2", "81 e3 00 00 01 40", 1),
-              ("scalar", "81 e1 00 00 00 18", 6))
+              ("scalar", "81 e1 00 00 00 18", 7))
 
 
 GUARD = r"""
@@ -359,7 +361,7 @@ fn main() {
             "48 0f bc c0 48 c1 e8 03",  # first unequal byte in a word
             "66 0f db c2 66 0f db cb",  # AND four SSE2 masks
             "c4 e2 7d 17 c0",  # vptest ymm0,ymm0
-        ), (("sse2", "81 e1 00 00 00 18", 3),))
+        ), (("sse2", "81 e1 00 00 00 18", 4),))
 
     def test_word_boundaries(self):
         data = bytearray()
@@ -497,7 +499,7 @@ fn main() {
             "66 0f f2 c1 66 0f 62 c2",  # 4..7 digits, shift then combine dwords
             "66 0f f3 c1 66 0f 6c c2",  # 8..16 digits, shift then combine qwords
             "66 0f 6b c0 66 0f f5 05",  # packssdw / pmaddwd [rip+weights]
-        ), (("sse2", "81 e1 00 00 00 18", 3),))
+        ), (("sse2", "81 e1 00 00 00 18", 4),))
 
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
@@ -775,7 +777,7 @@ fn main() {
     print(0)
 }
 """, b"", ("48 8d 04 1b 49 3b 42 f8",),
-                     (("scalar", "81 e1 00 00 00 18", 4),))
+                     (("scalar", "81 e1 00 00 00 18", 5),))
 
     def test_borrowed_byte_reduction(self):
         self.compare("""
@@ -850,7 +852,7 @@ fn main() {
     print(0)
 }
 """, b"", ("c5 fd f6 57 20 c5 f5 d4 ca",),
-                     (("sse2", "81 e1 00 00 00 18", 2),))
+                     (("sse2", "81 e1 00 00 00 18", 3),))
 
     def test_hex_mapped_results(self):
         # Vary lengths within a single physical extent. Preserve one
@@ -890,8 +892,8 @@ fn main() {
             "62 d2 3d 48 75 c1",     # vpermi2b digit lookup
             "62 f2 1d 48 7d d3",     # vpermt2b low-byte packing
         ), (("avx512bw", "f7 c1 02 00 00 00", 1),
-            ("avx2", "81 e1 00 00 01 c0", 3),
-            ("scalar", "81 e1 00 00 00 18", 4)))
+            ("avx2", "81 e1 00 00 01 c0", 4),
+            ("scalar", "81 e1 00 00 00 18", 5)))
 
     def test_utf8(self):
         data = bytearray()
