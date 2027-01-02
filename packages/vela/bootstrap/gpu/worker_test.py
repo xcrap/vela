@@ -11,7 +11,7 @@ import subprocess
 import unittest
 
 from flag_test import Case
-from metal import empty_cache, mac, settings, uses_device
+from metal import CACHE, caches, empty_cache, mac, settings, uses_device
 
 LOOPS = """
 fn step(mut a: u32[], k: u32) {
@@ -184,6 +184,9 @@ class Workers(Case):
         gpu, skipped = self.work / "gpu", mac().reason
         starts = [(mode, {}) for mode in ("off", "force", "force", "")] + [("", empty_cache()) for _ in range(compiling)]
         for mode, cache in starts:
+            # On an M4 Pro, setup takes 8 ms with known shaders and 55 with new ones.
+            # bridge_test.py checks that they do go to this folder.
+            self.assertFalse(cache and (caches() / cache[CACHE]).exists(), "the shaders may be known already")
             done = run("gpu", VELA_GPU_TRACE="1", VELA_GPU=mode, **cache)
             self.assertEqual((done.returncode, sorted(done.stdout.split("\n"))), (0, sorted(cpu.stdout.split("\n"))),
                              f"{mode}\n{done.stderr}")
