@@ -327,9 +327,22 @@ jobs:
           test -x "$compiler"
           export PATH="$(dirname "$compiler"):$PATH"
           report="$RUNNER_TEMP/paired.json"
-          python3.12 -B bench/io/runner_priority.py batch stream compress --paired "$RUNNER_TEMP/previous" \
+          if ! python3.12 -B bench/io/runner_priority.py batch stream compress --paired "$RUNNER_TEMP/previous" \
             --work .build/io-compare/pinned/full --scale full --rounds 24 --repeat 2 --json "$report" \
-            > "$RUNNER_TEMP/paired.log"
+            > "$RUNNER_TEMP/paired.log"; then
+            python3.12 - "$report" <<'PYTHON'
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          if path.exists():
+              report = json.loads(path.read_bytes())
+              for failure in report["failures"][:8]:
+                  print(f'::error::{failure["area"]} / {failure.get("case", "setup")} failed')
+              print(f'::notice::Completed {len(report["rows"])} paired rows before failure.')
+          else:
+              print("::error::The comparison stopped before writing a report.")
+          PYTHON
+            exit 1
+          fi
           if ! python3.12 -B bench/io/harness.py --audit "$report" > "$RUNNER_TEMP/paired-audit.log"; then
             echo "::error::$(head -1 "$RUNNER_TEMP/paired-audit.log" | cut -c1-500)"
             exit 1

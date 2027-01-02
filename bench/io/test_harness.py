@@ -573,17 +573,29 @@ class Priority(Base):
         return json.loads(done.stdout)
 
     def test_runner_checks_both_parent_and_sampled_child(self):
-        def answer(parent, child):
-            return subprocess.CompletedProcess([], 0, json.dumps([parent, child]), "")
-        slow = dict(NORMAL, disk="throttle")
-        with mock.patch.object(harness, "DARWIN", True), contextlib.redirect_stderr(io.StringIO()), \
-                mock.patch.object(subprocess, "run") as run:
-            run.side_effect = [answer(slow, NORMAL), answer(NORMAL, slow), answer(NORMAL, NORMAL)]
-            self.assertEqual(runner_priority.launch(), ["taskpolicy", "-B"])
-            run.side_effect = None
-            run.return_value = answer(NORMAL, slow)
-            with self.assertRaisesRegex(SystemExit, "No foreground launch"):
-                runner_priority.launch()
+        slow = dict(NORMAL, qos="utility")
+        with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(runner_priority, "probe") as probe:
+            for states in ([slow, NORMAL], [NORMAL, slow], [NORMAL, NORMAL]):
+                probe.return_value = states
+                self.assertEqual(runner_priority.foreground(), slow not in states)
+
+    def test_runner_does_not_time_a_throttled_child(self):
+        folder = Path(self.dir.name)
+        args = ["runner_priority.py", "--once", str(folder), "batch"]
+        with mock.patch.object(sys, "argv", args), mock.patch.object(runner_priority, "normal_priority"), \
+                mock.patch.object(runner_priority, "foreground", return_value=False), \
+                mock.patch.object(harness, "main") as main, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(runner_priority.main(), 3)
+            main.assert_not_called()
+        self.assertEqual((folder / "status").read_text(), "3")
+
+    def test_runner_removes_its_job_on_an_error(self):
+        folder = Path(self.dir.name)
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
+                mock.patch.object(time, "sleep", side_effect=RuntimeError("stop")):
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                runner_priority.interactive(folder)
+        self.assertEqual([call.args[0][1] for call in run.call_args_list], ["bootstrap", "bootout"])
 
     def test_runner_uses_a_real_sample(self):
         parent, child = runner_priority.probe()
