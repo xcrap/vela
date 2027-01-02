@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import fuzz_program
 from metal import environment, mac, needs_device, trial
@@ -61,6 +62,11 @@ def build_c(source, path):
     return path / "fuzz"
 
 
+# Seconds for one program. On a busy machine raise it, or slow programs look
+# like wrong ones.
+LONGEST = 120
+
+
 def run(program, cases, gpu=None):
     """Return the output, status and messages of every case, and the trace."""
     results, trace, first = [], [], 0
@@ -75,7 +81,7 @@ def run(program, cases, gpu=None):
         variables["VELA_GPU_PIECE_NS"] = "1000"
     while first < cases:
         try:
-            done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=120, env=variables)
+            done = subprocess.run([program, "x" * first], capture_output=True, text=True, timeout=LONGEST, env=variables)
             status, out, err = done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired as stopped:
             out, err = ((text or b"").decode(errors="replace") for text in (stopped.stdout, stopped.stderr))
@@ -332,6 +338,25 @@ class Differential(unittest.TestCase):
     @needs_device()
     def test_gpu_agrees_with_cpu(self):
         failed, total = sweep(range(100, 108 if trial() else 124), ("gpu",), report=lambda text: None)
+        self.assertEqual(failed, [])
+        self.assertGreater(total["dispatches"], 50)
+
+    @needs_device()
+    def test_bytes_of_strings(self):
+        self.often(range(300, 306), reading=0.9)
+
+    @needs_device()
+    def test_inner_loops_of_unknown_length(self):
+        self.often(range(320, 326), turning=0.8, reductions=0.6)
+
+    @needs_device()
+    def test_numbers_that_wrap_and_become_an_index(self):
+        self.often(range(340, 344), whole=True, wrapping=0.5)
+
+    def often(self, seeds, **features):
+        """Run programs in which most loops use a part of the language that is rare in the others."""
+        with mock.patch.multiple(fuzz_program.Generator, **features):
+            failed, total = sweep(seeds, ("gpu",), report=lambda text: None)
         self.assertEqual(failed, [])
         self.assertGreater(total["dispatches"], 50)
 

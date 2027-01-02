@@ -1,0 +1,187 @@
+// Loops whose iterations end just before or just after the budget of a thread
+// runs out, see budget.vel and edge_test.py.
+import scan
+fn run(n: u64, start: u32) -> u32 {
+    s = start
+    t = 0
+    while t < n {
+        t = t + 1
+        s = s * u32(1664525) + u32(t & 255)
+    }
+    return s
+}
+fn one(mut o: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = o[i]
+        t = 0
+        while t < ends[i] {
+            t = t + 1
+            s = s * u32(1664525) + u32(t & 255)
+        }
+        o[i] = s
+    }
+}
+// Each loop alone fits. Together they may not.
+fn three(mut o: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = o[i]
+        t = 0
+        while t < ends[i] { t = t + 1
+            s = s * u32(5) + u32(t & 255) }
+        o[i] = s
+        t = 0
+        while t < ends[i] { t = t + 1
+            s = s ^ u32(t & 255) }
+        for j in 0..ends[i] { s = s * u32(3) + u32(j & 15) }
+        o[i] = o[i] ^ s
+    }
+}
+fn nested(mut o: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = o[i]
+        t = 0
+        while t < ends[i] {
+            t = t + 1
+            for j in 0..t & 7 { s = s * u32(3) + u32(j) }
+            k = 0
+            while k < t & 3 { k = k + 1
+                s = s + u32(k) }
+        }
+        o[i] = s
+    }
+}
+fn called(mut o: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = run(ends[i], o[i])
+        if s & u32(1) == u32(0) { s = run(ends[i] / 2, s) } else { s = run(ends[i] / 2 + 1, s) }
+        o[i] = s
+    }
+}
+fn range(mut o: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = o[i]
+        for j in 0..ends[i] { s = s * u32(1664525) + u32(j & 255) }
+        o[i] = s
+    }
+}
+// A continue starts the next turn in the middle of a repeated body.
+fn skips(mut o: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = o[i]
+        t = 0
+        while t < ends[i] {
+            t = t + 1
+            s = s * u32(1664525) + u32(t & 255)
+            if s & u32(3) == u32(1) { continue }
+            s = s ^ u32(77)
+        }
+        for j in 0..ends[i] {
+            if s == u32(12345) { break }
+            if s & u32(7) == u32(2) { s = s + u32(1)
+                continue }
+            s = s * u32(5) + u32(j & 255)
+        }
+        o[i] = s
+    }
+}
+// Two loops in steps. The second one changes its own ends.
+fn steps(mut o: u32[], mut c: u32[], ends: u64[], count: u64) {
+    for step in 0..count {
+        for i in 0..c.len { c[i] = c[i] * u32(3) + o[i % o.len] }
+        for i in 0..o.len {
+            s = o[i]
+            t = 0
+            while t < ends[i] * (step + 1) { t = t + 1
+                s = s * u32(1664525) + u32(t & 255) }
+            o[i] = s + c[i]
+        }
+    }
+}
+// Every element of a small array in each turn.
+fn each(mut o: u32[], a: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = o[i]
+        t = 0
+        while t < ends[i] { t = t + 1
+            for x in a { s = s * u32(3) + x } }
+        o[i] = s
+    }
+}
+// A window whose steps are known, and a store before the long loop.
+fn window(mut o: u32[], a: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = o[i]
+        o[i] = s + u32(1)
+        t = 0
+        while t < ends[i] { t = t + 1
+            for j in 0..12 { s = s * u32(3) + a[(u64(s) + j) % a.len] } }
+        o[i] = o[i] + s
+    }
+}
+fn quotients(mut o: u32[], ends: u64[]) {
+    for i in 0..o.len {
+        s = u64(o[i]) + 1
+        x = f32(1.5)
+        for t in 0..ends[i] {
+            s = (s ^ 0xfedcba9876543210) / (t & 7 | 3) + s % (t + 5)
+            x = f32(1.5) / (x + f32(0.25))
+        }
+        o[i] = u32(s & 0xffffff) + f32Bits(x)
+    }
+}
+// Every iteration changes elements that all share, also in front of the loop.
+fn counts(mut c: u32[], ends: u64[]) {
+    for i in 0..ends.len {
+        c[i % c.len] = c[i % c.len] + u32(1)
+        t = 0
+        while t < ends[i] { t = t + 1
+            c[(i + t) % c.len] = c[(i + t) % c.len] + u32(t & 15) }
+    }
+}
+fn total(ends: u64[]) -> u64 {
+    sum = u64(0)
+    for i in 0..ends.len {
+        s = i
+        t = 0
+        while t < ends[i] { t = t + 1
+            s = s * 1664525 + t }
+        sum = sum + (s & 0xffff)
+    }
+    return sum
+}
+fn number(k: u64) -> u64 {
+    found = scan.integer(arg(k), 0)
+    return u64(found.value)
+}
+// which, n, the long iteration, its turns
+fn main() {
+    which = arg(1)
+    n = number(2)
+    at = number(3)
+    o = u32s(n)
+    c = u32s(n + 100)
+    a = u32s(5)
+    for i in 0..a.len { a[i] = u32(i * 7 + 1) }
+    sum = u64(0)
+    ends = array(n)
+    for turn in 0..3 {
+        for i in 0..n { ends[i] = i * 7 & 31 }
+        if turn == 1 { ends[at] = number(4) }
+        if which == "one" { one(mut o, ends) }
+        if which == "three" { three(mut o, ends) }
+        if which == "nested" { nested(mut o, ends) }
+        if which == "called" { called(mut o, ends) }
+        if which == "range" { range(mut o, ends) }
+        if which == "skips" { skips(mut o, ends) }
+        if which == "steps" { steps(mut o, mut c, ends, 3) }
+        if which == "each" { each(mut o, a, ends) }
+        if which == "window" { window(mut o, a, ends) }
+        if which == "quotients" { quotients(mut o, ends) }
+        if which == "counts" { counts(mut c, ends) }
+        if which == "total" { sum = total(ends) }
+        h = 7 + sum
+        for i in 0..o.len { h = h * 31 + u64(o[i]) }
+        for i in 0..c.len { h = h * 31 + u64(c[i]) }
+        print(h)
+    }
+}
