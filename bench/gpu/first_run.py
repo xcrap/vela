@@ -77,9 +77,10 @@ def programs(folder):
 
 def measured(made, shape, turns, rounds, turn):
     agreement = measure.Agreement()
-    for program in made:
-        # Fill the shader cache. The first run counts only with a cached shader.
-        agreement.run(program, shape, turns, 1)
+    with turn:
+        for program in made:
+            # Fill the shader cache. The first run counts only with a cached shader.
+            agreement.run(program, shape, turns, 1)
     runs = measure.rounds(made, shape, turns, 1, range(rounds), agreement, turn)
     for run in runs:
         pieces = run["samples"][0]["pieces"]

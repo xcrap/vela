@@ -95,9 +95,9 @@ python3 -B bench/gpu/run.py --check
 python3 -B bench/gpu/run.py --domain matrix --workload product --json .build/product.json
 ```
 
-`--check` compares checksums and times nothing. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock.
+`--check` compares checksums and times nothing. Only its device programs take the lock, one at a time, because they would disturb the measurements of others. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock.
 
-The full comparison is split into parts of about 90 seconds under the lock that can run at different times. Planning runs every program once without the lock and estimates from CPU and device time, so it also compares every checksum. A size that takes longer is spread over several parts by rounds. All parts use the same binaries.
+The full comparison is split into parts of about 90 seconds under the lock that can run at different times. Planning runs every program once in the same way as `--check` and estimates from CPU and device time, so it also compares every checksum. A size that takes longer is spread over several parts by rounds. All parts use the same binaries.
 
 ```sh
 python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/gpu-plan.json
@@ -140,6 +140,18 @@ python3 -B bench/gpu/first_run.py --json .build/first.json
 It builds one Vela program with an uneven `while` loop and makes a copy in which only the flag `VELA_GPU_BOUNDED` of that loop is set, so that the copy sends it whole. Both alternate in fresh processes that start after half a second of rest. Two shapes of the loop each take about 20, 80, 150 and 300 ms. A case is refused if the trace does not show pieces on one side and a single piece on the other.
 
 The output gives elapsed time, device time, the mean clock and device time times clock. Elapsed time is what a user pays, including a clock that differs because of the pieces. It comes from the trace line and leaves out opening the device. Device time times clock shows the part that is more work. The cost depends on the shape of the loop, so name the shape with every figure. Loops with many more elements are not covered, because their estimated work is above the limit at which even a bounded loop is cut.
+
+## First runs before and after a change
+
+[first_change.py](first_change.py) compares the first runs of two revisions. [compare.py](#compare-two-revisions) does not show them, because it looks at warm repetitions.
+
+```sh
+python3 -B bench/gpu/first_change.py hub/main . --all --json .build/change.json
+```
+
+Every process starts after half a second of rest, runs one loop once and ends. The shader is in the cache by then. The loops are a test card, a Mandelbrot and a convolution in three sizes each and the two shapes of `first_run.py`. `--all` adds every other workload at its largest usual size. Those workers may have used the device for their inputs before.
+
+The question is whether a first run got longer by more than 10%, so the sign test compares each round with that limit. The answer is `MORE`, `LESS` or `UNDECIDED`, always with the spread of the rounds, the number of pieces and the clock. On a busy machine 20 rounds may decide little.
 
 ## Compare two revisions
 

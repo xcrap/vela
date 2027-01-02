@@ -11,10 +11,10 @@ complete  a whole process with one repetition: start, inputs, copies, work and
           output, with the shader cache filled
 
 A full comparison takes long and other work shares the machine. --plan runs
-every program once without the lock, estimates the time and splits the work
-into parts. Each part is measured on its own with the same binaries and
-report.py joins them. Repeating the second command continues after the last
-finished part.
+every program once, device programs under the lock, estimates the time and
+splits the work into parts. Each part is measured on its own with the same
+binaries and report.py joins them. Repeating the second command continues
+after the last finished part.
 
     python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/plan.json
     python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/plan.json --json .build/parts
@@ -97,7 +97,7 @@ def failed(result):
 def unloaded(run):
     """Roughly the seconds this process takes on a free machine.
 
-    The dry run does not hold the lock, so its elapsed time means nothing.
+    The dry run shares the machine with others, so its elapsed time means nothing.
     CPU time and device time hardly depend on what else is running.
     """
     threads = int(re.match(r"(?:rust-)?(\d*)", run["program"])[1] or 1)

@@ -1,4 +1,5 @@
 """Run workers under the benchmark lock and keep every raw result."""
+import contextlib
 import fcntl
 import os
 from pathlib import Path
@@ -131,13 +132,33 @@ def rounds(programs, workload, size, reps, numbers, agreement, turn):
     return runs
 
 
+@contextlib.contextmanager
+def device(program):
+    """Keep a program that may use the GPU out of the measurements of others.
+
+    Close an open turn first, since this waits for the lock like any other
+    benchmark.
+    """
+    if not program.evidence:
+        yield
+        return
+    turn = Turn(LOCK)
+    with turn:
+        try:
+            yield
+        finally:
+            turn.close()
+
+
 def prime(program):
     """Let the system inspect a new executable before its first timed launch.
 
-    An unknown workload has to fail before any work or dispatch.
+    An unknown workload has to fail. Some workers prepare their inputs on the
+    device before they notice.
     """
     try:
-        launch(program, "no-such-workload", 8, 1)
+        with device(program):
+            launch(program, "no-such-workload", 8, 1)
     except Rejected:
         return
     raise Rejected(f"{program.name} accepted an unknown workload")
@@ -203,13 +224,15 @@ def measure(programs, workload, size, plan, options, turn, work, wanted=None):
 
 
 def check(programs, workload, size, plan):
-    """Run every program once to compare checksums, without the lock."""
+    """Run every program once to compare checksums. Nothing is timed, so only
+    those that may use the GPU take the lock."""
     agreement = Agreement()
     programs, left = chosen(programs, plan.get("omit", {}).get(str(size), {}))
     runs = []
     try:
         for program in programs:
-            runs.append({"program": program.name, "round": 0, **agreement.run(program, workload, size, 1)})
+            with device(program):
+                runs.append({"program": program.name, "round": 0, **agreement.run(program, workload, size, 1)})
     except Rejected as error:
         return {"size": size, "rejected": str(error)}
     return {"size": size, "omitted": left, "complete": runs, "checksum": agreement.first[1]}

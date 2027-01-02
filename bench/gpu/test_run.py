@@ -19,6 +19,7 @@ from unittest import mock
 import build
 import clock
 import compare
+import first_change
 import first_run
 import measure
 import protocol
@@ -131,8 +132,9 @@ class Workers(unittest.TestCase):
         self.lock = str(self.tmp / "lock")
         self.log = self.tmp / "log"
         (self.tmp / "fake.py").write_text(FAKE)
-        # The workers use no GPU. Nothing has to rest and there is no clock.
-        for patch in (mock.patch.object(measure.Turn, "REST", 0),
+        # The workers use no GPU. Nothing has to rest, there is no clock, and no
+        # test may wait for the lock of the machine.
+        for patch in (mock.patch.object(measure.Turn, "REST", 0), mock.patch.object(measure, "LOCK", self.lock),
                       mock.patch.object(clock, "shared", lambda: Readings([]))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -489,7 +491,7 @@ class Revisions(Workers):
         super().setUp()
         self.kept = self.tmp / "kept"
         self.both = threading.Barrier(2, timeout=30)
-        for patch in (mock.patch.object(compare, "KEPT", self.kept), mock.patch.object(measure, "LOCK", self.lock),
+        for patch in (mock.patch.object(compare, "KEPT", self.kept),
                       mock.patch.object(compare, "compiler", lambda revision: (revision, revision)),
                       mock.patch.object(compare, "compile_worker", self.compile)):
             patch.start()
@@ -594,6 +596,45 @@ class FirstRuns(Workers):
         self.assertEqual(len(first_run.summary("deep 2000", found)), 4)
 
 
+class FirstChanges(Workers):
+    def runs(self, old, new, mhz=(400, 400)):
+        return [{"program": name, "round": n, "load": 2.0 + n, "samples": [
+                    {"loop_ns": ms * 1e6, "gpu_ns": ms * 9e5, "mhz": clock_, "pieces": pieces}]}
+                for n, pair in enumerate(zip(old, new))
+                for name, ms, clock_, pieces in (("old a", pair[0], mhz[0], 1), ("new b", pair[1], mhz[1], 7))]
+
+    def test_the_verdict_is_about_the_limit(self):
+        old = [20] * 10
+        for factor, verdict in ((1.0, "LESS"), (1.05, "LESS"), (1.15, "MORE"), (0.5, "LESS")):
+            with self.subTest(factor=factor):
+                self.assertEqual(first_change.judged(old, [20 * factor] * 10, 0.1)["verdict"], verdict)
+        # Seven of ten rounds over the limit could be chance.
+        found = first_change.judged(old, [24] * 7 + [20] * 3, 0.1)
+        self.assertEqual((found["verdict"], found["over"], found["rounds"]), ("UNDECIDED", 7, 10))
+
+    def test_summary(self):
+        found, lines = first_change.summary("card 8", self.runs([20] * 8, [30] * 8, (500, 400)), "old a", "new b", 0.1)
+        self.assertEqual((found["verdict"], lines[0]), ("MORE", "card 8: MORE than 10% longer"))
+        self.assertIn("elapsed 20 to 30 ms, 1.50 times as long, middle half of the rounds 1.50 to 1.50, over the limit "
+                      "in 8 of 8 (p = 0.0078)", lines[1])
+        self.assertEqual(lines[2], "  1 pieces before and 7 after, load average 2.0 to 9.0")
+        self.assertEqual(lines[3], "  clock 500 to 400 MHz, device time x clock 1.20 times as much")
+        runs = self.runs([20, 20] * 4, [24, 20] * 4)
+        del runs[0]["samples"][0]["mhz"]
+        _, lines = first_change.summary("card 8", runs, "old a", "new b", 0.1)
+        self.assertEqual(lines[0], "card 8: UNDECIDED")
+        self.assertIn("middle half of the rounds 1.00 to 1.20", lines[1])
+        self.assertIn("was not read", lines[3])
+
+    def test_every_case_has_a_worker(self):
+        cases = first_change.CASES + list(first_change.ordinary())
+        self.assertEqual(len({(worker, name) for worker, name, _ in cases}), len(cases))
+        for worker, name, _ in cases:
+            domain, file = worker.split("/")
+            source = (Path(first_change.__file__).parent / domain / "vela" / f"{file}.vel").read_text()
+            self.assertIn('"' + name.split(":")[0], source, name)
+
+
 class Runs(Workers):
     def test_each_program_runs_once_per_round(self):
         row = self.measure([self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 10)])
@@ -643,6 +684,20 @@ class Runs(Workers):
             row = measure.check([self.fake("vela"), self.fake("blood")], "fill", 8, {})
         self.assertEqual((row["checksum"], [r["program"] for r in row["complete"]]), (11, ["vela", "blood"]))
 
+    def test_every_use_of_the_device_takes_the_lock(self):
+        program = self.fake("vela-gpu", "device", 800, "vela-gpu")
+        def launch(started, *_, **__):
+            self.assertIsNone(started.evidence, "started without the lock")
+            return {"checksum": 11, "samples": []}
+        for name, work in (("check", lambda: measure.check([self.fake("vela"), program], "fill", 8, {})),
+                           ("prime", lambda: measure.prime(program)),
+                           ("first run", lambda: first_run.measured([program], "fill", 8, 6, self.turn())),
+                           ("first change", lambda: first_change.measured([program], "fill", 8, 6, self.turn()))):
+            with self.subTest(name), mock.patch.object(measure, "launch", launch), \
+                    mock.patch.object(measure.Turn, "__enter__", side_effect=measure.Busy("waits")), \
+                    self.assertRaisesRegex(measure.Busy, "waits"):
+                work()
+
 
 class Commands(Workers):
     """run.py with fake programs in place of the builds."""
@@ -657,7 +712,7 @@ class Commands(Workers):
         fakes = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 1)]
         built = {"missing": {"metal": "no source yet"}, "sha256": {"vela": "ab"}}
         self.build = mock.Mock(side_effect=lambda *_: dict(built))
-        for patch in (mock.patch.object(build, "HERE", self.tmp), mock.patch.object(measure, "LOCK", self.lock),
+        for patch in (mock.patch.object(build, "HERE", self.tmp),
                       mock.patch.object(build, "programs", lambda *_: fakes), mock.patch.object(build, "digest", lambda _: "ab"),
                       mock.patch.object(build, "build_domain", self.build)):
             patch.start()
