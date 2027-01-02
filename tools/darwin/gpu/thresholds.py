@@ -5,7 +5,9 @@
 
 single  the least work of one loop, not_worth() in bridge.m
 batch   the least work of a step loop, worth_batch()
-wait    how long a loop waits for its shader, patience()
+wait    how long a loop waits for its shader, patience(). The step sees only
+        loops whose shader gets ready because of the longer wait. All smaller
+        ones then wait longer for nothing, so RESULT favors long waits.
 idle    the least work of a loop that counts, like a histogram. An image in
         one color makes all threads meet at three counters.
 groups  the most threads in a group, in encode.m
@@ -54,6 +56,7 @@ REPS = 4
 PLACES = {"one": "count", "many": "count"}
 SINGLE = ("add", "roots", "blend", "mix", "lookup", "divide")
 STEPPED = ("walk", "hash")
+BATCHES = set(STEPPED)  # the kinds that run as one batch, batches.py adds more
 LONG = ("mix", "series", "roots", "divide")
 GROUPED = {"mix": 1000000, "lookup": 8000000, "turn": 4000000, "dust": 262144}
 MOST = 1 << 24  # no Vela array is longer
@@ -120,7 +123,7 @@ def launch(program, kind, size, steps, reps, rest, **settings):
     if settings["VELA_GPU"] != "off" and not offers:
         raise Stopped(f"the compiler did not offer the loop of {name}")
     # A batch that never opened would run its loops one by one, without a word.
-    what = "batch" if kind in STEPPED else r"dispatch kernel=\S+"
+    what = "batch" if kind in BATCHES else r"dispatch kernel=\S+"
     device = re.findall(rf"^vela-gpu: {what} place={place} .*?\bgpu_ns=(\d+)", said, re.M)
     if settings["VELA_GPU"] != "off" and len(device) != reps + 1:
         raise Stopped(f"{name} ran {reps + 1} times, but {len(device)} times on the device")
@@ -347,7 +350,7 @@ def parts(runs, rounds):
     }
 
 
-def prepare(folder):
+def prepare(folder, text=HERE / "thresholds.vel"):
     """Build the program once. Later calls must meet the same one."""
     for name, texts in PRESENT.items():
         source = (HERE / name).read_text()
@@ -358,7 +361,7 @@ def prepare(folder):
     if not kept.exists():
         if (folder / "runs.jsonl").exists():
             raise Stopped(f"{folder} has runs without their program, use a fresh folder")
-        done = subprocess.run(["./vela", "build", HERE / "thresholds.vel", "-o", program, "--with-gpu"], cwd=ROOT,
+        done = subprocess.run(["./vela", "build", text, "-o", program, "--with-gpu"], cwd=ROOT,
                               env={**os.environ, "VELA_GPU_TEST": "1"}, capture_output=True, text=True)
         if done.returncode:
             raise Stopped(f"the build failed: {done.stderr}")
