@@ -155,6 +155,12 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-6d93355" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/6d93355edea19353507b2191624ae08b8e229e92">6d93355 ↗</a></div>
+     <h4><a href="#change-6d93355">Run loops on Apple GPUs with --with-gpu, and see where it pays</a></h4>
+     <p>The experimental <code>--with-gpu</code> flag offers loops whose iterations do not depend on each other to the GPU of a Mac. The source and the results stay the same. In our first full comparison on an M4 Pro, whole programs with the flag were mostly faster than ordinary Vela, in 51 of 53 cases, and mostly slower than Rust on all 14 cores, with 12 wins, 40 losses and one undecided.</p>
+     <p>Large pictures gain most if each pixel needs some calculation. Matrix products, particles and most smaller pictures lose to Rust on all cores. A short loop no longer waits for its shader, so small programs lose less time than before.</p><a href="../docs/gpu.html#measured-speed" class="under">See the wins and the losses <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-d126c3a" data-area="language">
      <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/d126c3a5c7efea39d377f96dcc943226cd870531">d126c3a ↗</a></div>
      <h4><a href="#change-d126c3a">Read short JSON documents faster on Apple Silicon</a></h4>
@@ -171,7 +177,7 @@
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/50e20b7c3bf73fa19d3d51fafc21681f36ce90bf">50e20b7 ↗</a></div>
      <h4><a href="#change-50e20b7">Build --with-gpu programs again: some integer divisions were wrong</a></h4>
      <p>Some integer divisions in loops on the GPU could go wrong. If you built a program with the experimental <code>--with-gpu</code> flag from a version before this commit, published on 1 and early 2 January 2027, update Vela and build it again. Until then, <code>VELA_GPU=off</code> keeps the program on the CPU. Builds without the flag were never affected, and versions up to 0.8 do not have it.</p>
-     <p>Two kinds were affected, each with its remainder. A known number just below 2^32 divided by an unknown one, such as <code>u32(4294967295) / d[i]</code>, could give a wrong result. A division by the result of another one, such as <code>a[i] / (a[i] / b[i])</code>, could continue with a wrong number where the program has to stop because <code>b[i]</code> is zero. Apple’s Metal compiler translated both wrongly on an M4 Pro with macOS 27.2, and our tests had not caught either before we published the flag. Vela now writes these divisions in a form that came out right in every test, and new tests cover both kinds.</p><a href="https://github.com/xcrap/vela/blob/main/docs/gpu.md#results-stay-exact" class="under">Read what the GPU guarantees <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>Two kinds were affected, each with its remainder. A known number just below 2^32 divided by an unknown one, such as <code>u32(4294967295) / d[i]</code>, could give a wrong result. A division by the result of another one, such as <code>a[i] / (a[i] / b[i])</code>, could continue with a wrong number where the program has to stop because <code>b[i]</code> is zero. Apple’s Metal compiler translated both wrongly on an M4 Pro with macOS 27.2, and our tests had not caught either before we published the flag. Vela now writes these divisions in a form that came out right in every test, and new tests cover both kinds.</p><a href="../docs/gpu.html#results-stay-exact" class="under">Read what the GPU guarantees <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-65b66a0" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/65b66a095ebec2eed2da3c79eecdff5a8b0d6cb4">65b66a0 ↗</a></div>

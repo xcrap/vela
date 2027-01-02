@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU loops — Vela documentation</title>
+<meta name="description" content="Run independent loops of an ordinary Vela program on Apple GPUs with an explicit build flag."><meta name="theme-color" content="#f4f3ef">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/gpu.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/gpu.html">
+<meta property="og:title" content="GPU loops — Vela documentation"><meta property="og:description" content="Run independent loops of an ordinary Vela program on Apple GPUs with an explicit build flag.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg">
+<link rel="stylesheet" href="../assets/docs.css">
+<link rel="stylesheet" href="../assets/docs-nav.css">
+<link rel="stylesheet" href="../assets/doc-search.css">
+<script defer src="../assets/docs.js"></script>
+<script defer src="../assets/docs-nav.js"></script>
+<script defer src="../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="./">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="./" aria-current="location">Language</a><a href="http/">HTTP</a><a href="web/">Web</a><a href="ui/">UI</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details open><summary>Language</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
+<p>Runtime</p>
+<a href="files.html">Files and compression</a>
+<a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="taskgroup.html">Task groups</a>
+<a href="native.html">Native adapters</a>
+<a href="gpu.html" aria-current="page">GPU loops</a>
+<a href="linux.html">Linux</a>
+<p>Project</p>
+<a href="tooling.html">Compiler tools</a>
+<a href="incremental.html">Incremental checks</a>
+<a href="modelcheck.html">Model checking</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="http/">Get started</a>
+<p>Client</p>
+<a href="http/client.html">HTTP client</a>
+<a href="http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="http/server.html">Direct HTTP/1 server</a>
+<a href="http/concurrent.html">Concurrent servers</a>
+<a href="http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="http/websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="web/">Get started</a>
+<a href="web/linux.html">Linux ARM64</a>
+<a href="web/portable.html">Portable Web</a>
+<a href="web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="web/development.html">Application setup</a>
+<a href="web/tooling.html">Resources and clients</a>
+<a href="web/providers.html">Providers and services</a>
+<a href="web/registry.html">Install a package</a>
+<a href="web/http.html">HTTP and views</a>
+<a href="web/cors.html">Cross-origin requests</a>
+<a href="web/database.html">Models and databases</a>
+<a href="web/auth.html">Accounts and sessions</a>
+<a href="web/teams.html">Teams starter</a>
+<a href="web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="web/services.html">Jobs and workflows</a>
+<a href="web/cloud.html">Cloud storage</a>
+<a href="web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="web/testing.html">Testing and CI</a>
+<a href="web/logging.html">Logging</a>
+<a href="web/deployment.html">Deployment</a>
+<a href="web/snapshots.html">SQLite recovery</a>
+<a href="web/coverage.html">Platform support</a>
+</details>
+<details><summary>UI</summary>
+<p>Essentials</p>
+<a href="ui/">Get started</a>
+<a href="ui/components.html">Controls and layout</a>
+<a href="ui/admin.html">Vela Admin</a>
+<p>Delivery</p>
+<a href="ui/platforms.html">Platforms and packaging</a>
+<a href="ui/testing.html">Replay and accessibility</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Running loops on Apple GPUs</h1>
+<p><strong>Experimental.</strong> <code>./vela build FILE --with-gpu</code> and <code>./vela run FILE --with-gpu</code> work on Apple Silicon. The <a href="#limits">limits</a> and <a href="#acceptance-checks">open checks</a> below still apply.</p>
+<p><code>--with-gpu</code> offers eligible loops of a program to the GPU through Metal. There is no new syntax and no GPU library. The same source runs on the CPU without the flag and gives the same results.</p>
+<h2 id="only-the-flag-enables-it"><a href="#only-the-flag-enables-it">Only the flag enables it</a></h2>
+<p>A plain build contains no GPU code and links no GPU framework. A manifest, an import, a device or an environment variable cannot turn the flag on. A <code>--with-gpu</code> after <code>--</code> belongs to the program. The compiler itself always runs on the CPU.</p>
+<p>The flag works with <code>vela build</code> and <code>vela run</code> on Apple Silicon and needs the Xcode Command Line Tools. Running on the device needs macOS 15 or later and a Metal device of the family Apple7 or newer, which every Mac with Apple silicon has. A virtual Mac may list no device or one without that family. All loops then run on the CPU. The flag cannot be combined with <code>--native</code>, <code>--package</code>, <code>--target</code>, <code>--sysroot</code>, <code>import sqlite</code>, <code>VELA_DRIVER=legacy</code> or <code>VELA_DRIVER=reference</code>. These combinations stop with an error before anything is built.</p>
+<h2 id="a-loop-that-fits"><a href="#a-loop-that-fits">A loop that fits</a></h2>
+<p>Each iteration of the loop in <code>premultiply</code> reads one pixel and writes one result at the same index. No iteration needs the result of another. Red is in the low byte, then green, blue and alpha.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> channel(x: u32, alpha: u32) -&gt; u32 {
+    <span class="keyword">return</span> ((x &amp; u32(<span class="number">255</span>)) * alpha + u32(<span class="number">127</span>)) / u32(<span class="number">255</span>)
+}
+
+<span class="keyword">fn</span> premultiply(pixels: u32[], <span class="keyword">mut</span> out: u32[]) {
+    <span class="keyword">if</span> pixels.len != out.len { fail(<span class="string">&quot;pixel count mismatch&quot;</span>) }
+    <span class="keyword">for</span> i <span class="keyword">in</span> <span class="number">0</span>..pixels.len {
+        p = pixels[i]
+        a = p &gt;&gt; <span class="number">24</span>
+        r = channel(p, a)
+        g = channel(p &gt;&gt; <span class="number">8</span>, a)
+        b = channel(p &gt;&gt; <span class="number">16</span>, a)
+        out[i] = r | (g &lt;&lt; <span class="number">8</span>) | (b &lt;&lt; <span class="number">16</span>) | (a &lt;&lt; <span class="number">24</span>)
+    }
+}
+
+<span class="keyword">fn</span> main() {
+    pixels = u32s(<span class="number">1000000</span>)
+    <span class="keyword">for</span> i <span class="keyword">in</span> <span class="number">0</span>..pixels.len { pixels[i] = u32(i * <span class="number">4099</span> &amp; <span class="number">4294967295</span>) }
+    out = u32s(pixels.len)
+    premultiply(pixels, <span class="keyword">mut</span> out)
+    sum = <span class="number">0</span>
+    <span class="keyword">for</span> p <span class="keyword">in</span> out { sum = sum * <span class="number">31</span> + u64(p) }
+    print(sum)
+}</code></pre></div>
+<p>Save it as <code>premultiply.vel</code>. This command runs it on the device and shows the evidence. <code>VELA_GPU=require</code> stops the program instead of falling back to the CPU.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">VELA_GPU=require VELA_GPU_TRACE=1 ./vela run premultiply.vel --with-gpu</code></pre></div>
+<p>The program prints the same number with and without the flag.</p>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>14767922927947306</code></pre></div>
+<p>The trace on standard error has one line for the loop that fills <code>pixels</code>, one for <code>premultiply</code> and a summary. The times differ between runs.</p>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>vela-gpu: dispatch kernel=vela_k1 place=main n=1000000 gpu_ns=261749 wall_ns=2977958 zero_copy=1 copied_bytes=0
+vela-gpu: dispatch kernel=vela_k0 place=premultiply n=1000000 gpu_ns=62041 wall_ns=377791 zero_copy=2 copied_bytes=0
+vela-gpu: summary device=Apple_M4_Pro dispatches=2 fallbacks=0 setup_ns=59918708</code></pre></div>
+<p>The last loop stays on the CPU, because every step needs the sum of the step before.</p>
+<p>Larger programs are in <a href="https://github.com/xcrap/vela/blob/main/examples/gpu/matrix/main.vel">matrix</a>, <a href="https://github.com/xcrap/vela/blob/main/examples/gpu/image/main.vel">image</a> and <a href="https://github.com/xcrap/vela/blob/main/examples/gpu/particles/README.md">particles</a>. Each one prints checksums that do not depend on the flag.</p>
+<h2 id="which-loops-are-eligible"><a href="#which-loops-are-eligible">Which loops are eligible</a></h2>
+<p>The planner looks at counted <code>for i in a..b</code> loops, alone or as two nested ones, and at loops over the elements of an array such as <code>for mut x in data</code>. It runs after the ordinary check has accepted the program. It uses only the meaning of the loop, never its name, file or input.</p>
+<ul><li>The arrays are <code>u8[]</code>, <code>u32[]</code>, <code>f32[]</code> or <code>u64[]</code>. A loop can also read the bytes and the length of a <code>string</code>, for example to count the lines of a text. In a <a href="#loops-over-time-steps">group of steps</a> only its length is available, through a local variable.</li><li>Every iteration stores to its own elements, and no iteration reads an element that another one stores. The planner must be able to prove this from the indices. Only the shared elements described below are an exception.</li><li>An iteration may combine a value into an integer variable from outside the loop, as in <code>total = total + a[i]</code> or <code>if x &gt; best { best = x }</code>, if the loop names that variable nowhere else. This works for sums and differences, for <code>&amp;</code>, <code>|</code> and <code>^</code>, and for the smallest or largest <code>u32</code>. A <code>u64</code> minimum or maximum needs values that are certain to be below 2^32, such as <code>w[i] &gt;&gt; 40</code>. A sum of <code>f32</code> values stays on the CPU, because its rounding depends on the order.</li><li>Iterations may change the same element of a <code>u32[]</code>, as a histogram does with <code>bins[v] = bins[v] + u32(1)</code>, if the loop uses that array for nothing else. The index has to be the same on both sides, and all such statements for one array use either <code>+</code> and <code>-</code> or the same one of <code>&amp;</code>, <code>|</code> and <code>^</code>. In a <code>u64[]</code> only the last three work. With these operations the order of the iterations does not matter, so the elements end up the same as on the CPU. Such a loop first saves a copy of the whole array, in case an iteration fails and the CPU has to start over. That hardly counts for the 256 elements of a histogram, but it does for an array of many millions. The loop is slowest if most iterations hit the same few dozen elements. A single one shared by all does no harm.</li><li>An iteration may contain further loops, conditions and calls to small functions. It may not use <code>break</code> or <code>return</code> to leave the offered loop.</li><li>An iteration creates no array or text and uses no files, callbacks or enums. It can read a number from a record.</li><li>There is no <code>f64</code> arithmetic, which Apple GPUs do not have. Converting an integer with <code>f32(f64(i))</code> is allowed.</li><li>The loop calculates something. A loop that only moves values stays on the CPU, and so does one with a known count below 64.</li></ul>
+<p>Only loops in your own modules and in the packages of your project are offered. Loops of the standard modules and the bundled HTTP package always run on the CPU.</p>
+<p>Staying on the CPU is never an error. If no loop fits, the build prints a warning with up to three reasons and produces an ordinary program without Metal. It does the same if the tool that selects the loops fails, with the cause in the warning. That is a bug in Vela, so please report it.</p>
+<p>This command lists the decision for every counted loop without building anything. Add <code>--json</code> for tools.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela explain premultiply.vel --with-gpu</code></pre></div>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>premultiply.vel:7:5  [accepted] premultiply: vela_k0, one dimension
+premultiply.vel:19:5  [accepted] main: vela_k1, one dimension
+premultiply.vel:23:5  [refused] main: assigns sum, which is declared outside the loop, so an iteration can depend on the one before</code></pre></div>
+<p>An accepted loop can still run on the CPU, for example when it is too small. Only the trace of a run shows where it ran.</p>
+<h2 id="loops-over-time-steps"><a href="#loops-over-time-steps">Loops over time steps</a></h2>
+<p>A simulation often repeats the same loops for many steps. The CPU normally waits for the device after each loop. If a step contains nothing but eligible loops, calls to functions with such loops and simple length checks, all steps are sent together and the CPU waits once, after the last one.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">for</span> step <span class="keyword">in</span> <span class="number">0</span>..50 {
+    blur(a, <span class="keyword">mut</span> b)
+    blur(b, <span class="keyword">mut</span> a)
+}</code></pre></div>
+<p>Reading or storing a single element, printing or creating an array between the loops brings back the wait after each of them. So does a <code>return</code> out of the step loop. <code>vela explain</code> says "waits for the device once, after the last step" for a step loop that qualifies. If a check fails in any step, all steps are repeated on the CPU.</p>
+<h2 id="results-stay-exact"><a href="#results-stay-exact">Results stay exact</a></h2>
+<p>The CPU result is the definition. The device must produce the same bits or its result is discarded.</p>
+<ul><li>Integers wrap as on the CPU. Bounds, division by zero and conversions are checked on the device. When a check fails the device result is thrown away and the original loop runs on the CPU, so the program stops exactly as an ordinary build does.</li><li><code>f32</code> addition, multiplication, division and <code>sqrt</code> round like the CPU. Multiplication and addition are never fused into one rounding.</li><li>Apple GPUs replace subnormal numbers with zero and do not keep the bits of a NaN. A loop that meets either one is repeated on the CPU. A simulation whose values fade towards zero can pay for both. The <a href="https://github.com/xcrap/vela/blob/main/examples/gpu/particles/README.md#speeds-that-fade-away">particles guide</a> shows how to avoid that. Without <code>VELA_GPU</code>, such a loop is also offered less often. Each discarded result in a row doubles the number of calls that go straight to the CPU, and one success ends the pause.</li></ul>
+<p>Programs built with <code>--with-gpu</code> from the versions of 1 January 2027 and early 2 January 2027 can break this promise and should be built again. Apple's shader compiler gets two kinds of integer divisions wrong, and those versions did not work around it:</p>
+<ul><li>A known number just below 2^32 divided by an unknown one, such as <code>u32(4294967295) / d[i]</code>, could give a wrong quotient or remainder.</li><li>A division whose divisor is itself the result of a division, such as <code>a[i] / (a[i] / b[i])</code>, could continue with a wrong number where the program has to stop because <code>b[i]</code> is zero.</li></ul>
+<p>Builds without the flag were never affected.</p>
+<h2 id="controls-and-evidence"><a href="#controls-and-evidence">Controls and evidence</a></h2>
+<p>These variables have an effect only in programs built with the flag.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr><th>Setting</th><th>Effect</th></tr>
+</thead><tbody>
+<tr><td><code>VELA_GPU</code> unset</td><td>Use the device when the estimated work outweighs the cost of a dispatch. While a shader is still compiling, short loops run on the CPU.</td></tr>
+<tr><td><code>VELA_GPU=off</code></td><td>Always use the CPU.</td></tr>
+<tr><td><code>VELA_GPU=force</code></td><td>Ignore the estimate and wait for the shader. This also runs loops that can hold up the screen, see below.</td></tr>
+<tr><td><code>VELA_GPU=require</code></td><td>Like <code>force</code>, but exit with status 70 if an offered loop cannot complete on the device.</td></tr>
+<tr><td><code>VELA_GPU_TRACE=1</code></td><td>Print each dispatch and fallback to standard error, then a summary.</td></tr>
+</tbody></table></div>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0</code></pre></div>
+<p>The device gives each iteration of a loop its own thread, and a single thread is slower than the CPU. So a loop with fewer than about 20 iterations stays on the CPU, whatever its inner loops do. Long loops are sent in pieces to keep the screen responsive, but an iteration cannot be split, and the screen can stand still while it runs. Two limits therefore apply to the length of one iteration.</p>
+<p><strong>Before the loop starts</strong>, the program estimates how long one iteration can take, with all turns of its inner loops. It uses the longest time of each kind of operation, measured on an M4 Pro at its full clock. Most iterations end much sooner. On a slower Mac, or while the clock of the GPU is still low, they can take longer than estimated. Half a second is enough for about 9 million <code>f32</code> additions, 2 to 3 million <code>f32</code> divisions, 300,000 loads that jump through a large array or 125,000 64-bit divisions, if they follow one another. A 64-bit division by a constant power of two is only a shift. The estimate decides:</p>
+<ul><li>Up to a tenth of a second, the loop may use the device.</li><li>Up to half a second, it may do so only if it promises at least ten times the speed of the CPU. That takes at least 200 iterations. Such a loop can cause a short hitch on the screen. With more than 4,096 iterations it runs in several pieces and can cause several hitches in a row.</li><li>Above that, it stays on the CPU, even if the device would be much faster.</li></ul>
+<p>In the <a href="https://github.com/xcrap/vela/blob/main/examples/gpu/particles/README.md">particle example</a>, where each body attracts each other one, a tenth of a second is reached near 74,000 bodies and half a second near 368,000. With 16,384 bodies, an iteration took about a third of the estimate.</p>
+<p>For a loop that stays on the CPU, the trace shows <code>reason=cost</code> with <code>detail=few_iterations</code> or <code>detail=long_iterations</code>. <code>VELA_GPU=force</code> and <code>VELA_GPU=require</code> lift these limits and run the loop on the device. The screen can freeze until it ends, and macOS may stop it.</p>
+<p><strong>While the loop runs</strong>, a second limit covers what the estimate cannot judge: an inner <code>while</code>, and an inner <code>for</code> whose length is not known before the loop starts, such as <code>0..i</code> or a range that ends at a loaded value. If an iteration contains one of these, all its inner loops share a limited time, also those in called functions. It is enough for about 4.4 million turns of an empty <code>while</code>, 95,000 array accesses, half a million <code>f32</code> divisions or 40,000 64-bit divisions by a variable. These are counted with their longest times, and every access counts as one that jumps through a large array. So the real time is usually shorter.</p>
+<p>An iteration that needs more stops the loop on the device, and the CPU runs all of it, also with <code>force</code>. The trace shows <code>reason=fault code=5</code> with <code>detail=an_iteration_ran_too_long</code>. With <code>require</code> the program ends with status 70 instead. Without <code>VELA_GPU</code>, the program then skips the next offers of the same loop, more of them after each such fault. An endless loop never ends, as in an ordinary build.</p>
+<p>This second limit holds for each iteration and not for a whole piece. A piece with very many long iterations can still hold the device <a href="#limits">for much longer</a>, also without <code>force</code>. Only <code>VELA_GPU=off</code> rules that out.</p>
+<p>A group of steps prints one <code>batch</code> line with the number of steps and dispatches instead of a line for each loop. <code>steps</code> is the number of steps that were offered. If the step loop ends early with <code>break</code>, only <code>dispatches</code> shows how much ran. Both kinds of lines are printed only after the command buffer has completed. <code>gpu_ns</code> comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than <code>fault</code> is printed once per loop. The summary has the full count.</p>
+<p><code>reason=device</code> means that this Mac has no device that Vela can use. The line then ends with one of these details:</p>
+<ul><li><code>detail=no_Metal_device</code> if Metal lists none.</li><li><code>detail=unsupported_device_NAME,_which_lacks_Apple7</code> with the name of the device. Spaces in it become underscores.</li><li><code>detail=macOS_15_or_later_is_required</code>.</li></ul>
+<p>A worker process prints one fallback with <code>reason=fork</code> for each loop it meets. It prints a summary only if it fails. A program that leaves through <code>linuxsys.osExit</code> prints none.</p>
+<p>Without <code>VELA_GPU</code>, a loop that the CPU is estimated to finish within 20 ms does not wait for its shader. A longer one waits at most until the preparation has taken as long as the CPU would need. A short program such as the example above can therefore end without using the device.</p>
+<h2 id="what-a-dispatch-costs"><a href="#what-a-dispatch-costs">What a dispatch costs</a></h2>
+<p>These numbers come from separate Metal programs on one M4 Pro, not from Vela. They explain why small loops stay on the CPU.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr><th>Step</th><th>Time</th></tr>
+</thead><tbody>
+<tr><td>Find the device, once per process</td><td>12 to 15 ms, more on a busy Mac</td></tr>
+<tr><td>Compile a small shader the first time</td><td>45 to 65 ms</td></tr>
+<tr><td>Load the same shader from the macOS cache in a later process</td><td>1 to 4 ms</td></tr>
+<tr><td>Submit work to a prepared shader and wait for it</td><td>about 0.3 ms</td></tr>
+</tbody></table></div>
+<p>macOS also lowers the clock of an idle GPU. On this M4 Pro it runs between 338 and 1578 MHz and is back at the lowest step 0.4 seconds after the last work. The same kernel took 2.2 ms at the lowest clock and 0.48 ms at the highest. Short loops do not raise the clock, so a program that runs a loop once after an idle time usually meets the slow device.</p>
+<h2 id="measured-speed"><a href="#measured-speed">Measured speed</a></h2>
+<p>On an M4 Pro, whole programs built with <code>--with-gpu</code> were mostly faster than the same programs without it, and mostly slower than Rust on all 14 cores. They won 51 of 53 comparisons with ordinary Vela. Against Rust on all cores they won 12, lost 40 and one was undecided.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr><th>compared with</th><th>wins</th><th>losses</th><th>undecided</th></tr>
+</thead><tbody>
+<tr><td>Whole process, ordinary Vela</td><td>51</td><td>1</td><td>1</td></tr>
+<tr><td>Whole process, best on one thread</td><td>21</td><td>30</td><td>2</td></tr>
+<tr><td>Whole process, Rust on all cores</td><td>12</td><td>40</td><td>1</td></tr>
+<tr><td>One warm repetition, ordinary Vela</td><td>66</td><td>2</td><td>12</td></tr>
+<tr><td>One warm repetition, best on one thread</td><td>43</td><td>36</td><td>1</td></tr>
+<tr><td>One warm repetition, Rust on all cores</td><td>24</td><td>51</td><td>5</td></tr>
+</tbody></table></div>
+<ul><li><strong>Large pictures gain most</strong>, if each pixel needs some calculation. A Mandelbrot picture with 4,095 by 4,095 pixels took 86 ms as a whole process with the GPU at 495 to 681 MHz. Rust on all cores took 372 ms and ordinary Vela 7.4 seconds.</li><li><strong>Matrix and particle programs lose to Rust on all cores</strong>, and so do most smaller pictures. A matrix product of 2,048 by 2,048 took 244 ms with the GPU at 1378 MHz. Rust needed 92 ms with its loops in a better order.</li><li><strong>A large factor over ordinary Vela is partly the fault of its CPU code.</strong> On one thread that took 2 to 27 times as long as the faster of Rust and Blood in the largest of these loops.</li></ul>
+<p>This is the largest size of each workload as a whole process, with the compiled shader in the cache of macOS. A factor is the time of the other program divided by the time of this one, so above 1 means that <code>--with-gpu</code> was faster. W is a win, L a loss and = undecided. <code>CPU</code> in the last column means that Vela kept the loop on the CPU.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr><th>workload</th><th>size</th><th><code>--with-gpu</code>, ms</th><th>ordinary Vela</th><th>best on one thread</th><th>Rust on all cores</th><th>GPU clock</th></tr>
+</thead><tbody>
+<tr><td>matrix/multiply</td><td>16777215</td><td>96.6</td><td>0.955 L</td><td>0.687 L</td><td>0.688 L</td><td>CPU</td></tr>
+<tr><td>matrix/scaleAdd</td><td>16777215</td><td>112</td><td>1.01 =</td><td>0.627 L</td><td>0.622 L</td><td>338 MHz</td></tr>
+<tr><td>matrix/timesVector</td><td>4095</td><td>51.5</td><td>1.61 W</td><td>0.634 L</td><td>0.5 L</td><td>338 MHz</td></tr>
+<tr><td>matrix/transpose</td><td>4095</td><td>97.4</td><td>1.6 W</td><td>0.885 L</td><td>0.515 L</td><td>338 MHz</td></tr>
+<tr><td>matrix/product</td><td>2048</td><td>244</td><td>41.4 W</td><td>2.24 W</td><td>0.378 L</td><td>1378 MHz</td></tr>
+<tr><td>matrix/productWords</td><td>1024</td><td>40.3</td><td>30.4 W</td><td>1.81 W</td><td>0.418 L</td><td>338 MHz</td></tr>
+<tr><td>image/premultiply</td><td>4095</td><td>50</td><td>7.21 W</td><td>1.3 W</td><td>1.2 W</td><td>338 MHz</td></tr>
+<tr><td>image/grayscale</td><td>4095</td><td>49.9</td><td>6.29 W</td><td>1.28 W</td><td>1.2 W</td><td>338 MHz</td></tr>
+<tr><td>image/adjust</td><td>4095</td><td>50.6</td><td>8.32 W</td><td>1.47 W</td><td>1.2 W</td><td>338 MHz</td></tr>
+<tr><td>image/over</td><td>4095</td><td>57.2</td><td>13.7 W</td><td>2.21 W</td><td>2.03 W</td><td>338 MHz</td></tr>
+<tr><td>image/blur</td><td>2048</td><td>30.6</td><td>11.1 W</td><td>1.82 W</td><td>0.85 L</td><td>338 MHz</td></tr>
+<tr><td>image/sobel</td><td>4095</td><td>53.8</td><td>10.7 W</td><td>1.55 W</td><td>1.18 W</td><td>338 MHz</td></tr>
+<tr><td>image/convolve</td><td>2048</td><td>32.6</td><td>13.6 W</td><td>2.6 W</td><td>0.812 L</td><td>338 MHz</td></tr>
+<tr><td>image/mandelbrot</td><td>4095</td><td>86.3</td><td>86.3 W</td><td>16.6 W</td><td>4.31 W</td><td>495 to 681 MHz</td></tr>
+<tr><td>image/histogram</td><td>4095</td><td>43.2</td><td>6.55 W</td><td>1.08 W</td><td>0.932 =</td><td>338 MHz</td></tr>
+<tr><td>image/histogram:14</td><td>4095</td><td>66.6</td><td>4.63 W</td><td>0.541 L</td><td>0.911 L</td><td>338 MHz</td></tr>
+<tr><td>image/histogram:1</td><td>4095</td><td>58.7</td><td>5.26 W</td><td>0.766 L</td><td>1.07 W</td><td>338 MHz</td></tr>
+<tr><td>image/stretch</td><td>4095</td><td>70.6</td><td>7.09 W</td><td>1.29 W</td><td>1.07 W</td><td>338 to 565 MHz</td></tr>
+<tr><td>image/pipeline:24</td><td>2048</td><td>110</td><td>89.3 W</td><td>9.95 W</td><td>2.57 W</td><td>338 to 1074 MHz</td></tr>
+<tr><td>particles/drift:1</td><td>8388608</td><td>146</td><td>2.94 W</td><td>0.715 L</td><td>0.706 L</td><td>338 MHz</td></tr>
+<tr><td>particles/drift:100</td><td>524288</td><td>56.5</td><td>18.6 W</td><td>1.34 W</td><td>0.507 L</td><td>442 MHz</td></tr>
+<tr><td>particles/tumble:1</td><td>8388608</td><td>101</td><td>1.61 W</td><td>0.575 L</td><td>0.698 L</td><td>338 MHz</td></tr>
+<tr><td>particles/tumble:100</td><td>524288</td><td>28.8</td><td>6.36 W</td><td>0.984 =</td><td>0.64 L</td><td>338 MHz</td></tr>
+<tr><td>particles/bodies:1</td><td>16384</td><td>67.9</td><td>38.7 W</td><td>1.42 W</td><td>0.223 L</td><td>845 MHz</td></tr>
+<tr><td>particles/bodies:20</td><td>4096</td><td>97.2</td><td>32.5 W</td><td>1.23 W</td><td>0.209 L</td><td>1090 MHz</td></tr>
+</tbody></table></div>
+<p>Programs for which ordinary Vela needs less than about 30 ms are missing here, because they end before the GPU is ready. The first start after a build takes 84 to 147 ms, because macOS compiles the shaders then.</p>
+<p>All of this was measured once, at revision <code>6d93355</code>, while a system service kept one core busy. The next version saves arrays on the device from 16 MiB on instead of 32 and changes the estimate for signed 64-bit divisions by powers of two, which the table does not show. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-mac-gpu/README.md">full results</a> have every size, warm loops, hand-written Metal, the samples and the build commands.</p>
+<h2 id="comparisons"><a href="#comparisons">Comparisons</a></h2>
+<p><a href="https://github.com/xcrap/vela/blob/main/bench/gpu/PROTOCOL.md">bench/gpu</a> compares Vela with the flag, Vela without it, Rust on one and on all cores, Blood and hand-written Metal. It is separate from the <a href="https://github.com/xcrap/vela/blob/main/bench/README.md">CPU benchmarks</a> and their strict gate.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 -B bench/gpu/test_run.py
+python3 -B bench/gpu/run.py --check
+python3 -B bench/gpu/run.py --json .build/gpu.json</code></pre></div>
+<p><code>--check</code> builds everything and compares checksums without timing. The full run reports three measurements from separate processes and never combines them.</p>
+<ul><li><strong>Cold start</strong> is a whole process, once without a compiled shader in the cache of macOS and once with it.</li><li><strong>Warm</strong> is one repetition in a process that is already running. Elapsed time and device time are listed separately.</li><li><strong>Complete</strong> is a whole process with start, input, copies, work and output. Some workloads add large sizes that keep one CPU core busy for seconds. They are measured only this way.</li></ul>
+<p>Where a CPU program can do the same work in a better order, that version is measured beside the plain loops and has its own column. A matrix product by rows is the main example. Rust always runs on all cores as well as on one thread, because a device that beats one thread can still lose to all of them.</p>
+<p>A size is rejected if any program returns a different checksum or if a device run lacks its dispatch line. For each rival the report names the smallest size from which the device version wins at every larger size, or says that there is none. The <a href="https://github.com/xcrap/vela/blob/main/bench/gpu/PROTOCOL.md#measure">protocol</a> describes how to split the full run into short parts and how to compare two revisions of the compiler.</p>
+<h2 id="limits"><a href="#limits">Limits</a></h2>
+<ul><li>Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.</li><li>No sum of <code>f32</code> values over the offered loop or in elements that iterations share, and no loop where one iteration depends on another. A sum inside one iteration is fine.</li><li>No value combined from all iterations and no elements that iterations share inside a <a href="#loops-over-time-steps">group of steps</a>, because the next step may need it. The CPU then waits after each step.</li><li>Worker processes created by <code>net</code>, <code>jobs</code> or <code>taskgroup</code> always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.</li><li>A loop with fewer than about 20 iterations stays on the CPU by default, and so does one where a single iteration could take more than half a second by the estimate. <code>VELA_GPU=force</code> and <code>VELA_GPU=require</code> run it on the device anyway, where it can <a href="#controls-and-evidence">freeze the screen</a> until it ends.</li><li>Loops with few elements that run over many steps can be slower with <code>--with-gpu</code> than without it. In the <a href="https://github.com/xcrap/vela/blob/main/examples/gpu/particles/README.md">particle example</a>, 100 steps with 86 bodies took 22 ms on the GPU of an M4 Pro after a pause, and 8 ms on its CPU. <code>VELA_GPU=off</code> keeps the whole program on the CPU.</li><li>A single loop with less than about 4 million operations by the estimate stays on the CPU by default, even where the GPU would be faster. Blending two pictures of 256 by 256 pixels with <code>over</code> took 1.07 ms this way in a running program, and 0.13 ms with <code>VELA_GPU=require</code> and the GPU at 338 MHz.</li><li>A loop with at least 200 iterations that could take between a tenth and half a second each can run on the device by default and make the screen <a href="#controls-and-evidence">stand still for a moment</a>, several times in a row if the loop is long.</li><li>If a loop contains an inner <code>while</code> or an inner range of unknown length, each iteration may do only <a href="#controls-and-evidence">a limited amount of work</a> on the device, also with <code>force</code>. If one needs more, the CPU runs the whole loop.</li><li>The first run of a long loop starts in small pieces if the planner cannot bound its length, to keep the device free for the screen. It can take noticeably longer than in one piece. A loop with a known bound starts whole, unless it is very long.</li><li>If the estimate does not know the length of an inner loop, one piece with very many long iterations can hold the device, and with it the screen, for seconds and in extreme cases for minutes. Such inner loops took up to 0.24 seconds for every 4,096 iterations, measured on an M4 Pro. That was the conversion of large 64-bit integers to <code>f32</code>, and every kind of division stayed at or below 0.17 seconds. In the first run of a loop, a piece has at most about 12,000 iterations at the start and 127,000 later. By calculation, that makes up to about 0.7 and 7 seconds, and for most loops less than half a second and 5 seconds. A later run that should be short stays in one piece, however many iterations it has.</li><li>Such a long piece takes three things at once. The iterations do nearly as much as the <a href="#controls-and-evidence">second limit</a> allows. They consist of slow operations. And the start looks harmless, because the first iterations are short or an earlier run of the same loop was. macOS may stop such a piece, and the CPU then repeats the loop. <code>VELA_GPU=off</code> avoids it.</li><li>A loop of known length is cut by its estimate, so that a piece takes at most half a second at the start and one second later. It can come near that only if many iterations skip their work and the later ones do not, as in an image whose upper half is masked out.</li><li>In two nested loops, the estimate can be too low if the inner one has only a few turns and each row starts at a scattered place in a large array, as in <code>a[(y * 2654435761 &amp; mask) + x]</code>. A piece can then take several times as long as planned, though a single iteration still takes only a few microseconds. This is calculated and not measured.</li><li>Low power mode has not been measured, and if the clock of the GPU stays low there, an iteration or a piece can hold the screen several times longer than the times above.</li><li>If the planner fails, the build prints one warning and produces the ordinary program. Like any program without an eligible loop, it then contains no GPU code, so even <code>VELA_GPU=require</code> has no effect on it.</li><li>The CPU waits for the device after each loop or <a href="#loops-over-time-steps">group of steps</a>. Nothing runs on both at once.</li><li>Command-line programs that use Metal share a shader cache of macOS. If several of them start in the same moment, a fault in that cache can very rarely end one with SIGBUS, and a program that has ended cannot fall back to the CPU. Starting it again helps. A program that starts alone is not affected.</li><li>Packed arrays hold at most 16,777,215 elements, see <a href="https://github.com/xcrap/vela/blob/main/docs/packed.md">32-bit numbers</a>.</li></ul>
+<h2 id="acceptance-checks"><a href="#acceptance-checks">Acceptance checks</a></h2>
+<div class="table" tabindex="0"><table><thead>
+<tr><th>Check</th><th>State</th></tr>
+</thead><tbody>
+<tr><td>A plain build and a flagged build without an eligible loop contain no GPU code and link no GPU framework</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/flag_test.py">flag_test.py</a></td></tr>
+<tr><td>The example in this guide gives the same result on the CPU and the device</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/bench/gpu/guide_test.py">guide_test.py</a></td></tr>
+<tr><td>Vela on the device, Vela on the CPU, Rust, Blood and hand-written Metal agree</td><td>Checked for 25 workloads at 92 sizes by <code>run.py --plan</code>, with completed dispatches in every device run</td></tr>
+<tr><td>Random loops give the same result on the CPU and the device, with sizes around 32, 64, 256, 1024 and 4096, views and inputs that overlap</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/differential_test.py">differential_test.py</a></td></tr>
+<tr><td>Rows that overlap and arrays that share memory with a written one fall back to the CPU</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/plan_test.py">plan_test.py</a> and <a href="https://github.com/xcrap/vela/blob/main/tools/darwin/gpu/memory_test.py">memory_test.py</a></td></tr>
+<tr><td>Sums, minimums, maximums and bitwise results over a whole loop equal the CPU's, also after a fault in one iteration or a lost device</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/combine_test.py">combine_test.py</a></td></tr>
+<tr><td>A failed bounds check, division or conversion stops the program like an ordinary build</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/failure_test.py">failure_test.py</a> at three sizes</td></tr>
+<tr><td>A loop without an end or with a too long iteration stops on the device, and the CPU takes over</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/budget_test.py">budget_test.py</a></td></tr>
+<tr><td>A failure of the device, shader, memory or command leaves the inputs intact and the CPU finishes the loop</td><td>Checked with injected failures by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/failure_test.py">failure_test.py</a> and <a href="https://github.com/xcrap/vela/blob/main/tools/darwin/gpu/bridge_test.py">bridge_test.py</a></td></tr>
+<tr><td>Grouped time steps give the same result as single ones, also when a step fails, stops the program or reads its arrays</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/batch_test.py">batch_test.py</a></td></tr>
+<tr><td>Without a usable device the <a href="https://github.com/xcrap/vela/blob/main/examples/gpu/">examples</a> give the ordinary result, and <code>VELA_GPU=require</code> stops them with status 70</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/fallback_test.py">fallback_test.py</a></td></tr>
+<tr><td>Loops of standard modules and the bundled HTTP package never become GPU code</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/library_test.py">library_test.py</a></td></tr>
+<tr><td>Worker processes give the same result on the CPU while their parent uses the device</td><td>Checked by <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/gpu/worker_test.py">worker_test.py</a></td></tr>
+<tr><td>A real device loss or GPU timeout during a command</td><td>Open, only simulated</td></tr>
+<tr><td>Cold, warm and complete measurements at an equal CPU clock</td><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-mac-gpu/README.md">Done once</a> on an M4 Pro. A system service kept one core busy, so an idle Mac is still open</td></tr>
+</tbody></table></div>
+<nav class="turn" aria-label="Adjacent guides"><a href="native.html">← Native adapters</a><a href="linux.html">Linux →</a></nav></main>
+<aside><p>On this page</p><a href="#only-the-flag-enables-it">Only the flag enables it</a>
+<a href="#a-loop-that-fits">A loop that fits</a>
+<a href="#which-loops-are-eligible">Which loops are eligible</a>
+<a href="#loops-over-time-steps">Loops over time steps</a>
+<a href="#results-stay-exact">Results stay exact</a>
+<a href="#controls-and-evidence">Controls and evidence</a>
+<a href="#what-a-dispatch-costs">What a dispatch costs</a>
+<a href="#measured-speed">Measured speed</a>
+<a href="#comparisons">Comparisons</a>
+<a href="#limits">Limits</a>
+<a href="#acceptance-checks">Acceptance checks</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/gpu.md">View on GitHub ↗</a></aside>
+</div></body></html>
