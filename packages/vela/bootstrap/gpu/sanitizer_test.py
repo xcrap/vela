@@ -282,8 +282,9 @@ REMOVED = {
     "shift": (r"\(v_k & 63ul\)", "v_k", "shift exponent"),
 }
 # The loops of bound_program.vel whose quick version never finishes. In the
-# first one each iteration traps. In the others the bound is higher than needed.
-NEVER = {"throughFour", "limits2", "limits3"}
+# first two some iteration always traps. In the others the bound is higher than
+# needed.
+NEVER = {"throughFour", "beforeStart", "limits2", "limits3"}
 # Sizes of arrays and loops, iterations of a loop that counts, what fits a uint,
 # and arguments of type i64, with 1048576 added.
 LIMITS = {"1073741824", "16777216", "0xffffffff", "2097152"}

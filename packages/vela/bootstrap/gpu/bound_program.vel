@@ -738,6 +738,14 @@ fn inverted(a: u32[], b: u8[], mut out: u32[]) {
     for i in 0..b.len { out[i] = a[~((b[i] & 7) + 18446744073709551596)] }
 }
 
+fn beforeStart(a: u32[], n: u64, mut out: u32[]) {
+    for i in 2..n { out[i] = a[i - 3] }
+}
+
+fn beforeStartAsNumber(n: u64, mut big: u64[]) {
+    for i in 2..n { big[i] = i - 3 }
+}
+
 fn valueLarge(a: u32[], w: u64[], mut out: u32[]) {
     for i in 0..w.len {
         t = i * 1073741824

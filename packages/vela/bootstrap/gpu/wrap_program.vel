@@ -430,4 +430,106 @@ fn changedSide(a: u32[], c: u32[], w: u64[], mut out: u32[]) {
     }
 }
 
+fn sumThenProduct(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[(k + k) * 8589934592] }
+}
+
+fn productThenProduct(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[k * 4 * 8589934592] }
+}
+
+fn wrongWay(x: u64, n: u64) -> u64 {
+    if x < n { return x - n }
+    return 0
+}
+
+fn lessTheWrongWay(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[wrongWay(i, n)] }
+}
+
+fn lessTheWrongWayAsNumber(k: u64, mut big: u64[]) {
+    for i in 0..big.len {
+        if i < k {
+            big[i] = i - k
+        } else {
+            big[i] = k - i
+        }
+    }
+}
+
+fn signedShift(w: u64[], mut big: u64[]) {
+    for i in 0..w.len { big[i] = u64(i64(w[i]) << 2) }
+}
+
+fn stepsTogether(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = 3
+        if w[i] & 1 == 1 { t = t + 2305843009213693952 }
+        if w[i] & 2 == 2 { t = t + 2305843009213693952 }
+        if w[i] & 4 == 4 { t = t + 2305843009213693952 }
+        if w[i] & 8 == 8 { t = t + 2305843009213693952 }
+        if w[i] & 1 == 1 { t = t + 2305843009213693952 }
+        if w[i] & 2 == 2 { t = t + 2305843009213693952 }
+        if w[i] & 4 == 4 { t = t + 2305843009213693952 }
+        if w[i] & 8 == 8 { t = t + 2305843009213693952 }
+        out[i] = a[t]
+    }
+}
+
+fn changedLimit(a: u32[], mut out: u32[]) {
+    for i in 0..out.len {
+        m = 9
+        t = u32(0)
+        for j in 0..m {
+            t = t + a[j]
+            m = 3
+        }
+        out[i] = t
+    }
+}
+
+fn bumped(x: u64, n: u64) -> u64 {
+    t = x
+    if t < n { t = t + 5 }
+    return t
+}
+
+fn changedInFunction(a: u32[], b: u8[], n: u64, mut out: u32[]) {
+    for i in 0..b.len { out[i] = a[bumped(b[i] & 7, n)] }
+}
+
+fn passed(x: u64, n: u64) -> u64 {
+    if x < n {
+        if x > 5 { return 0 }
+    }
+    return x
+}
+
+fn afterBranch(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..w.len { out[i] = a[passed(w[i], n)] }
+}
+
+fn afterLoop(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        j = 0
+        while j < 2 && x < n {
+            j = j + 1
+        }
+        out[i] = a[x]
+    }
+}
+
+fn stepsInBranch(a: u32[], mut out: u32[]) {
+    for i in 0..out.len {
+        t = 3
+        s = u32(0)
+        for j in 0..5 {
+            if t < 9 { t = t + 4 }
+            s = s + a[t]
+        }
+        out[i] = s
+    }
+}
+
 fn main() {}
