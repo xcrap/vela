@@ -106,18 +106,17 @@ class Reader(unittest.TestCase):
 
     def test_addresses(self):
         loads = "static uint vela_load(const device uint *data, ulong i, ulong size, thread uint &trap) { return 0; }\n"
-        loads += "static uint vela_far(const device uint *data, ulong i, ulong size, thread uint &trap) { return 0; }\n"
         def problems(line):
             return undefined.problems(HELPERS + loads + HEAD + NAMES + f"    const uint zero = uint(args[4]);\n    uint trap = 0;\n    {line}\n}}\n")
 
-        for line in ("v_a[v_n ^ zero] = 1u;", "v_a[(v_n - ulong(v_q)) ^ zero] = 1u;", "v_a[3ul] = 1u;", "v_a[uint(v_n - ulong(v_q))] = 1u;", "v_a[at] = 1u;",
-                     "const ulong at1 = (v_n - 1ul) ^ zero; v_a[at1] = 1u;", "v_a[at] = vela_load(v_a, (v_n - 1ul) ^ zero, v_n, trap);", "v_a[at] = vela_load(v_a, 3ul, v_n, trap);",
-                     "v_a[at] = vela_far(v_a, v_n - 1ul, v_n, trap);", "v_a[at] = vela_load(v_a, v_n ^ zero, v_n - 1ul, trap);", "v_t = v_n - 1ul; v_a[at] = uint(v_t);"):
+        for line in ("v_a[v_n ^ zero] = 1u;", "v_a[(v_n - ulong(v_q)) ^ zero] = 1u;", "v_a[3ul] = 1u;", "v_a[at] = 1u;",
+                     "const ulong at1 = (v_n - 1ul) ^ zero; v_a[at1] = 1u;", "const ulong at1 = 3ul; v_a[at1] = 1u;", "v_a[at] = vela_load(v_a, (v_n - 1ul) ^ zero, v_n, trap);", "v_a[at] = vela_load(v_a, 3ul, v_n, trap);",
+                     "v_a[at] = vela_load(v_a, v_n ^ zero, v_n - 1ul, trap);", "v_t = v_n - 1ul; v_a[at] = uint(v_t);"):
             with self.subTest(line):
                 self.assertEqual(problems(line), [])
         for line in ("v_a[v_n] = 1u;", "v_a[v_n - ulong(v_q)] = 1u;", "v_a[at] = v_a[(v_n - 1ul) - ulong(v_q)];", "v_a[(v_n ^ zero) + 1ul] = 1u;", "v_a[v_n ^ 3ul] = 1u;",
                      "v_a[v_n * 18446744073709551615ul] = 1u;", "const ulong at1 = v_n - ulong(v_q); if (at1 >= v_n) { return; } v_a[at1] = 1u;",
-                     "ulong v_u = v_n ^ zero; v_a[v_u] = 1u;", "for (ulong v_j = 0ul; v_j < v_n; v_j++) { v_a[v_j] = 1u; }",
+                     "ulong v_u = v_n ^ zero; v_a[v_u] = 1u;", "const ulong v_u = 3ul; v_a[v_u + v_n] = 1u;", "for (ulong v_j = 0ul; v_j < v_n; v_j++) { v_a[v_j] = 1u; }",
                      "v_a[at] = vela_load(v_a, v_n - ulong(v_q), v_n, trap);", "v_a[v_q > 3u ? v_n : v_n ^ zero] = 1u;"):
             with self.subTest(line):
                 found = problems(line)
@@ -333,9 +332,7 @@ int main() {
         const uint small = vela_narrow(x, trap);
         const float a = vela_float(x), b = vela_float(long(x));
         const ulong loaded = vela_load(words, x, 3, other);
-        uint missed = 0;
-        const ulong reached = vela_far(words, x, 3, missed);
-        printf("word %lu %u %u %u %u %lu %u %lu %u %lu %ld\\n", x, small, trap, as_type<uint>(a), as_type<uint>(b), loaded, other, reached, missed, vela_apart(x), vela_apart(long(x)));
+        printf("word %lu %u %u %u %u %lu %u %lu %ld\\n", x, small, trap, as_type<uint>(a), as_type<uint>(b), loaded, other, vela_apart(x), vela_apart(long(x)));
         uint low = 5;
         const int near = vela_near(x, low);
         printf("near %lu %d %u\\n", x, near, low);
@@ -465,7 +462,7 @@ class Helpers(unittest.TestCase):
             elif kind == "word":
                 x, *got = numbers
                 fits = x < 2**32
-                want = [x % 2**32, 0 if fits else 4, float_bits(x), float_bits(signed(x)), *[self.words[x] if x < 3 else 0, 0 if x < 3 else 1] * 2, x, signed(x)]
+                want = [x % 2**32, 0 if fits else 4, float_bits(x), float_bits(signed(x)), self.words[x] if x < 3 else 0, 0 if x < 3 else 1, x, signed(x)]
             elif kind == "near":
                 x, *got = numbers
                 low, high = undefined.LIMITS["vela_near"]

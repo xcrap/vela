@@ -176,11 +176,9 @@ fn element(
     index = nodes[5*n+3]
     place = position(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n, g, index)
     if q[19] == 0 { return nameOf(words, b, g) + "[" + place + "]" }
+    helper(mut q, prelude.load())
     touch(mut q, 1)
-    if q[19] == 2 {
-        helper(mut q, prelude.far())
-        return "vela_far(" + nameOf(words, b, g) + ", " + place + ", " + bounds.measured(mut needs, words, b[g]) + ", trap)"
-    }
+    if q[19] == 2 { return "vela_load(" + nameOf(words, b, g) + ", " + place + ", " + bounds.measured(mut needs, words, b[g]) + ", trap)" }
     helper(mut q, prelude.pick())
     return "vela_load(" + nameOf(words, b, g) + ", " + place + ", uint(" + bounds.measured(mut needs, words, b[g]) + "), trap)"
 }
@@ -203,10 +201,20 @@ fn position(
         else { checked = 2 }
     }
     place = ""
-    if checked == 2 { place = bare(wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index)) }
-    else { place = bare(low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index)) }
+    if checked == 2 { place = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index) }
+    else { place = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index) }
     q[19] = checked
-    return place
+    if spelling.isNumber(nodes, index) || (checked != 2 && !hidesShort()) { return bare(place) }
+    return hidden(mut q, place)
+}
+
+// Whether indices in 32 bits need the word that is always zero as well.
+fn hidesShort() -> bool { return false }
+
+// An index whose calculation the address must not show, see semantics.md.
+fn hidden(mut q: u64[], place: string) -> string {
+    q[9] = q[9] | 8
+    return place + " ^ zero"
 }
 
 // Integers

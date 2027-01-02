@@ -16,8 +16,9 @@ the type of every expression and looks for the guard itself:
 - No float becomes an integer directly, since it may be out of range.
 - A literal fits its type.
 - An address does not show how its index was calculated in 64 bits, because
-  Metal's compiler gets some of them wrong. The index ends in ^ zero, or a
-  helper cuts it to 32 bits. Only a literal may stand there by itself.
+  Metal's compiler gets some of them wrong. The index ends in ^ zero. Only a
+  literal may stand there by itself. Cutting the index to 32 bits is no help,
+  because the compiler may know that it fits.
 - A variable has a value from the start, and a function returns one on every way
   through it. Metal's compiler takes both for granted.
 
@@ -71,7 +72,7 @@ class Value(NamedTuple):
     range: Optional[tuple] = None
     changes: bool = False  # whether it comes from a variable, a parameter or a function
     fixed: bool = False    # whether it is the value of a constant
-    hidden: bool = False   # whether it ends in ^ zero
+    hidden: bool = False   # whether it ends in ^ zero, or is a constant for a literal
 
 
 class Function(NamedTuple):
@@ -343,7 +344,7 @@ class Reader:
                 self.expect("=")
                 value = self.value()
                 self.becomes(kind, value)
-                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, hidden=value.hidden) if fixed else Value(kind, changes=True)
+                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, hidden=value.hidden or value.literal is not None) if fixed else Value(kind, changes=True)
                 if fixed and len(self.names) == 3:
                     self.fixed.add(name)
                 if not self.take(","):

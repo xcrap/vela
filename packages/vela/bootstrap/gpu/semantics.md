@@ -249,12 +249,13 @@ Metal's compiler gets some addresses wrong if the index subtracts something. In 
 
 The counter need not have 32 bits, and no loop is necessary. Of 292 small kernels with bytes, 63 were wrong. Among them were some with `ulong j`, and `w[(len - 1ul) - ulong(at)]` with the position of the thread, if an early `return` tested the length before. Negations, `~j + 1` and products with 2^64 - 1 failed as well. All 24 forward indices were right.
 
-It does not help to put `vela_apart` around the index or to give it a name. These do help: 32 bits for the whole index, or `^ zero` behind it, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
+It does not help to put `vela_apart` around the index or to give it a name. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
 
-- The quick version calculates most indices in 32 bits. It cuts the others off after their check, in `vela_far` and at a store, because no array there has more than 2^30 elements.
-- The checked version writes `^ zero` behind every index except a literal, also in loops over arrays and for updates of shared elements.
+- Both versions write `^ zero` behind every index in 64 bits except a literal, also in loops over arrays and for updates of shared elements.
+- The quick version calculates most indices in 32 bits. These stay as they are, because none was wrong so far.
+- Cutting an index to 32 bits after its check is not enough. In `w[i] % 5000 - (90 - i % 9) + 900` the compiler knows that the cut changes nothing, drops it, and loads from the wrong address again.
 
-[undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fourteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
+[undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fifteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
 
 ## Two measured ideas that nobody has built
 

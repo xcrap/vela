@@ -37,6 +37,7 @@ FORMS = {
     "signed": ("u64(i64(N + 7) - i64(J))", ""),
     "rounded": ("(N + 7 - J) / 2 * 2", ""),
     "rest": ("N + (i + 7 - J) % 24", ""),
+    "known": ("N + a[i] % 12 - (7 - J) + 7", ""),
 }
 COUNTERS = {
     "loop": ("j", f"for j in 0..{COUNT} {{", ""),
@@ -97,6 +98,10 @@ fn mirror(x: u8[], last: u32, mut z: u8[]) {
 fn nearby(f: f32[], x: u8[], mut z: u8[]) {
     for i in 0..z.len { if f[i] < f32(9.0) { z[i] = x[i - u64(x[i])] } }
 }
+// Metal knows that this index fits into 32 bits, so cutting it hid nothing.
+fn known(w: u8[], a: u64[], mut z: u8[]) {
+    for i in 0..a.len { if a[i] > 7 { z[i] = w[a[i] % 5000 - (90 - i % 9) + 900] } }
+}
 fn lastOnes(w: u8[], a: u64[], mut out: u64[]) {
     for i in 0..out.len {
         end = u32((w[i] - a[i]) % 6)
@@ -126,8 +131,10 @@ fn main() {
     lastOnes(w, a, mut out)
     mirror(w, u32(7), mut z)
     nearby(f, w, mut y)
+    k = heap(n)
+    known(w, a, mut k)
     h = 0
-    for i in 0..n { h = h * 31 + z[i] * 256 + y[i] }
+    for i in 0..n { h = h * 31 + z[i] * 65536 + y[i] * 256 + k[i] }
     print(h)
     h = 0
     for x in o { h = h * 31 + x }
@@ -189,7 +196,7 @@ class Addresses(unittest.TestCase):
             self.assertEqual([run.returncode for run in runs], [0, 0], runs[1].stderr)
             self.assertEqual(runs[1].stdout, runs[0].stdout)
             places = re.findall(r"^vela-gpu: dispatch .*place=(\w+)", runs[1].stderr, re.M)
-            self.assertLessEqual({"turned", "lastOnes", "mirror", "nearby"}, set(places), runs[1].stderr)
+            self.assertLessEqual({"turned", "lastOnes", "mirror", "nearby", "known"}, set(places), runs[1].stderr)
 
     def test_walk_that_found_it(self):
         program = Program(quick_test.HELPERS + quick_test.Walk("walk 312", True).function("c_312"))
