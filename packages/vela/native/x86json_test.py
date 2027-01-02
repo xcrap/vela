@@ -89,7 +89,7 @@ class JsonScans(NativeCase):
             exe.chmod(0o700)
             image = exe.read_bytes()
             for code in ("42 0f b6 4c 13 0f 48 31 cf 49 0f af fb",
-                         "80 3c 33 20 76 16 48 89 f3",  # token at cursor
+                         "48 3b 73 f8 73 06 80 3c 33 20 76 08 48 89 f3",  # EOF or token, next BL replaces link
                          "f3 0f 6f 44 0b 10 66 0f 74 c1 66 0f d7 d0",  # second space block
                          "f6 c2 04 74 38 42 0f b6 4c 13 00",  # four checked hash bytes
                          "c4 e2 79 00 44 08 50 c4 e2 79 04 40 20",  # fractional digits
@@ -105,6 +105,16 @@ class JsonScans(NativeCase):
                 baseline = self.base / "sse2"
                 baseline.write_bytes(image.replace(dispatch, bytes.fromhex("b8 01 00 00 00 90 90 90")))
                 baseline.chmod(0o700)
+                # Change the shared token/EOF return to zero. On an empty
+                # document, offsets 1 and ~0 must both survive unchanged.
+                stop = bytes.fromhex("48 3b 73 f8 73 06 80 3c 33 20 76 08 48 89 f3")
+                fault = self.base / "zero-offset"
+                fault.write_bytes(image.replace(stop, stop[:-2] + b"\x31\xdb"))
+                fault.chmod(0o700)
+                doc_path.write_bytes(b"")
+                raw_path.write_bytes(b"")
+                rows = self.run_cmd(fault, doc_path, raw_path).stdout.split()
+                self.assertEqual(list(map(int, rows[::8])), [0, 0, 0])
             for width in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 65]:
                 # Run from every alignment, including starts on UTF-8
                 # continuation bytes, past EOF and at the wrapping limit.
@@ -147,6 +157,78 @@ class JsonScans(NativeCase):
                     self.assertEqual(tuple(values[8*row:8*row+8]), expected(doc, raw, at),
                                      (name, width, at))
                 self.assertEqual(len(values), (len(raw) + 3) * 8)
+
+    def build_subtree(self):
+        src = self.base / "probe.vel"
+        src.write_text("""
+import json
+
+fn main() {
+    stats = array(13)
+    print(json.portableSubtree(arg(1), 0, 7, 31, mut stats))
+    for value in stats { print(value) }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        symbol = "user_9600_json_portableSubtree:"
+        self.assertIn(symbol, asm)
+        for label, listing in (("fast", asm), ("slow", asm.replace("user_9600_json_", "user_9600_slow_")),
+                               ("exact", asm.replace(symbol, symbol + "\nb vc_trap"))):
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / label
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            loads = bytes.fromhex("f3 0f 6f 44 33 01 f3 0f 6f 4c 33 11")
+            self.assertEqual(loads in exe.read_bytes(), label != "slow")
+
+    def test_subtree_indentation(self):
+        self.build_subtree()
+        for width in (*range(34), 47, 48, 63, 64):
+            gap = "\n" + " " * width
+            row = gap.join(("{", '"name"', ":", '"a long example with multiple words"', ",", '"ids": []', "}"))
+            for doc in ("[" + gap + "]", row, row.replace(gap, gap + "\t\r", 1)):
+                # Trap on any fallback in these valid cases.
+                want = self.run_cmd(self.base / "slow", doc).stdout
+                self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout, want, doc)
+            for doc in ("[" + gap, row.replace(gap, gap + "\x0b", 1), row[:-1] + "]"):
+                self.assertEqual(self.run_cmd(self.base / "fast", doc).stdout,
+                                 self.run_cmd(self.base / "slow", doc).stdout, doc)
+
+    def test_repeated_string_values(self):
+        self.build_subtree()
+        image = (self.base / "fast").read_bytes()
+        load = bytes.fromhex("8b 42 08 48 01 c6 48 8b 7a 10 8b 52 0c")
+        self.assertEqual(image.count(load), 1)
+        # Substitute the raw size for the decoded size only on a hit.
+        fault = self.base / "fault"
+        fault.write_bytes(image.replace(load, load[:-1] + b"\x08"))
+        fault.chmod(0o700)
+
+        for width in range(125, 137):
+            text = br'\n\uD83C\uDF0A\t'
+            word = b'"' + b"x" * (width - len(text)) + text + b'"'
+            other = word[:65] + b"y" + word[66:]
+            smaller = other[:49] + other[50:]
+            for parts, hits in (([word, word], 1), ([word, other, word], 0),
+                                ([word, other, other], 1), ([word, smaller, word], 1)):
+                doc = (b"[" + b",".join(parts) + b"]").decode()
+                want = self.run_cmd(self.base / "slow", doc).stdout
+                self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout, want)
+                values = list(map(int, want.split()))
+                if len(word) >= 128:
+                    values[10] += hits * (len(text) + 2 - 6)
+                self.assertEqual(list(map(int, self.run_cmd(fault, doc).stdout.split())), values)
+
+            # Colliding prefixes with a changed middle, escape, quote or
+            # truncated input must never inherit the first string's result.
+            for second in (word[:80] + b"\x1f" + word[81:], word.replace(br"\n", br"\q"),
+                           word[:-1] + b'x"', word[:-1], word[:-7], word[:18] + b'"'):
+                doc = (b"[" + word + b"," + second + b"]").decode()
+                self.assertEqual(self.run_cmd(self.base / "fast", doc).stdout,
+                                 self.run_cmd(self.base / "slow", doc).stdout, doc)
 
     def test_tokens(self):
         # Keep every fast entry paired with its unmodified portable body.
@@ -394,7 +476,8 @@ fn main() {
             exe = self.base / label
             self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
             exe.chmod(0o700)
-            for marker in ("49 ff 00 48 83 c6 02", "f2 43 0f 5e 04 c3", "48 09 eb 4b 89 1c cc"):
+            for marker in ("49 ff 00 48 83 c6 02", "f2 43 0f 5e 04 c3", "48 09 eb 4b 89 1c cc",
+                           "c4 82 71 00 4c 83 f0"):  # shuffle out the decimal point
                 self.assertEqual(bytes.fromhex(marker) in exe.read_bytes(), label == "fast", marker)
             if label == "fast":
                 baseline = self.base / "sse2"
@@ -407,6 +490,16 @@ fn main() {
                  "9007199254740993", "9223372036854775807", "9223372036854775808", "99999999999999999999")]
         docs += [("q" * k + r'\n\r\t\b\f\"\/\\' + "京🌊" + suffix)
                  for k in (0, 1, 15, 16, 17, 63, 64) for suffix in ('"', "\\", r"\q", r"\u00e9", "\x1f")]
+        # Probe each offset with the same inputs on AVX2, forced SSE2
+        # and the portable body. Cover the three point positions, every
+        # tail width, the last whole vector, and uncommitted prefixes.
+        docs.append(",".join(prefix + "3141592653589793"[:n]
+                             for prefix in ("1.23", "12.3", "123.") for n in range(17)))
+        docs.append(" ".join(["00.1234", ".12345", "1.2.34", "0.1234", "1.123e9",
+                              "23.15E-6", "345.9.9", "2.京3", "42.9/", "4!2.3",
+                              "2.2250738585072014E-308", "99.9999999999999999,"]))
+        docs += ["[1,-12.345678901234567,123.456789012345678,9]",
+                 "21.3456789012345678,", "21.3456789012345678"]
         path = self.base / "input"
         for doc in docs:
             path.write_text(doc)

@@ -156,6 +156,51 @@ class Comparisons(unittest.TestCase):
             self.assertIn(bytes.fromhex("4d 89 4e e0 4d 89 66 e8 66 4d 0f 7e 5e d0"), code)
             self.assertIn(bytes.fromhex("4d 8b 4e 20 4d 8b 66 28 4d 8d 76 30"), code)
 
+    def test_grouped_stack_returns(self):
+        # A nested call replaced X30. The final LDP must publish the
+        # original link register even on the forwarded return path.
+        # Also enter the last LDP and the RET as independent suffixes.
+        for alternate in (0, 1):
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x22, sp
+    mov x19, #37
+    mov x20, #{alternate}
+    bl .wrapper
+    b.ne vc_trap
+    cmp x30, x21
+    b.ne vc_trap
+    cmp x19, #37
+    b.ne vc_trap
+    mov x0, sp
+    cmp x0, x22
+    b.ne vc_trap
+    bl .direct
+    ldp x29, x30, [sp], #16
+    ret
+.wrapper:
+    mov x21, x30
+    stp x29, x30, [sp, #-16]!
+    stp x19, x20, [sp, #-16]!
+    mov x19, #0
+    bl .leaf
+    cmp x19, #0
+    cbz x20, .normal
+    ldp x19, x20, [sp], #16
+    b .last
+.normal:
+    ldp x19, x20, [sp], #16
+.last:
+    ldp x29, x30, [sp], #16
+.direct:
+    ret
+.leaf:
+"""
+            marker = bytes.fromhex("49 8b 4e 18 49 89 8f f0 00 00 00 4d 8d 76 20 ff e1")
+            fast = self.execute(body)
+            plain = self.execute(body.replace(".direct:", ".direct:\n    nop"))
+            self.assertEqual(fast.count(marker), plain.count(marker) + 1)
+
     def test_text_copy_layout_guards(self):
         # Custom kernels with identical labels but changed instructions
         # must retain their own copy, append and join implementations.
@@ -199,6 +244,16 @@ class Comparisons(unittest.TestCase):
             for token, valid in ((b"\0", False), (b"\x80", False),
                                  (b"\xf0\x9f\x8c\x8a", True), (b"\xe2", False)):
                 cases.append((b"x" * i + token + b"Y" * 34, valid))
+        # Large borrowed ranges. Check NULs in the first, interior and
+        # overlapping last blocks separately from invalid UTF-8. Leave a
+        # complete scalar at the end for each of the four possible widths.
+        for n in (4095, 4096, 4097, 4159, 4160, 4161):
+            for token in (b"x", "ñ".encode(), "海".encode(), "🌊".encode()):
+                cases.append((b"t" * (n - len(token)) + token, True))
+        for at in (0, 31, 63, 128, 4095, 4118):
+            for token in (b"\0", b"\xed\xa0\x80", b"\xc0\x80", b"\x80", b"\xf4\x90\x80\x80"):
+                cases.append((b"a" * at + token + b"b" * (4118 - at), False))
+        cases += [(b"a" * 4128 + b"\xf0\x9f", False), ("雪".encode() * 2048, True)]
         code = [".Lmanaged_pair_scans:", "    stp x29, x30, [sp, #-16]!"]
         data = []
         for i, (raw, valid) in enumerate(cases):
@@ -215,6 +270,8 @@ class Comparisons(unittest.TestCase):
                      "    .section .rodata", *data, "    .text"])
         image = self.execute("\n".join(code))
         self.assertTrue(bytes.fromhex("66 0f 64 c1 66 0f d7 c0") in image)
+
+        self.assertIn(bytes.fromhex("c5 d5 da 2f"), image)  # packed NUL check
 
     def test_float_pairs_keep_bits_and_flags(self):
         for op, value in (("fadd", 0x401c), ("fsub", 0x4008), ("fmul", 0x4024), ("fdiv", 0x4004)):
@@ -457,6 +514,253 @@ class Comparisons(unittest.TestCase):
                     plain = self.execute(body.replace(".copy:", ".copy:\n    nop"))
                     pair = bytes.fromhex("49 89 5e f0 " + copy)
                     self.assertEqual(image.count(pair), plain.count(pair) + 1)
+
+    def test_literal_arguments_keep_stack_flags_and_suffix_entries(self):
+        # x0 was staged before the group. The next three values are
+        # forwarded, while the last one arrives from a callee-saved local.
+        steps = [
+            "str x0, [sp, #-16]!", "movz x0, #4660", "movk x0, #3, lsl #32",
+            "str x0, [sp, #-16]!", "movz x0, #5, lsl #16", "str x0, [sp, #-16]!",
+            "mov x0, x21", "mov x4, x0", "ldr x3, [sp], #16", "ldr x2, [sp], #16",
+            "ldr x1, [sp], #16", "ldr x0, [sp], #16",
+        ]
+        group = "\n".join(f".arg{i}:\n    {op}" for i, op in enumerate(steps))
+        marker = bytes.fromhex("49 89 5e f0 48 89 de 48 bf 34 12 00 00 03 00 00 00")
+        for start in range(len(steps)):
+            prefix = "".join(f"    {op}\n    nop\n" for op in steps[:start])
+            if start:
+                prefix += f"    b .arg{start}\n"
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x21, #29
+    mov x1, #7
+    str x1, [sp, #-16]!
+    mov x0, #11
+    cmp x1, x0
+{prefix}{group}
+    b.hs vc_trap
+    b.pl vc_trap
+    mov x5, sp
+    cmp x5, x29
+    b.ne vc_trap
+    cmp x0, #7
+    b.ne vc_trap
+    cmp x1, #11
+    b.ne vc_trap
+    movz x5, #4660
+    movk x5, #3, lsl #32
+    cmp x2, x5
+    b.ne vc_trap
+    movz x5, #5, lsl #16
+    cmp x3, x5
+    b.ne vc_trap
+    cmp x4, #29
+    b.ne vc_trap
+"""
+            for i in range(4):
+                body += f"    ldur x5, [sp, #-{16 * (i + 1)}]\n    cmp x5, x{i}\n    b.ne vc_trap\n"
+            body += "    ldp x29, x30, [sp], #16\n"
+            with self.subTest(start=start):
+                self.assertEqual(self.execute(body).count(marker), 1)
+            # Interrupt each pattern in turn. No partial forwarding
+            # through the intervening instruction may survive.
+            if start:
+                plain = body.replace(f".arg{start}:", f".arg{start}:\n    nop")
+                self.assertEqual(self.execute(plain).count(marker), 0)
+
+    def test_final_length_after_staging(self):
+        # The last argument reads back the new second word via a
+        # different register. An early read would see the old sentinel.
+        steps = [
+            "str x0, [sp, #-16]!", "movz x0, #7", "str x0, [sp, #-16]!",
+            "mov x0, x21", "ldur x0, [x0, #-8]", "mov x2, x0",
+            "ldr x1, [sp], #16", "ldr x0, [sp], #16",
+        ]
+        group = "\n".join(f".arg{i}:\n    {op}" for i, op in enumerate(steps))
+        marker = bytes.fromhex("49 89 76 e0 4c 89 e8 48 8b 78 f8")
+        for start in range(len(steps)):
+            prefix = "".join(f"    {op}\n    nop\n" for op in steps[:start])
+            if start:
+                prefix += f"    b .arg{start}\n"
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub x21, x29, #24
+    mov x0, #91
+    stur x0, [sp, #-32]
+    cmp x0, #100
+{prefix}{group}
+    b.hs vc_trap
+    b.pl vc_trap
+    cmp x0, #91
+    b.ne vc_trap
+    cmp x1, #7
+    b.ne vc_trap
+    cmp x2, #7
+    b.ne vc_trap
+    mov x5, sp
+    cmp x5, x29
+    b.ne vc_trap
+    ldur x5, [sp, #-16]
+    cmp x5, x0
+    b.ne vc_trap
+    ldur x5, [sp, #-32]
+    cmp x5, x1
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+            with self.subTest(start=start):
+                self.assertEqual(self.execute(body).count(marker), 1)
+                plain = body.replace(".arg4:", ".arg4:\n    nop")
+                self.assertEqual(self.execute(plain).count(marker), 0)
+
+    def test_length_through_saved_register(self):
+        body = """
+    stp x29, x30, [sp, #-16]!
+    mov x0, #41
+    bl vc_bytes
+    mov x19, x0
+    mov x0, #37
+    cmp x0, #40
+    mov x12, x0
+    mov x0, x19
+    ldur x0, [x0, #-8]
+    mov x1, x0
+    mov x0, x12
+    b.hs vc_trap
+    cmp x0, #37
+    b.ne vc_trap
+    cmp x12, #37
+    b.ne vc_trap
+    cmp x1, #41
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+        marker = bytes.fromhex("49 89 d8 4c 89 c8 48 8b 70 f8")
+        self.assertIn(marker, self.execute(body))
+        self.assertNotIn(marker, self.execute(body.replace("mov x1, x0", "nop\n    mov x1, x0")))
+
+    def test_token_link_across_arguments(self):
+        # A read of X30 before the following call must force publication
+        # of the preceding return address, even after a wide argument.
+        for read in ("", "mov x2, x30"):
+            image = self.execute(f"""
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #1
+    bl vc_bytes
+    mov x1, #1
+    mov x2, #1
+    mov x30, #0
+    bl user_9600_json_skip
+    str x0, [sp, #-16]!
+    movz x0, #1
+    movk x0, #9, lsl #32
+    ldr x3, [sp], #16
+    {read}
+    bl .take
+    ldp x29, x30, [sp], #16
+    ret
+.take:
+    cbz x2, vc_trap
+    cmp x3, #1
+    b.ne vc_trap
+    ret
+user_9600_json_skip:
+    b vc_trap
+""")
+            jump = "16" if read else "08"
+            self.assertIn(bytes.fromhex(f"48 3b 73 f8 73 06 80 3c 33 20 76 {jump} 48 89 f3"), image)
+
+    def test_whole_utf8_link_and_suffixes(self):
+        direct = [
+            "mov x0, x19", "str x0, [sp, #-16]!", "movz x0, #0", "str x0, [sp, #-16]!",
+            "mov x0, x19", "ldur x0, [x0, #-8]", "mov x2, x0", "ldr x1, [sp], #16",
+            "ldr x0, [sp], #16", "bl user_9600_scan_utf8",
+        ]
+        masked = direct[:5] + ["and x0, x0, #0x7fffffffffffffff"] + direct[5:]
+        marker = bytes.fromhex("49 89 5e f0 31 f6 49 89 76 e0 48 8b 7b f8")
+        for steps, start in [(seq, i) for seq in (direct, masked) for i in range(len(seq))]:
+            group = "\n".join(f".arg{i}:\n    {op}" for i, op in enumerate(steps))
+            prefix = "".join(f"    {op}\n    nop\n" for op in steps[:start])
+            if start:
+                prefix += f"    b .arg{start}\n"
+            body = f"""
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x0, #15
+    bl vc_bytes
+    mov x19, x0
+    mov x20, #0
+    mov x30, #0
+{prefix}{group}
+    eor x0, x0, #1
+    cbz x0, .valid
+    cbz x20, vc_trap
+    cmp x0, #1
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+    ret
+.valid:
+    cbnz x0, vc_trap
+    cbnz x20, vc_trap
+    cbnz x1, vc_trap
+    cmp x2, #15
+    b.ne vc_trap
+    mov x4, sp
+    cmp x4, x29
+    b.ne vc_trap
+    ldur x4, [sp, #-16]
+    cmp x4, x19
+    b.ne vc_trap
+    ldur x4, [sp, #-32]
+    cbnz x4, vc_trap
+    mov x20, #1
+    ret
+user_9600_scan_utf8:
+    b vc_trap
+"""
+            # RET must re-enter the EOR with X0 zero. Landing at the
+            # folded branch destination would enter .valid a second time.
+            with self.subTest(start=start, masked=steps is masked):
+                image = self.execute(body)
+                self.assertIn(marker, image)
+                self.assertIn(bytes.fromhex("31 db 48 8d 05"), image)
+                self.assertNotIn(marker, self.execute(body.replace(".arg4:", ".arg4:\n    nop")))
+
+    def test_literal_argument_widths(self):
+        # All one-to-seven push groups with all possible numbers of
+        # preceding arguments. Probe the actual slots, including XMM homes.
+        code = ["stp x29, x30, [sp, #-16]!", "mov x29, sp"]
+        for last in range(1, 8):
+            for first in range(last):
+                base = 256 * last
+                for i in range(first):
+                    code += [f"movz x12, #{base+i}", "str x12, [sp, #-16]!"]
+                for i in range(first, last):
+                    code += [f"movz x0, #{base+i}", "str x0, [sp, #-16]!"]
+                code += [f"movz x0, #{base+last}", f"mov x{last}, x0"]
+                code += [f"ldr x{i}, [sp], #16" for i in reversed(range(last))]
+                code += ["mov x8, sp", "cmp x8, x29", "b.ne vc_trap"]
+                for i in range(last+1):
+                    code += [f"cmp x{i}, #{base+i}", "b.ne .wrong"]
+                    if i < last:
+                        code += [f"ldur x8, [sp, #-{16 * (i+1)}]", f"cmp x8, x{i}", "b.ne vc_trap"]
+        code += ["ldp x29, x30, [sp], #16", "ret", ".wrong:", "mov x0, x1", "b .Kexit"]
+        image = self.execute("\n".join(code))
+        # Corrupt only the forwarded X1 in a private executable. Require
+        # the exact changed exit code, not just a crash or a failed check.
+        marker = bytes.fromhex("49 89 5e f0 be 01 07 00 00")
+        self.assertEqual(image.count(marker), 1)
+        damaged = bytearray(image)
+        damaged[image.index(marker)+5] = 238
+        with tempfile.TemporaryDirectory() as work:
+            program = Path(work) / "fault"
+            program.write_bytes(damaged)
+            program.chmod(0o700)
+            self.assertEqual(subprocess.run([program], timeout=5).returncode, 238)
 
     def test_checked_index_preserves_wrapping_flags_and_suffixes(self):
         for jump, index in (("", 2), ("b .offset", 4), ("b .copy", 1),

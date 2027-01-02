@@ -1,10 +1,11 @@
-// Public: operands memory fold histogram resultPair forwardPair descent descend
+// Public: operands memory fold histogram rolling resultPair forwardPair descent descend
 // The checked index sequences emitted for byte and word arrays use x0,
 // x1 and x2 (RBX, RSI and RDI). The guest stack pointer stays in R14.
 import x86
 import x86row
 import x86memory
 import x86control
+import x86integer
 
 // Only immediate, unsigned-offset 64-bit LDR/STR through X29 into
 // X0 or X1. These transfers never change the address register.
@@ -277,6 +278,141 @@ fn histogram(src: u8[], first: u64, last: u64, fault: u64, mut out: u8[], at: u6
     x86control.rel(mut out, short, p)
     x86control.rel(mut out, wrap, p)
     x86control.rel(mut out, outside, p)
+    return p
+}
+
+struct Literal { value: u64, end: u64 }
+
+// Read a complete MOVZ/MOVK constant in X1, including repeated lanes.
+fn literal(src: u8[], i: u64, last: u64) -> Literal {
+    if i >= last || (x86row.word(src, i) & 0xff80001f) != 0xd2800001 { return Literal(0, 0) }
+    value = 0
+    j = i
+    while j < last {
+        w = x86row.word(src, j)
+        if j != i && (w & 0xff80001f) != 0xf2800001 { break }
+        bits = ((w >> 21) & 3) * 16
+        value = (value & ~(65535 << bits)) | (((w >> 5) & 65535) << bits)
+        j = j+1
+    }
+    return Literal(value, j)
+}
+
+// Batch an affine stream replacing words in a masked circular buffer.
+// The running total adds or subtracts both the old and incoming word.
+// Optionally fold each new total into a separate accumulator.
+fn rolling(src: u8[], first: u64, last: u64, fault: u64, mut out: u8[], at: u64) -> u64 {
+    if last < first+38 || fault <= last { return at }
+    state = source(x86row.word(src, first), 0)
+    m = literal(src, first+1, last)
+    if m.end == 0 || x86row.word(src, m.end) != 0x9b017c00 { return at }
+    c = literal(src, m.end+1, last)
+    j = c.end+2
+    if c.end == 0 || (last != j+32 && last != j+36) ||
+       !combine(x86row.word(src, c.end)) || x86row.word(src, c.end+1) != (0xaa0003e0 | state) { return at }
+    counter = source(x86row.word(src, j), 0)
+    size = (x86row.word(src, j+1) >> 5) & 31
+    index = source(x86row.word(src, j+6), 1)
+    base = source(x86row.word(src, j+7), 0)
+    total = source(x86row.word(src, j+4), 0)
+    limit = source(x86row.word(src, last-2), 1)
+    fields = state | (counter << 5) | (size << 10) | (index << 15) | (base << 20) |
+             (total << 25) | (limit << 30)
+    used = 0x80001007 // X0, X1, X2 and X12 must all be scratch
+    for k in 0..7 {
+        bit = 1 << ((fields >> (5*k)) & 31)
+        if (used & bit) != 0 { return at }
+        used = used | bit
+    }
+    score = 0
+    foldOp = 0
+    if last == j+36 {
+        score = source(x86row.word(src, j+29), 0)
+        op = x86row.word(src, j+31)
+        if (used & (1 << score)) != 0 || source(x86row.word(src, j+30), 1) != total ||
+           (!combine(op) && op != 0xca010000) || x86row.word(src, j+32) != (0xaa0003e0 | score) { return at }
+        foldOp = x86row.binary(op)
+    }
+    old = x86row.word(src, j+15)
+    new = x86row.word(src, j+17)
+    if x86row.word(src, j+1) != (0xd1000401 | (size << 5)) || x86row.word(src, j+2) != 0x8a010000 ||
+       x86row.word(src, j+3) != (0xaa0003e0 | index) || x86row.word(src, j+5) != 0xf81f0fe0 ||
+       x86row.word(src, j+8) != 0xf85f8002 || x86row.word(src, j+9) != 0xeb02003f ||
+       !check(x86row.word(src, j+10), j+10, fault) || x86row.word(src, j+11) != 0x8b010c00 ||
+       x86row.word(src, j+12) != 0xf9400000 || x86row.word(src, j+13) != 0xaa0003e1 ||
+       x86row.word(src, j+14) != 0xf84107e0 || !combine(old) || !combine(new) ||
+       source(x86row.word(src, j+16), 1) != state || x86row.word(src, j+18) != (0xaa0003e0 | total) ||
+       !check(x86row.word(src, j+23), j+23, fault) || x86row.word(src, j+24) != 0x8b010c00 ||
+       x86row.word(src, j+25) != 0xaa0003ec || source(x86row.word(src, j+26), 0) != state ||
+       x86row.word(src, j+27) != 0xaa0c03e1 || x86row.word(src, j+28) != 0xf9000020 ||
+       x86row.word(src, last-3) != (0x91000400 | (counter << 5) | counter) ||
+       x86row.word(src, last-1) != (0xeb01001f | (counter << 5)) ||
+       (x86row.word(src, last) & 0xff00001f) != 0x54000003 { return at }
+    for k in 0..4 {
+        if x86row.word(src, j+6+k) != x86row.word(src, j+19+k) { return at }
+    }
+
+    // Keep at least one original iteration to publish all scratch values,
+    // flags and the last spill. The whole address range including the
+    // header must be disjoint from the spill at [R14-16,R14-8).
+    p = x86.load(mut out, at, 1, limit)
+    p = x86.load(mut out, p, 0, counter)
+    bail = vector()
+    p = x86.op(mut out, p, 0x4829c10f86)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x48ffc948d1e90f84) // (remaining-1)/2
+    push(mut bail, p)
+    p = x86.load(mut out, p+4, 10, base)
+    p = x86.load(mut out, p, 11, size)
+    p = x86.op(mut out, p, 0x4c89da48c1ea3c)
+    p = x86.op(mut out, p, 0x0f85) // size >= 2^60
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x49ffcb4d3b5af8)
+    p = x86.op(mut out, p, 0x0f83) // size-1 >= length, including size zero
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4b8d54da084c39d2)
+    p = x86.op(mut out, p, 0x0f86) // end wrapped
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4d39f2730d) // base >= SP
+    p = x86.op(mut out, p, 0x498d46f04839c2)
+    p = x86.op(mut out, p, 0x0f87) // end > SP-16
+    push(mut bail, p)
+    p = x86.load(mut out, p+4, 3, counter)
+    p = x86.load(mut out, p, 6, total)
+    if score != 0 { p = x86.load(mut out, p, 7, score) }
+    p = x86.load(mut out, p, 0, state)
+    p = x86.op(mut out, p, 0x415141544155) // save R9, R12 and R13
+    // T(x)=m*x+c. Seed odd terms in RDX and even in RAX. Advance
+    // each independently by T^2 but always access slots in source order.
+    bias = c.value
+    if x86row.word(src, c.end) == 0xcb010000 { bias = 0-bias }
+    p = x86integer.immediate(mut out, p, 2, m.value, true)
+    p = x86.op(mut out, p, 0x480fafd0)
+    p = x86integer.immediate(mut out, p, 9, bias, true)
+    p = x86.op(mut out, p, 0x4c01ca)
+    p = x86integer.immediate(mut out, p, 9, m.value*m.value, true)
+    p = x86integer.immediate(mut out, p, 12, bias*(m.value+1), true)
+    body = p
+    p = x86.op(mut out, p, 0x490fafc14c01e0)
+    for lane in 0..2 {
+        p = x86.op(mut out, p, 0x4989d84d21d8) // R8 = counter & mask
+        p = x86.op(mut out, p, 0x48ffc3)
+        p = x86.registers(mut out, p, 0x89, 2-2*lane, 13)
+        if old == new { p = x86.op(mut out, p, 0x4f032cc2) }
+        else { p = x86.op(mut out, p, 0x4f2b2cc2) }
+        p = x86.op(mut out, p, 0x4b8914c2 - lane*0x1000)
+        p = x86.registers(mut out, p, x86row.binary(new), 13, 6)
+        if score != 0 { p = x86.registers(mut out, p, foldOp, 6, 7) }
+    }
+    p = x86.op(mut out, p, 0x490fafd14c01e2)
+    p = x86.op(mut out, p, 0x48ffc90f85)
+    p = x86control.rel(mut out, p, body)
+    p = x86.op(mut out, p, 0x415d415c4159)
+    p = x86.store(mut out, p, 0, state)
+    p = x86.store(mut out, p, 3, counter)
+    p = x86.store(mut out, p, 6, total)
+    if score != 0 { p = x86.store(mut out, p, 7, score) }
+    for edge in bail { x86control.rel(mut out, edge, p) }
     return p
 }
 

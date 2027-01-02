@@ -303,6 +303,67 @@ class ScalarLoops(unittest.TestCase):
     {after}
 """)
 
+    def test_split_tail_preserves_back_edges_and_exit_flags(self):
+        # A second JB after the equality arm, with a short jump around
+        # that arm on exit. Both conditional edges return to the same CMP.
+        marker = rb"(?s)\x0f\x82....\xeb.\x49\x83\xc1\x0b"
+        for count, hit, edge, entry in ((1, 0, "", ""), (1, 7, "", ""), (9, 0, "", ""),
+                                       (9, 4, "", ""), (9, 8, "", ""), (9, 0, "cbz x7, .other", ""),
+                                       (9, 0, "", "b .other")):
+            value = total = 0
+            for i in range(count):
+                matched = i == hit and (i != 0 or not (entry or edge))
+                value = (value + (11 if matched else -1)) & MASK
+                total = (total + value) & MASK
+            check = []
+            for reg, expected in ((19, value), (20, total)):
+                check += load(2, expected) + [f"cmp x{reg}, x2", "b.ne vc_trap"]
+            image = self.counted(f"""
+    {edge}
+    cmp x7, #{hit}
+    b.ne .other
+    add x19, x19, #11
+    b .join
+.other:
+    sub x19, x19, #1
+.join:
+    add x20, x20, x19
+""", f"mov x19, #0\nmov x20, #0\n{entry}", "\n".join(check), count)
+            if edge:
+                self.assertNotRegex(image, marker)
+            else:
+                self.assertRegex(image, marker)
+
+    def test_split_tail_bounds_and_edge_over_join(self):
+        # 16 additions in the first arm, 8 in the tail plus MOV, ADD,
+        # CMP and JB give the largest permitted short exit (64 + 48).
+        for left, tail, edge in ((16, 8, ""), (17, 8, ""), (16, 9, ""), (16, 8, "cbz x7, .after")):
+            first = "add x19, x19, #11\n" * left
+            shared = "add x20, x20, #1\n" * tail
+            image = self.counted(f"""
+    {edge}
+    cmp x7, #0
+    b.ne .other
+    {first}
+    b .join
+.other:
+    add x19, x19, #3
+.join:
+    {shared}
+.after:
+    mov x0, x19
+""", "mov x19, #0\nmov x20, #0", f"""
+    cmp x0, #{3 if edge else left * 11 + 3}
+    b.ne vc_trap
+    cmp x20, #{tail if edge else tail * 2}
+    b.ne vc_trap
+""", count=2)
+            marker = rb"(?s)\x0f\x82....\xeb.\x49\x83\xc1\x0b"
+            if left == 16 and tail == 8 and not edge:
+                self.assertIn(bytes.fromhex("eb 70 49 83 c1 0b"), image)
+            else:
+                self.assertNotRegex(image, marker)
+
     def test_shifted_operand_keeps_both_temporaries_and_joins(self):
         for edge in ("", "cbz x7, .restore", "cbz x7, .operand", "cbz x7, .shift"):
             rhs = {"cbz x7, .restore": 7, "cbz x7, .operand": 71}.get(edge, 4)
@@ -770,6 +831,286 @@ class ScalarLoops(unittest.TestCase):
                 signature = bytes.fromhex(f"4d {opcode} e1 4c 89 cb")
                 self.assertEqual(signature in image, not (extra or branch))
 
+    def test_adjusted_difference_reuses_sign_only_on_fallthrough(self):
+        for a, b in [(5, 9), (MASK, 5), (9, 2), (1 << 63, 1), ((1 << 63) - 1, MASK)]:
+            for jump in ("", "b .bias"):
+                interim = a if jump else (a - b) & MASK
+                adjusted = interim + (7 if interim >> 63 else 0)
+                check = load(4, adjusted & MASK) + ["cmp x2, x4", "b.ne vc_trap"]
+                init = load(0, a) + load(1, b)
+                image = self.counted(f"""
+    {jump}
+    sub x0, x0, x1
+.bias:
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #61
+""", "\n".join(init), "\n".join(check), 1)
+                self.assertEqual(bytes.fromhex("48 8d 7b 07 48 29 f7 48 29 f3 48 0f 49 fb") in image, not jump)
+
+    def test_parallel_bias_uses_wrapping_sign_and_preserves_aliases(self):
+        for bits in (1, 3, 7, 8, 31, 32, 63):
+            for left, right in ((0, 1), (MASK, 2), ((1 << 63)-1, MASK), (1 << 63, 1)):
+                raw = (left - right) & MASK
+                adjusted = (raw + ((1 << bits)-1 if raw >> 63 else 0)) & MASK
+                quotient = (adjusted - ((adjusted >> 63) << 64)) >> bits
+                for rhs in (1, 2):
+                    # An alias of the temporary must be read before the bias.
+                    code = f"""
+    sub x0, x0, x{rhs}
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #{64-bits}
+    asr x20, x2, #{bits}
+"""
+                    check = []
+                    for reg, want in ((0, raw), (2, adjusted), (20, quotient & MASK)):
+                        check += load(4, want) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+                    image = self.counted(code, "\n".join(load(0, left) + load(rhs, right)),
+                                         "\n".join(check), 1)
+                    self.assertEqual(bytes.fromhex("48 29 f7 48 29 f3 48 0f 49 fb") in image,
+                                     bits <= 31 and rhs == 1)
+
+    def test_shifted_local_keeps_live_result_and_copy_entry(self):
+        for shift in ("lsr", "asr"):
+            word = (1 << 64) - 25
+            result = (word if shift == "lsr" else -25) >> 3
+            for edge, live in (("", False), ("", True), ("cbz x7, .copy", False)):
+                body = f"""
+    {edge}
+    {shift} x0, x2, #3
+.copy:
+    mov x20, x0
+    {"mov x9, x0" if live else "mov x0, x19"}
+"""
+                want = 7 if edge else result & MASK
+                check = load(4, want) + ["cmp x20, x4", "b.ne vc_trap"]
+                if live:
+                    check += ["cmp x9, x4", "b.ne vc_trap"]
+                else:
+                    check += ["cmp x0, #8", "b.ne vc_trap"]
+                init = load(2, word) + ["mov x0, #7", "mov x19, #8"]
+                image = self.counted(body, "\n".join(init), "\n".join(check), 1)
+                modrm = "fc" if shift == "asr" else "ec"
+                self.assertEqual(bytes.fromhex(f"49 89 fc 49 c1 {modrm} 03") in image,
+                                 not edge and not live)
+
+    def test_adjusted_steps_and_magnitude_preserve_loop_state(self):
+        for bits in (1, 4, 17, 31):
+            body = f"""
+    mov x0, x21
+    mov x1, x22
+    sub x0, x0, x1
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #{64-bits}
+    asr x0, x2, #{bits}
+    mov x20, x0
+    mov x0, x22
+    mov x1, x20
+    add x0, x0, x1
+    mov x22, x0
+    mov x0, x20
+    movz x1, #0
+    cmp x0, x1
+    b.ge .positive
+    mov x0, x19
+    mov x1, x20
+    neg x1, x1
+    add x0, x0, x1
+    mov x19, x0
+    b .done
+.positive:
+    mov x0, x19
+    mov x1, x20
+    add x0, x0, x1
+    mov x19, x0
+.done:
+    mov x0, x22
+    add x21, x21, #37
+"""
+            for start, target in ((0, 0), (111, MASK - 2), (MASK, 1 << 63), (1 << 63, 0)):
+                total = MASK - 17
+                pos = start
+                init = load(19, total) + load(21, target) + load(22, start)
+                for _ in range(13):
+                    diff = (target - pos) & MASK
+                    diff -= (diff >> 63) << 64
+                    adjusted = diff + ((1 << bits)-1 if diff < 0 else 0)
+                    step = (abs(diff) >> bits) * (-1 if diff < 0 else 1)
+                    pos = (pos + step) & MASK
+                    total = (total + abs(step)) & MASK
+                    target = (target + 37) & MASK
+                checks = []
+                for reg, want in ((0, pos), (1, abs(step)), (2, adjusted & MASK), (19, total),
+                                  (20, step & MASK), (21, target), (22, pos)):
+                    checks += load(4, want) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+                image = self.counted(body, "\n".join(init), "\n".join(checks), 13)
+                self.assertIn(bytes.fromhex("48 29 cf 48 29 cb 48 0f 49 fb"), image)
+                self.assertIn(bytes.fromhex("48 f7 de 49 0f 48 f4 49 01 f1"), image)
+
+    def test_direct_counter_preserves_entries_operands_and_exit_flags(self):
+        for edge in ("", "cbz x7, .save", "cbz x7, .bound", "cbz x7, .compare",
+                     "mov x2, x0", "mov x2, x1", "alias"):
+            alias = edge == "alias"
+            live = {"mov x2, x0": 3, "mov x2, x1": 4}.get(edge)
+            check = f"cmp x2, #{live}\n    b.ne vc_trap" if live else ""
+            stop = 1 if alias else 4
+            index = 0 if edge in ("cbz x7, .bound", "cbz x7, .compare") else stop
+            image = self.execute(f"""
+    mov x0, #0
+    mov x1, #0
+    mov x7, #0
+    mov x8, #4
+    mov x19, #4
+    mov x20, #4
+.Lrepeat52:
+    {edge if live else ""}
+    mov x0, x19
+    mov x1, x20
+    {edge if edge.startswith("cbz") else ""}
+    add x0, x7, #1
+.save:
+    mov x7, x0
+.bound:
+    mov x1, x{7 if alias else 8}
+.compare:
+    cmp x0, x1
+    b.lo .Lrepeat52
+    b.ne vc_trap
+    b.lo vc_trap
+    cmp x0, #{stop}
+    b.ne vc_trap
+    cmp x1, #{stop}
+    b.ne vc_trap
+    cmp x7, #{index}
+    b.ne vc_trap
+    {check}
+    mov x0, #0
+""")
+            self.assertEqual(bytes.fromhex("49 83 c2 01 4d 39") in image, not edge)
+
+        image = self.execute("""
+    mov x7, #0
+    mov x8, #300
+.Lrepeat53:
+    mov x0, x7
+    mov x1, x8
+    add x0, x7, #128
+    mov x7, x0
+    mov x1, x8
+    cmp x0, x1
+    b.lt .Lrepeat53
+    b.le vc_trap
+    b.lo vc_trap
+    cmp x0, #384
+    b.ne vc_trap
+    cmp x7, #384
+    b.ne vc_trap
+    cmp x1, #300
+    b.ne vc_trap
+    mov x0, #0
+""")
+        self.assertIn(bytes.fromhex("49 81 c2 80 00 00 00 4d 39 da 0f 8c"), image)
+
+    def test_bias_follows_conditional_negation(self):
+        for val in [-5, 5]:
+            check = "cmp x2, #5\nb.ne vc_trap"
+            self.counted("""
+    cmp x0, #0
+    b.ge .positive
+    neg x0, x0
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #61
+    b .done
+.positive:
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #61
+.done:
+""", "\n".join(load(0, val & MASK)), check, 1)
+
+
+    def recurrence(self, seed, start, length, mask, bias, multiplier, *, change="", fault=False, take=True):
+        stop = start + length
+        code = load(20, seed) + load(19, start) + load(23, stop)
+        for i in range(start, stop):
+            value = (seed * multiplier + i) & MASK
+            divisor = (i & mask) + bias
+            quotient, seed = divmod(value, divisor) if divisor else (0, value)
+        check = ["b.ne vc_trap"]
+        for reg, expected in ((0, seed), (1, stop), (2, quotient), (12, value),
+                              (19, stop), (20, seed), (23, stop)):
+            check += load(7, expected) + [f"cmp x{reg}, x7", "b.ne vc_trap"]
+        body = f"""
+.Lrepeat43:
+    mov x0, x20
+    movz x1, #{multiplier}
+    madd x0, x0, x1, x19
+    mov x12, x0
+    mov x0, x19
+    and x0, x0, #{mask}
+    add x0, x0, #{bias}
+    mov x1, x0
+    mov x0, x12
+    udiv x2, x0, x1
+    msub x0, x2, x1, x0
+    mov x20, x0
+    add x19, x19, #1
+    mov x1, x23
+    cmp x19, x1
+    b.lo .Lrepeat43
+"""
+        if change:
+            body = body.replace("mov x0, x12", change)
+        image = self.execute("\n".join(code) + body + "\n".join(check))
+        pattern = bytes.fromhex("48 0f af fe 48 01 f8 48 f7 e1")
+        if fault:
+            # Subtract the state term instead of adding it. Only a
+            # taken prefix should observe this planted machine error.
+            self.assertEqual(image.count(pattern), 1)
+            with tempfile.TemporaryDirectory() as work:
+                probe = Path(work) / "fault"
+                probe.write_bytes(image.replace(pattern, pattern.replace(b"\x01", b"\x29")))
+                probe.chmod(0o700)
+                result = subprocess.run([probe], capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 70 if take else 0)
+        return pattern in image
+
+    def test_masked_recurrence(self):
+        for length in (1, 2, 7, 8, 9, 1024, 80000):
+            self.assertTrue(self.recurrence(MASK-7, 37, length, 255, 91, 65535))
+        for bias in (0, 1, 4095):
+            self.assertEqual(self.recurrence(1 << 63, 0, 18000, 127, bias, 13), bias != 0)
+        bound = MASK // (511 + 7) - (511 + 6) * 29
+        for stop in (bound, bound + 1, MASK):
+            self.assertTrue(self.recurrence(123, stop - 20000, 20000, 511, 7, 29,
+                                            fault=True, take=stop <= bound))
+        self.assertFalse(self.recurrence(971, 3, 512, 127, 5, 23, change="add x0, x12, #0"))
+        self.assertFalse(self.recurrence(12, 0, 100, 0x7fffffff, 107, 65535))
+        self.assertTrue(self.recurrence(991, 37, 10000, 0x3fc0, 1, 51, fault=True))
+
+    def test_masked_divisor_proof(self):
+        for delta, jump in [(1, ""), (0, ""), (37, "b .divide"), (37, "b .add")]:
+            for seed in [0, MASK, 257]:
+                init = load(0, seed) + load(1, 0) + load(19, MASK - 2)
+                denom = (seed if jump else seed & 255) + delta
+                denom = 0 if jump == "b .divide" else denom & MASK
+                dividend = seed if jump == "b .divide" else MASK - 2
+                q, r = divmod(dividend, denom) if denom else (0, dividend)
+                check = load(4, r) + ["cmp x0, x4", "b.ne vc_trap"]
+                check += load(4, q) + ["cmp x2, x4", "b.ne vc_trap"]
+                image = self.counted(f"""
+    {jump}
+    and x0, x0, #255
+.add:
+    add x0, x0, #{delta}
+    mov x1, x0
+    mov x0, x19
+.divide:
+    udiv x2, x0, x1
+    msub x0, x2, x1, x0
+""", "\n".join(init), "\n".join(check), 1)
+                self.assertIn(DIV, image)
+                self.assertEqual(bytes.fromhex("48 31 ff 48 85 f6 0f 84") in image, bool(jump or not delta))
+
+
     def test_signed_bias_retains_adjusted_word(self):
         for bits in (1, 3, 31, 32, 63):
             for value in (0, 7, -1, -8, -(1 << 63), (1 << 63)-1):
@@ -902,6 +1243,47 @@ class ScalarLoops(unittest.TestCase):
 .done:
 """, "\n".join(init), "\n".join(check), 1)
             self.assertIn(bytes.fromhex("48 0f 4c c6 48 01 c0 48 29 c6"), image)
+
+    def test_staged_signed_magnitude_and_alternate_entries(self):
+        body = """
+    mov x0, x20
+.zero:
+    movz x1, #0
+    cmp x0, x1
+    b.{cond} .plain
+    mov x0, x19
+    mov x1, x20
+.negative:
+    neg x1, x1
+    add x0, x0, x1
+    mov x19, x0
+    b .done
+.plain:
+    mov x0, x19
+    mov x1, x20
+    add x0, x0, x1
+    mov x19, x0
+.done:
+"""
+        for cond in ("ge", "gt", "lt", "le"):
+            for value in (0, 7, MASK, 1 << 63, (1 << 63) - 1):
+                sign = 1 if cond in ("ge", "gt") else -1
+                term = (sign * min(value, -value & MASK)) & MASK
+                total = (MASK - 8 + term * 3) & MASK
+                init = load(19, MASK - 8) + load(20, value)
+                check = []
+                for reg, want in ((0, total), (1, term), (19, total), (20, value)):
+                    check += load(2, want) + [f"cmp x{reg}, x2", "b.ne vc_trap"]
+                image = self.counted(body.format(cond=cond), "\n".join(init), "\n".join(check), 3)
+                select = "48" if sign == 1 else "49"
+                self.assertIn(bytes.fromhex(f"48 f7 de 49 0f {select} f4"), image)
+
+        # Enter each skipped region with independent temporaries.
+        init = "mov x19, #10\nmov x20, #5\nmov x0, #9\nmov x1, #3"
+        for label, want in (("zero", 15), ("negative", 6), ("plain", 15)):
+            edge = f"cbz x7, .{label}\n"
+            image = self.counted(edge + body.format(cond="ge"), init, f"cmp x19, #{want}\nb.ne vc_trap", 1)
+            self.assertNotIn(bytes.fromhex("48 f7 de 49 0f 48 f4"), image)
 
     def test_upper_product_select_and_wide_immediate(self):
         body = "\n".join(load(3, MASK)) + """

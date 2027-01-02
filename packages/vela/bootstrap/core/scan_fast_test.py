@@ -51,9 +51,11 @@ fn main() {
 
 # Disable every OSXSAVE check, including both sums and the three
 # sites that populate the shared byte and decimal reader dispatch.
+# Count every dispatch site, including the shared asText file loader.
+# Masking only the caller could leave a wide scan enabled in the cache.
 UTF8_MASKS = (("avx512bw", "f7 c1 02 00 00 00", 1),
               ("avx2", "81 e3 00 00 01 40", 1),
-              ("scalar", "81 e1 00 00 00 18", 6))
+              ("scalar", "81 e1 00 00 00 18", 7))
 
 
 GUARD = r"""
@@ -76,13 +78,23 @@ int main(void) {
     assert(base != MAP_FAILED);
     uint8_t *start = base + page;
     assert(mprotect(start, page, PROT_READ | PROT_WRITE) == 0);
-    for (size_t n = 64; n <= 256; n++) {
+    for (size_t n = 0; n <= 256; n++) {
         for (int end = 0; end < 2; end++) {
             uint8_t *p = start + (end ? page - n : 0);
             // A tagged borrowed view carries its logical length and data pointer.
             uint64_t header[] = {n, (uintptr_t)p};
             uint64_t view = (uintptr_t)&header[1] | (UINT64_C(1) << 63);
             memset(p, 'a', n);
+            assert(validate(view, 0, n) == 1);
+            assert(validate(view, 0, n + 1) == 0);
+            if (n < 64) {
+                for (size_t i = 0; i < n; i++) {
+                    p[i] = 0x80;
+                    assert(validate(view, 0, n) == 0);
+                    p[i] = 'a';
+                }
+            }
+            if (n < 4) continue;
             memcpy(p + n - 4, "\xf4\x8f\xbf\xbf", 4);
             assert(validate(view, 0, n) == 1);
             p[n - 1] = 0;
@@ -258,6 +270,12 @@ def hex_cases():
 
 
 def cases():
+    for length in [*range(64), 64, 65, 95, 127, 128, 129, 191, 192, 257]:
+        for i in range(length):
+            yield b"x" * i + b"\x80" + b"x" * (length - i - 1)
+    for text in ("a" * 27 + "é🌙世界" + "b" * 32, "𝄞" * 16):
+        for i in range(65):
+            yield text.encode()[:i]
     for n in range(260):
         yield bytes(n)
         yield b"x" * n + b"\xe2\x82"
@@ -359,7 +377,7 @@ fn main() {
             "48 0f bc c0 48 c1 e8 03",  # first unequal byte in a word
             "66 0f db c2 66 0f db cb",  # AND four SSE2 masks
             "c4 e2 7d 17 c0",  # vptest ymm0,ymm0
-        ), (("sse2", "81 e1 00 00 00 18", 3),))
+        ), (("sse2", "81 e1 00 00 00 18", 4),))
 
     def test_word_boundaries(self):
         data = bytearray()
@@ -497,7 +515,7 @@ fn main() {
             "66 0f f2 c1 66 0f 62 c2",  # 4..7 digits, shift then combine dwords
             "66 0f f3 c1 66 0f 6c c2",  # 8..16 digits, shift then combine qwords
             "66 0f 6b c0 66 0f f5 05",  # packssdw / pmaddwd [rip+weights]
-        ), (("sse2", "81 e1 00 00 00 18", 3),))
+        ), (("sse2", "81 e1 00 00 00 18", 4),))
 
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
@@ -775,7 +793,7 @@ fn main() {
     print(0)
 }
 """, b"", ("48 8d 04 1b 49 3b 42 f8",),
-                     (("scalar", "81 e1 00 00 00 18", 4),))
+                     (("scalar", "81 e1 00 00 00 18", 5),))
 
     def test_borrowed_byte_reduction(self):
         self.compare("""
@@ -850,7 +868,7 @@ fn main() {
     print(0)
 }
 """, b"", ("c5 fd f6 57 20 c5 f5 d4 ca",),
-                     (("sse2", "81 e1 00 00 00 18", 2),))
+                     (("sse2", "81 e1 00 00 00 18", 3),))
 
     def test_hex_mapped_results(self):
         # Vary lengths within a single physical extent. Preserve one
@@ -890,8 +908,8 @@ fn main() {
             "62 d2 3d 48 75 c1",     # vpermi2b digit lookup
             "62 f2 1d 48 7d d3",     # vpermt2b low-byte packing
         ), (("avx512bw", "f7 c1 02 00 00 00", 1),
-            ("avx2", "81 e1 00 00 01 c0", 3),
-            ("scalar", "81 e1 00 00 00 18", 4)))
+            ("avx2", "81 e1 00 00 01 c0", 4),
+            ("scalar", "81 e1 00 00 00 18", 5)))
 
     def test_utf8(self):
         data = bytearray()
@@ -904,11 +922,16 @@ fn main() {
             # Invalid guards must stay outside the validated range.
             data.extend(len(raw).to_bytes(2, "little") + bytes((valid, 255)) + raw + b"\xff")
         self.compare(PROGRAM, data, (
+            "41 0f b6 87 1c 02 00 00 85 c0 0f 85",  # cached UTF-8 level
+            "41 88 87 1c 02 00 00",  # store the selected level
+            "f3 0f 6f 4a e0 66 0f eb c1",  # last two blocks of short ASCII
+            "c4 c1 7d eb 43 20",  # both halves of the final 64-byte range
             "c4 e2 35 00 c9",     # vpshufb ymm
             "62 f2 35 48 00 c9",  # vpshufb zmm
             "62 d2 75 48 8d c9",  # vpermb zmm (VBMI)
             "62 f3 75 48 25 fa f6",  # vpternlogd error accumulation
-        ), UTF8_MASKS)
+        ), UTF8_MASKS, faults=(("0f b7 08 66 0b 4a fe f7 c1 80 80", 0x00),
+                               ("66 0f eb c1 66 0f d7 c0", 0xc1)))
 
     @unittest.skipUnless(X86 and shutil.which("cc"), "native x86-64 bridge")
     def test_scan_guard_pages(self):
@@ -947,7 +970,7 @@ fn main() {
             limited.chmod(0o700)
             yield limited
 
-    def compare(self, program, data, instructions, masks):
+    def compare(self, program, data, instructions, masks, faults=()):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             source = folder / "main.vel"
@@ -971,6 +994,17 @@ fn main() {
                     self.assertIn(bytes.fromhex(instruction), code)
                 for limited in self.fallbacks(folder, code, masks):
                     run(limited)
+                # The short-range corpus must catch a non-ASCII byte that
+                # bypasses the decoder in either the byte or vector path.
+                for signature, replacement in faults:
+                    check = bytes.fromhex(signature)
+                    self.assertEqual(code.count(check), 1)
+                    fault = folder / "fault"
+                    fault.write_bytes(code.replace(check, check[:-1] + bytes([replacement])))
+                    fault.chmod(0o700)
+                    result = subprocess.run([fault, corpus], capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"range at ", result.stderr)
 
 
 if __name__ == "__main__":

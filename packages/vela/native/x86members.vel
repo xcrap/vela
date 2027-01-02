@@ -1,5 +1,5 @@
-// Public: index emit
-// Consecutive scalar JSON members. Stop at the last complete pair.
+// Public: index emit tree
+// Summaries of consecutive JSON members or one complete subtree.
 import x86
 import x86control
 import x86json
@@ -10,6 +10,10 @@ fn index(symbols: dict, mut scans: u64[]) {
     pos = symbols["user_9600_json_portableMembers"]
     if pos >= 320 && (pos & 3) == 0 && pos / 4 < scans.len - 1 {
         scans[pos / 4] = 164
+    }
+    pos = symbols["user_9600_json_portableSubtree"]
+    if pos >= 320 && (pos & 3) == 0 && pos / 4 < scans.len - 1 {
+        scans[pos / 4] = 166
     }
 }
 
@@ -95,26 +99,14 @@ fn arrayValue(mut out: u8[], at: u64, skip: u64, hash: u64, read: u64, mut misse
     return x86.op(mut out, p, 0x48ffc649ff4108)
 }
 
-// Values other than strings. Each spelling updates its own count only
-// once all its bytes are present. The outer loop commits the key last.
-fn scalar(mut out: u8[], at: u64, skip: u64, hash: u64, read: u64, mut misses: vector, mut retries: vector) -> u64 {
-    group = x86.op(mut out, at, 0x3c5b0f84)
-    nested = x86.op(mut out, group+4, 0x3c7b0f84)
-    yes = x86.op(mut out, nested+4, 0x3c740f84)
-    no = x86.op(mut out, yes+4, 0x3c660f84)
+// Only t, f or n can introduce a literal. Do not count anything
+// until every byte of the corresponding word has been checked.
+fn literalValue(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    no = x86.op(mut out, at, 0x3c660f84)
     none = x86.op(mut out, no+4, 0x3c6e0f84)
-    p = number(false, mut out, none+4, read, mut misses, mut retries)
-    numeric = x86.op(mut out, p, 0xe9)
-    x86control.rel(mut out, group, numeric+4)
-    p = arrayValue(mut out, numeric+4, skip, hash, read, mut misses, mut retries)
-    arrayDone = x86.op(mut out, p, 0xe9)
-    x86control.rel(mut out, nested, arrayDone+4)
-    p = x86json.fallback(mut out, arrayDone+4, 0x48ffc64c39e60f83, mut misses)
-    p = x86json.fallback(mut out, p, 0x803c337d0f85, mut misses)
-    p = x86.op(mut out, p, 0x49ff01)
-    empty = x86.op(mut out, p, 0x48ffc6eb)
-    x86control.rel(mut out, yes, empty+1)
-    p = x86.op(mut out, empty+1, 0xb928000000)
+    first = x86.op(mut out, none+4, 0x3c740f85)
+    push(mut misses, first)
+    p = x86.op(mut out, first+4, 0xb928000000)
     trueWord = x86.op(mut out, p, 0xba74727565eb)
     x86control.rel(mut out, no, trueWord+1)
     p = x86.op(mut out, trueWord+1, 0x48ffc6b930000000)
@@ -128,6 +120,27 @@ fn scalar(mut out: u8[], at: u64, skip: u64, hash: u64, read: u64, mut misses: v
     p = x86json.fallback(mut out, p, 0x4c39e00f87, mut misses)
     p = x86json.fallback(mut out, p, 0x3914330f85, mut misses)
     p = x86.op(mut out, p, 0x4889c649ff0409)
+    return p
+}
+
+// Values other than strings. Each spelling updates its own count only
+// once all its bytes are present. The outer loop commits the key last.
+fn scalar(mut out: u8[], at: u64, skip: u64, hash: u64, read: u64, mut misses: vector, mut retries: vector) -> u64 {
+    group = x86.op(mut out, at, 0x3c5b0f84)
+    nested = x86.op(mut out, group+4, 0x3c7b0f84)
+    word = x86.op(mut out, nested+4, 0x3c390f87)
+    p = number(false, mut out, word+4, read, mut misses, mut retries)
+    numeric = x86.op(mut out, p, 0xe9)
+    x86control.rel(mut out, group, numeric+4)
+    p = arrayValue(mut out, numeric+4, skip, hash, read, mut misses, mut retries)
+    arrayDone = x86.op(mut out, p, 0xe9)
+    x86control.rel(mut out, nested, arrayDone+4)
+    p = x86json.fallback(mut out, arrayDone+4, 0x48ffc64c39e60f83, mut misses)
+    p = x86json.fallback(mut out, p, 0x803c337d0f85, mut misses)
+    p = x86.op(mut out, p, 0x49ff01)
+    empty = x86.op(mut out, p, 0x48ffc6eb)
+    x86control.rel(mut out, word, empty+1)
+    p = literalValue(mut out, empty+1, mut misses)
     out[empty] = p-empty-1
     x86control.rel(mut out, arrayDone, p)
     x86control.rel(mut out, numeric, p)
@@ -220,6 +233,465 @@ fn emit(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4c89ef4883c4285e) // seed and start
     p = x86.op(mut out, p, 0x415e415d415c4159)
     p = x86.op(mut out, p, 0x5d)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, short, p)
+    return p
+}
+
+// RAX is the opening quote. Fold the first two words to select one
+// of 128 slots. This index alone never decides whether strings match.
+fn stringSlot(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488b4c0301)
+    p = x86.op(mut out, p, 0x48334c0309)
+    p = x86.op(mut out, p, 0x4869c93b9f5d04)
+    return x86.op(mut out, p, 0x48c1e939)
+}
+
+// Compare two in-range spans of at least 32 bytes. RDI and R10 point
+// to their starts, ECX holds the length. The caller patches short misses.
+fn sameSpan(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    // Compare the first 16 bytes, then every full block from the end.
+    // The overlap at the front avoids any load outside either value.
+    p = x86.op(mut out, at, 0xf30f6f07)
+    p = x86.op(mut out, p, 0xf3410f6f0a)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    changed = x86.op(mut out, p, 0x3dffff000075)
+    loop = x86.op(mut out, changed+1, 0x83e910)
+    p = x86.op(mut out, loop, 0xf30f6f040f)
+    p = x86.op(mut out, p, 0xf3410f6f0c0a)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    different = x86.op(mut out, p, 0x3dffff000075)
+    p = x86.op(mut out, different+1, 0x83e91077)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    push(mut misses, changed)
+    push(mut misses, different)
+    return p
+}
+
+// Reuse a long string only after comparing every raw byte, including
+// both quotes, against a validated value from this traversal. The seed,
+// multiplier and source are constant for its duration. Each slot stores
+// the offset, two 32-bit lengths (raw and decoded), and the full hash.
+fn stringValue(mut out: u8[], at: u64, hash: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4889b42400010000) // saved opening quote
+    p = x86.op(mut out, p, 0x488d8680000000)
+    tail = x86.op(mut out, p, 0x4c39e00f87)
+    // Until the first long string there are no slots to probe.
+    p = x86.op(mut out, tail+4, 0x488b8424f0000000)
+    p = x86.op(mut out, p, 0x480b8424f8000000)
+    cold = x86.op(mut out, p, 0x0f84)
+    p = stringSlot(mut out, x86.op(mut out, cold+4, 0x4889f0))
+    p = x86.op(mut out, p, 0x480fa38c24) // bt [rsp+240],rcx
+    p = x86.put(mut out, p, 4, 240)
+    unused = x86.op(mut out, p, 0x73)
+    p = x86.op(mut out, unused+1, 0x488d0c49)
+    p = x86.op(mut out, p, 0x488d94cc10010000) // rdx = slot
+    p = x86.op(mut out, p, 0x8b4a084c8d140e)
+    short = x86.op(mut out, p, 0x4d39e277) // end exceeds input
+    p = x86.op(mut out, short+1, 0x488b3a4801df)
+    p = x86.op(mut out, p, 0x4c8d1433)
+    different = vector()
+    p = sameSpan(mut out, p, mut different)
+    p = x86.op(mut out, p, 0x8b42084801c6)
+    hit = x86.op(mut out, p, 0x488b7a108b520ce9)
+    p = hit+4
+    x86control.rel(mut out, tail, p)
+    x86control.rel(mut out, cold, p)
+    out[unused] = p-unused-1
+    out[short] = p-short-1
+    for jump in different { out[jump] = p-jump-1 }
+    p = quoted(mut out, p, hash, mut misses)
+    p = x86.op(mut out, p, 0x488b842400010000)
+    p = x86.op(mut out, p, 0x4989f24929c2)
+    small = x86.op(mut out, p, 0x4981fa8000000072)
+    // Decoding can only shorten the raw span. Check the larger length.
+    large = x86.op(mut out, small+1, 0x4489d14c39d175)
+    p = stringSlot(mut out, large+1)
+    p = x86.op(mut out, p, 0x480fab8c24) // bts [rsp+240],rcx
+    p = x86.put(mut out, p, 4, 240)
+    p = x86.op(mut out, p, 0x488d0c49)
+    p = x86.op(mut out, p, 0x488d8ccc10010000)
+    // BTS leaves carry clear for an empty slot. On a collision keep
+    // the more expensive span and replace only on equal or greater size.
+    vacant = x86.op(mut out, p, 0x73)
+    longer = x86.op(mut out, vacant+1, 0x4439510877)
+    out[vacant] = longer-vacant
+    p = x86.op(mut out, longer+1, 0x48890144895108)
+    p = x86.op(mut out, p, 0x89510c48897910)
+    out[small] = p-small-1
+    out[large] = p-large-1
+    out[longer] = p-longer-1
+    x86control.rel(mut out, hit, p)
+    return p
+}
+
+// One object in an array can be exactly the same as an earlier one.
+// After the opener and any indentation, mix 32 bytes for a slot. Check
+// the complete raw span through the matching brace before using totals.
+// An equal or shallower start leaves at least the original nesting budget.
+fn arrayObject(mut out: u8[], at: u64, key: u64, mut hits: vector) -> u64 {
+    p = x86control.rel(mut out, x86.op(mut out, at, 0x83fd020f82), key)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x807c2c6e5d0f85), key)
+    p = x86.op(mut out, p, 0x488d4620)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x4c39e00f87), key)
+    // Sum the 32 prefix bytes modulo the slot count. All byte
+    // positions participate, including high bytes of decimal text.
+    p = x86.op(mut out, p, 0xf30f6f0433)
+    p = x86.op(mut out, p, 0xf30f6f4c3310)
+    p = x86.op(mut out, p, 0x660ffcc1660fefc9)
+    p = x86.op(mut out, p, 0x660ff6c1) // psadbw with zero
+    p = x86.op(mut out, p, 0x660f70c84e)
+    p = x86.op(mut out, p, 0x660ffec1660f7ec1)
+    p = x86.op(mut out, p, 0x83e11f)
+    // A nested probe supersedes the pending outer object. There is
+    // only one snapshot, independent of the depth of the document.
+    p = x86.op(mut out, p, 0x31c0)
+    p = x86.op(mut out, p, 0x89842408010000)
+    p = x86.op(mut out, p, 0x898c24180d0000)
+    p = x86.op(mut out, p, 0x0fa38c240c010000)
+    first = x86.op(mut out, p, 0x0f83)
+    p = x86.op(mut out, first+4, 0x89cac1e207)
+    p = x86.op(mut out, p, 0x488d9414900d0000)
+    deep = x86.op(mut out, p, 0x3b6a100f87)
+    p = x86.op(mut out, deep+4, 0x8b4a084c8d140e)
+    tail = x86.op(mut out, p, 0x4d39e20f87)
+    p = x86.op(mut out, tail+4, 0x488b3a4801df)
+    p = x86.op(mut out, p, 0x4c8d1433)
+    different = vector()
+    p = sameSpan(mut out, p, mut different)
+    equal = x86.op(mut out, p, 0xeb)
+    p = equal+1
+    for jump in different { out[jump] = p-jump-1 }
+    record = x86.op(mut out, p, 0xe9)
+    out[equal] = record+4-equal-1
+    p = x86.op(mut out, record+4, 0x8b4208488d7406ff) // final brace
+    // Packed addition keeps the thirteen wrapping counters independent.
+    for i in 0..6 {
+        p = x86.op(mut out, p, 0xf30f6f4200 | (24+16*i))
+        p = x86.op(mut out, p, 0xf3410f6f4900 | (16*i))
+        p = x86.op(mut out, p, 0x660fd4c8)
+        p = x86.op(mut out, p, 0xf3410f7f4900 | (16*i))
+    }
+    p = x86.op(mut out, p, 0x488b427849014160)
+    p = x86json.fallback(mut out, p, 0xe9, mut hits)
+    x86control.rel(mut out, record, p)
+    x86control.rel(mut out, first, p)
+    x86control.rel(mut out, deep, p)
+    x86control.rel(mut out, tail, p)
+    p = x86.op(mut out, p, 0x89ac2408010000) // pending depth
+    p = x86.op(mut out, p, 0x488dbc24100d0000)
+    p = x86.op(mut out, p, 0x488937)
+    for i in 0..6 {
+        p = x86.op(mut out, p, 0xf3410f6f4100 | (16*i))
+        p = x86.op(mut out, p, 0xf30f7f4700 | (24+16*i))
+    }
+    p = x86.op(mut out, p, 0x498b416048894778)
+    return x86control.rel(mut out, x86.op(mut out, p, 0xe9), key)
+}
+
+// At a matching close, publish the difference from the saved totals.
+// The object's own count was already included before the probe. Bound
+// the speculative comparison to 512 bytes, even on a prefix collision.
+fn saveObject(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x39ac2408010000)
+    skip = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, skip+4, 0x31c0)
+    p = x86.op(mut out, p, 0x89842408010000)
+    p = x86.op(mut out, p, 0x488dbc24100d0000)
+    p = x86.op(mut out, p, 0x488b074c8d5601)
+    p = x86.op(mut out, p, 0x4929c24983fa20)
+    short = x86.op(mut out, p, 0x0f82)
+    p = x86.op(mut out, short+4, 0x4981fa00020000)
+    long = x86.op(mut out, p, 0x0f87)
+    p = x86.op(mut out, long+4, 0x8b4f08)
+    p = x86.op(mut out, p, 0x0fab8c240c010000)
+    p = x86.op(mut out, p, 0x89cac1e207)
+    p = x86.op(mut out, p, 0x488d9414900d0000)
+    p = x86.op(mut out, p, 0x48890244895208)
+    p = x86.op(mut out, p, 0x896a10)
+    for i in 0..6 {
+        p = x86.op(mut out, p, 0xf3410f6f4100 | (16*i))
+        p = x86.op(mut out, p, 0xf30f6f4f00 | (24+16*i))
+        p = x86.op(mut out, p, 0x660ffbc1)
+        p = x86.op(mut out, p, 0xf30f7f4200 | (24+16*i))
+    }
+    p = x86.op(mut out, p, 0x498b4160482b4778)
+    p = x86.op(mut out, p, 0x48894278)
+    x86control.rel(mut out, skip, p)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, long, p)
+    return p
+}
+
+// Indented containers often start the next token more than one SIMD
+// block after a newline. Check both blocks in parallel, but only when
+// all 32 bytes following LF are in range. A tab, CR, another newline
+// or a short tail still goes through the ordinary whitespace reader.
+fn treeSkip(mut out: u8[], at: u64) -> u64 {
+    other = x86.op(mut out, at, 0x3c0a75)
+    tail = x86.op(mut out, other+1, 0x488d4e214c39e177)
+    p = x86.op(mut out, tail+1, 0xf30f6f443301)
+    p = x86.op(mut out, p, 0xf30f6f4c3311)
+    p = x86.op(mut out, p, 0x660f74c2660f74ca)
+    p = x86.op(mut out, p, 0x660fd7c0660fd7c9)
+    p = x86.op(mut out, p, 0xc1e11009c883f0ff)
+    full = x86.op(mut out, p, 0x0fbcc074)
+    p = x86.op(mut out, full+1, 0x488d740601)
+    more = x86.op(mut out, p, 0x0fb604333c2076)
+    p = x86.op(mut out, more+1, 0xc3) // token > space, carry clear
+    out[full] = p-full-1
+    p = x86.op(mut out, p, 0x4883c620b020) // last checked space
+    out[other] = p-other-1
+    out[tail] = p-tail-1
+    p = x86.op(mut out, p, 0x3c20)
+    out[more] = p-more-1
+    return x86json.flatSkip(mut out, p)
+}
+
+// Empty containers, literals and numeric roots need no delimiter stack, string
+// constants or private array of totals. The caller has already checked
+// the output span and both pointers. Limit array speculation to 128
+// bytes (two cache lines' worth) so mixed arrays can restart cheaply.
+fn compactRoot(mut out: u8[], at: u64, mut calls: vector, mut ordinary: vector) -> u64 {
+    retry = vector()
+    p = x86json.fallback(mut out, at, 0x483b73f80f83, mut ordinary)
+    // Load the checked pair together. A single final byte may
+    // still be a complete number, so read that byte separately.
+    p = x86.op(mut out, p, 0x31d2488d4e02)
+    last = x86.op(mut out, p, 0x483b4bf877)
+    p = x86.op(mut out, last+1, 0x0fb70433)
+    more = x86.op(mut out, p, 0x663d5b5d75)
+    ready = x86.op(mut out, more+1, 0x49ff4008)
+    p = x86.op(mut out, ready, 0x4889cb)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[more] = p-more-1
+    scalar = x86.op(mut out, p, 0x3c3976)
+    array = x86.op(mut out, scalar+1, 0x3c5b74)
+    word = x86.op(mut out, array+1, 0x3c7b0f85)
+    p = x86json.fallback(mut out, word+4, 0x80fc7d0f85, mut ordinary)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x49ff00e9), ready)
+    out[last] = p-last-1
+    p = x86json.fallback(mut out, p, 0x0fb604333c390f87, mut ordinary)
+    digit = x86.op(mut out, p, 0xeb)
+    out[array] = digit-array
+    p = x86.op(mut out, digit+1, 0x88e0) // second byte in AH
+    p = x86json.fallback(mut out, p, 0x3c390f87, mut ordinary)
+    p = x86.op(mut out, p, 0x488b4bf84829f1)
+    p = x86.op(mut out, p, 0x4881f980000000) // remaining <= 128
+    p = x86json.fallback(mut out, p, 0x0f87, mut ordinary)
+    p = x86.op(mut out, p, 0xffc2)
+    out[scalar] = p-scalar-1
+    out[digit] = p-digit-1
+    p = x86json.fallback(mut out, p, 0x3c2d0f82, mut ordinary)
+
+    // R12 = document, R9 = pending array count (zero for a scalar),
+    // RBP = wrapping sum, R13 = sign. The same leaf as the full walk
+    // owns the grammar, checked bounds and binary64 rounding.
+    p = x86.op(mut out, p, 0x57564151554154)
+    p = x86.op(mut out, p, 0x41554989dc31ed)
+    p = x86.op(mut out, p, 0x4189d14801d6)
+    next = p
+    p = x86.op(mut out, p, 0x4531ed3c2d410f94)
+    p = x86.op(mut out, p, 0xc54c01ee49c1e53f)
+    p = x86json.fallback(mut out, p, 0xe8, mut calls)
+    p = x86json.fallback(mut out, p, 0x4885f60f84, mut retry)
+    p = x86.op(mut out, p, 0x4889d848c1e834)
+    p = x86json.fallback(mut out, p, 0x3dff0700000f83, mut retry)
+    p = x86.op(mut out, p, 0x4909dd4c01ed)
+    single = x86.op(mut out, p, 0x4585c974)
+    p = x86.op(mut out, single+1, 0x4c89e3)
+    p = x86json.fallback(mut out, p, 0x483b73f80f83, mut retry)
+    close = x86.op(mut out, p, 0x0fb604333c5d74)
+    p = x86json.fallback(mut out, close+1, 0x3c2c0f85, mut retry)
+    p = x86.op(mut out, p, 0x48ffc6)
+    p = x86json.fallback(mut out, p, 0x483b73f80f83, mut retry)
+    p = x86.op(mut out, p, 0x0fb6043341ffc1e9)
+    p = x86control.rel(mut out, p, next)
+
+    // Publish only after the root is complete. Restore the original
+    // arguments on a miss, including the cursor before any sign.
+    out[close] = p-close-1
+    p = x86.load(mut out, p, 8, 4)
+    joined = x86.op(mut out, p, 0x49ff400848ffc6eb)
+    out[single] = joined-single
+    p = x86.load(mut out, joined+1, 8, 4)
+    p = x86.op(mut out, p, 0x41ffc1)
+    out[joined] = p-joined-1
+    p = x86.op(mut out, p, 0x4d01482049016860)
+    p = x86.op(mut out, p, 0x4889f3415d415c)
+    p = x86.op(mut out, p, 0x5d41594883c410)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    for branch in retry { x86control.rel(mut out, branch, p) }
+    p = x86.op(mut out, p, 0x4c89e3415d415c)
+    p = x86.op(mut out, p, 0x5d41595e5f)
+    p = x86.load(mut out, p, 8, 4)
+    p = x86json.fallback(mut out, p, 0xe9, mut ordinary)
+
+    // A literal root owns exactly four or five bytes. The caller
+    // handles any trailing separator, just as for a numeric root.
+    x86control.rel(mut out, word, p)
+    p = x86.op(mut out, p, 0x488d4e04)
+    p = x86json.fallback(mut out, p, 0x483b4bf80f87, mut ordinary)
+    p = x86.op(mut out, p, 0x8b04333d74727565)
+    no = x86.op(mut out, p, 0x75)
+    p = x86control.rel(mut out, x86.op(mut out, no+1, 0x49ff4028e9), ready)
+    out[no] = p-no-1
+    longer = x86.op(mut out, p, 0x3d6e756c6c75)
+    p = x86control.rel(mut out, x86.op(mut out, longer+1, 0x49ff4038e9), ready)
+    out[longer] = p-longer-1
+    p = x86json.fallback(mut out, p, 0x3d66616c730f85, mut ordinary)
+    p = x86json.fallback(mut out, p, 0x483b4bf80f83, mut ordinary)
+    p = x86json.fallback(mut out, p, 0x803c0b650f85, mut ordinary)
+    return x86control.rel(mut out, x86.op(mut out, p, 0x48ffc149ff4030e9), ready)
+}
+
+// Fold an arbitrary subtree without unwinding between object members.
+// The escape counter, 13 private totals and 128 closing delimiters fit
+// in 240 bytes. The next 32 hold two bitmaps, a cursor and a depth.
+// After 128 private string slots of 24 bytes each come one pending and
+// 32 complete records of 128 bytes each. The frame never grows with
+// depth. R14 retains the output, EBP the depth.
+// Neither a failed speculation nor malformed input may publish totals.
+fn tree(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 8, 4)
+    p = x86.op(mut out, p, 0x4889d84c09c0)
+    tagged = x86.op(mut out, p, 0x0f88)
+    short = x86.op(mut out, tagged+4, 0x498378f80d0f82)
+    // Keep shallow successes adjacent to the entry guards, before
+    // the out-of-line scanner, string and numeric helpers.
+    calls = vector()
+    full = vector()
+    skip = compactRoot(mut out, short+4, mut calls, mut full)
+    hash = treeSkip(mut out, skip)
+    read = x86json.hashBody(mut out, hash, true, true)
+    p = x86parsefloat.local(mut out, read)
+    for call in calls { x86control.rel(mut out, call, read) }
+    for branch in full { x86control.rel(mut out, branch, p) }
+    p = x86.op(mut out, p, 0x55415141544155)
+    p = x86.op(mut out, p, 0x415656)
+    p = x86.op(mut out, p, 0x4881ec00100000)
+    p = x86.op(mut out, p, 0x48892c24) // touch the first stack page
+    p = x86.op(mut out, p, 0x4881ec900d0000)
+    p = x86.op(mut out, p, 0x4d89c64989e0)
+    p = x86.op(mut out, p, 0x4c8d4c240831ed)
+    p = x86.op(mut out, p, 0x4c8b63f84989fd)
+    p = x86.load(mut out, p, 11, 3)
+    p = x86.op(mut out, p, 0x660fefc0)
+    for i in 0..6 { p = x86.op(mut out, p, 0xf3410f7f4100 | (16*i)) }
+    p = x86.op(mut out, p, 0x49896960)
+    p = x86.op(mut out, p, 0xf30f7f8424)
+    p = x86.put(mut out, p, 4, 240) // all string slots invalid
+    p = x86.op(mut out, p, 0x4889ac2408010000) // no object slots or snapshot
+    p = x86json.repeatByte(mut out, p, 2, 32)
+    p = x86json.repeatByte(mut out, p, 3, 2)
+    p = x86json.repeatByte(mut out, p, 4, 92)
+    misses = vector()
+    retries = vector()
+    p = x86json.fallback(mut out, p, 0x4c39e60f83, mut misses)
+    p = x86.op(mut out, p, 0x0fb60433)
+    root = x86.op(mut out, p, 0xe9)
+
+    // On entry AL always holds an in-range byte at RSI.
+    key = root+4
+    p = x86json.fallback(mut out, key, 0x3c220f85, mut misses)
+    quotedKey = p
+    p = quoted(mut out, p, hash, mut misses)
+    p = x86.op(mut out, p, 0x49ff411049015140)
+    p = x86.op(mut out, p, 0x49017950)
+    p = valueStart(mut out, p, skip, mut misses)
+    value = p
+    x86control.rel(mut out, root, value)
+    other = x86.op(mut out, p, 0x3c220f85)
+    p = stringValue(mut out, other+4, hash, mut misses)
+    p = x86.op(mut out, p, 0x49ff411849015148)
+    textDone = x86.op(mut out, p, 0x49017958e9)
+    x86control.rel(mut out, other, textDone+4)
+    obj = x86.op(mut out, textDone+4, 0x3c7b0f84)
+    arr = x86.op(mut out, obj+4, 0x3c5b0f84)
+    word = x86.op(mut out, arr+4, 0x3c390f87)
+    numeric = word+4
+    p = number(false, mut out, numeric, read, mut misses, mut retries)
+    // For adjacent numbers the comma and next tag fit a single
+    // bounds check. A key after a comma always begins with a quote.
+    top = x86.op(mut out, p, 0x85ed74)
+    object = x86.op(mut out, top+1, 0x807c2c6f5d75)
+    tail = x86.op(mut out, object+1, 0x488d46024c39e077)
+    otherToken = x86.op(mut out, tail+1, 0x803c332c75)
+    next = x86.op(mut out, otherToken+1, 0x0fb64433013c3977)
+    lower = x86.op(mut out, next+1, 0x3c2d72)
+    p = x86control.rel(mut out, x86.op(mut out, lower+1, 0x48ffc6e9), numeric)
+    out[lower] = p-lower-1
+    out[top] = p-top-1
+    out[object] = p-object-1
+    out[tail] = p-tail-1
+    out[otherToken] = p-otherToken-1
+    out[next] = p-next-1
+    numberDone = x86.op(mut out, p, 0xe9)
+    x86control.rel(mut out, word, numberDone+4)
+    p = literalValue(mut out, numberDone+4, mut misses)
+    scalarDone = x86.op(mut out, p, 0xe9)
+    x86control.rel(mut out, obj, scalarDone+4)
+    opened = x86.op(mut out, scalarDone+4, 0x49ff01eb)
+    x86control.rel(mut out, arr, opened+1)
+    p = x86.op(mut out, opened+1, 0x49ff4108)
+    out[opened] = p-opened-1
+    p = x86json.fallback(mut out, p, 0x81fd800000000f83, mut misses)
+    p = x86.op(mut out, p, 0x040288442c70) // closer = opener + 2
+    p = x86.op(mut out, p, 0xffc548ffc6)
+    p = x86json.flatToken(mut out, p, skip, mut misses)
+    hits = vector()
+    p = x86json.fallback(mut out, p, 0x3a442c6f0f84, mut hits)
+    ordinary = x86.op(mut out, p, 0x3c220f85)
+    p = x86control.rel(mut out, x86.op(mut out, ordinary+4, 0x807c2c6f5d0f84), value)
+    dispatch = arrayObject(mut out, p, quotedKey, mut hits)
+    x86control.rel(mut out, ordinary, dispatch)
+    p = x86control.rel(mut out, x86.op(mut out, dispatch, 0x807c2c6f7d0f84), key)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0xe9), value)
+    // Only the opener can take the empty branch. A comma requires
+    // another key or value even if followed by the matching closer.
+    for hit in hits { x86control.rel(mut out, hit, p) }
+    close = p
+    p = saveObject(mut out, p)
+    p = x86.op(mut out, p, 0x48ffc6ffcd)
+    x86control.rel(mut out, numberDone, p)
+    x86control.rel(mut out, scalarDone, p)
+    x86control.rel(mut out, textDone, p)
+    done = x86.op(mut out, p, 0x85ed0f84)
+    // A compact comma-quote pair needs no whitespace scans. This
+    // also checks the opening quote. In an array the same pair names
+    // a string value rather than a key, so keep its normal dispatch.
+    last = x86.op(mut out, done+4, 0x488d46024c39e077)
+    gap = x86.op(mut out, last+1, 0x66813c332c2275)
+    array = x86.op(mut out, gap+1, 0x807c2c6f7d75)
+    p = x86control.rel(mut out, x86.op(mut out, array+1, 0x48ffc6e9), quotedKey)
+    out[last] = p-last-1
+    out[gap] = p-gap-1
+    out[array] = p-array-1
+    p = x86json.flatToken(mut out, p, skip, mut misses)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x3a442c6f0f84), close)
+    p = x86json.fallback(mut out, p, 0x3c2c0f85, mut misses)
+    p = x86.op(mut out, p, 0x48ffc6)
+    p = x86json.flatToken(mut out, p, skip, mut misses)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0xe9), dispatch)
+    x86control.rel(mut out, done, p)
+
+    // Commit once, adding to each independent wrapping accumulator.
+    for i in 0..13 {
+        p = x86.op(mut out, p, 0x498b4100 | (8*i))
+        p = x86.op(mut out, p, 0x49014600 | (8*i))
+    }
+    p = x86.op(mut out, p, 0x4889f3)
+    p = x86.op(mut out, p, 0x4881c4981d0000)
+    p = x86.op(mut out, p, 0x415e415d415c4159)
+    p = x86.op(mut out, p, 0x5d41ffa7f0000000)
+    for miss in misses { x86control.rel(mut out, miss, p) }
+    for retry in retries { x86control.rel(mut out, retry, p) }
+    p = x86.store(mut out, p, 11, 3)
+    p = x86.store(mut out, p, 14, 4)
+    p = x86.op(mut out, p, 0x4c89ef)
+    p = x86.op(mut out, p, 0x4881c4901d0000)
+    p = x86.op(mut out, p, 0x5e415e415d415c)
+    p = x86.op(mut out, p, 0x41595d)
     x86control.rel(mut out, tagged, p)
     x86control.rel(mut out, short, p)
     return p

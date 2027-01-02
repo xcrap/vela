@@ -1,4 +1,4 @@
-// Public: emit fold
+// Public: emit fold batch
 import x86
 import x86control
 import x86integer
@@ -149,6 +149,99 @@ fn emit(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], a
         p = x86.registers(mut out, p, 0x89, reg, homes[output]-1)
     }
     return (end << 32) | p
+}
+
+// For an even state, divide by two. For an odd state, an odd multiplier
+// and odd increment produce an even result, so at most one affine step
+// precedes each halving. The low seven bits determine the entire sequence
+// through seven halvings. Each table row gives the coefficient of the
+// remaining high bits, the bias and the exact number of iterations used.
+fn parityTable(scale: u64, increment: u64, mut out: u8[], at: u64) -> u64 {
+    p = at
+    for low in 0..128 {
+        factor = 1
+        bias = low
+        steps = 7
+        for bit in 0..7 {
+            if (bias & 1) != 0 {
+                factor = factor * scale
+                bias = bias * scale + increment
+                steps = steps + 1
+            }
+            bias = bias >> 1
+        }
+        p = x86.put(mut out, p, 4, factor)
+        p = x86.put(mut out, p, 4, bias | (steps << 24))
+    }
+    return p
+}
+
+// Match a counted parity choice, optionally preceded by an equality
+// exception with its own code. Never enter that code speculatively.
+// X0 is overwritten on every entry, X1 is copied from the bound at
+// each tail. Keep a scalar iteration to publish the final flags.
+fn batch(src: u8[], first: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    if last < first+14 || homes[31] >= 5 || homes[32] != 0 { return at }
+    j = last-14
+    loadState = x86row.word(src, j)
+    state = (loadState >> 16) & 31
+    idx = x86row.word(src, last-3) & 31
+    bound = (x86row.word(src, last-2) >> 16) & 31
+    if state < 2 || idx < 2 || bound < 2 || state == idx || state == bound || idx == bound { return at }
+    if loadState != (0xaa0003e0 | (state << 16)) || x86row.word(src, j+1) != 0x92400000 ||
+       x86row.word(src, j+2) != 0xb50000a0 || x86row.word(src, j+3) != loadState ||
+       x86row.word(src, j+4) != 0xd341fc00 || x86row.word(src, j+5) != (0xaa0003e0 | state) ||
+       x86row.word(src, j+6) != 0x14000005 || x86row.word(src, j+10) != (0xaa0003e0 | state) ||
+       x86row.word(src, last-3) != (0x91000400 | (idx << 5) | idx) ||
+       x86row.word(src, last-2) != (0xaa0003e1 | (bound << 16)) ||
+       x86row.word(src, last-1) != (0xeb01001f | (idx << 5)) ||
+       (x86row.word(src, last) & 0xff00001f) != 0x54000003 { return at }
+    odd = arm(src, j+7, j+10, 0)
+    if odd.source != state || (odd.op & ~0xc00) != 0x8b000000 ||
+       (odd.op & 0xc00) == 0 || (odd.delta & 1) == 0 || odd.delta > 2047 { return at }
+    minimum = 0
+    if j != first {
+        if j < first+3 || x86row.word(src, first) != loadState { return at }
+        cmp = x86row.word(src, first+1)
+        if (cmp & 0xffc003ff) != 0xf100001f ||
+           x86row.word(src, first+2) != (0x54000001 | ((j-first-2) << 5)) { return at }
+        // Before the last halving there have been at most six shifts.
+        // Every intermediate state must still exceed the exception.
+        minimum = (((cmp >> 10) & 4095)+1) << 6
+    }
+
+    // Unsigned range check also excludes wrap in the recurrence. The
+    // input is below 2^32, with at most seven multiplies by at most nine.
+    // The table bias is at most 127*(9/2)^7 + 2047*((9/2)^7-1)/7 < 2^24.
+    value = homes[state]-1
+    index = homes[idx]-1
+    limit = homes[bound]-1
+    p = x86integer.lea(0, value, 4, 0, 0-minimum, mut out, at)
+    short = x86.op(mut out, p, 0x483dffffff7f0f87)
+    p = x86.registers(mut out, short+4, 0x89, limit, 2)
+    p = x86.registers(mut out, p, 0x29, index, 2)
+    past = x86.op(mut out, p, 0x0f86)
+    tail = x86.op(mut out, past+4, 0x4883fa0e0f86)
+    // The optional minimum is a multiple of 64, so use the original
+    // state for the seven-bit selector even after the range check.
+    p = x86.registers(mut out, tail+4, 0x89, value, 0)
+    table = x86.op(mut out, p, 0x83e07f488d15)
+    p = x86.op(mut out, table+4, 0x8b1cc28b44c204) // ebx=factor, eax=bias and count
+    p = x86.registers(mut out, p, 0xc1, 5, value)
+    p = x86.put(mut out, p, 1, 7)
+    p = x86.registers(mut out, p, 0x0faf, value, 3)
+    p = x86.op(mut out, p, 0x89c225ffffff00)
+    p = x86.registers(mut out, p, 0x01, 0, value)
+    p = x86.op(mut out, p, 0xc1ea18)
+    p = x86.registers(mut out, p, 0x01, 2, index)
+    p = x86.registers(mut out, p, 0x89, limit, 6)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0xe9), at)
+    x86control.rel(mut out, table, p)
+    p = parityTable(1 + (1 << ((odd.op >> 10) & 3)), odd.delta, mut out, p)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, past, p)
+    x86control.rel(mut out, tail, p)
+    return p
 }
 
 // Each accepted operation X0 = X0 op X1 has a right identity, so a

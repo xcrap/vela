@@ -2,6 +2,8 @@
 from math import isfinite
 from statistics import median
 
+from bench import latin
+
 
 CASES = {
     "quote ascii": "Quote ASCII", "quote escapes": "Quote escapes",
@@ -34,10 +36,18 @@ def rows(report, cases=CASES):
         if (size <= 0 or data["rounds"] != max(4, min(400, (report["batch_mib"] << 20) // size))
                 or data["samples"].keys() != expected or data["summary"].keys() != expected):
             raise ValueError(f"Incomplete measurement for {case}")
+        # Current Linux runs finish a full cycle, even when it takes
+        # more turns than requested. Older snapshots ran exactly 20.
+        turns = report["turns"]
+        if "lock_waited_s" in report or "order" in data:
+            order = latin.complete(list(data["samples"]), turns)
+            if data.get("order") != order:
+                raise ValueError(f"Incorrect worker order for {case}")
+            turns = len(order)
         costs = {}
         for worker in expected:
             samples = data["samples"][worker]["cpu_ns"]
-            if len(samples) != report["turns"] or not all(isfinite(x) for x in samples):
+            if len(samples) != turns or not all(isfinite(x) for x in samples):
                 raise ValueError(f"Bad CPU samples for {case} in {worker}")
             ns = median(samples) / size
             if ns != data["summary"][worker]["cpu_ns_per_byte"]:
@@ -105,11 +115,13 @@ def table(report, repeat=None):
     led = sum(v < min(b, r) for v, b, r, _ in more.values())
     confirm = (f'With longer batches, Vela used less CPU time per byte than both languages on '
                f'<strong>{led} of {len(more)}</strong> repeated tasks.')
+    turns = sorted({len(case["samples"]["vela"]["cpu_ns"]) for case in repeat["cases"].values()})
+    count = str(turns[0]) if len(turns) == 1 else f"{turns[0]}–{turns[-1]}"
     return "\n".join((
         primary,
         '<details class="rivals" id="batch-repeat"><summary>Repeat with 1 GiB batches</summary>',
         comparison_table("batches", "Longer JSON writing batches", "Task", more, confirm),
-        '<p id="batches-unit" class="writing-note">CPU ns per input byte · 20 more turns per program</p>',
+        f'<p id="batches-unit" class="writing-note">CPU ns per input byte · {count} more turns per program</p>',
         '</details>',
     ))
 

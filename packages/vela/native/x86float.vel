@@ -3,7 +3,7 @@ import x86integer
 import x86memory
 
 // The compiler uses scalar doubles and the low eight SIMD bytes of a D
-// register. Use SSE2 and integer operations available on baseline x86-64.
+// register. All optional instructions have a baseline SSE2 path.
 // The opcode selects an XMM0 operation with [R15 + disp32] as its operand.
 fn scalar(mut out: u8[], at: u64, opcode: u64, reg: u64) -> u64 {
     pos = x86.op(mut out, at, opcode)
@@ -479,7 +479,7 @@ fn emitChain(src: u8[], start: u64, size: u64, limit: u64, mut out: u8[], at: u6
     end = start+size
     dead = replaced(src, end, limit)
     if replacesRight(src, end, limit) { dead = dead | 4 }
-    return emitCached(src, start, size, 0, false, dead, mut out, at)
+    return emitCached(src, start, size, 0, false, dead, 0, mut out, at)
 }
 
 fn copyToScalar(host: u64, xmm: u64, mut out: u8[], at: u64) -> u64 {
@@ -600,14 +600,80 @@ fn replayable(src: u8[], start: u64, end: u64, dead: u64) -> bool {
 // Bit 3 asks for the rounded denominator in XMM0 and X1. With bit 4
 // the original code can recreate X1 and the staged copies on failure.
 fn divisor(src: u8[], start: u64, size: u64, replay: bool, mut out: u8[], at: u64) -> u64 {
-    if replay { return emitCached(src, start, size, 0, false, 31, mut out, at) }
-    return emitCached(src, start, size, 0, false, 15, mut out, at)
+    if replay { return emitCached(src, start, size, 0, false, 31, 0, mut out, at) }
+    return emitCached(src, start, size, 0, false, 15, 0, mut out, at)
+}
+
+// Find a rounded sum or difference involving the carry followed by
+// multiplication by a positive literal 2^-k and addition to the carry.
+// The product must be consumed immediately. Neither X1 nor D1 may
+// retain the staged product at the end of the chain.
+fn scaleSite(src: u8[], start: u64, stop: u64, carry: u64) -> u64 {
+    for i in start+5..stop {
+        if i+12 >= stop { break }
+        scale = word(src, i)
+        if (scale & 0xfff001ff) != 0xd2e00001 { continue } // MOVZ X1, #exp<<4, LSL #48
+        exponent = (scale >> 9) & 2047
+        if exponent == 0 || exponent >= 1023 { continue }
+        if word(src, i-5) != (0xaa0003e1 | (carry << 16)) ||
+           (word(src, i-2) != 0x1e613800 && word(src, i-2) != 0x1e612800) ||
+           word(src, i+3) != 0x1e610800 || word(src, i+5) != 0xaa0003e1 ||
+           (word(src, i+6) & 0xffe0ffff) != 0xaa0003e0 || word(src, i+9) != 0x1e612800 ||
+           word(src, i+11) != (0xaa0003e0 | carry) { continue }
+        // X0 and X1 both hold the product by the time the left side
+        // reloads. Neither can supply the saved carry.
+        if ((word(src, i+6) >> 16) & 31) < 2 { continue }
+        // chain() already proved the FMOVs flanking every binary op.
+        if replacesRight(src, i+12, stop) { return i }
+    }
+    return 0
+}
+
+// Byte 541 in the zeroed register bank caches 1 for SSE2, 2 for FMA.
+// Don't pay for a fresh CPUID on a short loop. R10 holds the counter.
+// Save the guest X26 copy on the host stack while R11D holds the width
+// of the exact exponent range, or zero to force the ordinary operations.
+fn scaleGuard(bound: u64, low: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x41534531db) // push r11 / xor r11d,r11d
+    p = x86.op(mut out, p, 0x410fb6871d020000)
+    cached = x86.op(mut out, p, 0x85c075)
+    p = x86.load(mut out, cached+1, 0, bound)
+    short = x86.op(mut out, p, 0x4c29d04883f84072)
+    p = x86.op(mut out, short+1, 0x53b8010000000fa2)
+    p = x86.op(mut out, p, 0x5b81e100100018)
+    noFma = x86.op(mut out, p, 0x81f90010001875) // AVX, OSXSAVE, FMA
+    p = x86.op(mut out, noFma+1, 0x31c90f01d0) // XGETBV
+    noYmm = x86.op(mut out, p, 0x83e00683f80675) // XMM and YMM state
+    p = x86.op(mut out, noYmm+1, 0xb802000000eb05)
+    out[noFma] = p-noFma-1
+    out[noYmm] = p-noYmm-1
+    p = x86.op(mut out, p, 0xb801000000)
+    p = x86.op(mut out, p, 0x4188871d020000)
+    out[cached] = p-cached-1
+    p = x86.op(mut out, p, 0x83f802750641bb)
+    p = x86.put(mut out, p, 4, 0x7ff0-low)
+    out[short] = p-short-1
+    return p
+}
+
+// For a binary64 exponent e in [k+1, 2046], scaling by 2^-k only
+// decrements the exponent. The product is normal and exactly representable,
+// so the only rounding left is the final addition. A finite sum/difference
+// proves the carry was finite too. Keep SSE2 for every other bit pattern.
+fn scaleAdd(low: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x660fc5c003) // pextrw eax,xmm0,3
+    p = x86.op(mut out, p, 0x25ff7f00002d) // clear sign / sub eax,low
+    p = x86.put(mut out, p, 4, low)
+    p = x86.op(mut out, p, 0x4439d87307) // unsigned range in R11D
+    p = x86.op(mut out, p, 0xc462f9b9f9eb09) // vfmadd231sd xmm15,xmm0,xmm1
+    p = x86.op(mut out, p, 0xf20f59c1) // mulsd xmm0,xmm1
+    return x86.op(mut out, p, 0xf2440f58f8) // addsd xmm15,xmm0
 }
 
 // Within a checked loop, XMM15 also holds a loop-carried local. Track
 // copies through integer temporaries until the next assignment. Ordinary
 // register writes still occur, including all visible copies at loop exit.
-fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead: u64, mut out: u8[], at: u64) -> u64 {
+fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead: u64, scale: u64, mut out: u8[], at: u64) -> u64 {
     resident = 0
     if carry != 0 { resident = 1 << carry }
     end = start + size
@@ -673,6 +739,21 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
     }
     while i < end {
         first = word(src, i)
+        if scale != 0 && scale == i && (aliases & 1) != 0 && lastRight > i+8 &&
+           (resident & (1 << ((word(src, i+6) >> 16) & 31))) != 0 {
+            // The staged left input still names XMM15. X1 is dead
+            // and the later FMOV D1 replaces the intermediate D1.
+            p = x86integer.immediate(mut out, p, 0, ((first >> 5) & 65535) << 48, true)
+            p = x86.op(mut out, p, 0x66480f6ec8) // movq xmm1,rax
+            p = scaleAdd((1024 - ((first >> 9) & 2047)) << 4, mut out, p)
+            p = x86.op(mut out, p, 0x66410f28c7)
+            p = copyDouble(carry, 0, mut out, p)
+            resident = 1 << carry
+            aliases = 1 | resident
+            left = 3
+            i = i+12
+            continue
+        }
         if carry == 0 && (aliases & 1) != 0 && first == 0xaa0003e1 {
             reg = accumulator(src, i, end, start+size, dead)
             if reg != 0 {
@@ -903,6 +984,30 @@ fn outside(w: u64, carry: u64) -> bool {
     return (w & 0xbfe0fc00) == 0x8b000000 || (w & 0xffe0fc00) == 0x9b007c00
 }
 
+// An induction variable kept in an XMM home would otherwise cross to a
+// general register and back on every iteration. R10 is free throughout
+// the scalar loop. Cache the counter only if the increment and its copy
+// are its only uses. No other instruction may observe a stale home.
+fn terminalCounter(src: u8[], first: u64, start: u64, stop: u64, last: u64) -> u64 {
+    if stop > last-4 { return 0 }
+    step = word(src, last-4)
+    reg = (step >> 5) & 31
+    bound = word(src, last-2)
+    if x86.assigned(reg) < 16 || reg == 26 || step != (0x91000400 | (reg << 5)) ||
+       word(src, last-3) != (0xaa0003e0 | reg) || (bound & 0xffe0ffff) != 0xaa0003e1 ||
+       ((bound >> 16) & 31) == reg { return 0 }
+    for i in first..last-4 {
+        w = word(src, i)
+        // The floating groups themselves only access X0, X1, D0 and D1.
+        if i >= start && i < stop && !transfer(w) { continue }
+        if (w & 31) == reg { return 0 }
+        if (w & 0xdf800000) == 0xd2800000 { continue } // MOVZ or MOVK
+        // Conservatively include immediate fields in the source check.
+        if ((w >> 5) & 31) == reg || ((w >> 16) & 31) == reg { return 0 }
+    }
+    return reg
+}
+
 // Only the first entry takes the fast path. Every interior instruction
 // remains addressable in the ordinary translation. The caller has proved
 // a single back edge to first and no other registered specializations.
@@ -950,12 +1055,23 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     }
     p = x86.load(mut out, at, 11, 26)
     p = x86.store(mut out, p, x86.assigned(carry), 26)
+    counter = terminalCounter(src, first, start, stop, last)
+    if counter != 0 { p = x86.load(mut out, p, 10, counter) }
+    scale = 0
+    if counter != 0 { scale = scaleSite(src, start, stop, carry) }
+    if scale != 0 {
+        low = (1024 - ((word(src, scale) >> 9) & 2047)) << 4
+        p = scaleGuard((word(src, last-2) >> 16) & 31, low, mut out, p)
+    }
     body = p
     i = first
     while i < last-1 {
         if i == start {
-            p = emitCached(src, start, stop-start, carry, bounded, publish, mut out, p)
+            p = emitCached(src, start, stop-start, carry, bounded, publish, scale, mut out, p)
             i = stop
+        } else if counter != 0 && i == last-4 {
+            p = x86.op(mut out, p, 0x49ffc24c89d3) // inc r10 / mov rbx,r10
+            i = i+2
         } else {
             w = word(src, i)
             if !outside(w, carry) { return 0 }
@@ -995,6 +1111,8 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     p = x86.save(mut out, p)
     if (publish & 1) != 0 { p = storeDouble(mut out, p, 0) }
     if (publish & 2) != 0 { p = scalar(mut out, p, 0xf2410f118f, 1) }
+    if counter != 0 { p = x86.store(mut out, p, 10, counter) }
+    if scale != 0 { p = x86.op(mut out, p, 0x415b) }
     p = x86.store(mut out, p, 11, 26)
     p = x86.op(mut out, p, 0xe9)
     return x86.put(mut out, p, 4, offsets[last+1]-p-4)

@@ -39,6 +39,102 @@ class Choices(unittest.TestCase):
 .done:
 """, "\n".join(load(19, value)) + "\n" + before, "\n".join(check), count)
 
+    def test_batch_parity_with_exit_and_reset(self):
+        # The table must be a function of the emitted instructions. Exercise
+        # alternate coefficients, reset branches, short tails and wrapping.
+        marker = bytes.fromhex("8b 1c c2 8b 44 c2 04")
+        for power, bias, pivot in [(2, 7, 3), (3, 2047, 0), (1, 1, 1), (2, 2, 7), (3, 2049, 9)]:
+            for start, n in [(0, 1), (1, 5), (1234, 14), (98765, 15), (65535, 401),
+                             (MASK, 330), (1 << 44, 91), (pivot, 321)]:
+                x, hits, tmp = start, 0, 0
+                for i in range(n):
+                    if x == pivot:
+                        x, hits, tmp = i + 1234, hits + 1, hits + 1
+                    else:
+                        x = ((x + (x << power) + bias) & MASK) if x & 1 else x >> 1
+                        tmp = x
+                init = load(19, start) + load(8, n)
+                check = []
+                for reg, value in [(0, tmp), (1, n), (19, x), (20, n), (21, hits), (8, n)]:
+                    check += load(2, value) + [f"cmp x{reg}, x2", "b.ne vc_trap"]
+                body = f"""
+    {chr(10).join(init)}
+    mov x20, #0
+    mov x21, #0
+.Lrepeat43:
+    mov x0, x19
+    cmp x0, #{pivot}
+    b.ne .choose
+    add x19, x20, #1234
+    mov x0, x21
+    add x0, x0, #1
+    mov x21, x0
+    b .done
+.choose:
+    mov x0, x19
+    and x0, x0, #1
+    cbnz x0, .odd
+    mov x0, x19
+    lsr x0, x0, #1
+    mov x19, x0
+    b .done
+.odd:
+    mov x0, x19
+    add x0, x0, x0, lsl #{power}
+    add x0, x0, #{bias}
+    mov x19, x0
+.done:
+    add x20, x20, #1
+    mov x1, x8
+    cmp x20, x1
+    b.lo .Lrepeat43
+    b.ne vc_trap
+    b.lo vc_trap
+    {chr(10).join(check)}
+"""
+                with self.subTest(power=power, bias=bias, start=start, n=n):
+                    image = self.execute(body)
+                    self.assertEqual(image.count(marker), (bias & 1) and bias <= 2047)
+
+
+    def test_batch_parity_all_low_bits(self):
+        # Seven halvings depend only on these low bits. Check the
+        # coefficient on nonzero high words, too, without a reset arm.
+        lines = []
+        for i in range(128):
+            state = (1234567 << 7) + i
+            lines += load(22, state) + ["mov x7, #0", "mov x8, #15", "bl .step"]
+            for _ in range(15):
+                state = 9*state + 2047 if state & 1 else state >> 1
+            lines += load(2, state) + ["cmp x22, x2", "b.ne vc_trap"]
+        image = self.execute(f"""
+    stp x29, x30, [sp, #-16]!
+    {chr(10).join(lines)}
+    ldp x29, x30, [sp], #16
+    ret
+.step:
+.Lrepeat42:
+    mov x0, x22
+    and x0, x0, #1
+    cbnz x0, .odd
+    mov x0, x22
+    lsr x0, x0, #1
+    mov x22, x0
+    b .done
+.odd:
+    mov x0, x22
+    add x0, x0, x0, lsl #3
+    add x0, x0, #2047
+    mov x22, x0
+.done:
+    add x7, x7, #1
+    mov x1, x8
+    cmp x7, x1
+    b.lo .Lrepeat42
+    b.ne vc_trap
+""")
+        self.assertIn(bytes.fromhex("8b 1c c2 8b 44 c2 04"), image)
+
     def fold(self, threshold, n=17, *, combine="eor", tail="mul", factor=0x100007f777,
              mask=255, entry="", skip="", alias=False, observe=None, shorten=False):
         def apply(op, left, right):

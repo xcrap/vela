@@ -74,6 +74,14 @@ To confirm that the tests notice a missing rule, single checks were removed one 
 
 We also removed or changed single lines of this reader and of the loop it shares with `json.numericRows`, 60 times in all. A test failed for all but ten. Seven of those only change how soon the reader learns a layout, and three are checks that another one repeats.
 
+## Linux subtree and number tests
+
+The Linux complete-file driver starts a subtree at the first non-whitespace byte. The reader returns the offset after that value and leaves separator or end checks to its caller. An invalid subtree returns zero without changing the caller’s totals.
+
+- [x86flat_test.py](../vela/native/x86flat_test.py) compares the native reader, its SSE2 path and the plain Vela body against Python. It tests every cut of nested texts, offsets, short result buffers and escaped keys. Three deliberate errors check that it notices a missing number sum, a counter written on failure and an invalid separator.
+- [x86parsefloat_test.py](../vela/native/x86parsefloat_test.py) checks long coefficients, every cut through a midpoint with a negative exponent and malformed continuations. [number_test.py](tests/number_test.py) compares the portable remainder with Python and the full exact converter.
+- [scan_fast_test.py](../vela/bootstrap/core/scan_fast_test.py) checks the byte and vector paths for short ASCII text, planted validation errors and reads next to inaccessible pages. The [checked Linux runs](../../bench/homepage/streams/README.md#checked-linux-comparisons) repeat UTF-8 validation on every pass in addition to the public driver’s initial file check.
+
 ## What each reader checks on every pass
 
 The comparison parses one document 20 or 30 times from the same buffer.

@@ -53,11 +53,29 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(board.count("data-cost="), 40)
         case = report["cases"]["minify records"]
         # The unchecked compactor must never win the validating column.
-        case["samples"]["simdjson minify"]["cpu_ns"] = [1] * 20
+        case["samples"]["simdjson minify"]["cpu_ns"] = [1] * len(case["samples"]["vela"]["cpu_ns"])
         case["summary"]["simdjson minify"]["cpu_ns_per_byte"] = 1 / case["bytes"]
         self.assertEqual(board, charts.home_json.table(report))
         case["summary"]["vela"]["cpu_ns_per_byte"] += 1
         with self.assertRaisesRegex(ValueError, "Incorrect median"):
+            charts.home_json.table(report)
+
+    def test_complete_writing_cycles(self):
+        report = json.loads((charts.CURRENT / "public/streams/expanded.json").read_bytes())
+        case = report["cases"]["minify records"]
+        order = charts.home_json.latin.complete(list(case["samples"]), report["turns"])
+        self.assertEqual(len(order), 24)
+        case["order"] = order
+        for worker, data in case["samples"].items():
+            data["cpu_ns"] = [5] * len(order)
+            case["summary"][worker]["cpu_ns_per_byte"] = 5 / case["bytes"]
+        charts.home_json.table(report)
+        case["order"] = order[:-1]
+        with self.assertRaisesRegex(ValueError, "worker order"):
+            charts.home_json.table(report)
+        case["order"] = order
+        case["samples"]["vela"]["cpu_ns"].pop()
+        with self.assertRaisesRegex(ValueError, "Bad CPU samples"):
             charts.home_json.table(report)
 
     def test_writing_repeat(self):

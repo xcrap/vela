@@ -26,6 +26,8 @@ NAMES = ["id", "status", "n\u00e9", "note", "a longer key name", "x", "", "t", "
 FULL, WHOLE, WRONG = 2, 1, 0
 PROGRAM = r"""
 import json
+import fs
+import scan
 
 fn field(s: string, at: u64) -> u64 {
     n = 0
@@ -85,7 +87,16 @@ fn total(doc: string, names: stringVector, size: u64) {
 }
 
 fn main() {
-    s = readFile(arg(2))?
+    // A single document and the combined cut cases can both exceed
+    // the Linux whole-file limit. Keep the entire fixture and validate
+    // its text before giving the parser the same input on every host.
+    path = arg(2)
+    data = heap(fs.size(path)?)
+    count = fs.open(path, mut data, fn[](file, size, mut buffer) {
+        return fs.readAt(file, 0, mut buffer)
+    })?
+    if count != data.len { fail("short fixture read") }
+    s = scan.asText(data)?
     names = stringVector()
     for j in 3..12 { push(mut names, arg(j)) }
     if arg(1) == "total" {

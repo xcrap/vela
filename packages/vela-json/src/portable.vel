@@ -1461,6 +1461,202 @@ fn portableMembers(s: string, start: u64, seed: u64, factor: u64, mut scratch: u
     return Scanned(scratch[2], end)
 }
 
+// Fold one JSON value beginning at offset. Return the first byte after
+// it, or zero without changing stats on failure. Each decoded key and
+// string starts from seed. Add to the thirteen counters in the order
+// used by portableMembers. The caller checks any following separator.
+// Keep just one closing delimiter per open container. An empty container
+// may close immediately after its opener, but never after a comma.
+fn portableSubtree(s: string, offset: u64, seed: u64, factor: u64, mut stats: u64[]) -> u64 {
+    if stats.len < 13 || offset >= s.len { return 0 }
+    frames = bytes(128)
+    removed = array(1)
+    values = array(257)
+    // Commit local totals once the complete subtree has validated.
+    objects = 0
+    arrays = 0
+    keys = 0
+    strings = 0
+    numbers = 0
+    trues = 0
+    falses = 0
+    nulls = 0
+    keyBytes = 0
+    stringBytes = 0
+    keyHash = 0
+    stringHash = 0
+    numberBits = 0
+    depth = 0
+    close = 0
+    key = false
+    i = offset
+    while i < s.len {
+        tag = s[i]
+        // A batch can include one more level of containers. Leave
+        // deeper values to the stack and always check the final separator.
+        end = 0
+        if key && depth < frames.len {
+            members = portableMembers(s, i, seed, factor, mut values)
+            end = members.end
+        }
+        if end != 0 {
+            objects = objects + values[0]
+            arrays = arrays + values[1]
+            keys = keys + values[2]
+            strings = strings + values[3]
+            numbers = numbers + values[4]
+            trues = trues + values[5]
+            falses = falses + values[6]
+            nulls = nulls + values[7]
+            keyBytes = keyBytes + values[8]
+            stringBytes = stringBytes + values[9]
+            keyHash = keyHash + values[10]
+            stringHash = stringHash + values[11]
+            numberBits = numberBits + values[12]
+            i = end
+            key = false
+        } else if tag == '"' && close == ']' {
+            group = portableStringRun(s, i, seed, factor, mut values)
+            if group.end == 0 { return 0 }
+            strings = strings + group.value
+            stringHash = stringHash + values[0]
+            stringBytes = stringBytes + values[1]
+            i = group.end
+        } else if tag == '"' {
+            start = i + 1
+            removed[0] = 0
+            run = portableHashText(s, start, seed, factor, mut removed)
+            h = run.value
+            i = run.end
+            if i >= s.len || s[i] != '"' { return 0 }
+            size = i - start - removed[0]
+            i = i + 1
+            if key {
+                keys = keys + 1
+                keyBytes = keyBytes + size
+                keyHash = keyHash + h
+                i = skip(s, i)
+                if i >= s.len || s[i] != ':' { return 0 }
+                i = skip(s, i + 1)
+                key = false
+                continue
+            }
+            strings = strings + 1
+            stringBytes = stringBytes + size
+            stringHash = stringHash + h
+        } else if key {
+            return 0
+        } else if tag == '[' || tag == '{' {
+            if depth == frames.len { return 0 }
+            consumed = false
+            // Consume only sibling rows inside arrays. Each flat row may
+            // contain one more level of empty arrays or objects.
+            if tag == '{' && close == ']' && depth + 1 < frames.len {
+                flat = portableFlatRows(s, i, seed, factor, mut values)
+                if flat.end != 0 {
+                    keyHash = keyHash + values[0]
+                    keyBytes = keyBytes + values[1]
+                    numberBits = numberBits + values[2]
+                    numbers = numbers + values[3]
+                    arrays = arrays + values[4]
+                    objects = objects + flat.value + values[5]
+                    keys = keys + values[3] + values[4] + values[5]
+                    i = flat.end
+                    consumed = true
+                }
+            }
+            // A compact run of numeric rows fits a bounded scratch
+            // buffer. Require an enclosing array for sibling rows.
+            if tag == '[' && close == ']' {
+                rows = portableNumberRows(s, i, mut values)
+                if rows.end != 0 {
+                    total = 0
+                    for j in 1..rows.value+1 { total = total + values[j] }
+                    arrays = arrays + values[0]
+                    numbers = numbers + rows.value
+                    numberBits = numberBits + total
+                    i = rows.end
+                    consumed = true
+                }
+            }
+            if !consumed {
+                if tag == '[' { arrays = arrays + 1 }
+                else { objects = objects + 1 }
+                i = skip(s, i + 1)
+                if i >= s.len { break }
+                if s[i] != tag + 2 {
+                    frames[depth] = close
+                    depth = depth + 1
+                    close = tag + 2
+                    key = tag == '{'
+                    continue
+                }
+                i = i + 1
+            }
+        } else if tag <= '9' {
+            if close == ']' {
+                batch = portableNumbers(s, i, mut values)
+                if batch.end == 0 { return 0 }
+                total = 0
+                for j in 0..batch.value { total = total + values[j] }
+                numbers = numbers + batch.value
+                numberBits = numberBits + total
+                i = batch.end
+            } else {
+                sign = 0
+                if tag == '-' {
+                    sign = 1 << 63
+                    i = i + 1
+                }
+                number = portableNumber(s, i)
+                if number.end == 0 { return 0 }
+                if number.value >= 0x7ff0000000000000 { return 0 }
+                numbers = numbers + 1
+                numberBits = numberBits + (sign | number.value)
+                i = number.end
+            }
+        } else {
+            i = portableAtom(s, i, tag)
+            if i == 0 { return 0 }
+            if tag == 't' { trues = trues + 1 }
+            else if tag == 'f' { falses = falses + 1 }
+            else { nulls = nulls + 1 }
+        }
+        // A single value can finish multiple enclosing containers.
+        while true {
+            if depth == 0 {
+                stats[0] = stats[0] + objects
+                stats[1] = stats[1] + arrays
+                stats[2] = stats[2] + keys
+                stats[3] = stats[3] + strings
+                stats[4] = stats[4] + numbers
+                stats[5] = stats[5] + trues
+                stats[6] = stats[6] + falses
+                stats[7] = stats[7] + nulls
+                stats[8] = stats[8] + keyBytes
+                stats[9] = stats[9] + stringBytes
+                stats[10] = stats[10] + keyHash
+                stats[11] = stats[11] + stringHash
+                stats[12] = stats[12] + numberBits
+                return i
+            }
+            i = skip(s, i)
+            if i >= s.len { return 0 }
+            sep = s[i]
+            i = i + 1
+            if sep == ',' {
+                i = skip(s, i)
+                key = close == '}'
+                break
+            }
+            if sep != close { return 0 }
+            depth = depth - 1
+            close = frames[depth]
+        }
+    }
+    return 0
+}
+
 // Decode for hashSpans. Its kernel may be linked without the one that serves
 // portableUnescape, so it calls the body of this function instead.
 fn hashDecode(doc: string, start: u64, end: u64, mut out: u8[], at: u64) -> u64 {
@@ -1797,6 +1993,41 @@ fn portableScaled(value: u64, scale: u64, tie: u64) -> u64 {
     return bits
 }
 
+// The two inward-rounded endpoints are adjacent. Their midpoint, scaled
+// by 10^k, must lie strictly between the prefix and the next integer.
+// For a normal lower value with significand m and exponent field e this
+// midpoint is (2*m+1)*5^k / 2^(1076-e-k). If the denominator fits 64
+// fractional bits, wrapping multiplication discards just the integer part.
+fn portableMiddle(s: string, start: u64, stop: u64, lower: u64, k: u64) -> u64 {
+    e = lower >> 52
+    if e == 0 || e + k >= 1076 || e + k < 1076 - 64 { return ~0 }
+    shift = 1076 - e - k
+    m = (1 << 52) | (lower & ((1 << 52) - 1))
+    rest = (2 * m + 1) << (64 - shift)
+    for j in 0..k { rest = rest * 5 }
+
+    // Generate up to 19 digits per product. The high word holds the
+    // digits and the low word the next remainder, still in units of 2^-64.
+    i = start
+    while i < stop {
+        group = 0
+        factor = 1
+        while i < stop && factor <= 1000000000000000000 {
+            c = s[i]
+            i = i + 1
+            if c == '.' { continue }
+            group = group * 10 + c - '0'
+            factor = factor * 10
+        }
+        want = portableHigh(rest, factor)
+        if group < want { return lower }
+        if group > want { return lower + 1 }
+        rest = rest * factor
+    }
+    if rest != 0 { return lower }
+    return lower + (lower & 1)
+}
+
 // Round the token of portableExact from its first 19 significant digits, or
 // return ~0. If more digits follow, the value lies strictly between that
 // coefficient and the next one. The result stands if both round to the same.
@@ -1808,6 +2039,7 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
     down = 0
     dot = false
     more = false
+    tail = 0
     i = start
     while i < stop && (s[i] | 32) != 'e' {
         c = s[i]
@@ -1817,6 +2049,7 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
             continue
         }
         if digits == 19 {
+            if tail == 0 { tail = i - 1 }
             more = more || c != '0'
             if !dot { up = up + 1 }
             continue
@@ -1826,6 +2059,7 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
         if dot { down = down + 1 }
     }
     if n == 0 { return 0 }
+    end = i
     if i < stop {
         i = i + 1
         negative = s[i] == '-'
@@ -1844,8 +2078,10 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
     if scale > 432 + 309 { return 0x7ff0000000000000 }
     if !more { return portableScaled(n, scale, 0) }
     near = portableScaled(n, scale, 1)
-    if near != portableScaled(n + 1, scale, 2) { return ~0 }
-    return near
+    far = portableScaled(n + 1, scale, 2)
+    if near == far { return near }
+    if near == ~0 || far != near + 1 || scale > 432 { return ~0 }
+    return portableMiddle(s, tail, end, near, 432 - scale)
 }
 
 // Read an unsigned JSON number of any length. Zero end means it is

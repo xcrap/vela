@@ -57,6 +57,7 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     if kind >= 157 && kind <= 160 { return x86parsefloat.emit(kind, mut out, at) }
     if (kind >= 161 && kind <= 163) || kind == 165 { return x86json.emit(kind, mut out, at) }
     if kind == 164 { return x86members.emit(mut out, at) }
+    if kind == 166 { return x86members.tree(mut out, at) }
     if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
     if kind == 2 { return asciiPrefix(mut out, at) }
@@ -66,13 +67,53 @@ fn bind(mut out: u8[], reference: u64, dest: u64) {
     x86.put(mut out, reference, 4, dest - reference - 4)
 }
 
-// The managed asText loop enters with the current pointer in x0 (RBX)
-// and the remaining length in x3. A signed byte greater than zero is
-// exactly non-NUL ASCII. Stop before the first other byte so the ordinary
-// loop handles all errors and multi-byte characters. Leave at least one
-// scalar byte on a clean run to reproduce the final comparison and x4.
+// x0 advances through the range. On entry it matches the original
+// address in x1 (borrowed) or x2 (owned). Only try a full scan once,
+// even when an invalid suffix sends us back to scalar validation.
+fn largeText(mut out: u8[], at: u64) -> u64 {
+    small = x86.op(mut out, at, 0x4881f900100000) // rcx < 4096
+    small = x86.op(mut out, small, 0x0f82)
+    p = x86.op(mut out, small+4, 0x4889f04885f6)
+    p = x86.op(mut out, p, 0x480f44c74839d8) // cmp (rsi or rdi),rbx
+    advanced = x86.op(mut out, p, 0x0f85)
+    p = x86.scanWidth(mut out, advanced+4)
+    baseline = x86.op(mut out, p, 0x83f8020f82)
+    p = x86.sync(mut out, baseline+4, true)
+    p = x86.op(mut out, p, 0x4889de4989c8) // rsi = start, r8 = size
+    table = x86.op(mut out, p, 0x4c8d15)
+    narrow = x86.op(mut out, table+4, 0x83f8020f84)
+    p = validate(mut out, narrow+4, true, false, true)
+    done = x86.op(mut out, p, 0xe9)
+    bind(mut out, table, done+4)
+    p = tables(mut out, done+4)
+    bind(mut out, narrow, p)
+    p = validate(mut out, p, false, false, true)
+    bind(mut out, done, p)
+    p = x86.sync(mut out, p, false)
+    p = x86.load(mut out, p, 1, 3)
+    invalid = x86.op(mut out, p, 0x85c00f84)
+    // Keep the final code point for the original loop. Valid UTF-8
+    // guarantees a lead byte at most three steps back from the end.
+    p = x86.op(mut out, invalid+4, 0x488d5c0bff) // rbx += rcx - 1
+    loop = x86.op(mut out, p, 0xb901000000) // rcx = 1
+    p = x86.op(mut out, loop, 0x8a0324c03c80) // continuation?
+    end = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, end+1, 0x48ffcb48ffc1eb)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[end] = p-end-1
+    p = x86.store(mut out, p, 1, 3)
+    bind(mut out, small, p)
+    bind(mut out, advanced, p)
+    bind(mut out, baseline, p)
+    bind(mut out, invalid, p)
+    return p
+}
+
+// A signed byte greater than zero is exactly non-NUL ASCII. The
+// ordinary loop handles short tails, errors and unsupported CPUs.
 fn asciiPrefix(mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 1, 3)               // rcx = x3
+    p = largeText(mut out, p)
     small = x86.op(mut out, p, 0x4883f91076)       // cmp rcx,16 / jbe scalar
     block = x86.op(mut out, small+1, 0x660fefc9)  // pxor xmm1,xmm1
     p = x86.op(mut out, block, 0xf30f6f03)         // movdqu xmm0,[rbx]
@@ -163,7 +204,7 @@ fn classify(mut out: u8[], at: u64, wide: bool, vbmi: bool) -> u64 {
 
 // RSI = start, R8 = byte count >= 64, R10 = tables. Use an 80-byte
 // stack buffer only for the two edges. Never read beyond either end.
-fn validate(mut out: u8[], at: u64, wide: bool, vbmi: bool) -> u64 {
+fn validate(mut out: u8[], at: u64, wide: bool, vbmi: bool, nonzero: bool) -> u64 {
     width = 32
     if wide { width = 64 }
     p = packed(mut out, at, wide, 0xc4427d5a02, 0x62527d485a02) // broadcast high
@@ -174,6 +215,10 @@ fn validate(mut out: u8[], at: u64, wide: bool, vbmi: bool) -> u64 {
     p = packed(mut out, p, wide, 0xc4427d787232, 0x62527d48787232) // v14 = 80h
     p = x86.op(mut out, p, 0x4883ec50)
     p = packed(mut out, p, wide, 0xc5c5efff, 0x62f14548efff) // errors = 0
+    // asText also forbids zero. Reduce unsigned minima over actual
+    // input bytes only, including a final overlapping full vector.
+    // The UTF-8 history and padding must not enter this reduction.
+    if nonzero { p = packed(mut out, p, wide, 0xc5fe6f2e, 0x62f1fe486f2e) }
     p = x86.op(mut out, p, 0xc7042400000000) // ASCII history
     p = packed(mut out, p, wide, 0xc5fe6f06, 0x62f1fe486f06) // load first vector
     p = packed(mut out, p, wide, 0xc5fe7f442403, 0x62f1fe487f8424)
@@ -184,12 +229,15 @@ fn validate(mut out: u8[], at: u64, wide: bool, vbmi: bool) -> u64 {
     p = x86.op(mut out, p, 0x4e8d440600 | (256 - width)) // r8 = end - width
     edge = x86.op(mut out, p, 0x4c39c70f87) // ja tail
     loop = edge + 4
-    p = classify(mut out, loop, wide, vbmi)
+    p = loop
+    if nonzero { p = packed(mut out, p, wide, 0xc5d5da2f, 0x62f15548da2f) }
+    p = classify(mut out, p, wide, vbmi)
     p = x86.op(mut out, p, 0x4883c700 | width)
     again = x86.op(mut out, p, 0x4c39c70f86) // jbe loop
     bind(mut out, again, loop)
     p = again + 4
     bind(mut out, edge, p)
+    if nonzero { p = packed(mut out, p, wide, 0xc4c155da28, 0x62d15548da28) }
     // Always check a padded last block, even for an exact multiple.
     // The first padding byte exposes an incomplete final code point.
     p = x86.op(mut out, p, 0x488d77fd) // rsi = rdi - 3
@@ -202,57 +250,158 @@ fn validate(mut out: u8[], at: u64, wide: bool, vbmi: bool) -> u64 {
     p = classify(mut out, p, wide, vbmi)
     if wide {
         p = x86.op(mut out, p, 0x62f2c54827cf) // vptestmq k1,zmm7,zmm7
-        p = x86.op(mut out, p, 0xc5f898c9) // kortestw k1,k1
-    } else { p = x86.op(mut out, p, 0xc4e27d17ff) } // vptest ymm7,ymm7
+        if nonzero {
+            p = x86.op(mut out, p, 0x62f2564826d5) // vptestnmb k2,zmm5,zmm5
+            p = x86.op(mut out, p, 0xc4e1f898ca) // kortestq k1,k2
+        } else { p = x86.op(mut out, p, 0xc5f898c9) }
+    } else {
+        if nonzero {
+            p = x86.op(mut out, p, 0xc5cdeff6c5d574ee) // v5 == zero
+            p = x86.op(mut out, p, 0xc5c5ebfd) // errors |= v5
+        }
+        p = x86.op(mut out, p, 0xc4e27d17ff) // vptest ymm7,ymm7
+    }
     p = x86.op(mut out, p, 0x0f94c00fb6c0) // eax = no errors
     return x86.op(mut out, p, 0xc5f8774883c450) // vzeroupper, add rsp,80
 }
 
-fn utf8(mut out: u8[], at: u64) -> u64 {
-    p = x86.sync(mut out, at, true)
-    p = x86.op(mut out, p, 0x498b37498b7f08) // data, start
-    p = x86.op(mut out, p, 0x4d8b47104939f8) // stop, cmp stop,start
-    reversed = x86.op(mut out, p, 0x0f82)
-    // Like vc_byte_data, preserve the logical length of a tagged view.
-    p = x86.op(mut out, reversed + 4, 0x480fbaf63f) // btr rsi,63
-    p = x86.op(mut out, p, 0x488b4ef87303) // rcx = length, jnc plain
-    p = x86.op(mut out, p, 0x488b364c39c1) // rsi = [rsi], cmp length,stop
-    outside = x86.op(mut out, p, 0x0f82)
-    p = x86.op(mut out, outside + 4, 0x4801fe4929f8) // rsi += start, r8 -= start
-    small = x86.op(mut out, p, 0x4983f8400f82)
-    // Check both CPU features and kernel save/restore support. All
-    // unsupported cases fall through to the ordinary managed function.
+// Cache the UTF-8 capability in byte 540 of the zeroed register bank.
+// Unlike scanWidth this scanner can use AVX-512BW without VL and can
+// choose a separate permutation on VBMI. Check OS state before both.
+fn utf8Width(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x410fb6871c020000) // movzx eax, byte [r15+540]
+    cached = x86.op(mut out, p, 0x85c00f85)
     bail = vector()
-    p = x86.avx2(mut out, small + 4, mut bail)
-    table = x86.op(mut out, p, 0x4c8d15)
-    p = x86.op(mut out, table + 4, 0x81e300000140) // AVX512F + BW
-    noWide = x86.op(mut out, p, 0x81fb000001400f85)
-    p = x86.op(mut out, noWide + 4, 0x4181e3e0000000)
-    p = x86.op(mut out, p, 0x4181fbe0000000) // opmask + ZMM state
-    noZMM = x86.op(mut out, p, 0x0f85)
-    p = x86.op(mut out, noZMM + 4, 0xf7c102000000) // CPUID 7 ECX bit 1, AVX512VBMI
-    noVBMI = x86.op(mut out, p, 0x0f84)
-    p = validate(mut out, noVBMI + 4, true, true)
+    p = x86.avx2(mut out, cached+4, mut bail)
+    p = x86.op(mut out, p, 0xb802000000) // AVX2
+    p = x86.op(mut out, p, 0x81e300000140) // AVX512F + BW
+    narrow = x86.op(mut out, p, 0x81fb0000014075)
+    p = x86.op(mut out, narrow+1, 0x4181e3e0000000)
+    noState = x86.op(mut out, p, 0x4181fbe000000075)
+    p = x86.op(mut out, noState+1, 0xf7c102000000) // AVX512VBMI
+    wide = x86.op(mut out, p, 0x0f95c083c003eb) // 3 + VBMI
+    for miss in bail { bind(mut out, miss, wide+1) }
+    p = x86.op(mut out, wide+1, 0xb801000000) // managed fallback
+    out[narrow] = p-narrow-1
+    out[noState] = p-noState-1
+    out[wide] = p-wide-1
+    p = x86.op(mut out, p, 0x4188871c020000)
+    bind(mut out, cached, p)
+    return p
+}
+
+// RAX points to a checked range of RCX bytes, fewer than 64. Cover
+// it with overlapping loads at both ends. Only scratch registers are
+// touched, so a high bit can retry the entire range in the Vela body.
+fn shortAscii(mut out: u8[], at: u64, mut retry: u64[]) -> u64 {
+    p = x86.op(mut out, at, 0x488d1408) // rdx = end
+    tiny = x86.op(mut out, p, 0x83f91072)
+    p = x86.op(mut out, tiny+1, 0xf30f6f00) // first 16
+    p = x86.op(mut out, p, 0xf30f6f4af0)
+    two = x86.op(mut out, p, 0x83f92076)
+    p = x86.op(mut out, two+1, 0x660febc1f30f6f48)
+    p = x86.op(mut out, p, 0x10660febc1)
+    p = x86.op(mut out, p, 0xf30f6f4ae0)
+    combine = p
+    out[two] = p-two-1
+    p = x86.op(mut out, p, 0x660febc1660fd7c0)
+    p = x86.op(mut out, p, 0x85c0eb)
+    vector = p
+    out[tiny] = p-tiny
+    dword = x86.op(mut out, p+1, 0x83f90872)
+    p = x86.op(mut out, dword+1, 0xf30f7e00) // 8..15
+    p = x86.op(mut out, p, 0xf30f7e4af8eb)
+    out[p] = (combine-p-1) & 255
+    out[dword] = p-dword
+    word = x86.op(mut out, p+1, 0x83f90472)
+    p = x86.op(mut out, word+1, 0x660f6e00) // 4..7
+    p = x86.op(mut out, p, 0x660f6e4afceb)
+    out[p] = (combine-p-1) & 255
+    out[word] = p-word
+    single = x86.op(mut out, p+1, 0x83f90272)
+    p = x86.op(mut out, single+1, 0x0fb708660b4afe) // 2..3
+    pair = x86.op(mut out, p, 0xf7c180800000eb)
+    out[single] = pair-single
+    empty = x86.op(mut out, pair+1, 0x85c974)
+    p = x86.op(mut out, empty+1, 0xf60080)
+    out[pair] = p-pair-1
+    out[vector] = p-vector-1
+    retry[0] = x86.op(mut out, p, 0x0f85)
+    p = retry[0]+4
+    out[empty] = p-empty-1
+    p = x86.op(mut out, p, 0xbb01000000) // true
+    return x86.op(mut out, p, 0x41ffa7f0000000)
+}
+
+// R8 >= 64 and AVX2 is available. Look for an all-ASCII range before
+// loading the UTF-8 tables. Leave RSI, R8 and the cached level in EAX
+// intact on any high bit, so the full decoder sees the original range.
+fn asciiBlocks(mut out: u8[], at: u64, mut valid: u64[]) -> u64 {
+    p = x86.op(mut out, at, 0x4e8d5c06c04889f7) // last = end-64, rdi = start
+    loop = p
+    p = x86.op(mut out, p, 0xc5fe6f07)
+    p = x86.op(mut out, p, 0xc5fdeb4720) // OR two adjacent blocks
+    high = x86.op(mut out, p, 0xc5fdd7c885c975)
+    p = x86.op(mut out, high+1, 0x4883c7404c39df72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    // The overlap scans up to 63 bytes twice and never crosses end.
+    p = x86.op(mut out, p, 0xc4c17e6f03)
+    p = x86.op(mut out, p, 0xc4c17deb4320)
+    tail = x86.op(mut out, p, 0xc5fdd7c885c975)
+    p = x86.op(mut out, tail+1, 0xc5f877b801000000)
+    valid[0] = x86.op(mut out, p, 0xe9)
+    p = valid[0]+4
+    out[high] = p-high-1
+    out[tail] = p-tail-1
+    return p
+}
+
+fn utf8(mut out: u8[], at: u64) -> u64 {
+    // Validate start and stop in the incoming registers. A tagged
+    // view's logical length lives before its data pointer.
+    reversed = x86.op(mut out, at, 0x4839f772) // cmp rdi,rsi
+    p = x86.op(mut out, reversed+1, 0x4889d8480fbaf03f)
+    p = x86.op(mut out, p, 0x488b50f87303)
+    p = x86.op(mut out, p, 0x488b004839fa) // rax = [rax], cmp length,stop
+    inside = x86.op(mut out, p, 0x73)
+    out[reversed] = inside-reversed
+    p = x86.op(mut out, inside+1, 0x31db) // false
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[inside] = p-inside-1
+    p = x86.op(mut out, p, 0x4801f04889f9) // rax += start, rcx = stop
+    p = x86.op(mut out, p, 0x4829f1)
+    wide = x86.op(mut out, p, 0x4883f9400f83)
+    retry = array(1)
+    p = shortAscii(mut out, wide+4, mut retry)
+    bind(mut out, wide, p)
+    // Only the wide decoder needs to spill the register bank.
+    p = x86.sync(mut out, p, true)
+    p = x86.op(mut out, p, 0x4889c64989c8) // rsi = data, r8 = size
+    p = utf8Width(mut out, p)
+    baseline = x86.op(mut out, p, 0x83f8020f82)
+    valid = array(1)
+    p = asciiBlocks(mut out, baseline+4, mut valid)
+    table = x86.op(mut out, p, 0x83f8024c8d15) // cmp level,2 then lea
+    noWide = x86.op(mut out, table+4, 0x0f84)
+    noVBMI = x86.op(mut out, noWide+4, 0x83f8040f82)
+    p = validate(mut out, noVBMI + 4, true, true, false)
     direct = x86.op(mut out, p, 0xe9)
     bind(mut out, noVBMI, direct + 4)
-    p = validate(mut out, direct + 4, true, false)
+    p = validate(mut out, direct + 4, true, false, false)
     done = x86.op(mut out, p, 0xe9)
     bind(mut out, noWide, done + 4)
-    bind(mut out, noZMM, done + 4)
-    p = validate(mut out, done + 4, false, false)
-    finish = x86.op(mut out, p, 0xe9)
-    bind(mut out, reversed, finish + 4)
-    bind(mut out, outside, finish + 4)
-    p = x86.op(mut out, finish + 4, 0x31c0)
-    bind(mut out, finish, p)
+    p = validate(mut out, done + 4, false, false, false)
     bind(mut out, done, p)
     bind(mut out, direct, p)
+    success = p
+    bind(mut out, valid[0], success)
     p = x86.sync(mut out, p, false)
     p = x86.store(mut out, p, 0, 0)
     p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
     bind(mut out, table, p)
     p = tables(mut out, p)
-    bind(mut out, small, p)
-    for i in 0..bail.len { bind(mut out, bail[i], p) }
-    return x86.sync(mut out, p, false)
+    bind(mut out, baseline, p)
+    p = x86.sync(mut out, p, false)
+    bind(mut out, retry[0], p)
+    return p
 }

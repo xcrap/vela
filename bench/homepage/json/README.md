@@ -84,6 +84,10 @@ margin of [the native suite](../../run.py). A published macOS run has 20 turns.
 We fixed that number on 1 January 2027, before the first run that counts.
 
 On Linux the same command reports median CPU nanoseconds per input byte.
+The runner finishes each balanced rotation. With `--turns 20`, each worker
+runs 20 turns for quoting, 24 for minifying and 28 for filtering. The report
+stores the order for every turn. Use `--mib 128` for the published batches
+and `--mib 1024` for the longer repeats.
 The runner waits for each child and takes the difference in user and system
 CPU time from `getrusage(RUSAGE_CHILDREN)`. It checks every output in each
 pair and keeps all samples, including negative differences caused by noise.
