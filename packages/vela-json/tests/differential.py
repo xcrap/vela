@@ -105,6 +105,7 @@ TABLE = [
     ("x_repeat", "T P{ P{ M", 3),
     ("x_mixed", "T P{ M N", 3),
     ("x_named", "T K P{ M Ol O Oo Oc", 1),
+    ("x_batch", "T K M O O", 1),
     ("x_walk", "T Ot", 1),
     ("x_utf8", "L P P", 1),
 ]
@@ -239,6 +240,21 @@ fn x_named(doc: string, names: string, start: u64, count: u64, mut layout: u64[]
         json.portableNames(fields, mut layout, 160)
     }
     return json.portableMixedRows(doc, start, count, fields, mut layout, mut row, mut out, mut cursor)
+}
+
+// One call of json.streamRows with any state, and any names, one per line.
+fn x_batch(doc: string, names: string, count: u64, mut state: u64[], mut out: u64[]) -> u64 {
+    fields = dict()
+    from = 0
+    if names.len != 0 {
+        for i in 0..names.len + 1 {
+            if i < names.len && names[i] != '\\n' { continue }
+            name = slice(names, from, i)
+            if name.ok { fields[name.value] = 0 }
+            from = i + 1
+        }
+    }
+    return json.streamRows(doc, mut state, count, mut fields, mut out)
 }
 
 fn x_walk(doc: string, mut stats: u64[]) -> u64 {
@@ -1277,6 +1293,44 @@ class Differential(unittest.TestCase):
         calls, failures, text = fuzz(self.probe, self.seed, self.calls, self.jobs)
         self.assertEqual(failures, 0, text[-4000:])
         self.assertGreater(calls, self.calls * 0.8)
+
+    def test_batches_with_any_state(self):
+        """json.streamRows with words that no earlier call left, and with other
+        fields than in the call before. The text, the state and the rows lie
+        between inaccessible pages, and impossible words have to give 0."""
+        if "x_batch" not in self.probe.names:
+            self.skipTest("no json.streamRows in this tree")
+        rng = random.Random(self.seed + 41)
+        rows = ('{"id":%d,"status":5}', '{"status": 7, "id": %d, "x": [{"id": 3}]}', '{"id":%d,"status":"}"}', '{"x":"\\"","id":%d}')
+        names = (b"id\nstatus", b"status\nid", b"id", b"x\nid\nstatus", b"id\nmissing", b"", b"a name of more than thirty-two bytes\nid",
+                 b"a\nb\nc\nd\ne\nf\ng\nh\nid")
+        requests, impossible = [], []
+        for _ in range(30000):
+            form = rng.sample(rows, rng.randrange(1, 4))
+            doc = b"[" + b",".join((rng.choice(form) % rng.randrange(10 ** rng.randrange(1, 9))).encode() for _ in range(rng.randrange(1, 40))) + b"]"
+            if rng.randrange(3) == 0:
+                doc = doc[:rng.randrange(len(doc) + 1)]
+            doc += b" " * rng.choice((0, 0, 1, 64, 200))
+            braces = [i for i, byte in enumerate(doc) if byte == 123] or [0]
+            state = [rng.choice((0, 0, rng.randrange(len(doc) + 2), rng.choice(braces), rng.choice(braces), rng.choice(braces), rng.getrandbits(64))),
+                     rng.choice((0, rng.getrandbits(64))), rng.choice((0, 1, 1, 2, 2, 3, rng.getrandbits(rng.randrange(1, 65)))),
+                     rng.choice((0, rng.randrange(11), 10, 11, rng.getrandbits(rng.randrange(1, 65))))]
+            state = (state + [rng.getrandbits(64)] * rng.randrange(3))[:rng.choice((4, 4, 4, 4, 5, 6, rng.randrange(4)))]
+            fields, count, room = rng.choice(names), rng.choice((0, 1, 1, 2, 2, 3, rng.getrandbits(64))), rng.choice((rng.randrange(12), rng.randrange(120)))
+            if rng.randrange(2):
+                # A state that could come from a call before, with any fields.
+                state = [rng.choice(braces[:3]), rng.randrange(9), rng.choice((1, 2)), rng.randrange(11)]
+                fields, count, room = rng.choice(names[:4]), rng.choice((0, 1, 1)), rng.randrange(3, 120)
+            width = len(fields.split(b"\n")) if fields else 0
+            requests.append(self.probe.request("x_batch", doc, fields, count, state, [rng.getrandbits(64) for _ in range(room)], mode=rng.randrange(3)))
+            impossible.append(len(state) < 4 or not 0 < width <= room or count > width or state[0] > len(doc) or state[2] > 2 or
+                              state[3] > 10 or (state[2] > 0 and state[0] == 0))
+        seen = {0: 0, 1: 0, 2: 0}
+        for request, refused, (kernel, portable, reason) in zip(requests, impossible, self.probe.call(requests)):
+            seen[kernel[1]] = seen.get(kernel[1], 0) + 1
+            if reason or kernel[0] != "returned" or kernel[1] > 2 or (refused and kernel[1]):
+                self.problems.append(f"x_batch {request[168:400]!r}: {reason} {kernel[:2]} {portable[:2]}, impossible {refused}")
+        self.assertGreater(min(seen.values()), 1000, seen)
 
     def test_regressions(self):
         # Each stream among them starts with the given state and reads to the end.

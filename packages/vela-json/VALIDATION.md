@@ -58,6 +58,20 @@ A caller owns the state array and can write anything into it, so each call check
 
 To confirm that the tests notice a missing rule, single checks were removed one at a time: 42 from the Vela source of `json.stream` and the functions it shares, 44 from its kernel and 11 from the readers of whole documents. A named test failed for all but two. Those two are the check of the cursor in each form, which is redundant: no later step accepts a cursor behind the text.
 
+### Batches of records
+
+`json.streamRows` accepts the same records as `json.numericRows`, with the same rows. Tests without a file name belong to [stream_rows_test.py](tests/stream_rows_test.py). It works out every call in Python: the result, the position, the number of rows and the rows.
+
+| Rule | Test |
+| --- | --- |
+| Batches of any size give the same rows, and 2 only in front of another record | `test_every_batch_size`, `test_layouts_that_change_at_a_border` |
+| The result is 1 only for a complete and valid array, with nothing but whitespace behind it if it is the whole document | `test_every_cut`, `test_random_damage` |
+| After a 0 the position is the start of the wrong record or the wrong byte between two, for every batch size | `test_wrong_records_at_a_border`, `test_random_damage` |
+| A finished state gives 0 and keeps its position | every call in `trace` |
+| The state has four words, the array starts inside the text, a row fits in the buffer and `count` is at most the number of fields | `test_arguments`, `test_batches_with_any_state` in [differential.py](tests/differential.py) |
+| No state, and no change of fields or `count` between two calls, makes it read or write outside of its arguments | `test_batches_with_any_state` in [differential.py](tests/differential.py) |
+| A document can be larger than an array of all its rows could be | `test_a_document_above_80_megabytes` |
+
 ## What each reader checks on every pass
 
 The comparison parses one document 20 or 30 times from the same buffer.
@@ -159,5 +173,6 @@ To repeat this, build the programs with `bench/homepage/streams/build.py OUT` an
 python3.12 -B packages/vela-json/tests/acceptance.py OUT
 python3.12 -B packages/vela-json/tests/stream_rules.py
 python3.12 -B packages/vela-json/tests/stream_bytes_test.py
+python3.12 -B packages/vela-json/tests/stream_rows_test.py
 python3.12 -B packages/vela-json/tests/differential.py
 ```

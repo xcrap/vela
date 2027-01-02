@@ -1005,11 +1005,13 @@ fn portableMixedRows(doc: string, start: u64, count: u64, fields: dict, mut layo
     return done
 }
 
-fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
-    if start >= doc.len || doc[start] != '[' { return 0 }
-    i = skip(doc, start + 1)
-    if i < doc.len && doc[i] == ']' { return i + 1 }
-    if fields.len > out.len { return 0 }
+// Read records from the opening brace at state[0] on and append their rows at
+// cursor[0]. Return 1 behind the end of the array, 2 in front of a record for
+// which out has no room, and 0 at the start of an invalid record or at a
+// wrong byte between two. state[0] is that place. state[3] counts how often
+// the layouts varied lately, at most 10. That only decides how soon to learn
+// a layout again. Nothing else outlives a call.
+fn portableRecordRun(doc: string, count: u64, fields: dict, mut state: u64[], mut out: u64[], mut cursor: u64[]) -> u64 {
     data = scan.asBytes(doc)
     if !data.ok { return 0 }
     layout = array(32 * 5 + 41)
@@ -1020,11 +1022,16 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
     // two short runs the layouts vary, so read a batch of any layout before
     // learning again. Batches grow while that keeps happening.
     learn = count != 0
-    short = 0
+    short = state[3]
     if count == 0 { short = 10 }
-    while i < doc.len {
+    i = state[0]
+    result = 0
+    while i < doc.len && doc[i] == '{' {
         base = cursor[0]
-        if doc[i] != '{' || row.len > out.len - base { return 0 }
+        if row.len > out.len - base {
+            result = 2
+            break
+        }
         end = 0
         if !learn && count != 0 {
             end = portableRepeats(doc, data.value, i, count, plan, mut row, mut out, mut cursor)
@@ -1042,19 +1049,110 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
             if learn && !portableLayout(data.value, layout, row.len, mut plan) { clear(mut plan) }
             learn = false
         }
-        if end == 0 { return 0 }
+        if end == 0 { break }
         // The next two bytes are usually the separator and opening brace.
         if doc.len - end >= 2 && doc[end] == ',' && doc[end + 1] == '{' {
             i = end + 1
             continue
         }
         i = skip(doc, end)
-        if i >= doc.len { return 0 }
-        if doc[i] == ']' { return i + 1 }
-        if doc[i] != ',' { return 0 }
+        if i >= doc.len { break }
+        if doc[i] == ']' {
+            i = i + 1
+            result = 1
+            break
+        }
+        if doc[i] != ',' { break }
         i = skip(doc, i + 1)
     }
-    return 0
+    state[0] = i
+    state[3] = short
+    return result
+}
+
+fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
+    if start >= doc.len || doc[start] != '[' { return 0 }
+    i = skip(doc, start + 1)
+    if i < doc.len && doc[i] == ']' { return i + 1 }
+    if fields.len > out.len { return 0 }
+    state = array(4)
+    state[0] = i
+    if portableRecordRun(doc, count, fields, mut state, mut out, mut cursor) != 1 { return 0 }
+    return state[0]
+}
+
+// The body of json.streamRows. state[2] is its phase.
+const rowsNew = 0      // state[0] is the offset of the array, or 0
+const rowsWhole = 1    // in front of a record, and the array is the document
+const rowsPart = 2     // the same for an array inside a document
+const rowsClosed = 3   // after a result of 0 or 1
+
+fn portableStreamRows(doc: string, mut state: u64[], count: u64, mut fields: dict, mut out: u64[]) -> u64 {
+    if state.len < 4 { return 0 }
+    phase = state[2]
+    state[1] = 0
+    state[2] = rowsClosed
+    // The caller owns the state, so check the words that steer the reader.
+    if fields.len == 0 || count > fields.len || fields.len > out.len || phase >= rowsClosed ||
+       state[0] > doc.len || state[3] > 10 || (phase != rowsNew && state[0] == 0) {
+        portableColumns(mut fields)
+        return 0
+    }
+    result = 0
+    if phase == rowsNew {
+        phase = rowsWhole
+        if state[0] != 0 { phase = rowsPart }
+        state[0] = skip(doc, state[0])
+        if state[0] < doc.len && doc[state[0]] == '[' {
+            state[0] = skip(doc, state[0] + 1)
+            if state[0] < doc.len && doc[state[0]] == ']' {
+                state[0] = state[0] + 1
+                result = 1
+            }
+        } else {
+            portableColumns(mut fields)
+            return 0
+        }
+    }
+    cursor = array(3)
+    if result == 0 {
+        for i in 0..fields.len {
+            name = keyAt(fields, i)
+            fields[name] = i + 1
+        }
+        first = state[0]
+        result = portableRecordRun(doc, count, fields, mut state, mut out, mut cursor)
+        if cursor[1] != 0 {
+            state[0] = portableWrongRecord(doc, first, count, fields, mut out)
+            result = 0
+        }
+    }
+    portableColumns(mut fields)
+    if result == 1 && phase == rowsWhole {
+        state[0] = skip(doc, state[0])
+        if state[0] != doc.len { result = 0 }
+    }
+    if result == 0 { return 0 }
+    state[1] = cursor[0] / fields.len
+    if result == 2 { state[2] = phase }
+    return result
+}
+
+// A required value is missing or no integer in one of the records from start
+// on. Find the first such record, or an invalid one before it. Use the first
+// row of out.
+fn portableWrongRecord(doc: string, start: u64, count: u64, fields: dict, mut out: u64[]) -> u64 {
+    layout = array(160)
+    row = array(fields.len)
+    cursor = array(3)
+    i = start
+    while i < doc.len && doc[i] == '{' {
+        cursor[0] = 0
+        end = portableMixedRow(doc, i, count, fields, mut layout, mut row, mut out, mut cursor)
+        if end == 0 || cursor[1] != 0 { break }
+        i = skip(doc, skip(doc, end) + 1)
+    }
+    return i
 }
 
 fn portableTable(doc: string, key: string, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
