@@ -155,6 +155,12 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-d126c3a" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/d126c3a5c7efea39d377f96dcc943226cd870531">d126c3a ↗</a></div>
+     <h4><a href="#change-d126c3a">Read short JSON documents faster on Apple Silicon</a></h4>
+     <p>Vela used to read short documents and the end of every text with its general code. Now it copies the last bytes, puts spaces behind them and lets the fast assembly finish. On nine documents from 2 to 3,193 bytes this took 24 to 75% less CPU time than before. Vela now beats Blood, Rust and simdjson at 793 and 3,193 bytes, and still loses most comparisons at 149 bytes and below.</p>
+     <p>A single value with spaces around it and no brackets became up to 16% slower. Large files did not change measurably.</p><a href="../docs/measurements.html#apple-json-small" class="under">See every size and the losses <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-e118d88" data-area="language">
      <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/e118d88ea901932deba32249547ccd1df29866f4">e118d88 ↗</a></div>
      <h4><a href="#change-e118d88">Refuse damaged files in json.rows instead of crashing</a></h4>
