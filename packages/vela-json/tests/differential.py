@@ -1023,14 +1023,19 @@ def limits():
 
 
 def cancelled():
-    """Exponents that only thousands of zeros cancel."""
+    """Exponents that only thousands of zeros cancel. Every second number is a
+    middle of more than 19 digits, which only the exact reader decides."""
     rng = random.Random(3010)
     for zeros in (300, 999, 1001, 3009, 3011, 9999, 10011, 15000):
         for more in (0, 1, 18, -18, 300):
-            n, e = rng.randrange(10 ** 21, 10 ** 23), zeros + more
-            yield f"0.{'0' * zeros}{n}e{e}", rounded(n, more - len(str(n)))
-            yield f"{n}{'0' * zeros}e-{e}", rounded(n, -more)
-            yield f"{n}{'0' * zeros}.0e-0{e}", rounded(n, -more)
+            e = zeros + more
+            for n in (rng.randrange(10 ** 21, 10 ** 23), (rng.randrange(1 << 53, 1 << 54) | 1) << 20):
+                size = len(str(n))
+                # The value is n itself for more = 0 or, in front, more = size.
+                yield f"0.{'0' * zeros}{n}e{e}", rounded(n, more - size)
+                yield f"0.{'0' * zeros}{n}e{zeros + size}", rounded(n, 0)
+                yield f"{n}{'0' * zeros}e-{e}", rounded(n, -more)
+                yield f"{n}{'0' * zeros}.0e-0{e}", rounded(n, -more)
 
 
 def numbers(seed, count):
