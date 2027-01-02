@@ -237,8 +237,10 @@
 // The same with eight bytes at a time, for a place between two separators.
 // It passes any byte up to a space. The list has those that are no
 // whitespace, so the caller has to check that it passed no listed offset.
+// Nothing else ends a run of such bytes, which may reach the end of the text,
+// so leave the record to the body behind end, the address of a listed offset.
 // Load the byte there into w5 and change x6 and x8.
-.macro record_blank at
+.macro record_blank at, end
     mov w8, #0x5f5f
     movk w8, #0x5f5f, lsl #16
     orr x8, x8, x8, lsl #32
@@ -248,8 +250,11 @@
     orr x6, x6, x5
     ands x6, x6, #0x8080808080808080
     add x\at, x\at, #8
-    b.eq 7b
-    rbit x6, x6
+    b.ne 8f
+    cmp x\at, x\end
+    b.ls 7b
+    b .Njson_record_odd
+8:  rbit x6, x6
     clz x6, x6
     sub x\at, x\at, #8
     bic x6, x6, #7
@@ -715,7 +720,8 @@
     b .Njson_record_valued
 
 .Njson_record_wide:
-    record_blank 4
+    add x7, x19, x2
+    record_blank 4, 7
     cmp w5, #34
     b.eq .Njson_record_gap_key
 
@@ -743,7 +749,8 @@
     cmp w1, #32
     b.hi 1f
     mov x1, x7
-    record_blank 7
+    add x9, x19, x3
+    record_blank 7, 9
     cmp x1, x7
     b.eq .Njson_record_odd
     // A listed byte in between is not whitespace, whatever its value.
