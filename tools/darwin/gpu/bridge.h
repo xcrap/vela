@@ -81,7 +81,7 @@ uint64_t vela_gpu_setup(char *name, size_t size);
 // encode.m
 enum { VELA_GPU_WORDS = 512 }; // Metal takes at most 4 KiB of inline constants
 struct vela_gpu_call {
-    uint64_t words[VELA_GPU_WORDS];
+    uint64_t words[VELA_GPU_WORDS]; // the arguments and then a zero, see vela_gpu.h
     struct vela_gpu_array arrays[VELA_GPU_ARRAYS];
     struct vela_gpu_slot slots[VELA_GPU_ARRAYS];
     size_t count; // of arrays

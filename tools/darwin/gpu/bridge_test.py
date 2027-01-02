@@ -155,6 +155,19 @@ class Bridge(unittest.TestCase):
                 self.run_case("batch", mode="force", program="failing", VELA_GPU_FAIL=point)
                 self.assertEqual([f["reason"] for f in self.of("fallback")], [reason])
 
+    def test_a_zero_follows_the_arguments(self):
+        # A kernel takes it from there for its divisions, see prelude.vel. The
+        # second program fills the words of each call with ones beforehand.
+        for more in ({}, {"program": "failing", "VELA_GPU_PIECE_NS": "1000"}):
+            self.run_case("spare", mode="require", **more)
+            self.assertEqual([f["kernel"] for f in self.of("dispatch")], ["most", "few", "many", "few"] * 2)
+            self.assertEqual([f["dispatches"] for f in self.of("batch")], ["40"])
+        # The longer loops ran in pieces.
+        self.assertTrue(all(int(f.get("pieces", 1)) > 4 for f in self.of("dispatch")[4:]), self.of("dispatch"))
+        # Metal takes 512 words, so the last one cannot be an argument.
+        self.run_case("over", mode="force")
+        self.assertEqual(self.one_fallback("arguments")["place"], "spare512")
+
     def test_a_long_loop_runs_in_pieces(self):
         # The limit is so low that every loop with enough threads is split.
         for case in ("spin", "lengths", "planes", "wide", "batches"):

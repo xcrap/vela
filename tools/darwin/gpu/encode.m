@@ -20,8 +20,13 @@ size_t vela_gpu_gather(uint64_t index, const uint64_t *args, uint64_t *words,
 }
 
 bool vela_gpu_prepare_call(uint64_t index, const uint64_t *args, struct vela_gpu_call *call) {
-    if (vela_gpu_kernels[index].count > VELA_GPU_WORDS) return false;
+    uint64_t count = vela_gpu_kernels[index].count;
+    if (count >= VELA_GPU_WORDS) return false;
+#ifdef VELA_GPU_TEST
+    memset(call->words, 0xff, sizeof call->words); // so that a forgotten word shows
+#endif
     call->count = vela_gpu_gather(index, args, call->words, call->arrays, VELA_GPU_ARRAYS);
+    call->words[count] = 0;
     return call->count <= VELA_GPU_ARRAYS;
 }
 
@@ -61,7 +66,7 @@ void vela_gpu_encode(id<MTLComputeCommandEncoder> encoder, uint64_t index, MTLSi
                      id<MTLComputePipelineState> pipeline, const struct vela_gpu_call *call) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
     [encoder setComputePipelineState:pipeline];
-    [encoder setBytes:call->words length:kernel->count * sizeof *call->words atIndex:0];
+    [encoder setBytes:call->words length:(kernel->count + 1) * sizeof *call->words atIndex:0];
     [encoder setBuffer:fault_buffer() offset:0 atIndex:1];
     for (size_t i = 0; i < call->count; i++)
         [encoder setBuffer:call->slots[i].buffer offset:call->slots[i].offset atIndex:2 + i];

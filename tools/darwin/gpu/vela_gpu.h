@@ -55,7 +55,7 @@ struct vela_gpu_kernel {
     const char *name;     // function in the Metal source, empty without one
     const char *place;    // enclosing Vela function, for traces
     const uint8_t *roles; // count bytes, see above
-    uint64_t count;       // number of call arguments
+    uint64_t count;       // number of call arguments, at most 511
     uint64_t dims;        // 1 or 2
     uint64_t flags;
     // The longest time of one iteration on its thread, in nanoseconds: fixed_ns
@@ -83,6 +83,12 @@ extern const uint64_t vela_gpu_source_size;
 // An array is the address of its first element with the element count in the
 // preceding word. With bit 63 set it is a view descriptor instead. Clear the
 // bit, read the element address from the word there and the count before it.
+//
+// The shader finds the same words in buffer 0, with the element count in place
+// of an array. The bridge adds one more behind the last: args[count] is zero.
+// No program can ask for it, so Metal's compiler never learns what it is. The
+// divisions of prelude.vel need such a number. It is not an argument of the
+// call and has no role.
 //
 // Return 1 after the device wrote every result. Return 0 to have the caller
 // run the loop on the CPU. All arrays then hold what the loop must see.

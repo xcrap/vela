@@ -18,6 +18,9 @@ const char vela_gpu_source[] =
 "#include <metal_stdlib>\nusing namespace metal;\n"
 "#define CALL constant ulong *args [[buffer(0)]], device atomic_uint *fault [[buffer(1)]]\n"
 "#define FAIL(code) { atomic_store_explicit(fault, code, memory_order_relaxed); return; }\n"
+// work, start, end, scalars, out. Keeps the word behind its last argument.
+"#define SPARE(name, count) kernel void name(CALL, device ulong *out [[buffer(2)]], "
+"uint at [[thread_position_in_grid]]) { out[args[1] + at] = args[count]; }\n"
 STR(
 // work, start, end, factor, in, out
 kernel void scale(CALL, device const uint *in [[buffer(2)]], device uint *out [[buffer(3)]],
@@ -54,6 +57,7 @@ kernel void spin(CALL, device uint *out [[buffer(2)]], uint at [[thread_position
     for (ulong k = 0; k < turns * turns / args[3]; k++) x = x * 1664525u + 1013904223u;
     out[i] = x;
 }
+SPARE(few, 5) SPARE(many, 32) SPARE(most, 511)
 );
 #endif
 const uint64_t vela_gpu_source_size = sizeof vela_gpu_source - 1;
@@ -67,7 +71,11 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
 static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER };
+static const uint8_t few_roles[5] = { [4] = U64 | VELA_GPU_WRITE };
+static const uint8_t many_roles[32] = { [31] = U64 | VELA_GPU_WRITE };
+static const uint8_t most_roles[511] = { [510] = U64 | VELA_GPU_WRITE };
+static const uint8_t over_roles[512] = { [511] = U64 | VELA_GPU_WRITE };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER, FEW, MANY, MOST, OVER };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120 },
@@ -82,13 +90,17 @@ const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120 },
     { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60 },
     { "spin", "later", spin_roles, sizeof spin_roles, 1, 0, 90000000, 0 },
+    { "few", "spare5", few_roles, sizeof few_roles, 1, 0, 0, 120 },
+    { "many", "spare32", many_roles, sizeof many_roles, 1, 0, 0, 120 },
+    { "most", "spare511", most_roles, sizeof most_roles, 1, 0, 0, 120 },
+    { "most", "spare512", over_roles, sizeof over_roles, 1, 0, 0, 120 },
 };
-const uint64_t vela_gpu_kernel_count = 13;
+const uint64_t vela_gpu_kernel_count = 17;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
     uint64_t count = vela_gpu_kernels[kernel].count;
-    uint64_t stack[2 * 16] = { 0 };
+    uint64_t stack[2 * 512] = { 0 };
     for (uint64_t i = 0; i < count; i++) stack[2 * (count - 1 - i)] = values[i];
     return vela_gpu_run(kernel, &stack[2 * (count - 1)]);
 }
@@ -198,6 +210,42 @@ static void run_spin(uint64_t kernel, uint64_t n, uint64_t most, uint64_t work) 
     if (!OFFER(kernel, work, 0, n, most, ADDRESS(out))) memcpy(out, want, n * 4);
     check("spin", n, out, want, n * 4);
     release(out, 4); release(want, 4);
+}
+
+// Every bit of these arguments is set, so they show if they lie where the
+// kernel of a later call looks for its zero.
+static uint64_t offer_spare(uint64_t kernel, uint64_t work, uint64_t start, uint64_t end, uint64_t *out) {
+    uint64_t values[512];
+    memset(values, 0xff, sizeof values);
+    values[0] = work;
+    values[1] = start;
+    values[2] = end;
+    values[vela_gpu_kernels[kernel].count - 1] = ADDRESS(out);
+    return offer(kernel, values);
+}
+
+static bool run_spare(uint64_t kernel, uint64_t n) {
+    uint64_t *out = array(n, 8), *want = array(n, 8);
+    for (uint64_t i = 0; i < n; i++) out[i] = 7;
+    bool done = offer_spare(kernel, HUGE_WORK, 0, n, out);
+    for (uint64_t i = 0; !done && i < n; i++) want[i] = 7;
+    check("spare", n, out, want, n * 8);
+    release(out, 8); release(want, 8);
+    return done;
+}
+
+// Each loop of the batch fills a part of c. The 32 arguments of every other
+// one take 256 bytes, so the next call may begin right behind them in the
+// memory of the device. A zero that was not sent along shows there.
+static void run_spare_batch(uint64_t part, uint64_t steps) {
+    uint64_t n = part * steps, *c = array(n, 8), *want = array(n, 8);
+    uint32_t *a = array(n, 4), *b = array(n, 4);
+    for (uint64_t i = 0; i < n; i++) c[i] = 7;
+    uint64_t ok = OFFER(BEGIN, HUGE_WORK, 0, steps, ADDRESS(a), ADDRESS(b), ADDRESS(c));
+    for (uint64_t s = 0; ok && s < steps; s++) ok = offer_spare(s % 2 ? FEW : MANY, n, s * part, (s + 1) * part, c);
+    if (!OFFER(END, 0, 0, ok)) { puts("a batch was not completed"); exit(1); }
+    check("spare batch", n, c, want, n * 8);
+    release(a, 4); release(b, 4); release(c, 8); release(want, 8);
 }
 
 // A step loop. Each step reads what the previous one wrote, through both
@@ -374,6 +422,14 @@ int main(int argc, char **argv) {
         for (int i = 0; ok && i < 2000; i++) ok = OFFER(BOUNDED, 300 * UINT64_C(800000), 0, 300, 1, ADDRESS(a));
         OFFER(END, 0, 0, ok);
         release(a, 4); release(b, 4); release(c, 8);
+    } else if (!strcmp(what, "spare")) {
+        // Calls with many arguments leave their words behind for the next one.
+        for (uint64_t n = SOME; n <= 400000; n += 400000 - SOME)
+            if (!run_spare(MOST, n) || !run_spare(FEW, n) || !run_spare(MANY, n) || !run_spare(FEW, n))
+                return puts("stayed on the CPU"), 1;
+        run_spare_batch(500, 40);
+    } else if (!strcmp(what, "over")) {
+        if (run_spare(OVER, SOME)) return puts("took too many arguments"), 1;
     } else if (!strcmp(what, "few")) { run_batch(1000, 4, 0, FINE);
     } else if (!strcmp(what, "holds")) {
         // Both sides of each limit, first as single loops and then in batches
