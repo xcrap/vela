@@ -277,6 +277,24 @@ class StreamEnds(unittest.TestCase):
             docs = [json.dumps(values[i:i + n]).replace(", ", rng.choice((",", ", "))).encode() for i in range(0, 1400, 7) for n in (1, 2, 3, 7, 20, 50)]
             self.verdicts(docs)
 
+    def test_encoding_of_short_documents(self):
+        """The kernel checks the encoding of a short text in its copy, and of a
+        longer one before. Put characters, good and bad, at every place. A
+        count of checked bytes that ends inside a character is refused."""
+        calls = []
+        for size in (*range(5, 70), 127, 128, 129, *range(SHORT - 2, SHORT + 3), 190):
+            whole = b'["' + b"x" * (size - 4) + b'"]'
+            for part in (b"\xff", b"\x80", b"\xc3", b"\xe4\xba", b"\xed\xa0\x80", b"\0", *(c.encode() for c in "é京🌊")):
+                good = len(part) > 1 and part.decode(errors="ignore").encode() == part
+                for at in range(size - len(part) + 1):
+                    doc = whole[:at] + part + whole[at + len(part):]
+                    inside = 2 <= at and at + len(part) <= size - 2
+                    calls += [(doc, [0] * 16 + [checked], COLUMNS[0], int(good and inside)) for checked in {0, at}]
+                    if good:
+                        calls += [(doc, [0] * 16 + [at + some], COLUMNS[0], int(inside and some == len(part))) for some in range(1, len(part) + 1)]
+        calls += [(b"\0" * n + doc, [0] * 17, COLUMNS[0], 0) for n in (1, 2, 200) for doc in (b"", b"1", b"[1]", b"[" + b"1," * 100 + b"1]")]
+        self.calls((("streamBytes", 17),), calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
