@@ -854,6 +854,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     predicate = 0
     for i in first..last+1 {
         loc[i - first] = p
+        if i == first && cycle == 0 { p = x86choose.batch(src, first, last, homes, mut out, p) }
         w = x86row.word(src, i)
         if i <= skip || x86row.insert(w) { continue }
         if cached != 0 && w == cached {
