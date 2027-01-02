@@ -1,4 +1,4 @@
-// Public: index emit
+// Public: index emit shortPoint
 // Only the managed pair ABI has the standard JSON helpers below. The
 // bundler reserves both the json module and its flattened json_ prefix.
 import x86
@@ -403,7 +403,7 @@ fn listFallback(mut out: u8[], at: u64, labels: u64[]) -> u64 {
 // the tail supplies one to fifteen and a delimiter. A full tail, leading
 // zero or exponent stays with the ordinary reader. Every miss preserves
 // the original base, cursor and limit. Only XMM0 and XMM1 are scratch.
-fn shortPoint(mut out: u8[], at: u64, mut direct: u64[]) -> u64 {
+fn shortPoint(exponent: bool, mut out: u8[], at: u64, mut direct: u64[]) -> u64 {
     misses = vector()
     p = x86.op(mut out, at, 0x488d46144839d0) // cursor + 20 <= length
     p = fallback(mut out, p, 0x0f87, mut misses)
@@ -448,6 +448,9 @@ fn shortPoint(mut out: u8[], at: u64, mut direct: u64[]) -> u64 {
     p = x86.op(mut out, p, 0x4869c000e1f505)
     p = x86.op(mut out, p, 0x4801f74801c7)
     p = x86.op(mut out, p, 0x8d71034429c6)     // places = count + 3 - point
+    // The full decimal converter takes a signed power of ten in R8D.
+    // The fixed-point converter takes the number of places in ESI.
+    if exponent { p = x86.op(mut out, p, 0x4189f041f7d8) }
     direct[0] = x86.op(mut out, p, 0xe9)
 
     // The low four shuffle bytes pick 1.23, 12.3 or 123. The rest
@@ -478,7 +481,7 @@ fn magnitude(kind: u64, mut out: u8[], at: u64) -> u64 {
     outside = x86.op(mut out, p, 0x4839d60f83)
     direct = array(1)
     p = outside+4
-    if kind != fixed { p = shortPoint(mut out, p, mut direct) }
+    if kind != fixed { p = shortPoint(false, mut out, p, mut direct) }
     p = x86.op(mut out, p, 0x488d4615)  // lea rax,[rsi+21]
     p = x86.op(mut out, p, 0x4839c2480f47d0)      // rdx = min(length, rax)
     p = x86.op(mut out, p, 0x0fb63c3383ef30)

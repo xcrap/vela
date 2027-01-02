@@ -294,12 +294,20 @@ class FlatRows(NativeCase):
                 cases.append((b'{"x":[1,' + word + b"]}", 0, 14))
         for n in range(16):
             cases.append((rows.encode(), 0, n))
+        # Warm the dispatch on the first token. Test both sides of the
+        # 20-byte lookahead, and every position of the point in the prefix.
+        for value in (b"1.2", b"12.3456", b"123.456789012345678", b"-22.45e-2",
+                      b"123.4567890123456789", b"0.25", b"1..2", b"12.3e+", b"1.0x33"):
+            doc = b"[1234567890123456789," + value + b",null,true,{},[],false]"
+            cases.extend((doc[:cut], 0, 13) for cut in range(20, len(doc) + 1))
+            cases.extend((doc + b" " * pad, 0, 13) for pad in range(21))
         cases = list(dict.fromkeys(cases))
 
         # The numeric shortcut requires the same answer on baseline x86-64.
         dispatch = bytes.fromhex("41 0f b6 87 18 02 00 00")
         image = (self.base / "fast").read_bytes()
         self.assertIn(dispatch, image)
+        self.assertIn(bytes.fromhex("8d 71 03 44 29 c6 41 89 f0 41 f7 d8"), image)
         sse = self.base / "sse"
         sse.write_bytes(image.replace(dispatch, bytes.fromhex("b8 01 00 00 00 90 90 90")))
         sse.chmod(0o700)

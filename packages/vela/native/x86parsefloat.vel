@@ -511,6 +511,10 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     else { p = miss(mut out, p, 0x4885db0f88, mut misses) }
     p = x86.op(mut out, p, 0x488b53f8)
     p = miss(mut out, p, 0x4839d60f83, mut misses)
+    // A nested reader already owns the sign and delimiters. Reuse the
+    // fixed-point prefix decoder and the same exact rounding path.
+    direct = array(1)
+    if kind == leaf { p = x86json.shortPoint(true, mut out, p, mut direct) }
     p = x86.op(mut out, p, 0x0fb63c3383ef30)
     p = miss(mut out, p, 0x83ff090f87, mut misses)
     p = x86.op(mut out, p, 0x4c8d56014531c0)      // r10 = cursor, q = 0
@@ -577,6 +581,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     x86control.rel(mut out, end, p)
     x86control.rel(mut out, other, p)
     targets = array(3)
+    if kind == leaf { x86control.rel(mut out, direct[0], p) }
     p = convert(kind, mut out, p, mut misses, mut targets)
     x86control.rel(mut out, longer, p)
     x86control.rel(mut out, wide, p)
