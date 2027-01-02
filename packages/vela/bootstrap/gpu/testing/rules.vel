@@ -1,0 +1,203 @@
+// Try the arithmetic of ranges.vel on every pair of ranges between numbers
+// where something changes, and on operands at both ends and inside of them.
+// Prints the rules that leave a result out. range_test.py runs it on the CPU.
+import gpu/ranges
+import gpu/typing
+
+struct Count {
+    tried: u64
+    wrong: u64
+}
+
+// What the quick version computes. A failed division gives zero.
+fn computed(op: u64, t: u64, a: u64, c: u64) -> u64 {
+    if (op == '/' || op == '%') && c == 0 { return 0 }
+    if t == 2 {
+        x = i64(a)
+        y = i64(c)
+        if op == '/' && c == ~0 { return 0 - a }
+        if op == '%' && c == ~0 { return 0 }
+        if op == '/' { return u64(x / y) }
+        if op == '%' { return u64(x % y) }
+        if op == typing.shiftRight() { return u64(x >> c) }
+    }
+    width = 63
+    all = ~0
+    if t == 24 {
+        width = 31
+        all = 0xffffffff
+    }
+    if op == '+' { return (a + c) & all }
+    if op == '-' { return (a - c) & all }
+    if op == '*' { return (a * c) & all }
+    if op == '/' { return a / c }
+    if op == '%' { return a % c }
+    if op == '&' { return a & c }
+    if op == '|' { return a | c }
+    if op == '^' { return a ^ c }
+    if op == typing.shiftLeft() { return (a << (c & width)) & all }
+    return a >> (c & width)
+}
+
+fn inside(t: u64, r: ranges.Range, x: u64) -> bool {
+    return !ranges.before(t, x, r.lo) && !ranges.before(t, r.hi, x)
+}
+
+// Ends, their neighbors and the numbers around zero and the middle.
+fn samples(t: u64, r: ranges.Range, mut out: u64[]) -> u64 {
+    count = 0
+    middle = r.lo + (r.hi - r.lo) / 2
+    for i in 0..9 {
+        x = r.lo + i
+        if i == 2 { x = r.hi }
+        if i == 3 { x = r.hi - 1 }
+        if i == 4 { x = middle }
+        if i == 5 { x = 0 }
+        if i == 6 { x = 1 }
+        if i == 7 { x = ~0 }
+        if i == 8 { x = middle | 1 }
+        if inside(t, r, x) {
+            out[count] = x
+            count = count + 1
+        }
+    }
+    return count
+}
+
+fn nameOf(op: u64) -> string {
+    if op == typing.shiftLeft() { return "<<" }
+    if op == typing.shiftRight() { return ">>" }
+    if op == '+' { return "+" }
+    if op == '-' { return "-" }
+    if op == '*' { return "*" }
+    if op == '/' { return "/" }
+    if op == '%' { return "%" }
+    if op == '&' { return "&" }
+    if op == '|' { return "|" }
+    return "^"
+}
+
+fn edges(t: u64) -> u64[] {
+    found = array(64)
+    n = 0
+    for i in 0..9 {
+        found[n] = i
+        n = n + 1
+    }
+    powers = array(13)
+    powers[0] = 4
+    powers[1] = 5
+    powers[2] = 6
+    powers[3] = 16
+    powers[4] = 20
+    powers[5] = 30
+    powers[6] = 31
+    powers[7] = 32
+    powers[8] = 53
+    powers[9] = 61
+    powers[10] = 62
+    powers[11] = 63
+    powers[12] = 64
+    for p in powers {
+        if t == 24 && p > 32 { continue }
+        top = 0
+        if p < 64 { top = 1 << p }
+        found[n] = top - 1
+        n = n + 1
+        if t == 24 && p == 32 || p == 64 { continue }
+        found[n] = top
+        n = n + 1
+    }
+    if t == 2 {
+        small = n
+        for i in 0..small {
+            if found[i] >> 63 != 0 || i % 2 == 0 { continue }
+            found[n] = 0 - found[i]
+            n = n + 1
+        }
+    }
+    sorted = array(n)
+    for i in 0..n {
+        at = i
+        while at > 0 && ranges.before(t, found[i], sorted[at-1]) {
+            sorted[at] = sorted[at-1]
+            at = at - 1
+        }
+        sorted[at] = found[i]
+    }
+    return move sorted
+}
+
+fn describe(t: u64, x: u64) -> string {
+    if t == 2 && x >> 63 != 0 { return "-" + text(0 - x) }
+    return text(x)
+}
+
+fn attempt(op: u64, t: u64, from: u64[], to: u64[]) -> Count {
+    all = ranges.whole(t)
+    tried = 0
+    wrong = 0
+    left = array(9)
+    right = array(9)
+    other = t
+    // A shift count is a u64 on either side.
+    if op == typing.shiftLeft() || op == typing.shiftRight() { other = 1 }
+    for i in 0..from.len {
+        for j in i..from.len {
+            x = ranges.Range(from[i], from[j])
+            m = samples(t, x, mut left)
+            for k in 0..to.len {
+                for l in k..to.len {
+                    y = ranges.Range(to[k], to[l])
+                    r = ranges.whole(t)
+                    if t == 2 { r = ranges.signed(op, x, y) }
+                    else { r = ranges.unsigned(op, t, x, y) }
+                    if r.lo == all.lo && r.hi == all.hi { continue }
+                    tried = tried + 1
+                    n = samples(other, y, mut right)
+                    for a in 0..m {
+                        for c in 0..n {
+                            z = computed(op, t, left[a], right[c])
+                            if inside(t, r, z) { continue }
+                            if wrong == 0 {
+                                print("wrong: type " + text(t) + ", " + describe(t, left[a]) + " " + nameOf(op) + " " + describe(other, right[c]) +
+                                    " = " + describe(t, z) + " is not in " + describe(t, r.lo) + " to " + describe(t, r.hi))
+                            }
+                            wrong = wrong + 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return Count(tried, wrong)
+}
+
+fn main() {
+    types = array(3)
+    types[0] = 1
+    types[1] = 2
+    types[2] = 24
+    operations = array(10)
+    operations[0] = '+'
+    operations[1] = '-'
+    operations[2] = '*'
+    operations[3] = '/'
+    operations[4] = '%'
+    operations[5] = '&'
+    operations[6] = '|'
+    operations[7] = '^'
+    operations[8] = typing.shiftLeft()
+    operations[9] = typing.shiftRight()
+    words = edges(1)
+    for t in types {
+        own = edges(t)
+        for op in operations {
+            shift = op == typing.shiftLeft() || op == typing.shiftRight()
+            found = Count(0, 0)
+            if shift && t != 1 { found = attempt(op, t, own, words) }
+            else { found = attempt(op, t, own, own) }
+            print("type " + text(t) + " " + nameOf(op) + " " + text(found.tried) + " ranges, " + text(found.wrong) + " wrong")
+        }
+    }
+}

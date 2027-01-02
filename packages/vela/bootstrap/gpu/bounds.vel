@@ -185,20 +185,19 @@ fn direct(
     if op == typing.shiftRight() && literal && x.code != "" { return Bound("(" + x.code + " >> " + text(amount & 63) + ")", x.top >> (amount & 63)) }
     if op == typing.shiftLeft() && literal { return product(x, number(1 << (amount & 63))) }
     if op == '/' && literal && amount != 0 && x.code != "" { return Bound("(" + x.code + " / " + text(amount) + "ul)", x.top / amount) }
-    if op == '/' {
-        // Rows of a flat image are often i / width.
-        low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, right)
-        if x.code == "" || low == "0ul" || q[10] != 0 { return x }
-        require(mut needs, low + " < 1ul")
-        return Bound("(" + x.code + " / " + low + ")", x.top)
-    }
+    if op == '/' { return x }
     if op == '-' { return difference(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, n, x, later) }
     if op != '+' && op != '*' && op != '%' && op != '&' { return none() }
     y = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, right, later)
     if op == '+' { return sum(x, y) }
     if op == '*' { return product(x, y) }
-    // A remainder by zero traps, so the divisor is at least one.
-    if op == '%' { return lessOne(y) }
+    if op == '%' {
+        // A remainder by zero traps and gives zero, which still serves as an
+        // index before the thread reports it.
+        divisor = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, right)
+        if y.code == "" || divisor.lo != 0 { return lessOne(y) }
+        return Bound("(max(" + y.code + ", 1ul) - 1ul)", y.top)
+    }
     if y.code == "" || (x.code != "" && digits(x.code)) { return x }
     return y
 }
@@ -214,7 +213,7 @@ fn difference(
     if x.code == "" { return x }
     r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, left)
     s = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, right)
-    if r.lo < s.hi && !ranges.ordered(words, nodes, kinds, links, b, q, right, left) {
+    if r.lo < s.hi {
         // Not in a branch, where a condition may be what prevents it.
         if q[10] != 0 { return none() }
         y = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, right, later)
@@ -254,19 +253,11 @@ fn least(
         if v[2*g+5] != 0 { return texts[v[2*g+5]-1] }
         if ranges.declaring(b, g) != 0 {
             if b[g+3] & typing.loopVariable() == 0 { return least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, ranges.declaring(b, g)) }
-            if nodes[5*ranges.declaring(b, g)] & 255 == tree.kindRange() {
-                return least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, nodes[5*ranges.declaring(b, g)+3])
-            }
         }
     }
+    // A sum is not at least the sum of two lower bounds, because it may wrap. A
+    // comparison that says it is small does not show that it did not.
     r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n)
-    if kind == tree.kindBinary() && nodes[5*n] >> 8 & 65535 == '+' && r.hi != ~0 {
-        x = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, nodes[5*n+2])
-        y = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, nodes[5*n+3])
-        if x == "0ul" { return y }
-        if y == "0ul" || x.len + y.len > longest() { return x }
-        return "(" + x + " + " + y + ")"
-    }
     return text(r.lo) + "ul"
 }
 

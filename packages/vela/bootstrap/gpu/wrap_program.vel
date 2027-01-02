@@ -532,4 +532,53 @@ fn stepsInBranch(a: u32[], mut out: u32[]) {
     }
 }
 
+// A remainder by zero traps and gives zero, which is an index before the thread
+// reports it. So the largest index is w and not (k - 1) * w + w, which is zero.
+fn zeroDivisor(a: u32[], k: u64, w: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[(i % k) * w + w] }
+}
+
+fn zeroDivisorInBranch(a: u32[], c: u32[], k: u64, w: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        out[i] = u32(1)
+        if c[i] > u32(3) { out[i] = a[(i % k) * w + w] }
+    }
+}
+
+// u32(x) traps for a larger x and gives its lower bits, which may lie below a
+// number that x is known to exceed.
+fn narrowAfterComparison(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        if x > 4294967288 { out[i] = a[4294967301 - u64(u32(x))] }
+    }
+}
+
+// A number above 255 traps when it is stored as a byte. The store waits for the
+// end of the thread, and the next line reads it before that.
+fn byteReadBack(a: u32[], w: u64[], mut b: u8[], mut out: u32[]) {
+    for i in 0..w.len {
+        b[i] = w[i]
+        out[i] = a[u64(b[i])]
+    }
+}
+
+// These loops stop early after a trap or without budget, so their condition
+// says nothing about x afterwards.
+fn afterTrappedLoop(a: u32[], w: u64[], k: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        while x > 10 { x = x - 1 - x / k }
+        out[i] = a[x]
+    }
+}
+
+fn afterLongLoop(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i]
+        while x > 10 { x = x - 1 }
+        out[i] = a[x]
+    }
+}
+
 fn main() {}

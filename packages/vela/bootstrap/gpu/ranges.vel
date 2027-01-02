@@ -140,7 +140,6 @@ fn signed(op: u64, x: Range, y: Range) -> Range {
     short32 = fits(2, x) && fits(2, y)
     calm = moderate(x) && moderate(y)
     far = larger(1, distance(x.lo), distance(x.hi))
-    zero = Range(0, 0)
     if op == '+' && calm { return Range(x.lo + y.lo, x.hi + y.hi) }
     if op == '-' && calm { return Range(x.lo - y.hi, x.hi - y.lo) }
     if op == '*' && short32 {
@@ -157,34 +156,7 @@ fn signed(op: u64, x: Range, y: Range) -> Range {
         }
         return Range(0 - far, far)
     }
-    if op == '%' && calm {
-        rest = larger(1, distance(y.lo), distance(y.hi))
-        if rest != 0 { rest = rest - 1 }
-        rest = spelling.least(rest, far)
-        found = Range(0 - rest, rest)
-        if !before(2, x.lo, 0) { found = Range(0, rest) }
-        return found
-    }
-    positive = !before(2, x.lo, 0)
-    other = !before(2, y.lo, 0)
-    if op == '&' {
-        if positive && other { return Range(0, spelling.least(x.hi, y.hi)) }
-        if positive { return Range(0, x.hi) }
-        if other { return Range(0, y.hi) }
-    }
-    if (op == '|' || op == '^') && positive && other { return Range(0, filled(x.hi | y.hi)) }
-    // The upper half of both words repeats the sign.
-    if (op == '&' || op == '|' || op == '^') && short32 { return short(2) }
-    if op == typing.shiftRight() && y.hi <= 63 {
-        return hull(2, hull(2, sloped(x.lo, y.lo), sloped(x.lo, y.hi)), hull(2, sloped(x.hi, y.lo), sloped(x.hi, y.hi)))
-    }
-    if op == typing.shiftLeft() && y.lo == y.hi && y.hi < 31 && fits(2, x) { return Range(x.lo << y.lo, x.hi << y.hi) }
     return all
-}
-
-fn sloped(x: u64, count: u64) -> Range {
-    y = u64(i64(x) >> count)
-    return Range(y, y)
 }
 
 fn form(v: u64[], g: u64) -> u64 { return v[2*g] }
@@ -269,13 +241,6 @@ fn range(
 ) -> Range {
     t = kinds[n] & 255
     found = plainRange(words, nodes, kinds, links, b, v, m, fast, q, n)
-    if t == 1 && nodes[5*n] & 255 == tree.kindBinary() {
-        top = ceiling(words, nodes, kinds, links, b, q, n)
-        if top != 0 {
-            limit = range(words, nodes, kinds, links, b, v, m, fast, q, top)
-            if limit.hi != 0 && limit.hi <= found.hi && limit.hi > found.lo { found = Range(found.lo, limit.hi - 1) }
-        }
-    }
     if m[3*n] == 1 && t == 1 && found.hi > 0xffffffff { found = Range(0, 0xffffffff) }
     if m[3*n] == 1 && t == 2 { found = Range(0 - 65536, 65536) }
     return found
@@ -300,13 +265,6 @@ fn plainRange(
         if holdsBytes(b, links[n]) { return Range(0, 255) }
         return all
     }
-    if kind == tree.kindUnary() {
-        x = range(words, nodes, kinds, links, b, v, m, fast, q, right)
-        op = (nodes[5*n] >> 8) & 65535
-        if op == '~' { return Range(~x.hi & all.hi | ~x.hi & all.lo, ~x.lo & (all.hi | all.lo)) }
-        if op == '-' && t == 2 && moderate(x) { return Range(0 - x.hi, 0 - x.lo) }
-        return all
-    }
     if kind == tree.kindCall() {
         f = links[n]
         if f != 0 {
@@ -319,9 +277,9 @@ fn plainRange(
         if !isInteger(from) || (key != "u64" && key != "i64" && key != "u32") { return all }
         x = range(words, nodes, kinds, links, b, v, m, fast, q, right)
         if key == "u32" {
-            // A larger number traps.
-            if x.lo > all.hi { return all }
-            return Range(x.lo, spelling.least(x.hi, all.hi))
+            // A larger number traps and leaves its lower bits, which can be any.
+            if x.lo > all.hi || x.hi > all.hi { return all }
+            return x
         }
         // A word keeps its value between u64 and i64 without the top bit.
         if (key == "u64" && from == 2 || key == "i64" && from == 1) && (x.hi >> 63 != 0 || x.lo >> 63 != 0) { return all }
@@ -462,23 +420,7 @@ fn learn(
     } else if op == 0x3d3e {
         if truth { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, false, y, x) }
         else { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, true, x, y) }
-    } else if (op == 0x3d3d) == truth {
-        r = range(words, nodes, kinds, links, b, v, m, fast, q, x)
-        trim(nodes, links, mut v, t, x, range(words, nodes, kinds, links, b, v, m, fast, q, y))
-        trim(nodes, links, mut v, t, y, r)
-    } else {
-        apart(nodes, links, mut v, t, x, range(words, nodes, kinds, links, b, v, m, fast, q, y))
-        apart(nodes, links, mut v, t, y, range(words, nodes, kinds, links, b, v, m, fast, q, x))
     }
-}
-
-// A variable that differs from the end of its range.
-fn apart(nodes: u64[], links: u64[], mut v: u64[], t: u64, n: u64, other: Range) {
-    if other.lo != other.hi || nodes[5*n] & 255 != tree.kindVar() || links[n] == 0 || form(v, links[n]) == 0 { return }
-    g = links[n]
-    if v[2*g+7] != 0 || v[2*g+1] == v[2*g+2] { return }
-    if v[2*g+1] == other.lo { v[2*g+1] = other.lo + 1 }
-    if v[2*g+2] == other.lo { v[2*g+2] = other.lo - 1 }
 }
 
 // The facts about every name in scope, to come back to or to join.

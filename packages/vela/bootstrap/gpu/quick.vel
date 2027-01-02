@@ -534,7 +534,10 @@ fn setIndex(
         q[at+3] = texts.len
         q[at+4] = ranges.packed(fine)
         q[at+5] = texts.len + 1
-        push(mut texts, code)
+        // A later statement may use the value as an index before the thread
+        // reports that it does not fit into a byte.
+        if large { push(mut texts, "(" + code + " & 255)") }
+        else { push(mut texts, code) }
         push(mut texts, place)
         q[13] = q[13] + 1
         return
