@@ -10,7 +10,7 @@ These runs use Vela at `{{revision}}`, and the third ones used `{{published_revi
 
 {{summary}}
 
-{{missing}}{{drift}}
+{{missing}}{{drift}}{{pointer}}
 
 Verdicts that differ from the published runs, which are the third ones here:
 
@@ -54,7 +54,7 @@ The last column compares two versions of Vela and says nothing about the rivals.
 
 In the third runs, some processes of the same program needed many more cycles than others for the same instructions. These are all programs with at least three slow processes in one run of 30, for run one and run two:
 
-{{speeds}}
+{{speeds}}{{hindsight}}
 
 ## Record filter
 

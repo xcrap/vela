@@ -155,6 +155,12 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-83a13ba" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/83a13baa3dc08ab52ab60abd069496a0fafc7bea">83a13ba ↗</a></div>
+     <h4><a href="#change-83a13ba">Read long lists of JSON records in batches, and short messages faster</a></h4>
+     <p><code>json.streamRows</code> reads an array of records with a small buffer that you can use again for each batch. Before, a program needed room for the largest possible number of records, and our filter example failed above 80 MB without a message. With batches and a cheaper output, it took 12 to 23% less CPU time and about 43% less memory. Treat the rows as provisional until the call returns 1, because a later record may be invalid.</p>
+     <p>On Apple Silicon, hashing a few short strings is faster, too. A chat message of 149 bytes took 133 instead of 239 ns, and Vela now beats Blood, Rust and simdjson on it. It still loses on most documents below that size. <code>json.numericRows</code> got about 1 to 2% slower on arrays of up to 30 records.</p><a href="../docs/measurements.html#apple-json-small" class="under">See every size and the losses <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-d218c8e" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/d218c8e8b4a21af56853f5262040236c5656c240">d218c8e ↗</a></div>
      <h4><a href="#change-d218c8e">Multiply matrices of f32 numbers up to 4.6 times as fast on the GPU</a></h4>

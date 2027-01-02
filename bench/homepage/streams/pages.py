@@ -306,6 +306,7 @@ if __name__ == "__main__":
     machine = runs[0].get("machine") or json.loads((streams / "one.json").read_text())["machine"]
     found["doubts"] = report.doubts(json.loads((streams / "variants.json").read_text()))
     found["background"] = report.background((args.folder / "conditions.txt").read_text(), machine)
-    found["newer"] = report.newer(args.folder, "v0.9-mac-json-third", "the same rivals", "the first official runs")
+    found["newer"] = report.newer(args.folder, "v0.9-mac-json-third", "the same rivals", "the first official runs",
+                                  "v0.9-mac-json-fourth" if args.page == "filter" else "")
     found["folder"] = f"bench/results/{args.folder.resolve().name}"
     report.finish(args.folder, report.render(found, f"{args.page}.md"), args.check)
