@@ -13,7 +13,10 @@ NEEDLE = "upstream timeout"
 
 
 def build(ctx):
-    ctx.vela(HERE / "stream.vel", "stream_vela")
+    source = ctx.root / "bench/io/programs/stream.vel" if ctx.only_vela else HERE / "stream.vel"
+    ctx.vela(source, "stream_vela")
+    if ctx.only_vela:
+        return
     cargo = dict(ctx.env, RUSTFLAGS="-C target-cpu=native", CARGO_TARGET_DIR=str(ctx.work / "cargo"))
     home = ctx.work / "blood-stream"
     shutil.rmtree(home, ignore_errors=True)
@@ -89,6 +92,11 @@ def cases(ctx):
     vela, rust, blood = (ctx.bin / f"stream_{n}" for n in ("vela", "rust", "blood"))
     native = ("vela", "vela blocks", "vela chunks", "vela print", "rust std", "rust tuned", "blood std", "blood tuned")
     found = []
+    # The earlier program counted lines with fs.lines. Use that mode as
+    # the baseline only when a paired checkout predates countChunks.
+    chunks = "countChunks"
+    if ctx.only_vela and '"countChunks"' not in (ctx.root / "bench/io/programs/stream.vel").read_text():
+        chunks = "count"
     tail = b"no newline at the end"
     for name, copies in (("50MB", 6), ("1GB", 128)) if full else (("2MB", 2),):
         path = ctx.data / f"stream{name}.log"
@@ -96,7 +104,7 @@ def cases(ctx):
         count = log.count(b"\n") * copies + 1
         found.append(Case(f"count lines {name}", {
             "vela": [vela, "count", path], "vela blocks": [vela, "countBlocks", path],
-            "vela chunks": [vela, "countChunks", path],
+            "vela chunks": [vela, chunks, path],
             "rust std": [rust, "std", "count", path], "rust tuned": [rust, "tuned", "count", path],
             "blood std": [blood, "std", "count", path], "blood tuned": [blood, "tuned", "count", path],
             "wc -l": ["/usr/bin/wc", "-l", path],

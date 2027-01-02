@@ -57,6 +57,34 @@ class Base(unittest.TestCase):
 
 
 class Building(Base):
+    def test_paired_stream_uses_the_previous_line_counter(self):
+        old = Context(self.ctx.work, "small", Path(self.dir.name) / "old", "bin-old", True)
+        source = old.root / "bench/io/programs/stream.vel"
+        source.parent.mkdir(parents=True)
+        source.write_text('if mode == "count" {}')
+        self.ctx.only_vela = True
+        stream = harness.load("stream")
+        with mock.patch.object(harness, "load", return_value=stream), mock.patch.object(Context, "vela") as build, \
+                mock.patch.object(Context, "run", side_effect=AssertionError("unexpected rival build")), \
+                mock.patch.object(stream, "rows", return_value=b"one\n"), \
+                mock.patch.object(stream, "table", return_value=b"1\t2\t3\n"):
+            first = harness.gather("stream", [old, self.ctx])[0]
+        self.assertEqual(build.call_args_list[0].args[0], source)
+        self.assertEqual(first.commands["vela chunks old"][1], "count")
+        self.assertEqual(first.commands["vela chunks new"][1], "countChunks")
+        self.assertEqual(first.commands["vela chunks old"][2], first.commands["vela chunks new"][2])
+
+    def test_paired_compressor_needs_no_external_compiler(self):
+        self.ctx.only_vela = True
+        compress = harness.load("compress")
+        with mock.patch.object(self.ctx, "vela", return_value="program"), \
+                mock.patch.object(compress, "corpus", return_value={}), \
+                mock.patch.object(compress, "messages", return_value=mock.Mock(read_bytes=lambda: b"")), \
+                mock.patch.object(compress, "MESSAGES", ()), \
+                mock.patch.object(compress, "build_rust", side_effect=AssertionError("unexpected rival build")):
+            compress.build(self.ctx)
+        self.assertEqual(compress.PROGRAMS, {"vela": "program"})
+
     def test_builds_do_not_depend_on_the_shell(self):
         shell = {"SDKROOT": "/old", "RUSTFLAGS": "-C opt-level=0", "VELA_DRIVER": "reference", "VELA_LATER": "1"}
         with mock.patch.dict(os.environ, shell):

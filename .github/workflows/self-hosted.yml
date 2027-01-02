@@ -2,7 +2,7 @@ name: Standalone Vela
 
 on:
   push:
-    branches: [main, 'perf/io-*']
+    branches: [main]
     paths:
       - '.github/workflows/self-hosted.yml'
       - 'vela'
@@ -275,15 +275,31 @@ jobs:
 
   io-answers:
     name: Full I/O answers on Apple Silicon
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/perf/io-')
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: false
+      - name: Identify changes to the I/O comparisons and their runtimes
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ -z "$BEFORE" || "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
+            echo "check=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          if ! git diff --quiet "$BEFORE" HEAD -- bench/io tools/measure-io.sh .github/workflows/self-hosted.yml \
+              packages/vela/src/runtime tools/darwin/native 'packages/vela/tests/io_*'; then
+            echo "check=true" >> "$GITHUB_OUTPUT"
+            git worktree add --detach "$RUNNER_TEMP/previous" "$BEFORE"
+            echo "paired=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Prepare pinned rivals and verify every full-size case
+        if: steps.changes.outputs.check == 'true'
         run: |
           log="$RUNNER_TEMP/io-answers.log"
           if ! ./tools/measure-io.sh --check > "$log" 2>&1; then
@@ -300,3 +316,23 @@ jobs:
           fi
           grep -E '^Checked | cases passed across ' "$log" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::notice::$(tail -1 "$log")"
+
+      - name: Measure both Vela revisions together and audit both passes
+        if: steps.changes.outputs.paired == 'true'
+        run: |
+          # These are VM diagnostics. Keep all samples and timings local to this job.
+          compiler=$(find "$PWD/.build/io-tools/blood-0.0.24" -type f -name blood -print | head -n 1)
+          test -x "$compiler"
+          export PATH="$(dirname "$compiler"):$PATH"
+          report="$RUNNER_TEMP/paired.json"
+          python3.12 -B bench/io/harness.py batch stream compress --paired "$RUNNER_TEMP/previous" \
+            --work .build/io-compare/pinned/full --scale full --rounds 24 --repeat 2 --json "$report" \
+            > "$RUNNER_TEMP/paired.log"
+          python3.12 -B bench/io/harness.py --audit "$report" > "$RUNNER_TEMP/paired-audit.log"
+          python3.12 - "$report" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          if report["empty"] or {row["area"] for row in report["rows"]} != {"batch", "stream", "compress"}:
+              sys.exit("Missing paired I/O cases")
+          print(f'::notice::Audited {len(report["rows"])} paired rows across {report["passes"]} passes. No VM timings published.')
+          PY

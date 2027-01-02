@@ -86,7 +86,8 @@ def expected(ctx, mode, file):
         return f"{total} 0\n".encode()
     total = 0
     sizes = sum(os.path.getsize(p) for p in file.read_text().splitlines())
-    if sizes < 8 << 20:
+    # Paired runs build only Vela. Compute the reference outside the clock.
+    if sizes < 8 << 20 or getattr(ctx, "only_vela", False):
         for path in file.read_text().splitlines():
             h = 14_695_981_039_346_656_037
             for c in Path(path).read_bytes():

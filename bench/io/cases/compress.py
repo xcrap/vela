@@ -170,13 +170,14 @@ PROGRAMS = {}
 
 def build(ctx):
     programs = {"vela": ctx.vela(IO / "programs/compress.vel", "vela-compress")}
-    programs.update(build_rust(ctx))
-    programs.update(build_blood(ctx))
-    source = IO / "programs/compress.c"
-    if DEFLATE.is_dir():
-        programs["libdeflate"] = ctx.clang(source, "libdeflate-compress", "-DLIBDEFLATE", "-I", DEFLATE / "include",
-                                           DEFLATE / "lib/libdeflate.a")
-    programs["apple-zlib"] = ctx.clang(source, "apple-compress", "-lz")
+    if not ctx.only_vela:
+        programs.update(build_rust(ctx))
+        programs.update(build_blood(ctx))
+        source = IO / "programs/compress.c"
+        if DEFLATE.is_dir():
+            programs["libdeflate"] = ctx.clang(source, "libdeflate-compress", "-DLIBDEFLATE", "-I", DEFLATE / "include",
+                                               DEFLATE / "lib/libdeflate.a")
+        programs["apple-zlib"] = ctx.clang(source, "apple-compress", "-lz")
     PROGRAMS.clear()
     PROGRAMS.update(programs)
     sizes = {}
