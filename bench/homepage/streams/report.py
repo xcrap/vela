@@ -2,10 +2,11 @@
 
 usage: report.py FOLDER [--check]
 
-FOLDER holds one.json and two.json from `controls.py --table`, numbers-one.json
-and numbers-two.json from the same command with `--numbers`, extended-one.json
-and extended-two.json from `run.py --extended --wall`, and variants.json from
-`variants.py --json`. The text lives in report.md. Every number and every
+FOLDER holds two reports of each kind, one.json and two.json with the public
+programs, numbers-*.json with the number files and controls-*.json with every
+program, all from `controls.py --table`, and extended-*.json from `run.py
+--extended --wall`. The build search of `variants.py --json` is in
+variants.json. The text lives in report.md. Every number and every
 sentence that depends on the outcome comes from the samples, so a loss cannot
 keep the words of a win. --check compares README.md with the samples instead of
 writing it.
@@ -14,21 +15,31 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shlex
 import statistics
 import sys
 
 import verdict
 
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+import lock
+
 HERE = Path(__file__).resolve().parent
 RIVALS = {"blood": "Blood", "rust": "Rust", "simdjson": "simdjson"}
 FILES = {"gsoc-2018.json": "GSoC", "canada.json": "Canada", "citm_catalog.json": "CITM"}
 NUMBERS = {"doubles.json": "Doubles", "exponents.json": "Exponents", "science.json": "Science", "integers.json": "Integers"}
+SMALL = {"small-empty.json": "`[]`", "small-decimal.json": "`[0.1]`", "small-exponent.json": "`[6.02214076e23]`",
+         "small-point.json": "Two coordinates", "small-eight.json": "8 decimals", "small-message.json": "Chat message",
+         "small-order.json": "Order", "small-800.json": "Decimals", "small-3200.json": "Decimals"}
 GSOC = "gsoc-2018.json"
 # Turns of every published run, fixed on 1 January 2027 before the first one.
 # A run that stopped early or went on for longer is not accepted.
 TURNS = 24
+# The comparison may use a rival build that is up to this much slower than the
+# fastest one in the search. Each verdict then has to hold against the faster one.
+TIE = 1.01
 # The build settings that matter for each rival.
-KEYS = {"simdjson": ["cxx"], "rust": ["rustflags", "cargo"], "blood": ["blood", "blood_cpu"]}
+KEYS = {"simdjson": ["compiler", "cxx"], "rust": ["rustflags", "cargo"], "blood": ["blood", "blood_cpu"]}
 NAMES = {
     "vela": "Vela", "vela-each": "Vela, UTF-8 check every pass", "vela-stream": "Vela, `stream.vel`",
     "vela-parse": "Vela, parse only", "vela-parse-each": "Vela, parse only, UTF-8 check every pass",
@@ -76,22 +87,57 @@ def describe(cell):
     return f"{cell['verdict']}, {times(ratios)}"
 
 
-def headline(reports, judged, files):
+def headline(reports, judged, files, rivals=RIVALS):
     """Judge Vela against the fastest rival of every file."""
     lines = []
     for file, title in files.items():
-        fastest = min(RIVALS, key=lambda r: sum(medians(reports, file, r, "cpu_ns")))
         cells = judged[file]
-        lost = [f"{RIVALS[r]} ({times(cells[r]['ratios'])} the CPU time)" for r in RIVALS if cells[r]["verdict"] == "loss"]
-        open_ = [RIVALS[r] for r in RIVALS if cells[r]["verdict"] == "inconclusive"]
+        fastest = min(cells, key=lambda r: sum(medians(reports, file, r, "cpu_ns")))
+        lost = [f"{rivals[r]} ({times(c['ratios'])} the CPU time)" for r, c in cells.items() if c["verdict"] == "loss"]
+        open_ = [rivals[r] for r, c in cells.items() if c["verdict"] == "inconclusive"]
         if not lost and not open_:
-            lines.append(f"- **{title}:** Vela wins against all three. It uses {percent(cells[fastest]['ratios'])} "
-                         f"less CPU time than {RIVALS[fastest]}, the fastest rival.")
+            count = ("none", "the rival", "both", "all three", "all four", "all five")[len(cells)]
+            lines.append(f"- **{title}:** Vela wins against {count}. It uses {percent(cells[fastest]['ratios'])} "
+                         f"less CPU time than {rivals[fastest]}, the fastest rival.")
         else:
             parts = ([f"loses to {listed(lost)}"] if lost else []) + \
                     ([f"has no clear lead over {listed(open_)}"] if open_ else [])
             lines.append(f"- **{title}:** Vela {' and '.join(parts)}.")
     return "\n".join(lines)
+
+
+def tally(judged):
+    """Count the verdicts against each rival over all documents."""
+    lines = []
+    for rival, name in RIVALS.items():
+        cells = [cells[rival] for cells in judged.values()]
+        found = [c["verdict"] for c in cells]
+        worst = max(cells, key=lambda c: max(c["ratios"]))["ratios"]
+        lines.append(f"- **{name}:** Vela wins {found.count('win')}, loses {found.count('loss')} and has no clear lead in "
+                     f"{found.count('inconclusive')} of {len(found)} documents. Its weakest result is {times(worst)} the CPU time.")
+    return "\n".join(lines)
+
+
+def small_rows(reports, judge):
+    """The cost of one small document, in nanoseconds of CPU time and in cycles."""
+    def cost(file, name, clock, digits=0):
+        return " / ".join(f"{r['rows'][file]['median'][name][clock]:.{digits}f}" for r in reports)
+
+    judged = judge(reports, "vela-small", list(RIVALS))
+    whole = judge(reports, "vela", list(RIVALS))
+    titles = {file: f"{SMALL[file]}, {row['bytes']} bytes" for file, row in reports[0]["rows"].items()}
+    passes = [n for r in reports for row in r["rows"].values() for n in row["passes"].values()]
+    return {
+        "small_headline": tally(judged),
+        "small": grid(["Document, CPU ns", "Vela", *RIVALS.values(), *(f"vs {r}" for r in RIVALS.values())],
+                      [[title, *(cost(file, n, "cpu_ns") for n in ("vela-small", *RIVALS)),
+                        *(describe(judged[file][r]) for r in RIVALS)] for file, title in titles.items()]),
+        "small_cycles": grid(["Document, cycles", "Vela", "Vela, public program", *RIVALS.values()],
+                             [[title, *(cost(file, n, "cycles") for n in ("vela-small", "vela", *RIVALS))]
+                              for file, title in titles.items()]),
+        "small_public": tally(whole),
+        "small_passes": f"{min(passes):,} to {max(passes):,}",
+    }
 
 
 def claim(whole, parse, public):
@@ -118,11 +164,11 @@ def claim(whole, parse, public):
             "from the hash.")
 
 
-def results(reports, judged, files):
-    """The four public programs on some files, with a verdict for each rival."""
-    return grid(["Document, CPU ms", "Vela", *RIVALS.values(), *(f"vs {r}" for r in RIVALS.values())],
-                [[title, *(pair(medians(reports, file, n, "cpu_ns")) for n in ("vela", *RIVALS)),
-                  *(describe(judged[file][r]) for r in RIVALS)] for file, title in files.items()])
+def results(reports, judged, files, rivals=RIVALS, digits=1):
+    """Vela and its rivals on some files, with a verdict for each rival."""
+    return grid(["Document, CPU ms", "Vela", *rivals.values(), *(f"vs {r}" for r in rivals.values())],
+                [[title, *(pair(medians(reports, file, n, "cpu_ns"), digits) for n in ("vela", *rivals)),
+                  *(describe(judged[file][r]) for r in rivals)] for file, title in files.items()])
 
 
 def extended(reports, judge):
@@ -136,98 +182,178 @@ def extended(reports, judge):
                              for name in ("vela", *RIVALS)),
                      *(cells[r]["verdict"] if "ratios" not in cells[r] else describe(cells[r]) for r in RIVALS)])
     text = grid(["Document", "Vela", *RIVALS.values(), *(f"vs {r}" for r in RIVALS.values())], rows)
-    for file in judged:
-        if reason := reports[0]["rows"][file].get("unsupported", {}).get("vela"):
-            text += (f"\n\nVela cannot read {file} and loses that row to all three. `readFile` stops at 16 MiB and reports "
-                     f"\"{reason}\". The stream just below that size is a separate row.")
+    largest = max(judged, key=lambda file: reports[0]["rows"][file]["bytes"])
+    row = reports[0]["rows"][largest]
+    if reason := row.get("unsupported", {}).get("vela"):
+        text += (f"\n\nVela cannot read {largest} and loses that row to all three. `readFile` reports \"{reason}\". "
+                 "The stream of 16 MiB is a separate row.")
+    else:
+        memory = listed(f"{name} {pair(medians(reports, largest, key, 'peak_rss'), 0)}"
+                        for key, name in (("vela", "Vela"), *RIVALS.items()))
+        text += f"\n\nEvery program reads the whole file. On {largest[:-5]} the peak memory in MB was {memory}."
+        if row["passes"] == 1:
+            text += " That file is read once, so there all four check UTF-8 equally often."
     return text
 
 
-def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None):
-    """Return the value of every placeholder."""
-    reports = [one, two]
-    for r in (*reports, *(numbers or ()), *(more or ())):
+def builds(search, flags):
+    """Return {rival: (name of the build in use, fastest build, how much slower ours is)}."""
+    result = {}
+    for lang, found in search.items():
+        normal(found.get("priority"))
+        fastest = found["order_by_speed"][0]
+        name = next((n for n in found["order_by_speed"] if all(found["flags"][n][key] == flags[key] for key in KEYS[lang])), None)
+        gap = found["relative"][name] / found["relative"][fastest] if name else None
+        if not name or gap > TIE:
+            raise ValueError(f"the comparison does not use the fastest {lang} build, {fastest}")
+        result[lang] = name, fastest, gap
+    return result
+
+
+def searched(search, used):
+    """Show the search for rival builds and how sure its first place is."""
+    rows = []
+    for lang, found in search.items():
+        for name in found["order_by_speed"]:
+            samples = [found["rows"][file]["counters"][name]["cycles"] for file in FILES]
+            rows.append([f"{RIVALS[lang]} {name}", *(f"{statistics.median(n) / 1e6:.1f}" for n in samples),
+                         f"{found['relative'][name]:.3f}"])
+    text = [f"Cycles are in millions, medians of {len(samples[0])} alternating trials on the three files above. The last column "
+            "is the geometric mean over the files, relative to the fastest build on each. We use "
+            f"{listed(f'{RIVALS[lang]} `{name}`' for lang, (name, _, _) in used.items())} everywhere."]
+    for lang, found in search.items():
+        if lead := found.get("lead"):
+            text.append(f"- {RIVALS[lang]}: `{lead['first']}` was ahead of `{lead['second']}` in {lead['ahead']} trials and behind in "
+                        f"{lead['behind']}. " + ("That order is stable." if lead["settled"] else "**That order is not stable.**"))
+    return text[0] + "\n\n" + "\n".join(text[1:]) + "\n\n" + grid(["Build", *FILES.values(), "Relative"], rows)
+
+
+def normal(state):
+    """Refuse samples taken at a lowered priority, or without a record of it."""
+    wrong = lock.lowered(state) if state else "no record of its priority"
+    if wrong:
+        raise ValueError(f"every run needs normal priority, and one has {wrong}")
+
+
+def conditions(every, turns):
+    """Check pairs of runs and describe when and how they ran."""
+    for r in every:
+        normal(r.get("priority"))
         found = {len(n) for row in r["rows"].values() for samples in row["counters"].values() for n in samples.values()}
         notes = {len(row[key]) for row in r["rows"].values() for key in ("load_1m", "started")}
-        if r["rounds"] != TURNS or found != {TURNS} or notes != {TURNS}:
-            raise ValueError(f"every run needs {TURNS} complete turns with their times and load averages")
-    starts = [[t for row in r["rows"].values() for t in row["started"]] for r in (*reports, *(numbers or ()), *(more or ()))]
+        if r["rounds"] != turns or found != {turns} or notes != {turns}:
+            raise ValueError(f"every run needs {turns} complete turns with their times and load averages")
+    starts = [[t for row in r["rows"].values() for t in row["started"]] for r in every]
     if any(max(first) >= min(second) for first, second in zip(starts[::2], starts[1::2])):
         raise ValueError("the second run has to start after the first one has finished")
+    loads = [n for r in every for row in r["rows"].values() for n in row["load_1m"]]
+    return {"turns": str(turns), "revision": every[0]["revision"][:7], "load": f"{min(loads):.0f} to {max(loads):.0f}",
+            "from": min(map(min, starts)).replace("T", " ")[:16], "to": max(map(max, starts)).replace("T", " ")[:16]}
+
+
+def machine(report):
+    tools = report["tools"]
+    return {"machine": f"an {report['machine']['cpu']} with macOS {report['machine']['macos']}",
+            "tools": listed([tools["blood"].split("\n")[0], tools["rust"].split(" (")[0], f"simdjson {report['simdjson']}"])}
+
+
+def options(flags, lang):
+    """The settings of one rival as they stand on a command line."""
+    given = {"blood_cpu": "BLOOD_CPU=", "rustflags": "RUSTFLAGS="}
+    words = []
+    for key in sorted(KEYS[lang], key=lambda key: key not in given):
+        found = flags[key]
+        words += [given.get(key, "") + (f'"{found}"' if " " in found else found)] if isinstance(found, str) else found
+    return " ".join(words)
+
+
+def compilers(report):
+    """Name what built each program, with the flags of the rivals."""
+    tools, flags = report["tools"], report["machine"]["flags"]
+    cxx = "Apple's Clang" if tools["cxx"].startswith("Apple") else "Homebrew's Clang" if tools["cxx"].startswith("Homebrew") else "Clang"
+    return "\n".join([
+        f"- **simdjson:** {cxx}, {tools['cxx']}, with `{' '.join(flags['cxx'])}`",
+        f"- **Rust:** {tools['rust']}, {tools['rust_llvm']}, with `{options(flags, 'rust')}`",
+        f"- **Blood:** {tools['blood']}, with `{options(flags, 'blood')}`",
+        "- **Vela:** the Vela compiler at the revision above, which writes assembly. The JSON kernels are hand-written assembly. "
+        f"Apple's assembler, {tools['assembler']}, and Apple's linker finish the program. It contains no compiled C."])
+
+
+def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, controls=None, small=None):
+    """Return the value of every placeholder."""
+    reports = [one, two]
+    every = [*reports, *(numbers or ()), *(small or ()), *(more or ()), *(controls or ())]
+    values = {**conditions(every, TURNS), **machine(one), "folder": folder}
+    if any(r["binaries_sha256"][name] != one["binaries_sha256"][name] for r in every for name in ("vela", *RIVALS)):
+        raise ValueError("every run needs the same programs as the public files")
     compare = verdict.native().compare
+    used = builds(search, {**one["machine"]["flags"], "compiler": shlex.join(one["machine"]["cxx"])}) if search else {}
+    # Judge a rival as if its fastest build had been measured.
+    factors = {name: 1 / gap for lang, (_, _, gap) in used.items() for name in NAMES if name.split("-")[0] == lang}
+    notes = [f"**In a later search, the {RIVALS[lang]} build used here, `{name}`, was {(gap - 1) * 100:.1f}% slower than `{fastest}`.** "
+             f"So every verdict and ratio against {RIVALS[lang]} on this page counts its times as lower by that gap. The times "
+             "themselves are shown as measured." for lang, (name, fastest, gap) in used.items() if gap > 1]
 
     def judge(data, ours, rivals, clock="cpu_ns"):
-        return verdict.judge(data, compare, clock, ours, rivals)
+        return verdict.judge(data, compare, clock, ours, rivals, factors)
 
     public = judge(reports, "vela", list(RIVALS))
-    whole = judge(reports, "vela-each", [f"{r}-kernel" for r in RIVALS])[GSOC]
-    parse = judge(reports, "vela-parse-each", [f"{r}-parse" for r in RIVALS])[GSOC]
-    lanes = judge(reports, "vela", [f"{r}-lanes" for r in RIVALS])[GSOC]
-    loads = [n for r in (*reports, *(numbers or ()), *(more or ())) for row in r["rows"].values() for n in row["load_1m"]]
-    names = [n for n in NAMES if n in one["commands"]]
-    groups = [("Public workload", "vela", public[GSOC]), ("8 lanes", "vela", lanes),
-              ("`hash.s`, UTF-8 every pass", "vela-each", whole), ("Parse only, UTF-8 every pass", "vela-parse-each", parse)]
-    values = {
-        "turns": str(one["rounds"]),
-        "machine": f"an {one['machine']['cpu']} with macOS {one['machine']['macos']}",
-        "tools": listed([one["tools"]["blood"].split("\n")[0], one["tools"]["rust"].split(" (")[0],
-                         f"simdjson {one['simdjson']}"]),
-        "revision": one["revision"][:7],
-        "headline": headline(reports, public, FILES),
-        "public": results(reports, public, FILES),
-        "gsoc": grid(["GSoC, CPU ms", "Vela", *RIVALS.values(), *(f"vs {r}" for r in RIVALS.values())],
-                     [[title, pair(medians(reports, GSOC, ours, "cpu_ns")),
-                       *(pair(medians(reports, GSOC, r, "cpu_ns")) for r in cells), *map(describe, cells.values())]
-                      for title, ours, cells in groups]),
-        "claim": claim(whole, parse, public[GSOC]),
-        "utf8": grid(["Document, cycles in millions", "Checked once", "Checked every pass", "Added"],
-                     [[title, pair(a), pair(b), pair([(y / x - 1) * 100 for x, y in zip(a, b)], 0) + "%"]
-                      for file, title in FILES.items()
-                      for a, b in [[medians(reports, file, n, "cycles") for n in ("vela", "vela-each")]]]),
-        "controls": grid(["Program", *FILES.values()],
-                         [[NAMES[n], *(pair(medians(reports, file, n, "cycles")) for file in FILES)] for n in names]),
-        "load": f"{min(loads):.0f} to {max(loads):.0f}",
-        "from": min(map(min, starts)).replace("T", " ")[:16],
-        "to": max(map(max, starts)).replace("T", " ")[:16],
-        "folder": folder,
-        "variants_file": "- [variants.json](variants.json) holds the search for rival builds.\n" if search else "",
-    }
+    values.update(headline=headline(reports, public, FILES), compilers=compilers(one),
+                  public="\n\n".join([results(reports, public, FILES), *notes]),
+                  variants_file="- [variants.json](variants.json) holds the search for rival builds.\n" if search else "")
+    if controls:
+        whole = judge(controls, "vela-each", [f"{r}-kernel" for r in RIVALS])[GSOC]
+        parse = judge(controls, "vela-parse-each", [f"{r}-parse" for r in RIVALS])[GSOC]
+        lanes = judge(controls, "vela", [f"{r}-lanes" for r in RIVALS])[GSOC]
+        groups = [("Public workload", reports, "vela", public[GSOC]), ("8 lanes", controls, "vela", lanes),
+                  ("`hash.s`, UTF-8 every pass", controls, "vela-each", whole),
+                  ("Parse only, UTF-8 every pass", controls, "vela-parse-each", parse)]
+        values["gsoc"] = grid(["GSoC, CPU ms", "Vela", *RIVALS.values(), *(f"vs {r}" for r in RIVALS.values())],
+                              [[title, pair(medians(data, GSOC, ours, "cpu_ns")),
+                                *(pair(medians(data, GSOC, r, "cpu_ns")) for r in cells), *map(describe, cells.values())]
+                               for title, data, ours, cells in groups])
+        values["claim"] = claim(whole, parse, public[GSOC])
+        values["utf8"] = grid(["Document, cycles in millions", "Checked once", "Checked every pass", "Added"],
+                              [[title, pair(a), pair(b), pair([(y / x - 1) * 100 for x, y in zip(a, b)], 0) + "%"]
+                               for file, title in FILES.items()
+                               for a, b in [[medians(controls, file, n, "cycles") for n in ("vela", "vela-each")]]])
+        values["controls"] = grid(["Program", *FILES.values()],
+                                  [[NAMES[n], *(pair(medians(controls, file, n, "cycles")) for file in FILES)]
+                                   for n in NAMES if n in controls[0]["commands"]])
     if numbers:
-        if any(numbers[0]["binaries_sha256"][name] != one["binaries_sha256"][name] for name in ("vela", *RIVALS)):
-            raise ValueError("the number files need the same programs as the public files")
         judged = judge(numbers, "vela", list(RIVALS))
         values["numbers_headline"] = headline(numbers, judged, NUMBERS)
         values["numbers"] = results(numbers, judged, NUMBERS)
         values["number_passes"] = str(numbers[0]["rows"]["doubles.json"]["passes"])
+    if small:
+        values.update(small_rows(small, judge))
     if more:
         values["extended"] = extended(more, judge)
     if search:
-        rows = []
-        for lang, found in search.items():
-            compiler, flags = found["flags"][found["order"][0]]
-            used = one["machine"]["flags"]
-            if compiler or any(flags[key] != used[key] for key in KEYS[lang]):
-                raise ValueError(f"the comparison does not use the fastest {lang} build, {found['order'][0]}")
-            for name in found["order"]:
-                mid = [statistics.median(found["cycles"][file][name]) / 1e6 for file in FILES]
-                rows.append([f"{RIVALS[lang]} {name}", *(f"{n:.1f}" for n in mid), f"{found['relative'][name]:.3f}"])
-                trials = len(found["cycles"][GSOC][name])
-        values["search"] = (
-            f"Cycles are in millions, medians of {trials} alternating trials on the three files above. The last column is the "
-            "geometric mean over the files, relative to the fastest build of each. We use the first setting of each rival "
-            "everywhere.\n\n" + grid(["Build", *FILES.values(), "Relative"], rows))
+        values["search"] = searched(search, used)
     else:
         values["search"] = (
             "An earlier search over compilers, optimization levels and link-time modes chose these settings. We did not keep "
             "its samples, so we do not claim that they are the best ones.\n\n" + "\n".join(
-                f"- {name}: `{' '.join(x for key in KEYS[lang] for x in ([flags[key]] if isinstance(flags[key], str) else flags[key]))}`"
-                for lang, name in RIVALS.items() for flags in [one["machine"]["flags"]]))
+                f"- {name}: `{options(one['machine']['flags'], lang)}`" for lang, name in RIVALS.items()))
     return values
 
 
-def render(values):
-    """Fill the page. A value that is not there yet stays visible as {{name}}."""
-    return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m[1], m[0]), (HERE / "report.md").read_text())
+def render(values, template="report.md"):
+    """Fill a page. A value that is not there yet stays visible as {{name}}."""
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m[1], m[0]), (HERE / template).read_text())
+
+
+def finish(folder, page, check):
+    """Write README.md, or compare it with the samples."""
+    left = sorted(set(re.findall(r"\{\{(\w+)\}\}", page)))
+    if check:
+        if left or page != (folder / "README.md").read_text():
+            sys.exit("README.md does not match the samples")
+        print("README.md matches the samples")
+    else:
+        (folder / "README.md").write_text(page)
+        print("wrote README.md" + (", still missing " + ", ".join(left) if left else ""))
 
 
 if __name__ == "__main__":
@@ -240,15 +366,10 @@ if __name__ == "__main__":
         path = args.folder / name
         return json.loads(path.read_text()) if path.exists() else None
 
-    more = [load("extended-one.json"), load("extended-two.json")]
-    numbers = [load("numbers-one.json"), load("numbers-two.json")]
-    page = render(fill(load("one.json"), load("two.json"), more if all(more) else None, load("variants.json"),
-                       f"bench/results/{args.folder.resolve().name}", numbers if all(numbers) else None))
-    left = sorted(set(re.findall(r"\{\{(\w+)\}\}", page)))
-    if args.check:
-        if left or page != (args.folder / "README.md").read_text():
-            sys.exit("README.md does not match the samples")
-        print("README.md matches the samples")
-    else:
-        (args.folder / "README.md").write_text(page)
-        print("wrote README.md" + (", still missing " + ", ".join(left) if left else ""))
+    def both(kind):
+        found = [load(f"{kind}-{n}.json") for n in ("one", "two")]
+        return found if all(found) else None
+
+    page = render(fill(load("one.json"), load("two.json"), both("extended"), load("variants.json"),
+                       f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small")))
+    finish(args.folder, page, args.check)

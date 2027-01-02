@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -29,6 +30,19 @@ PINS = {
     "main.blood": (DRIVER + "blood/main.blood", "7b8ca97762e05a3490a0d8c83e2b45dee85359a32476c91257abd67df3475411"),
 }
 APPLE = (sys.platform, platform.machine()) == ("darwin", "arm64")
+
+
+def blood_cpu():
+    """Name this chip for Blood, whose search prefers that to "native".
+
+    Blood 0.0.24 knows the M1 to M4. A program for a newer chip may not run on
+    an older one, so the name has to be the one of this Mac.
+    """
+    brand = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True) if APPLE else ""
+    found = re.match(r"Apple M([1-4])\b", brand)
+    return f"apple-m{found[1]}" if found else "native"
+
+
 # Flags for every rival. Each host gets the fastest setting we found for it,
 # see variants.py and the README for the alternatives that were measured.
 LINUX = {
@@ -39,11 +53,12 @@ LINUX = {
     "blood_cpu": "x86-64-v3",
 }
 DARWIN = {
-    "cxx": ["-O3", "-mcpu=native", "-flto", "-std=c++17", "-DSIMDJSON_EXCEPTIONS=0"],
+    "compiler": "/opt/homebrew/opt/llvm@22/bin/clang++",
+    "cxx": ["-O3", "-mcpu=native", "-flto", "-fuse-ld=lld", "-std=c++17", "-DSIMDJSON_EXCEPTIONS=0"],
     "rustflags": "-C target-cpu=native",
     "cargo": ["--config", 'profile.release.lto="fat"'],
     "blood": ["--release", "--opt", "3", "--lto", "full"],
-    "blood_cpu": "native",
+    "blood_cpu": blood_cpu(),
 }
 FLAGS = DARWIN if APPLE else LINUX
 # Places where the macOS installers leave tools that are not on every PATH.
@@ -100,8 +115,13 @@ def run(cmd, cwd, **env):
     subprocess.run(cmd, check=True, cwd=cwd, env=env)
 
 
-def build_simdjson(out, flags=FLAGS, source="simdjson_bench.cpp", name="simdjson-bench", compiler=None):
-    cpp = shlex.split(compiler or os.environ.get("CXX", "clang++"))
+def compiler(flags=FLAGS):
+    """Return the C++ compiler as a list. CXX takes the place of the usual one."""
+    return shlex.split(os.environ.get("CXX") or flags.get("compiler", "clang++"))
+
+
+def build_simdjson(out, flags=FLAGS, source="simdjson_bench.cpp", name="simdjson-bench"):
+    cpp = compiler(flags)
     run([*cpp, *flags["cxx"], "-I.", source, "simdjson.cpp", "-o", name], out)
     run(["./" + name, "info"], out)
 
@@ -147,11 +167,6 @@ def vela_program():
     return "columns.vel" if APPLE and (HERE / "columns.vel").is_file() else "stream.vel"
 
 
-# An optional program that reads a file in bounded windows. The runner uses it
-# only for files that readFile refuses and says so in the report.
-WINDOWS = "windows.vel"
-
-
 def build_vela(out, program=None, name="vela-json"):
     program = program or HERE / vela_program()
     shutil.copyfile(program, out / program.name)
@@ -173,5 +188,3 @@ if __name__ == "__main__":
     if vela_program() != "stream.vel":
         # Keep testing the program that the other platforms use.
         build_vela(directory, HERE / "stream.vel", "vela-stream")
-    if APPLE and (HERE / WINDOWS).is_file():
-        build_vela(directory, HERE / WINDOWS, "vela-windows")

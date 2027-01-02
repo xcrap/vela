@@ -1,0 +1,98 @@
+import json
+import scan
+
+// The work of columns.vel for documents of a few bytes. Each pass starts a
+// fresh state, adds to totals in local variables and checks the encoding
+// again. The Blood, Rust and simdjson readers do the same.
+const prime = 1099511628211
+const offsetBasis = 14695981039346656037
+
+struct Totals {
+    keys: u64
+    strings: u64
+    numbers: u64
+    numberBits: u64
+}
+
+fn sum(values: u64[], used: u64) -> u64 {
+    total = 0
+    for i in 0..used { total = total + values[i] }
+    return total
+}
+
+fn read(doc: string, source: u8[], times: u64, mut keys: u64[], mut strings: u64[], mut numbers: u64[], mut keyFold: u64[], mut stringFold: u64[], mut stats: u64[]) {
+    seen = Totals(0, 0, 0, 0)
+    objects = 0
+    arrays = 0
+    trues = 0
+    falses = 0
+    nulls = 0
+    for pass in 0..times {
+        state = array(17)
+        result = 2
+        while result == 2 {
+            result = json.streamBytes(source, mut state, mut keys, mut strings, mut numbers)
+            if result == 0 { fail("invalid JSON near byte " + text(state[0])) }
+            if state[10] != 0 {
+                json.hashSpans(doc, mut keys, state[10], offsetBasis, prime, mut keyFold)
+                seen.keys = seen.keys + state[10] / 2
+                state[10] = 0
+            }
+            if state[11] != 0 {
+                json.hashSpans(doc, mut strings, state[11], offsetBasis, prime, mut stringFold)
+                seen.strings = seen.strings + state[11] / 2
+                state[11] = 0
+            }
+            seen.numbers = seen.numbers + state[12]
+            seen.numberBits = seen.numberBits + sum(numbers, state[12])
+            state[12] = 0
+        }
+        objects = objects + state[5]
+        arrays = arrays + state[6]
+        trues = trues + state[7]
+        falses = falses + state[8]
+        nulls = nulls + state[9]
+    }
+    stats[0] = objects
+    stats[1] = arrays
+    stats[2] = seen.keys
+    stats[3] = seen.strings
+    stats[4] = seen.numbers
+    stats[5] = trues
+    stats[6] = falses
+    stats[7] = nulls
+    stats[8] = keyFold[1]
+    stats[9] = stringFold[1]
+    stats[10] = keyFold[0]
+    stats[11] = stringFold[0]
+    stats[12] = seen.numberBits
+}
+
+fn hexWord(n: u64) -> string {
+    digits = "0123456789abcdef"
+    buf = heap(16)
+    for i in 0..16 { buf[15 - i] = digits[(n >> (4 * i)) & 15] }
+    result = scan.asText(buf)
+    return result.value
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    source = scan.asBytes(doc)?
+    times = arg(2)
+    count = scan.integer(times, 0)
+    if count.end != times.len || count.value <= 0 { fail("invalid count") }
+    stats = array(13)
+    keys = array(2048)
+    strings = array(2048)
+    numbers = array(2048)
+    keyFold = array(2)
+    stringFold = array(2)
+    read(doc, source, u64(count.value), mut keys, mut strings, mut numbers, mut keyFold, mut stringFold, mut stats)
+    print("iters=" + times + " objs=" + text(stats[0]) + " arrs=" + text(stats[1]) +
+        " keys=" + text(stats[2]) + " strs=" + text(stats[3]) + " nums=" + text(stats[4]) +
+        " trues=" + text(stats[5]) + " falses=" + text(stats[6]) + " nulls=" + text(stats[7]) +
+        " key_bytes=" + text(stats[8]) + " str_bytes=" + text(stats[9]) +
+        " key_hash=" + hexWord(stats[10]) + " str_hash=" + hexWord(stats[11]) +
+        " num_bits_sum=" + hexWord(stats[12]))
+}

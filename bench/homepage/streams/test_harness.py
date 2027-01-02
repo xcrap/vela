@@ -1,9 +1,12 @@
 """Offline tests for the stream harness. They need no build and no network."""
 import contextlib
+import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -14,8 +17,11 @@ from unittest import mock
 import build
 import controls
 import corpora
+import filters
+import pages
 import report as results
 import run
+import small
 import verdict
 
 sys.path.append(str(build.ROOT / "bench"))
@@ -32,7 +38,8 @@ def commands(flags, apple):
         with mock.patch.object(build, "run", lambda cmd, cwd, **env: seen.append(([str(c) for c in cmd], env))), \
                 mock.patch.object(build, "APPLE", apple), mock.patch.object(build.shutil, "copy"), \
                 mock.patch.object(build, "blood_source", lambda text: text), \
-                mock.patch.dict(build.os.environ, {"CXX": "clang++"}):
+                mock.patch.dict(build.os.environ):
+            build.os.environ.pop("CXX", None)
             build.build_simdjson(out, flags)
             build.build_rust(out, flags=flags)
             build.build_blood(out, flags)
@@ -60,6 +67,13 @@ class Build(unittest.TestCase):
         self.assertNotIn("x86", text)
         self.assertIn("-mcpu=", text)
         self.assertIn("target-cpu=", text)
+
+    def test_blood_names_only_chips_that_it_knows(self):
+        for brand, name in (("Apple M4 Pro", "apple-m4"), ("Apple M1", "apple-m1"), ("Apple M5", "native"), ("Apple M14", "native")):
+            with mock.patch.object(build, "APPLE", True), mock.patch.object(build.subprocess, "check_output", lambda *a, **k: brand + "\n"):
+                self.assertEqual(build.blood_cpu(), name)
+        with mock.patch.object(build, "APPLE", False):
+            self.assertEqual(build.blood_cpu(), "native")
 
     def test_program(self):
         with mock.patch.object(build, "APPLE", False):
@@ -91,6 +105,17 @@ class Orders(unittest.TestCase):
         for n, rounds in ((3, 3), (4, 6), (1, 1), (4, 0)):
             with self.assertRaises(ValueError):
                 run.orders(list(range(n)), rounds)
+
+
+    def test_schedule(self):
+        """Any number of turns works, and a complete one is balanced."""
+        for labels, turns in (("abcde", 24), ("abcde", 10), ("abcd", 2), ("abcdefg", 3)):
+            order = run.schedule(list(labels), turns)
+            self.assertEqual(len(order), turns)
+            self.assertTrue(all(sorted(row) == list(labels) for row in order))
+            self.assertGreater(len({tuple(row) for row in order}), 1)
+        for column in zip(*run.schedule(list("abcde"), 10)):
+            self.assertEqual(sorted(column), sorted("abcde" * 2))
 
 
 class Oracle(unittest.TestCase):
@@ -149,13 +174,13 @@ class Refusal(unittest.TestCase):
 
 
 class Large(unittest.TestCase):
-    def check(self, *programs, apple=True, rounds=0):
+    def check(self, apple=True, rounds=0):
         """Run the checks of one large file with stand-ins for all programs."""
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
             (out / "mixed.json").write_bytes(b"[1]")
             answer = run.expected(b"[1]", 2).decode()
-            for name in ("blood", "rust", "simdjson", *programs):
+            for name in ("blood", "rust", "simdjson"):
                 path = out / name
                 path.write_text("#!/bin/sh\nprintf '%s' '" + answer + "'\n")
                 path.chmod(0o755)
@@ -170,7 +195,6 @@ class Large(unittest.TestCase):
     def test_refusal_is_reported(self):
         row = self.check()["rows"]["mixed.json"]
         self.assertEqual(row["unsupported"], {"vela": "File too large"})
-        self.assertNotIn("reading", row)
 
     def test_linux_records_the_refusal_and_times_the_remaining_programs(self):
         info = self.check(apple=False, rounds=4)
@@ -180,14 +204,6 @@ class Large(unittest.TestCase):
         for key in ("median_ns", "ns"):
             self.assertEqual(set(row[key]), {"blood", "rust", "simdjson"})
         self.assertTrue(all(len(samples) == 4 for samples in row["ns"].values()))
-
-    def test_windows_are_disclosed(self):
-        info = self.check("vela-windows")
-        row = info["rows"]["mixed.json"]
-        self.assertNotIn("unsupported", row)
-        self.assertEqual(row["reading"], {"vela": "bounded windows", "blood": "whole file", "rust": "whole file",
-                                          "simdjson": "whole file"})
-        self.assertIn("vela-windows", info["binaries_sha256"])
 
 
 class Saving(unittest.TestCase):
@@ -231,13 +247,49 @@ class Report(unittest.TestCase):
             samples = {name: {key: [n * 1e6 + turn for turn in range(results.TURNS)] for key in counters.KEYS}
                        for name, n in base.items()}
             rows[file] = {"passes": 2, "bytes": 5, **run.summary(samples, [3.0] * 23 + [9.0], [f"2027-01-02T{hour:02}:{n:02}:00Z" for n in range(results.TURNS)])}
-        return {"rounds": results.TURNS, "revision": "abcdef123456", "simdjson": "v1", "commands": dict.fromkeys(base, []),
-                "machine": {"cpu": "CPU", "macos": "1", "flags": build.DARWIN}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
+        return {"rounds": results.TURNS, "priority": {"nice": 0}, "revision": "abcdef123456", "simdjson": "v1", "commands": dict.fromkeys(base, []),
+                "machine": {"cpu": "CPU", "macos": "1", "flags": build.DARWIN, "cxx": [build.DARWIN["compiler"]]},
+                "tools": {"blood": "blood 1", "rust": "rustc 1 (x)", "rust_llvm": "LLVM version: 2", "cxx": "Homebrew clang version 3", "assembler": "Apple clang 4"},
                 "binaries_sha256": dict.fromkeys(base, "same"), "inputs_sha256": {}, "rows": rows}
 
     def fill(self, *more, **cycles):
-        one, two = self.data(**cycles), self.data(11, **cycles)
-        return results.fill(one, two, *more)
+        pairs = [[self.data(hour + n, **cycles) for n in (0, 1)] for hour in (10, 12)]
+        return results.fill(*pairs[0], *more, controls=pairs[1])
+
+    def search(self, *names, **relative):
+        """A build search with the names in order of speed. `a` is the build in use."""
+        other = {**build.DARWIN, "blood": ["--dev"]}
+        rows = {file: {"counters": {n: {"cycles": [3e6, 1e6, 2e6]} for n in names}} for file in results.FILES}
+        return {"blood": {"priority": {"nice": 0}, "order_by_speed": list(names), "relative": {**dict.fromkeys(names, 1.0), **relative}, "rows": rows,
+                          "flags": {n: build.DARWIN if n == "a" else other for n in names},
+                          "lead": {"first": names[0], "second": names[-1], "ahead": 30, "behind": 18, "p": 0.11, "settled": False}}}
+
+    def test_faster_build_found_later(self):
+        """A win has to hold against the fastest known build of a rival."""
+        close = {"vela": 96.5, "vela_each": 96.5, "vela_parse_each": 96.5}
+        win = self.fill(None, self.search("a", "b", b=1.009), **close)
+        self.assertEqual(win["headline"].count("wins against all three"), 3)
+        self.assertNotIn("slower than", win["public"])
+        self.assertIn("**Vela also parses this document faster.**", win["claim"])
+        # Ours is 0.9% slower than the first build, so 3.5% is not enough any more.
+        values = self.fill(None, self.search("b", "a", a=1.009), **close)
+        self.assertEqual(values["headline"].count("has no clear lead over Blood."), 3)
+        self.assertIn("the Blood build used here, `a`, was 0.9% slower than `b`.**", values["public"])
+        self.assertIn("inconclusive, 0.97× / 0.97×", values["public"])
+        self.assertIn("`b` was ahead of `a` in 30 trials and behind in 18. **That order is not stable.**", values["search"])
+        # A search at a lowered priority chooses nothing.
+        slow = self.search("a", "b", b=1.2)
+        slow["blood"]["priority"] = {"nice": 5}
+        with self.assertRaisesRegex(ValueError, "normal priority, and one has nice 5"):
+            self.fill(None, slow)
+        # The gap counts for the controls of that rival as well, and for no other one.
+        self.assertIn("does not win the public workload", values["claim"])
+        self.assertEqual(values["gsoc"].count("inconclusive"), 4)
+        self.assertEqual(values["gsoc"].count("| win, 3% less | win, 3% less |"), 4)
+        with self.assertRaisesRegex(ValueError, "fastest blood build, b"):
+            self.fill(None, self.search("b", "a", a=1.011))
+        with self.assertRaisesRegex(ValueError, "fastest blood build, b"):
+            self.fill(None, self.search("b", "c"))
 
     def test_win(self):
         values = self.fill()
@@ -245,6 +297,41 @@ class Report(unittest.TestCase):
         self.assertEqual(values["headline"].count("wins against all three"), 3)
         self.assertIn("50% less CPU time", values["headline"])
         self.assertEqual(values["load"], "3 to 9")
+
+    def test_large_file(self):
+        """Every row is judged once Vela can read it, and its reading is equal."""
+        more = [self.data(), self.data(11)]
+        for r in more:
+            r["rows"] = {"mixed.json": {**r["rows"]["canada.json"], "passes": 1}}
+        text = self.fill(more)["extended"]
+        self.assertIn("| mixed, 0.0 MB | 50.0 / 50.0 | 100.0 / 100.0 | 100.0 / 100.0 | 100.0 / 100.0 | win, 50% less |", text)
+        self.assertIn("Every program reads the whole file. On mixed the peak memory in MB was Vela 50 / 50, Blood 100 / 100,", text)
+        self.assertIn("all four check UTF-8 equally often", text)
+        self.assertNotIn("cannot read", text)
+
+    def small(self, hour, **cpu):
+        """A report of two small documents, in nanoseconds or cycles for one pass."""
+        data = self.data(hour)
+        cpu = {"vela-small": 200, "vela": 300, "blood": 50, "rust": 250, "simdjson": 199, **cpu}
+        samples = {name: {key: [n + turn / 100 for turn in range(results.TURNS)] for key in small.KEYS} for name, n in cpu.items()}
+        old = data["rows"][results.GSOC]
+        row = {"bytes": 5, "passes": dict.fromkeys(cpu, 1000), **run.summary(samples, old["load_1m"], old["started"])}
+        data.update(rows={name: row for name in ("small-decimal.json", "small-point.json")}, commands=dict.fromkeys(cpu, []))
+        return data
+
+    def test_small_documents(self):
+        pairs = [self.data(), self.data(11)]
+        values = results.fill(*pairs, small=[self.small(14), self.small(15)])
+        self.assertIn("- **Blood:** Vela wins 0, loses 2 and has no clear lead in 0 of 2 documents. Its weakest result is 3.99× / 3.99× the CPU time.",
+                      values["small_headline"])
+        self.assertIn("- **simdjson:** Vela wins 0, loses 0 and has no clear lead in 2 of 2", values["small_headline"])
+        self.assertIn("| `[0.1]`, 5 bytes | 200 / 200 | 50 / 50 | 250 / 250 | 199 / 199 | loss, 3.99× / 3.99× | win, 20% less |", values["small"])
+        self.assertIn("- **Rust:** Vela wins 0, loses 2", values["small_public"])
+        self.assertEqual(values["small_passes"], "1,000 to 1,000")
+        # A faster build of a rival found later counts here as well.
+        values = results.fill(*pairs, search=self.search("b", "a", a=1.009), small=[self.small(14, blood=207), self.small(15, blood=207)])
+        self.assertIn("- **Blood:** Vela wins 0,", values["small_headline"])
+        self.assertIn("- **Blood:** Vela wins 2,", results.fill(*pairs, small=[self.small(14, blood=207), self.small(15, blood=207)])["small_headline"])
 
     def test_planned_turns(self):
         """A run cannot end early or go on until the result looks better."""
@@ -280,27 +367,33 @@ class Report(unittest.TestCase):
 
     def test_page(self):
         page = results.render(self.fill())
-        self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {"extended", "numbers", "numbers_headline", "number_passes"})
-        self.assertIn("- Blood: `--release --opt 3 --lto full native`", page)
+        self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {
+            "extended", "numbers", "numbers_headline", "number_passes",
+            "small", "small_cycles", "small_headline", "small_passes", "small_public"})
+        self.assertIn(f"- Blood: `BLOOD_CPU={build.DARWIN['blood_cpu']} --release --opt 3 --lto full`", page)
         self.assertIn("do not claim that they are the best", page)
+        self.assertIn("- **simdjson:** Homebrew's Clang, Homebrew clang version 3, with `-O3 -mcpu=native -flto -fuse-ld=lld", page)
+        self.assertIn("Apple's assembler, Apple clang 4, and Apple's linker finish the program.", page)
         self.assertNotIn("variants.json", page)
         more = [self.data(), self.data(11)]
         for r in more:
-            r["rows"] = {"small.json": r["rows"][results.GSOC], "mixed.json": {**r["rows"]["canada.json"],
+            r["rows"] = {"small.json": r["rows"][results.GSOC], "mixed.json": {**r["rows"]["canada.json"], "bytes": 9,
                          "unsupported": {"vela": "File too large"}}}
             counters_ = r["rows"]["mixed.json"]["counters"] = dict(r["rows"]["mixed.json"]["counters"])
             for name in list(counters_):
                 if name.startswith("vela"):
                     del counters_[name]
-        search = {"blood": {"order": ["a"], "relative": {"a": 1.0}, "flags": {"a": [None, build.DARWIN]},
-                            "cycles": {file: {"a": [3e6, 1e6, 2e6]} for file in results.FILES}}}
+        search = self.search("a", "b", b=1.2)
         numbers = [self.data(simdjson=10), self.data(11, simdjson=10)]
         for r in numbers:
             r["rows"] = {name: r["rows"]["canada.json"] for name in results.NUMBERS}
-        page = results.render(self.fill(more, search, "folder", numbers))
+        tiny = [self.small(14), self.small(15)]
+        pairs = [[self.data(hour), self.data(hour + 1)] for hour in (10, 12)]
+        page = results.render(results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny))
         self.assertNotIn("{{", page)
         self.assertIn("| mixed, 0.0 MB | cannot read it |", page)
         self.assertIn("loses that row to all three", page)
+        self.assertNotIn("reads the whole file", page)
         self.assertIn("- **Exponents:** Vela loses to simdjson (5.00× / 5.00× the CPU time).", page)
         self.assertIn("| Doubles | 50.0 / 50.0 | 100.0 / 100.0 | 100.0 / 100.0 | 10.0 / 10.0 | win, 50% less | win, 50% less "
                       "| loss, 5.00× / 5.00× |", page)
@@ -310,10 +403,8 @@ class Report(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same programs"):
             self.fill(more, search, "folder", numbers)
         self.assertIn("| Blood a | 2.0 | 2.0 | 2.0 | 1.000 |", page)
+        self.assertIn("We use Blood `a` everywhere.", page)
         self.assertIn("[variants.json](variants.json)", page)
-        search["blood"]["flags"]["a"] = [None, {**build.DARWIN, "blood": ["--dev"]}]
-        with self.assertRaisesRegex(ValueError, "fastest blood build"):
-            self.fill(more, search)
 
 
 class Controls(unittest.TestCase):
@@ -327,12 +418,20 @@ class Controls(unittest.TestCase):
         source = (build.HERE / "stream.rs").read_text()
         for change in ({"parse": True}, {"lanes": 6}, {"kernel": True}, {"once": True}, {"kernel": True, "once": True}):
             self.assertNotEqual(controls.rust(source, **change), source)
-        for name in ("stream.vel", "columns.vel"):
-            if (build.HERE / name).exists():
-                text = (build.HERE / name).read_text()
-                self.assertIn("if !scan.utf8(source, 0, source.len)", controls.vela(text, each=True))
-        if (build.HERE / "columns.vel").exists():
-            self.assertNotIn("json.hashSpans", controls.vela((build.HERE / "columns.vel").read_text(), parse=True))
+        source = (build.HERE / "columns.vel").read_text()
+        self.assertNotIn("json.hashSpans", controls.vela(source, parse=True))
+        for change in ({"each": True}, {"parse": True, "each": True}):
+            text = controls.vela(source, **change)
+            # The only reader takes bytes, and a state of 16 words would make it fail.
+            self.assertIn("json.streamBytes(source, mut state,", text)
+            self.assertNotIn("json.stream(", text)
+            self.assertIn("    state = array(17)\n", text)
+
+    def test_check_every_pass_in_the_portable_program(self):
+        """stream.vel has no reader for bytes and loads large files on its own."""
+        text = controls.vela((controls.HERE.parent / "stream.vel").read_text(), each=True)
+        self.assertIn("    doc = document(arg(1))?\n    source = scan.asBytes(doc)?\n", text)
+        self.assertIn("    for i in 0..u64(count.value) {\n        if !scan.utf8(source, 0, source.len) {", text)
 
     def test_embedded_kernel(self):
         if not (build.ROOT / "packages/vela-json/src/arm64/hash.s").exists():
@@ -359,7 +458,7 @@ class Controls(unittest.TestCase):
 
             names = ["vela", "blood", "blood-kernel", "vela-parse"]
             with mock.patch.object(controls.run, "execute", execute), \
-                    mock.patch.object(controls.lock, "turns", lambda items, seconds: items), \
+                    mock.patch.object(run.lock, "turns", lambda items: items), \
                     mock.patch.object(controls.run, "describe", lambda *args: {"rows": {}}), \
                     contextlib.redirect_stdout(io.StringIO()):
                 controls.table(out, {"a.json": 2}, 3, out / "report", names)
@@ -386,6 +485,208 @@ class Controls(unittest.TestCase):
             self.assertEqual(list(controls.drivers(name)), list(run.DRIVERS))
         self.assertEqual(controls.drivers("ideal")["simdjson"], ["simdjson-kernel-once", "ondemand-reuse"])
         self.assertEqual(controls.drivers("lanes")["vela"], run.DRIVERS["vela"])
+
+
+class Filters(unittest.TestCase):
+    def test_layouts(self):
+        """A layout may drop or add fields, but the answer stays the same."""
+        rows = [{"id": n, "status": 200 + n % 400, "user": f"u{n}", "ok": n % 3 == 0} for n in range(500)]
+        made = filters.layouts(rows)
+        self.assertEqual(made, filters.layouts(rows))
+        self.assertEqual(json.loads(made["spaced"]), rows)
+        self.assertEqual(json.loads(made["pretty"]), rows)
+        for text in made.values():
+            self.assertEqual([(r["id"], r["status"]) for r in json.loads(text)], [(r["id"], r["status"]) for r in rows])
+        self.assertEqual(len({tuple(r) for r in json.loads(made["shuffled"])}), 24)
+        self.assertEqual(len({tuple(r) for r in json.loads(made["optional"])}), 4)
+        self.assertEqual({len(r["meta"]["tags"]) for r in json.loads(made["nested"])}, set(range(5)))
+
+    def test_commands(self):
+        """Python finds the answer, and every program gets the same file and limit."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "a.json").write_text('[{"id":7,"status":500},{"status":499,"id":8},{"id":9,"status":501}]')
+            row = filters.cells(Path(d), ["a.json"])["a.json"]
+            self.assertEqual({want for _, want in row.values()}, {b"7\n9\n"})
+            self.assertEqual(row["rust-lto"][0], [Path(d) / "rust-filter-lto", "filter", f"{d}/a.json", "500"])
+            self.assertEqual(row["blood"][0][1:], ["-r", ".[] | select(.status >= 500) | .id", f"{d}/a.json"])
+
+
+    def test_malformed(self):
+        """Python rejects each document, and the record around it is fine."""
+        self.assertEqual(len(filters.malformed()), 10)
+        for name, document in filters.malformed().items():
+            with self.assertRaises(ValueError, msg=name):
+                json.loads(document)
+
+
+class Pages(unittest.TestCase):
+    """The filter and transform pages follow their samples."""
+
+    def filter(self, hour, **cpu):
+        cpu = {"vela": 50, **dict.fromkeys(pages.FILTERS, 100), **{k.replace("_", "-"): n for k, n in cpu.items()}}
+        turns = pages.TURNS["filter"]
+        samples = {name: {key: [n * 1e6 + turn for turn in range(turns)] for key in counters.KEYS} for name, n in cpu.items()}
+        row = {"bytes": 9, **run.summary(samples, [4.0] * turns, [f"2027-01-02T{hour}:{n:02}:00Z" for n in range(turns)])}
+        taken = {"vela": [], **dict.fromkeys(("rust", "rust-lto"), ["x", "y"]), **dict.fromkeys(("blood", "blood-lto"), ["y"])}
+        return {"rounds": turns, "priority": {"nice": 0}, "revision": "abcdef123", "simdjson": "v1", "commands": dict.fromkeys(cpu, []), "inputs_sha256": {},
+                "binaries_sha256": {}, "machine": {"cpu": "CPU", "macos": "1"}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
+                "malformed": {"documents": ["x", "y", "z"], "accepted": taken}, "rows": {"filter-array.json": row}}
+
+    def test_filter(self):
+        one, two = self.filter(10), self.filter(11)
+        page = results.render({**pages.filter_values([one, two]), "folder": "F"}, "filter.md")
+        self.assertNotIn("{{", page)
+        self.assertIn("- **`array`:** Vela wins against all four. It uses 50% less CPU time than Rust, the fastest rival.", page)
+        self.assertIn("only finds where values end.** It never checks UTF-8. It accepts 2 of our 3 malformed documents: x and y.", page)
+        self.assertIn("It rejects all 3 of our malformed documents.", page)
+        # One of the two builds is enough to lose.
+        page = pages.filter_values([self.filter(10, rust_lto=40), self.filter(11, rust_lto=40)])["headline"]
+        self.assertIn("loses to Rust with LTO (1.25× / 1.25× the CPU time)", page)
+        two["malformed"] = {"documents": [], "accepted": {}}
+        with self.assertRaisesRegex(ValueError, "malformed"):
+            pages.filter_values([one, two])
+
+    def transforms(self, hour, turns=20, **cpu):
+        def case(names):
+            samples = {n: {key: [cpu.get(n, 50 if n == "vela" else 100) * 1e6 + t for t in range(turns)]
+                           for key in ("cycles", "instructions", "cpu_ns")} for n in names}
+            notes = {n: {"started": [f"2027-01-02T{hour}:{t:02}:00Z" for t in range(turns)], "load_1m": [5.0] * turns} for n in names}
+            return {"bytes": 50, "samples": samples, "notes": notes, "input_sha256": "same"}
+
+        partial = {"filter": ["simdjson on-demand"], "minify": ["simdjson minify"]}
+        return {"revision": "abcdef123", "priority": {"nice": 0}, "binaries_sha256": {"vela": "same"},
+                "cases": {f"{mode} a": case(["vela", *names, *partial.get(mode, [])]) for mode, names in pages.TRANSFORMS.items()}}
+
+    def test_transforms(self):
+        fast = {"simdjson minify": 10}
+        values = pages.transform_values([self.transforms(10, **fast), self.transforms(11, **fast)])
+        page = results.render({**values, "folder": "F"}, "transforms.md")
+        self.assertNotIn("{{", page)
+        self.assertEqual(page.count("Vela wins against"), 3)
+        # A program that checks less is shown as faster and decides nothing.
+        self.assertIn("| minify a | `simdjson::minify` | 50.00 / 50.00 | 10.00 / 10.00 | loss, 5.00× / 5.00× |", page)
+        slow = pages.transform_values([self.transforms(10, blood=45), self.transforms(11, blood=45)])["headline"]
+        self.assertIn("- **quote a:** Vela loses to Blood (1.11× / 1.11× the CPU time).", slow)
+        with self.assertRaisesRegex(ValueError, "20 complete turns"):
+            pages.transform_values([self.transforms(10), self.transforms(11, 19)])
+        with self.assertRaisesRegex(ValueError, "after the first one"):
+            pages.transform_values([self.transforms(10, **fast), self.transforms(10)])
+        for state, text in (({"nice": 5}, "nice 5"), (None, "no record of its priority")):
+            with self.assertRaisesRegex(ValueError, text):
+                pages.transform_values([self.transforms(10), {**self.transforms(11), "priority": state}])
+
+
+class Small(unittest.TestCase):
+    def test_documents(self):
+        """The inputs cannot change without notice, and Python reads each of them."""
+        sizes = {name: len(text.encode()) for name, text in small.DOCUMENTS.items()}
+        self.assertEqual(list(sizes.values()), [2, 5, 15, 33, 61, 149, 602, 793, 3193])
+        self.assertEqual(set(sizes), set(results.SMALL))
+        for text in small.DOCUMENTS.values():
+            json.loads(text)
+        digest = hashlib.sha256("\n".join(small.DOCUMENTS.values()).encode()).hexdigest()
+        self.assertEqual(digest, "be80bfffd8ac147e5d01f76e9e0e4093b0b26cbaf44b06e8dfc82fb6b78c52f3")
+
+    def test_one_pass(self):
+        """A sample leaves out the cost of the process around the passes."""
+        def measure(command, want, timed):
+            n = int(command[-1])
+            self.assertEqual(want, b"%d" % n)
+            return dict.fromkeys(small.KEYS, 5000 + 30 * n)
+
+        with mock.patch.object(run, "execute", measure):
+            self.assertEqual(small.sample(["x"], "doc", 400, (b"1", b"401")), dict.fromkeys(small.KEYS, 30))
+            with mock.patch.object(run, "expected", lambda raw, n: b"%d" % n), tempfile.NamedTemporaryFile() as f:
+                self.assertEqual(small.calibrate(["x"], Path(f.name)), small.CYCLES // 30)
+
+    def test_measure(self):
+        """The report has the shape that the page reads, without the process cost."""
+        cost = {"vela-small": 2000, "vela-json": 3000, "blood-json": 100, "rust-json": 2500, "simdjson-bench": 1000}
+
+        def measure(command, want, timed):
+            path, n = command[-2], int(command[-1])
+            self.assertEqual(want, run.expected(Path(path).read_bytes(), n))
+            self.assertTrue(timed)
+            return dict.fromkeys(counters.KEYS, 5_000_000 + cost[Path(command[0]).name] * n)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(run, "execute", measure), \
+                mock.patch.object(run.lock, "turns", lambda items: items), contextlib.redirect_stdout(io.StringIO()):
+            out = Path(d)
+            small.write(out)
+            report = {"rows": {}}
+            small.measure(report, out, list(small.DOCUMENTS), 4, out / "report.json")
+            self.assertEqual(json.loads((out / "report.json").read_text()), report)
+        self.assertEqual(list(report["rows"]), list(small.DOCUMENTS))
+        for row in report["rows"].values():
+            self.assertEqual({name: m["cycles"] for name, m in row["median"].items()},
+                             dict(zip(small.COMMANDS, (2000, 3000, 100, 2500, 1000))))
+            self.assertEqual(row["passes"]["blood"], small.CYCLES // 100)
+            self.assertEqual({len(n) for s in row["counters"].values() for n in s.values()}, {4})
+            self.assertEqual([len(row["load_1m"]), len(row["started"])], [4, 4])
+
+    def test_both_loops_do_the_same_work(self):
+        """small.vel keeps the calls of columns.vel, with the check on every pass."""
+        here = Path(run.__file__).parent
+        texts = [(here / name).read_text() for name in ("small.vel", "columns.vel")]
+        calls = [re.findall(r"json\.\w+\([^)]*\)", text) for text in texts]
+        self.assertEqual([c.replace("streamBytes(source", "stream(doc") for c in calls[0]], calls[1])
+        self.assertIn("for pass in 0..times {\n        state = array(17)\n", texts[0])
+
+
+class Priority(unittest.TestCase):
+    """Programs inherit a lowered priority, so nothing may be timed with one.
+    These tests start real processes, since the tests themselves may run at nice 5."""
+    ASK = "import json, sys; sys.path.insert(0, sys.argv[1]); import lock; print(json.dumps(lock.priority()))"
+
+    def state(self, *prefix):
+        command = [*prefix, sys.executable, "-B", "-c", self.ASK, str(Path(lock.__file__).parent)]
+        return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+
+    def test_lowered(self):
+        normal = {"nice": 0, "background": False, "qos": "user interactive", "disk": "default"}
+        self.assertEqual(lock.lowered(normal), "")
+        self.assertEqual(lock.lowered({"nice": 0}), "")
+        self.assertIn("nice -5", lock.lowered({"nice": -5}))
+        nice = os.getpriority(os.PRIO_PROCESS, 0) + 5
+        self.assertIn(f"nice {nice}", lock.lowered(self.state("nice", "-n", "5")))
+        # A program inherits it from the process that measures it.
+        self.assertEqual(self.state("nice", "-n", "5", sys.executable, "-c",
+                                    "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))")["nice"], nice)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS")
+    def test_taskpolicy(self):
+        self.assertIn("the throttle disk policy", lock.lowered(self.state("taskpolicy", "-d", "throttle")))
+        # A busy Mac may never run a process in one of these states, so no test
+        # waits for a real one.
+        for state, text in (({"background": True}, "the background state"), ({"qos": "utility"}, "the utility QoS class"),
+                            ({"qos": "background"}, "the background QoS class")):
+            self.assertIn(text, lock.lowered({"nice": 0, **state}))
+
+    @unittest.skipUnless(Path("/bin/zsh").exists(), "no zsh")
+    def test_zsh_lowers_what_it_starts_in_the_background(self):
+        command = shlex.join([sys.executable, "-B", "-c", self.ASK, str(Path(lock.__file__).parent)])
+        for setup, more in (("", 5), ("setopt nobgnice; ", 0)):
+            done = subprocess.run(["/bin/zsh", "-fc", f"{setup}{command} & wait"], capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(done.stdout)["nice"], os.getpriority(os.PRIO_PROCESS, 0) + more)
+
+    def test_every_runner_refuses(self):
+        here = Path(run.__file__).parent
+        runners = [(here / "run.py", "--wall", "{}"), (here / "variants.py", "--json", "{}"),
+                   (here.parent / "json" / "run.py", "--turns", "20", "--json", "{}")]
+        if run.APPLE:
+            runners += [(here / "controls.py", "--json", "{}"), (here / "controls.py", "--table", "--json", "{}"),
+                        (here / "controls.py", "--search"), (here / "filters.py", "--json", "{}"),
+                        (here / "small.py", "--json", "{}")]
+        with tempfile.TemporaryDirectory() as d:
+            for runner, *options in runners:
+                report = Path(d) / "report.json"
+                command = ["nice", "-n", "5", sys.executable, "-B", runner, d, *(o.format(report) for o in options)]
+                done = subprocess.run(command, capture_output=True, text=True)
+                with self.subTest(runner=runner, options=options):
+                    self.assertEqual(done.returncode, 3, done.stderr)
+                    self.assertIn("not timing anything: this process has nice", done.stderr)
+                    self.assertIn("setopt nobgnice", done.stderr)
+                    self.assertEqual(list(Path(d).iterdir()), [])
 
 
 class Lock(unittest.TestCase):
@@ -421,10 +722,14 @@ class Lock(unittest.TestCase):
                 self.assertEqual(len(taken), 1)
                 self.assertEqual(list(lock.turns([], 60, path)), [])
                 self.assertEqual(len(taken), 1)
-                clock = iter(range(100))
-                with mock.patch.object(lock.time, "monotonic", lambda: next(clock)):
-                    self.assertEqual(list(lock.turns(range(6), 3, path)), list(range(6)))
-                self.assertEqual(len(taken), 4)
+                # Items of 3, 1, 1, 4, 9 and 1 seconds. No batch may plan
+                # beyond 8 seconds, and an item that takes longer runs alone.
+                clock, batches = [0], []
+                with mock.patch.object(lock.time, "monotonic", lambda: clock[0]):
+                    for seconds in lock.turns([3, 1, 1, 4, 9, 1], 8, path):
+                        batches.append((len(taken), seconds))
+                        clock[0] += seconds
+                self.assertEqual(batches, [(2, 3), (2, 1), (2, 1), (2, 4), (3, 9), (4, 1)])
             # Leaving early must release the lock as well.
             for _ in lock.turns(range(5), 60, path):
                 break

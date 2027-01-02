@@ -1,7 +1,6 @@
 """Build the JSON transform comparison in a caller-supplied scratch directory."""
 import argparse
 import importlib.util
-import os
 from pathlib import Path
 import shutil
 
@@ -41,8 +40,7 @@ def build_others(out, pinned):
         if not (out / name).exists():
             shutil.copyfile(pinned / name, out / name)
     shutil.copyfile(HERE / "transform.cpp", out / "transform.cpp")
-    cpp = os.environ.get("CXX", "clang++")
-    streams.run([cpp, *FLAGS["cxx"], "-I.", "transform.cpp", "simdjson.cpp", "-o", "simdjson-transform"], out)
+    streams.run([*streams.compiler(), *FLAGS["cxx"], "-I.", "transform.cpp", "simdjson.cpp", "-o", "simdjson-transform"], out)
     build_rust(out)
     streams.build_blood(out, FLAGS, (HERE / "transform.blood").read_text(), "blood-transform")
 

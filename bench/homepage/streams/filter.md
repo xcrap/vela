@@ -1,0 +1,44 @@
+# Filtering JSON records on Apple Silicon
+
+Each program reads an array of records and prints the `id` of every record with a `status` of at least 500. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of {{turns}} turns, a number fixed beforehand, on {{machine}}, with {{rust}} and {{blood}}, at Vela revision `{{revision}}`.
+
+{{headline}}
+
+## Times
+
+Medians of user and system CPU time for a whole process, for run one and run two. A win needs at least 3% less median CPU time and a repeatable lead over paired turns, in both runs. Vela has to win against both builds of a rival.
+
+{{times}}
+
+Median cycles in millions:
+
+{{cycles}}
+
+## What each program checks
+
+{{checks}}
+
+Losses to a program that checks less still count as losses.
+
+## Documents
+
+`array` is the pinned input of the public comparison. Its 100,000 records have the same fields in the same order. The others show what happens when records differ.
+
+- `spaced` and `pretty` hold the same records with spaces or with indentation.
+- `nested` adds an object with a list to every record.
+- `optional` leaves out one field in ten.
+- `shuffled` changes the order of the fields in every record.
+- `mixed` is the fixture of the public correctness check with 60,000 records. Half of them are in reverse order, and spaces, escapes and nested values vary.
+
+## Programs
+
+- Vela runs the [homepage program](../../homepage/cli.vel).
+- Rust runs the [port with the standard library](../../homepage/cli.rs), with the public flags and with `lto=fat` and one codegen unit.
+- Blood runs its own `bjq`, with the public flags and with `--lto full`.
+
+## Limits
+
+- This Mac was in use by other projects. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every turn.
+- A process includes startup, reading the file and printing.
+
+[filter-one.json](filter-one.json) and [filter-two.json](filter-two.json) hold every sample, with the order of the programs and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py filter {{folder}} --check`. The [harness guide](../../homepage/streams/README.md) explains how to repeat the runs.

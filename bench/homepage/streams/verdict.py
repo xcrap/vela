@@ -25,11 +25,12 @@ def native():
     return module
 
 
-def judge(reports, compare, clock="cpu_ns", ours="vela", rivals=None):
+def judge(reports, compare, clock="cpu_ns", ours="vela", rivals=None, factors=None):
     """Return {file: {rival: {verdict, ratios, runs}}} for two reports.
 
     Name the rivals for a report with controls, which holds more programs than
-    belong in one comparison.
+    belong in one comparison. The factors scale the times of a rival, for one
+    whose fastest known build was not the one measured.
     """
     first, second = reports
     for key in ("binaries_sha256", "inputs_sha256", "commands"):
@@ -49,7 +50,8 @@ def judge(reports, compare, clock="cpu_ns", ours="vela", rivals=None):
             if any(ours not in row["counters"] for row in rows):
                 cells[rival] = {"verdict": "loss", "reason": rows[0]["unsupported"][ours]}
                 continue
-            runs = [compare(row["counters"][ours][clock], row["counters"][rival][clock], 0.05 / pairs)
+            factor = (factors or {}).get(rival, 1)
+            runs = [compare(row["counters"][ours][clock], [n * factor for n in row["counters"][rival][clock]], 0.05 / pairs)
                     for row in rows]
             found = {r["verdict"] for r in runs}
             cells[rival] = {"verdict": found.pop() if len(found) == 1 else "inconclusive",
@@ -74,8 +76,7 @@ def table(reports, results, clock, ours="vela"):
             cell = cells[rival]
             ratios = ", ".join(f"{r:.3f}" for r in cell.get("ratios", []))
             out.append(f"{cell['verdict']} {ratios}".strip())
-        note = ", Vela reads bounded windows" if "reading" in rows[0] else ""
-        yield f"| {file}{note} | " + " | ".join(out) + " |"
+        yield f"| {file} | " + " | ".join(out) + " |"
 
 
 if __name__ == "__main__":

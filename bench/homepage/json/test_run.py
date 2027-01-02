@@ -50,6 +50,20 @@ class TransformClock(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed its output"):
                     run.measure({"vela": ["v"]}, b"ok", 4, 1)
 
+    def test_mac_samples_keep_their_time_and_load(self):
+        def measure(command):
+            n = int(command[-1])
+            return 0, b"ok", b"", {"cycles": 1000000 * n, "instructions": n, "cpu_ns": n}
+
+        notes = {}
+        with patch.object(run.counters, "measure", measure):
+            samples, rounds = run.measure_cases({"quote": ({"vela": ["v"], "rust": ["r"]}, b"ok")}, 3, notes)
+        self.assertEqual(rounds["quote", "vela"], 100)
+        for name in ("vela", "rust"):
+            self.assertEqual(samples["quote"][name]["cpu_ns"], [1, 1, 1])
+            self.assertEqual([len(notes["quote"][name][key]) for key in ("started", "load_1m")], [3, 3])
+            self.assertRegex(notes["quote"][name]["started"][0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
     def test_keep_mac_counters(self):
         values = {"cycles": [15, 25], "instructions": [30, 50], "cpu_ns": [50, 70]}
         with redirect_stdout(io.StringIO()):

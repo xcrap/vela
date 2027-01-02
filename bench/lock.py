@@ -4,8 +4,12 @@ Use `with lock.exclusive():` around each short batch of timed processes, or run
 `python3 bench/lock.py COMMAND...` to hold it for one command. Builds and
 analysis belong outside the lock. It is advisory, so it only keeps out the
 programs that ask for it. An interrupted holder releases it on exit.
+
+Call `refuse_held_back()` before timing anything. It stops a program that was
+started with a lowered priority.
 """
 import contextlib
+import ctypes
 import fcntl
 import os
 import subprocess
@@ -36,19 +40,63 @@ def exclusive(path=None):
 def turns(items, seconds=8, path=None):
     """Yield items under the lock and let other programs in between batches.
 
-    The lock is released once a batch has lasted the given time, so only the
-    last item can exceed it. Other teams measure on the same machine, so aim
-    for at most ten seconds in all.
+    The lock is released before an item that would exceed the given time if it
+    takes as long as the longest one so far. Other teams measure on the same
+    machine, so aim for at most ten seconds in all.
     """
     items = iter(items)
     done = object()
     item = next(items, done)
+    longest = 0
     while item is not done:
         with exclusive(path):
-            start = time.monotonic()
-            while item is not done and time.monotonic() - start < seconds:
+            start = before = time.monotonic()
+            while item is not done and (before == start or before - start + longest <= seconds):
                 yield item
+                now = time.monotonic()
+                longest = max(longest, now - before)
+                before = now
                 item = next(items, done)
+
+
+def priority():
+    """How the system schedules this process. Every program started from here
+    inherits all of it. zsh starts commands with & at nice 5."""
+    found = {"nice": os.getpriority(os.PRIO_PROCESS, 0)}
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        classes = {0x21: "user interactive", 0x19: "user initiated", 0x15: "default", 0x11: "utility", 9: "background", 5: "maintenance"}
+        disk = ("default", "important", "passive", "throttle", "utility", "standard")
+        policy = libc.getiopolicy_np(0, 0)  # IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS
+        found.update(background=libc.getpriority(4, 0) == 1,  # PRIO_DARWIN_PROCESS
+                     qos=classes.get(libc.qos_class_self(), "unspecified"), disk=disk[policy] if 0 <= policy < len(disk) else str(policy))
+    return found
+
+
+def lowered(state):
+    """What holds back a process in this state from priority(), or ""."""
+    wrong = [f"nice {state['nice']}"] if state.get("nice") else []
+    if state.get("background"):
+        wrong.append("the background state of taskpolicy -b")
+    if state.get("qos") in ("utility", "background", "maintenance"):
+        wrong.append(f"the {state['qos']} QoS class")
+    if state.get("disk") in ("throttle", "utility", "standard"):
+        wrong.append(f"the {state['disk']} disk policy")
+    return " and ".join(wrong)
+
+
+def held_back():
+    """Why nothing should be timed from this process, or ""."""
+    wrong = lowered(priority())
+    return wrong and (f"this process has {wrong}, and so has every program it starts. That slows some programs more than others. "
+                      "Start the run in the foreground or from bash. Before starting it with & from zsh, run: setopt nobgnice")
+
+
+def refuse_held_back():
+    """Leave with status 3 instead of timing anything at a lowered priority."""
+    if reason := held_back():
+        print("not timing anything: " + reason, file=sys.stderr)
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":

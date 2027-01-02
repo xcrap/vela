@@ -8,22 +8,20 @@ Use the result to choose the flags in build.py, never to pick a slower rival.
 import argparse
 import json
 from pathlib import Path
+import shutil
 import statistics
-import sys
 
 import build
 import corpora
-from run import DRIVERS, ROWS, expected
-
-sys.path.append(str(build.ROOT / "bench"))
-import counters
-import lock
+import run
+import verdict
+from run import DRIVERS, ROWS, lock
 
 BREW = "/opt/homebrew/opt/llvm@22/bin/clang++"
 
 
-def cxx(level, *lto):
-    return {**build.DARWIN, "cxx": ["-O" + level, "-mcpu=native", *lto, "-std=c++17", "-DSIMDJSON_EXCEPTIONS=0"]}
+def cxx(level, *lto, compiler="clang++"):
+    return {**build.DARWIN, "compiler": compiler, "cxx": ["-O" + level, "-mcpu=native", *lto, "-std=c++17", "-DSIMDJSON_EXCEPTIONS=0"]}
 
 
 def cargo(**profile):
@@ -33,14 +31,14 @@ def cargo(**profile):
 
 
 SIMDJSON = {
-    "apple-O3-thin": (None, cxx("3", "-flto=thin")),
-    "apple-O2-thin": (None, cxx("2", "-flto=thin")),
-    "apple-O3": (None, cxx("3")),
-    "apple-O3-full": (None, cxx("3", "-flto")),
-    "llvm22-O3-thin": (BREW, cxx("3", "-flto=thin", "-fuse-ld=lld")),
-    "llvm22-O3-full": (BREW, cxx("3", "-flto", "-fuse-ld=lld")),
-    "llvm22-O2-thin": (BREW, cxx("2", "-flto=thin", "-fuse-ld=lld")),
-    "llvm22-O3": (BREW, cxx("3")),
+    "apple-O3-thin": cxx("3", "-flto=thin"),
+    "apple-O2-thin": cxx("2", "-flto=thin"),
+    "apple-O3": cxx("3"),
+    "apple-O3-full": cxx("3", "-flto"),
+    "llvm22-O3-thin": cxx("3", "-flto=thin", "-fuse-ld=lld", compiler=BREW),
+    "llvm22-O3-full": cxx("3", "-flto", "-fuse-ld=lld", compiler=BREW),
+    "llvm22-O2-thin": cxx("2", "-flto=thin", "-fuse-ld=lld", compiler=BREW),
+    "llvm22-O3": cxx("3", compiler=BREW),
 }
 RUST = {
     "thin": cargo(),
@@ -49,7 +47,7 @@ RUST = {
     "thin-O2": cargo(opt_level=2),
     "fat-O2": cargo(lto="fat", opt_level=2),
 }
-BLOOD = {name: {**build.DARWIN, "blood": ["--release", *flags]} for name, flags in {
+BLOOD = {name: {**build.DARWIN, "blood_cpu": "native", "blood": ["--release", *flags]} for name, flags in {
     "thin": ["--lto", "thin"],
     "full": ["--lto", "full"],
     "off": ["--lto", "off"],
@@ -79,12 +77,11 @@ def build_all(out, languages, wanted=None, make=True):
                     del made[name]
                 continue
             if lang == "simdjson":
-                compiler, flags = flags
-                if compiler and not Path(compiler).exists():
-                    print("skipped", name, "without", compiler)
+                if not shutil.which(flags["compiler"]):
+                    print("skipped", name, "without", flags["compiler"])
                     del made[name]
                     continue
-                build.build_simdjson(out, flags, name=exe, compiler=compiler)
+                build.build_simdjson(out, flags, name=exe)
             elif lang == "rust":
                 build.build_rust(out, flags=flags, name=exe)
             else:
@@ -92,21 +89,18 @@ def build_all(out, languages, wanted=None, make=True):
     return built
 
 
-def compare(out, commands, files, trials):
-    """Return {file: {variant: [cycles per trial]}}."""
-    rows = {}
-    names = list(commands)
-    for file, passes in files.items():
-        want = expected((out / file).read_bytes(), passes)
-        cycles = rows[file] = {name: [] for name in names}
-        for trial in lock.turns(range(trials)):
-            shift = trial % len(names)
-            for name in names[shift:] + names[:shift]:
-                status, stdout, _, sample = counters.measure([*commands[name], out / file, passes])
-                if status or stdout != want:
-                    raise ValueError(f"{name} gave a wrong answer for {file}")
-                cycles[name].append(sample["cycles"])
-    return rows
+def compare(out, commands, files, trials, report=None, save=None, whole=None):
+    """Measure every variant in alternating trials. Return {file: {variant: [cycles]}}."""
+    report = {} if report is None else report
+    report["rows"] = {file: {"passes": passes} for file, passes in files.items()}
+    want = {file: run.expected((out / file).read_bytes(), passes) for file, passes in files.items()}
+    run.sweep(report, {file: {name: ([*command, out / file, str(passes)], want[file]) for name, command in commands.items()}
+                       for file, passes in files.items()}, trials, save, whole=whole)
+    return cycles(report)
+
+
+def cycles(report):
+    return {file: {name: samples["cycles"] for name, samples in row["counters"].items()} for file, row in report["rows"].items()}
 
 
 def ranking(rows):
@@ -120,6 +114,16 @@ def ranking(rows):
     return sorted(names, key=score.get), score, medians
 
 
+
+def lead(rows, first, second):
+    """Compare two variants trial by trial, by their geometric mean over the files."""
+    ours, theirs = ([statistics.geometric_mean(trial) for trial in zip(*(row[name] for row in rows.values()))]
+                    for name in (first, second))
+    found = verdict.native().compare(ours, theirs, 0.05)
+    return {"first": first, "second": second, "ahead": found["paired_faster"], "behind": found["paired_slower"],
+            "p": found["sign_test_p"], "settled": found["sign_test_p"] <= 0.05 and found["paired_faster"] > found["paired_slower"]}
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("out", type=Path, help="directory that already has the pinned files")
@@ -127,29 +131,30 @@ if __name__ == "__main__":
     ap.add_argument("--only", help="comma-separated variant names")
     ap.add_argument("--extended", action="store_true", help="add the pinned extended documents")
     ap.add_argument("--no-build", action="store_true", help="reuse the variant binaries")
-    ap.add_argument("--trials", type=int, default=9)
+    ap.add_argument("--trials", type=int, default=48)
     ap.add_argument("--json", type=Path)
     args = ap.parse_args()
+    if args.json and args.json.exists() or args.trials < 2:
+        ap.error("use a fresh report path and at least two trials")
+    lock.refuse_held_back()
     out = args.out.resolve()
     build.dependencies(out)
     files = {**ROWS, **corpora.extended(out)} if args.extended else ROWS
     wanted = args.only.split(",") if args.only else None
     report = {}
     for lang, commands in build_all(out, args.languages, wanted, not args.no_build).items():
-        rows = compare(out, commands, files, args.trials)
-        order, score, medians = ranking(rows)
+        print(f"\n{lang}, {args.trials} trials", flush=True)
+        part = report[lang] = {"priority": lock.priority(), "binaries_sha256": {name: build.digest(command[0]) for name, command in commands.items()}}
+        rows = compare(out, commands, files, args.trials, part, args.json, report)
+        order, score, _ = ranking(rows)
         flags = {"simdjson": SIMDJSON, "rust": RUST, "blood": BLOOD}[lang]
-        report[lang] = {"order": order, "relative": score, "cycles": rows,
-                        "flags": {name: flags[name] if lang == "simdjson" else [None, flags[name]] for name in order}}
-        print(f"\n{lang}: median cycles in millions over {args.trials} trials, lowest in brackets")
-        for file, cycles in rows.items():
-            print(f"  {file}")
-            for name in order:
-                print(f"    {name:20}{medians[file][name] / 1e6:9.1f} [{min(cycles[name]) / 1e6:.1f}]")
-        print("  geometric mean against the best per file")
+        part.update(order_by_speed=order, relative=score,
+                    flags={name: flags[name] for name in order})
+        print("  geometric mean of the median cycles against the best per file")
         for name in order:
             print(f"    {name:20}{score[name]:9.4f}", flush=True)
+        if len(order) > 1:
+            part["lead"] = lead(rows, *order[:2])
+            print("  {first} was ahead of {second} in {ahead} trials and behind in {behind}, p = {p:.3g}".format(**part["lead"]))
     if args.json:
-        with args.json.open("x") as f:
-            json.dump(report, f, indent=2)
-            f.write("\n")
+        args.json.write_text(json.dumps(report, indent=1) + "\n")

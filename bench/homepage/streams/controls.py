@@ -10,8 +10,9 @@ lanes      Give each rival the same idea Vela uses for long strings, folding
 kernel     Link Vela's own hashSpans kernel into every rival and send it all
            keys and strings. The kernel sums a batch with less work than any
            set of separate hashes, so this is the strongest form of the idea.
-utf8-each  Vela checks the encoding when it reads the file. Here it repeats
-           the check before every pass. The rivals are unchanged.
+utf8-each  Vela checks the encoding when it reads the file. Here it reads the
+           document with json.streamBytes, which takes bytes and checks them
+           again on every pass. The rivals are unchanged.
 parse-each The parse control with this check in Vela, which puts the same work
            into every pass of all four programs.
 utf8-once  Rust and simdjson check the encoding once per process, like Vela.
@@ -21,16 +22,14 @@ ideal      Rivals with the kernel and a single encoding check.
 import argparse
 import importlib.util
 import json
-import os
 from pathlib import Path
 import re
-import statistics
 
 import build
 import corpora
 import run
+from run import lock
 import variants
-from variants import lock
 
 HERE = Path(__file__).resolve().parent / "controls"
 # Strings folded at a time by each rival. `--search` measures 4, 6 and 8.
@@ -318,12 +317,22 @@ def vela(text, parse=False, each=False):
             (", mut stats)\n", ", mut decoded, mut stats)\n"),
             ("    stats = array(13)\n", "    stats = array(13)\n    decoded = heap(doc.len)\n"))
     if each:
-        # scan.utf8 checks a borrowed view, so no pass copies the document.
-        loop = "    for i in 0..u64(count.value) {\n"
-        reader = "document" if "fn document(" in text else "readFile"
-        load = f"    doc = {reader}(arg(1))?\n"
-        text = patch(text, (load, load + "    source = scan.asBytes(doc)?\n"),
-                     (loop, loop + '        if !scan.utf8(source, 0, source.len) { fail("invalid UTF-8") }\n'))
+        if "json.stream(doc, " in text:
+            # Each pass starts from a zeroed state, so streamBytes takes nothing as
+            # checked. It reads a borrowed view, so no pass copies the document.
+            text = patch(text, ("    doc = readFile(arg(1))?\n", "    doc = readFile(arg(1))?\n    source = scan.asBytes(doc)?\n"),
+                         ("fn walk(doc: string, ", "fn walk(doc: string, source: u8[], "),
+                         ("        walk(doc, ", "        walk(doc, source, "),
+                         ("json.stream(doc, ", "json.streamBytes(source, "),
+                         ("    state = array(16)\n", "    state = array(17)\n"))
+        else:
+            # The portable program has no reader for bytes. scan.utf8 checks a
+            # borrowed view, so no pass copies the document here either.
+            loop = "    for i in 0..u64(count.value) {\n"
+            reader = "document" if "fn document(" in text else "readFile"
+            load = f"    doc = {reader}(arg(1))?\n"
+            text = patch(text, (load, load + "    source = scan.asBytes(doc)?\n"),
+                         (loop, loop + '        if !scan.utf8(source, 0, source.len) { fail("invalid UTF-8") }\n'))
     return text
 
 
@@ -406,13 +415,8 @@ def search(out, widths, trials):
     return report
 
 
-def table(out, files, turns, save, wanted=(), extra=(), hold=4):
-    """Measure the plain programs and every control together.
-
-    All programs of one file run back to back under one lock, in an order that
-    changes from turn to turn, so a busy machine slows them alike. The report
-    is saved after every step and keeps each sample.
-    """
+def table(out, files, turns, save, wanted=(), extra=()):
+    """Measure the plain programs and every control together."""
     programs = {lang: (command, True) for lang, command in run.DRIVERS.items()}
     if (out / "vela-stream").exists():
         programs["vela-stream"] = (["vela-stream"], True)
@@ -426,33 +430,13 @@ def table(out, files, turns, save, wanted=(), extra=(), hold=4):
         programs[name] = ([name], "-parse" not in name)
     want = {(file, hashing): run.expected((out / file).read_bytes(), passes, hashing)
             for file, passes in files.items() for hashing in (True, False)}
-    labels = list(programs)
     report = run.describe(out, {name: command for name, (command, _) in programs.items()}, turns, files)
-    # Take the rows of a Latin square in turn, evenly spaced if there are more
-    # rows than turns. With as many turns as rows, every program runs equally
-    # often in every place.
-    square = run.orders(labels, len(labels) * (1 + len(labels) % 2))
-    step = max(1, len(square) / turns)
-    report["order"] = [square[int(turn * step) % len(square)] for turn in range(turns)]
     report["hashing"] = {name: hashing for name, (_, hashing) in programs.items()}
-    samples = {file: {name: {key: [] for key in run.counters.KEYS} for name in labels} for file in files}
-    loads, starts = {file: [] for file in files}, {file: [] for file in files}
-    for turn, file in lock.turns([(turn, file) for turn in range(turns) for file in files], hold):
-        loads[file].append(os.getloadavg()[0])
-        starts[file].append(run.now())
-        for name in report["order"][turn]:
-            command, hashing = programs[name]
-            command = [out / command[0], *command[1:], out / file, str(files[file])]
-            for key, value in run.execute(command, want[file, hashing], True).items():
-                samples[file][name][key].append(value)
-        if turn:
-            # An interrupted run keeps its complete turns.
-            report["rows"] = {f: {"passes": files[f], "bytes": (out / f).stat().st_size,
-                                  "stdout": want[f, True].decode("ascii"), **run.summary(samples[f], loads[f], starts[f])}
-                              for f in files if loads[f]}
-            save.write_text(json.dumps(report, indent=1) + "\n")
-    for file, row in report["rows"].items():
-        run.show(file, row)
+    report["rows"] = {file: {"passes": passes, "bytes": (out / file).stat().st_size, "stdout": want[file, True].decode("ascii")}
+                      for file, passes in files.items()}
+    run.sweep(report, {file: {name: ([out / command[0], *command[1:], out / file, str(passes)], want[file, hashing])
+                              for name, (command, hashing) in programs.items()} for file, passes in files.items()},
+              turns, save)
 
 
 if __name__ == "__main__":
@@ -474,6 +458,8 @@ if __name__ == "__main__":
         ap.error("the controls are built for Apple Silicon")
     if args.json and args.json.exists():
         ap.error("use a fresh report path")
+    if args.json or args.search:
+        lock.refuse_held_back()
     unknown = set(args.controls) - CONTROLS.keys()
     if unknown:
         ap.error("unknown control " + ", ".join(sorted(unknown)))
@@ -490,7 +476,7 @@ if __name__ == "__main__":
     wanted = args.only.split(",") if args.only else ()
     if args.numbers:
         # There is next to no text here, so the controls for hashing and UTF-8
-        # say nothing. Slow cells also have to fit into one short lock hold.
+        # say nothing.
         files = corpora.numbers(out)
         wanted = wanted or list(run.DRIVERS)
     if args.files:
@@ -500,7 +486,7 @@ if __name__ == "__main__":
             ap.error("--table needs --json")
         if args.repeat < 2:
             ap.error("--table needs at least two turns")
-        table(out, files, args.repeat, args.json, wanted, args.extra, 1 if args.numbers else 4)
+        table(out, files, args.repeat, args.json, wanted, args.extra)
         raise SystemExit
     report = {}
     for name in args.controls:

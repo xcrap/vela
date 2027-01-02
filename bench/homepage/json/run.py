@@ -104,8 +104,11 @@ def measure(table, want, rounds, turns):
     return samples
 
 
-def measure_cases(work, turns):
-    """Measure {case: (commands, expected output)} in one schedule."""
+def measure_cases(work, turns, notes=None):
+    """Measure {case: (commands, expected output)} in one schedule.
+
+    Add the start and the load average of every sample to notes, if given.
+    """
     samples = {case: {name: {"cycles": [], "instructions": [], "cpu_ns": []} for name in table}
                for case, (table, _) in work.items()}
     rounds = {}
@@ -128,6 +131,10 @@ def measure_cases(work, turns):
                     one, nine = (counters.measure([*command, n])[3]["cycles"] for n in ("1", "9"))
                     rounds[case, name] = max(4, min(5000, CYCLES * 8 // max(nine - one, 1)))
                 n = rounds[case, name]
+                if notes is not None:
+                    note = notes.setdefault(case, {}).setdefault(name, {"started": [], "load_1m": []})
+                    note["started"].append(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                    note["load_1m"].append(os.getloadavg()[0])
                 pairs.append((case, name, [counters.measure([*command, str(k)]) for k in (1, n + 1)]))
         for case, name, pair in pairs:
             want = work[case][1]
@@ -178,6 +185,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.mib <= 0:
         parser.error("--mib must be positive")
+    if args.turns:
+        lock.refuse_held_back()
     directory = args.out.resolve()
     extra = [(name, Path(binary).resolve()) for name, binary in (item.split("=", 1) for item in args.also)]
     result = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
@@ -194,6 +203,9 @@ if __name__ == "__main__":
         verify(table, want, 3)
         print(f"{case}: {len(table)} programs match the oracle", flush=True)
         work[case] = table, want
+        if args.turns and counters.available:
+            result["priority"] = lock.priority()
+            result.setdefault("binaries_sha256", {}).update({name: streams.digest(Path(cmd[0])) for name, cmd in table.items()})
         if args.turns and not counters.available:
             size, count = sizes[case], batch_size(sizes[case], args.mib)
             for name, (program, *_) in table.items():
@@ -202,10 +214,12 @@ if __name__ == "__main__":
             result["cases"][case] = {"bytes": size, "rounds": count, "samples": samples,
                                      "summary": report(case, size, samples), "input_sha256": streams.digest(path),
                                      "output_sha256": hashlib.sha256(want).hexdigest()}
-    measured, rounds = measure_cases(work, args.turns) if args.turns and counters.available else ({}, {})
+    notes = {}
+    measured, rounds = measure_cases(work, args.turns, notes) if args.turns and counters.available else ({}, {})
     for case, samples in measured.items():
         result["cases"][case] = {"bytes": sizes[case], "samples": samples,
-                                 "rounds": {name: rounds[case, name] for name in samples},
+                                 "rounds": {name: rounds[case, name] for name in samples}, "notes": notes[case],
+                                 "input_sha256": streams.digest(Path(work[case][0]["vela"][2])),
                                  "summary": report(case, sizes[case], samples)}
     if args.json:
         args.json.write_text(json.dumps(result, indent=1) + "\n")

@@ -2,7 +2,7 @@
 
 On Apple Silicon a measured run also records CPU time, cycles and instructions
 of every process. It holds the machine-wide benchmark lock for batches of
-complete turns of about 15 seconds. Linux reports keep elapsed times only.
+complete turns of about eight seconds. Linux reports keep elapsed times only.
 """
 import argparse
 import json
@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-from build import (APPLE, BENCH, DATA, FLAGS, HERE, PINS, ROOT, SIMD, dependencies, digest, search_path,
+from build import (APPLE, BENCH, DATA, FLAGS, HERE, PINS, ROOT, SIMD, compiler, dependencies, digest, search_path,
                    vela_program)
 import corpora
 
@@ -35,9 +35,8 @@ DRIVERS = {
 }
 NAMES = "objs arrs keys strs nums trues falses nulls key_bytes str_bytes key_hash str_hash num_bits_sum".split()
 MASK = (1 << 64) - 1
-# Files above the input limit of Vela's readFile. A program that reads bounded
-# windows can stand in for these files only. Every other refusal fails the run.
-WINDOWED = "vela-windows"
+# Files above the input limit of Vela's readFile on Linux. A program may refuse
+# these for their size, and the report says so. Every other refusal fails the run.
 LARGE = {name for name, (limit, _, _) in corpora.MIXED.items() if limit is None}
 
 
@@ -103,6 +102,18 @@ def orders(labels, rounds):
     return [list(turn) for _ in range(rounds // len(cycle)) for turn in cycle]
 
 
+def schedule(labels, turns):
+    """Return one order of the programs for each turn.
+
+    Take the rows of a Latin square in turn, evenly spaced if there are more
+    rows than turns. With as many turns as rows, every program runs equally
+    often in every place.
+    """
+    square = orders(labels, len(labels) * (1 + len(labels) % 2))
+    step = max(1, len(square) / turns)
+    return [square[int(turn * step) % len(square)] for turn in range(turns)]
+
+
 def execute(command, expected_output, timed):
     if timed and APPLE:
         status, stdout, stderr, elapsed = counters.measure(command)
@@ -141,7 +152,7 @@ def machine():
             "performance_cores": int(value("hw.perflevel0.physicalcpu")),
             "efficiency_cores": int(value("hw.perflevel1.physicalcpu")),
             "macos": version("sw_vers", "-productVersion"), "build": version("sw_vers", "-buildVersion"),
-            "flags": FLAGS, "cxx": shlex.split(os.environ.get("CXX", "clang++")),
+            "flags": FLAGS, "cxx": compiler(),
             "linker": version("ld.lld", "--version"), "cargo": version("cargo", "-V")}
 
 
@@ -176,10 +187,37 @@ def summary(samples, loads, starts):
     }
 
 
+def sweep(report, cells, turns, save, whole=None):
+    """Measure {file: {program: (command, expected output)}} into a report.
+
+    All programs of one file run back to back under one lock, in an order that
+    changes from turn to turn, so a busy machine slows them alike. The report,
+    or the whole that it is a part of, is saved after every step from the
+    second turn on and keeps each sample.
+    """
+    labels = list(next(iter(cells.values())))
+    report["order"] = schedule(labels, turns)
+    rows = report["rows"]
+    samples = {file: {name: {key: [] for key in counters.KEYS} for name in labels} for file in cells}
+    loads, starts = {file: [] for file in cells}, {file: [] for file in cells}
+    for turn, file in lock.turns([(turn, file) for turn in range(turns) for file in cells]):
+        loads[file].append(os.getloadavg()[0])
+        starts[file].append(now())
+        for name in report["order"][turn]:
+            for key, value in execute(*cells[file][name], True).items():
+                samples[file][name][key].append(value)
+        if turn:
+            # An interrupted run keeps its complete turns.
+            for f in cells:
+                rows[f].update(summary(samples[f], loads[f], starts[f]))
+            if save:
+                save.write_text(json.dumps(whole or report, indent=1) + "\n")
+    for file in cells:
+        show(file, rows[file])
+
+
 def show(filename, row):
     print(f"{filename}, {row['passes']} passes, load {min(row['load_1m']):.0f} to {max(row['load_1m']):.0f}")
-    for name, how in row.get("reading", {}).items():
-        print(f"  {name} reads the {how}" if how == "whole file" else f"  {name} reads {how}")
     for name, m in row["median"].items():
         low = row["minimum"][name]
         print(f"  {name:20} median {m['cpu_ns'] / 1e6:8.2f} ms CPU {m['wall_ns'] / 1e6:8.2f} ms wall "
@@ -200,16 +238,18 @@ def describe(out, drivers, rounds, rows):
             "vela": version("./vela", "--version"),
             "rust": version("rustc", "-V"),
             "blood": version("blood", "--version"),
-            "cxx": version(*shlex.split(os.environ.get("CXX", "clang++")), "--version"),
+            "cxx": version(*compiler(), "--version"),
             "simdjson": version(out / "simdjson-bench", "info"),
         },
         "inputs_sha256": {name: pin for name, (_, pin) in PINS.items()},
         "source_sha256": {f: digest(HERE / f) for f in ("stream.vel", "stream.rs", "Cargo.toml", "Cargo.lock")},
         "binaries_sha256": {key: digest(out / cmd[0]) for key, cmd in drivers.items()},
-        "commands": drivers, "rounds": rounds, "rows": {},
+        "commands": drivers, "rounds": rounds, "priority": lock.priority(), "rows": {},
     }
     if APPLE:
         info["machine"] = machine()
+        info["tools"]["assembler"] = version("/usr/bin/as", "--version")
+        info["tools"]["rust_llvm"] = version("sh", "-c", "rustc -vV | grep LLVM")
         info["source_sha256"][vela_program()] = digest(HERE / vela_program())
     info["inputs_sha256"].update({name: digest(out / name) for name in rows})
     return info
@@ -229,9 +269,6 @@ def check(out, drivers, rounds=0, rows=None, hashing=True, save=None):
         data = out / filename
         want = expected(data.read_bytes(), passes, hashing)
         cmds = {lang: [out / cmd[0], *cmd[1:], data, str(passes)] for lang, cmd in drivers.items()}
-        windowed = APPLE and filename in LARGE and "vela" in cmds and (out / WINDOWED).exists()
-        if windowed:
-            cmds["vela"][0] = out / WINDOWED
         refused = {lang: reason for lang in cmds if (reason := refusal(cmds[lang]))} if filename in LARGE else {}
         for lang in refused:
             del cmds[lang]
@@ -241,10 +278,6 @@ def check(out, drivers, rounds=0, rows=None, hashing=True, save=None):
         prepared[filename] = (cmds, want)
         info["rows"][filename] = {"passes": passes, "bytes": data.stat().st_size,
                                   "stdout": want.decode("ascii")}
-        if windowed:
-            info["binaries_sha256"][WINDOWED] = digest(out / WINDOWED)
-            info["rows"][filename]["reading"] = {lang: "bounded windows" if lang == "vela" else "whole file"
-                                                 for lang in cmds}
         if refused:
             print(filename, "not supported by", *refused, flush=True)
             info["rows"][filename]["unsupported"] = refused
@@ -294,7 +327,11 @@ if __name__ == "__main__":
     args = ap.parse_args()
     if args.wall and (args.wall.exists() or args.repeat <= 0):
         ap.error("use a fresh report path and positive trial count")
+    if args.wall:
+        lock.refuse_held_back()
     commands = {"before": ["baseline"], "after": DRIVERS["vela"]} if args.compare else DRIVERS
+    if args.wall and args.repeat % len(commands):
+        ap.error(f"--repeat needs a multiple of {len(commands)}, so that every program runs equally often in every place")
     directory = args.out.resolve()
     files = {**corpora.extended(directory, args.fetch), **corpora.mixed(directory)} if args.extended else ROWS
     if args.numbers:

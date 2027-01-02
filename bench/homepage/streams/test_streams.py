@@ -12,7 +12,8 @@ from run import DRIVERS, expected, orders
 
 OUT = Path(sys.argv.pop(1)).resolve() if __name__ == "__main__" and len(sys.argv) > 1 else None
 # Apple Silicon times the column reader and keeps the portable program beside it.
-VELA = [DRIVERS["vela"][0], *(["vela-stream"] if OUT and (OUT / "vela-stream").exists() else [])]
+# vela-small is the loop that small.py measures.
+VELA = [DRIVERS["vela"][0], *(exe for exe in ("vela-stream", "vela-small") if OUT and (OUT / exe).exists())]
 
 # Finished controls that still hash. Their rivals are part of published claims.
 CONTROLS = [[name, *command[1:]] for lang, command in DRIVERS.items() for suffix in ("lanes", "kernel", "once", "kernel-once", "each")
@@ -277,9 +278,11 @@ class Checks(unittest.TestCase):
                     body = b",".join([item] * count)
                     malformed.extend([b"[" + body + b",]", b"[" + body, b"[" + body + b"}", b"[" + body + b"]]",
                                       b"[" + body + b",01]", b"[" + body + b',"\\x"]'])
+            # Claims about parsing rest on this control, so it has to reject the same.
+            checked = VELA + [exe for exe, *_ in CONTROLS if exe == "vela-each"]
             for bad in malformed:
                 data.write_bytes(bad)
-                for exe in VELA:
+                for exe in checked:
                     run = subprocess.run([OUT / exe, data, "1"], capture_output=True, timeout=20)
                     self.assertEqual(run.returncode, 1, (exe, bad[:200], run.stderr))
                     self.assertNotIn(b"iters=", run.stdout, (exe, bad[:200]))
