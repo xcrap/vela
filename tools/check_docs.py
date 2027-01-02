@@ -39,10 +39,18 @@ def local(source, href):
     return path + ("index.html" if not path or path.endswith("/") else ""), unquote(url.fragment)
 
 
+# These need their own closing tag. Browsers repair a missing one silently and
+# then nest everything that follows, such as the older entries of the changelog.
+PAIRED = frozenset("a article aside code details div footer h1 h2 h3 h4 h5 h6 header main nav ol pre section "
+                   "span summary svg table ul".split())
+
+
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.path = path
+        self.unclosed = []
+        self.stack = []
         self.refs = []
         self.ids = Counter()
         self.headings = set()
@@ -57,8 +65,16 @@ class Page(HTMLParser):
         self.text = (SITE / path).read_text(encoding="utf-8")
         self.feed(self.text)
         self.close()
+        self.unclosed += [f"<{tag}> in line {line} is never closed" for tag, line in self.stack]
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag in PAIRED:
+            self.stack.pop()
 
     def handle_starttag(self, tag, attrs):
+        if tag in PAIRED:
+            self.stack.append((tag, self.getpos()[0]))
         d = dict(attrs)
         classes = (d.get("class") or "").split()
         if d.get("id"):
@@ -99,6 +115,12 @@ class Page(HTMLParser):
                 self.refs.append((d.get("rel") if tag == "link" else tag, d[key]))
 
     def handle_endtag(self, tag):
+        if tag in PAIRED:
+            if tag in (name for name, _ in self.stack):
+                while (top := self.stack.pop())[0] != tag:
+                    self.unclosed.append(f"<{top[0]}> in line {top[1]} is not closed before </{tag}> in line {self.getpos()[0]}")
+            else:
+                self.unclosed.append(f"</{tag}> in line {self.getpos()[0]} closes nothing")
         if tag == "nav":
             self.in_rail = self.in_tabs = False
         if tag == "details":
@@ -182,6 +204,8 @@ def check():
         expect(name in pages, name, "missing page")
     styles = set()
     for name, page in pages.items():
+        for problem in page.unclosed:
+            expect(False, name, problem)
         assets = set()
         for kind, href in page.refs:
             target, _ = reference(name, href)
