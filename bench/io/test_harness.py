@@ -113,6 +113,23 @@ class Sampling(Base):
                            "  os._exit(0)\nos.close(w)\nos.read(r, 1)\ntime.sleep(.1)")
         self.assertGreater(got["cpu_ns"], .14e9)
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux child subreaper")
+    def test_leaves_no_children_and_restores_subreaper(self):
+        import ctypes
+        def setting():
+            value = ctypes.c_int()
+            self.assertEqual(ctypes.CDLL(None).prctl(37, ctypes.byref(value), 0, 0, 0), 0)
+            return value.value
+
+        before = setting()
+        for code, problem in (("if os.fork() == 0: time.sleep(20)", "left a child"),
+                              ("os.fork()\ntime.sleep(20)", "stopped after")):
+            with self.assertRaisesRegex(ValueError, problem):
+                self.run_one("print(os.getpid(), flush=True)\n" + code, timeout=1)
+            self.assertEqual(setting(), before)
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(int(self.out.read_text()), 0)
+
     def test_refuses_a_child_that_outlives_the_program(self):
         with self.assertRaisesRegex(ValueError, "left a child"):
             self.run_one("if os.fork() == 0: time.sleep(20)")

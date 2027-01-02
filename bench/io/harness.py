@@ -15,6 +15,7 @@ process, including startup.
   harness.py search --paired DIR  compare this checkout's Vela with the one in DIR
   harness.py --audit FILE...      recompute verdicts from the raw samples"""
 import argparse
+import contextlib
 import ctypes
 import fcntl
 import hashlib
@@ -239,6 +240,42 @@ def kill_group(pid):
         pass
 
 
+@contextlib.contextmanager
+def adopt_orphans():
+    """Linux wait4 omits children that a program exited without waiting for.
+    Adopt them for this sample so their CPU usage and cleanup stay with us."""
+    if sys.platform != "linux":
+        yield
+        return
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    get_subreaper, set_subreaper = 37, 36
+    old = ctypes.c_int()
+    if prctl(get_subreaper, ctypes.byref(old), 0, 0, 0) or prctl(set_subreaper, 1, 0, 0, 0):
+        raise OSError(ctypes.get_errno(), "prctl child subreaper")
+    try:
+        yield
+    finally:
+        if prctl(set_subreaper, old.value, 0, 0, 0):
+            raise OSError(ctypes.get_errno(), "restore child subreaper")
+
+
+def reap_group(pid, *, wait=False):
+    """Only collect descendants in this sample's group. Leave a live child
+    for the normal error check unless the group has already been killed."""
+    cpu = 0
+    if sys.platform == "linux":
+        while True:
+            try:
+                child, _, usage = os.wait4(-pid, 0 if wait else os.WNOHANG)
+            except ChildProcessError:
+                break
+            if not child:
+                break
+            cpu += usage.ru_utime + usage.ru_stime
+    return cpu
+
+
+@adopt_orphans()
 def sample(argv, env, out, stdin=None, timeout=60):
     """Run one program in its own process group. CPU time comes from wait4, which
     covers the program and every child it waited for or left as a zombie. A child
@@ -266,17 +303,21 @@ def sample(argv, env, out, stdin=None, timeout=60):
             if pid:
                 kill_group(pid)
                 os.waitpid(pid, 0)
+                reap_group(pid, wait=True)
             raise
         finally:
             timer.cancel()
     extra = details(pid) if DARWIN else {}
     _, status, usage = os.wait4(pid, 0)
     if late.is_set():
+        reap_group(pid, wait=True)
         raise ValueError(f"{argv[0]} stopped after {timeout} s")
+    children = reap_group(pid)
     if left_behind(pid):
         kill_group(pid)
+        reap_group(pid, wait=True)
         raise ValueError(f"{argv[0]} left a child behind, so its CPU time is incomplete")
-    return {"wall_ns": wall, "cpu_ns": round((usage.ru_utime + usage.ru_stime) * 1e9),
+    return {"wall_ns": wall, "cpu_ns": round((usage.ru_utime + usage.ru_stime + children) * 1e9),
             "max_rss": usage.ru_maxrss * (1 if DARWIN else 1024), "status": os.waitstatus_to_exitcode(status), **extra}
 
 
