@@ -864,6 +864,65 @@ class ScalarLoops(unittest.TestCase):
 """, "\n".join(load(0, val & MASK)), check, 1)
 
 
+    def recurrence(self, seed, start, length, mask, bias, multiplier, *, change="", fault=False, take=True):
+        stop = start + length
+        code = load(20, seed) + load(19, start) + load(23, stop)
+        for i in range(start, stop):
+            value = (seed * multiplier + i) & MASK
+            divisor = (i & mask) + bias
+            quotient, seed = divmod(value, divisor) if divisor else (0, value)
+        check = ["b.ne vc_trap"]
+        for reg, expected in ((0, seed), (1, stop), (2, quotient), (12, value),
+                              (19, stop), (20, seed), (23, stop)):
+            check += load(7, expected) + [f"cmp x{reg}, x7", "b.ne vc_trap"]
+        body = f"""
+.Lrepeat43:
+    mov x0, x20
+    movz x1, #{multiplier}
+    madd x0, x0, x1, x19
+    mov x12, x0
+    mov x0, x19
+    and x0, x0, #{mask}
+    add x0, x0, #{bias}
+    mov x1, x0
+    mov x0, x12
+    udiv x2, x0, x1
+    msub x0, x2, x1, x0
+    mov x20, x0
+    add x19, x19, #1
+    mov x1, x23
+    cmp x19, x1
+    b.lo .Lrepeat43
+"""
+        if change:
+            body = body.replace("mov x0, x12", change)
+        image = self.execute("\n".join(code) + body + "\n".join(check))
+        pattern = bytes.fromhex("48 0f af fe 48 01 f8 48 f7 e1")
+        if fault:
+            # Subtract the state term instead of adding it. Only a
+            # taken prefix should observe this planted machine error.
+            self.assertEqual(image.count(pattern), 1)
+            with tempfile.TemporaryDirectory() as work:
+                probe = Path(work) / "fault"
+                probe.write_bytes(image.replace(pattern, pattern.replace(b"\x01", b"\x29")))
+                probe.chmod(0o700)
+                result = subprocess.run([probe], capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 70 if take else 0)
+        return pattern in image
+
+    def test_masked_recurrence(self):
+        for length in (1, 2, 7, 8, 9, 1024, 80000):
+            self.assertTrue(self.recurrence(MASK-7, 37, length, 255, 91, 65535))
+        for bias in (0, 1, 4095):
+            self.assertEqual(self.recurrence(1 << 63, 0, 18000, 127, bias, 13), bias != 0)
+        bound = MASK // (511 + 7) - (511 + 6) * 29
+        for stop in (bound, bound + 1, MASK):
+            self.assertTrue(self.recurrence(123, stop - 20000, 20000, 511, 7, 29,
+                                            fault=True, take=stop <= bound))
+        self.assertFalse(self.recurrence(971, 3, 512, 127, 5, 23, change="add x0, x12, #0"))
+        self.assertFalse(self.recurrence(12, 0, 100, 0x7fffffff, 107, 65535))
+        self.assertTrue(self.recurrence(991, 37, 10000, 0x3fc0, 1, 51, fault=True))
+
     def test_masked_divisor_proof(self):
         for delta, jump in [(1, ""), (0, ""), (37, "b .divide"), (37, "b .add")]:
             for seed in [0, MASK, 257]:

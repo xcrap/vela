@@ -1,4 +1,4 @@
-// Public: plan begin finish
+// Public: plan begin finish recurrence
 // A dependency of 0 is invariant across complete periods, 1 depends on
 // the low bits of the counter, 2 is the incoming sum plus a periodic term.
 // A read before definition must remain invariant except for the sum.
@@ -131,4 +131,88 @@ fn finish(code: u64, body: u64, mut out: u8[], at: u64) -> u64 {
     p = x86control.rel(mut out, p, body)
     x86control.rel(mut out, done, p)
     return x86.registers(mut out, p, 0x39, limit, index)
+}
+
+// Form d = (counter & mask) + bias in ECX. Both operands and their
+// sum fit in 32 bits by construction.
+fn divisor(mask: u64, bias: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4489d181e1)
+    p = x86.put(mut out, p, 4, mask)
+    p = x86.op(mut out, p, 0x81c1)
+    return x86.put(mut out, p, 4, bias)
+}
+
+// For B = 2^64 and M = ceil(B/d), M*d = B+e with 0 <= e < d.
+// If n*d <= B, n*e < B. Thus (low(n*M) * d) / B rounds down to
+// n % d. The reciprocal is independent of the previous remainder.
+// First use ordinary division on the unbounded incoming state. Leave
+// one original iteration to publish the quotient, temporaries and flags.
+fn recurrence(src: u8[], first: u64, last: u64, mut out: u8[], at: u64) -> u64 {
+    if last != first+15 || (x86row.word(src, last) & 0xff00001f) != 0x54000003 { return at }
+    // Only the three carried locals may vary. Reject overlaps with
+    // the numerator (X12), operand pair (X0/X1), quotient (X2) or SP.
+    state = (x86row.word(src, first) >> 16) & 31
+    index = (x86row.word(src, first+4) >> 16) & 31
+    limit = (x86row.word(src, last-2) >> 16) & 31
+    if state == index || index == limit || state == limit ||
+       (((1 << state) | (1 << index) | (1 << limit)) & 0x80001007) != 0 { return at }
+    scale = x86row.word(src, first+1)
+    bits = x86row.word(src, first+5)
+    add = x86row.word(src, first+6)
+    if x86row.word(src, first) != (0xaa0003e0 | (state << 16)) ||
+       (scale & 0xffe0001f) != 0xd2800001 ||
+       x86row.word(src, first+2) != (0x9b010000 | (index << 10)) ||
+       x86row.word(src, first+3) != 0xaa0003ec ||
+       x86row.word(src, first+4) != (0xaa0003e0 | (index << 16)) ||
+       (bits & 0xff8003ff) != 0x92000000 || (add & 0xffc003ff) != 0x91000000 ||
+       x86row.word(src, first+7) != 0xaa0003e1 || x86row.word(src, first+8) != 0xaa0c03e0 ||
+       x86row.word(src, first+9) != 0x9ac10802 || x86row.word(src, first+10) != 0x9b018040 ||
+       x86row.word(src, first+11) != (0xaa0003e0 | state) ||
+       x86row.word(src, last-3) != (0x91000400 | (index << 5) | index) ||
+       x86row.word(src, last-2) != (0xaa0003e1 | (limit << 16)) ||
+       x86row.word(src, last-1) != (0xeb01001f | (index << 5)) { return at }
+    mask = x86integer.logicalMask(bits, true)
+    bias = (add >> 10) & 4095
+    factor = (scale >> 5) & 65535
+    if bias == 0 || mask == 0 || mask > 0x7fffffff { return at }
+    // Once reduced, state < maximum. Check the bound before issuing
+    // even the first iteration, so neither the multiply-add nor the
+    // range proof can wrap inside the prefix.
+    maximum = mask+bias
+    product = (maximum-1)*factor
+    if product >= ~0 / maximum { return at }
+    // Scratch R10 and R11 hold the counter and exclusive limit.
+    // On a miss no guest register has been changed.
+    p = x86.load(mut out, at, 10, index)
+    p = x86.load(mut out, p, 11, limit)
+    p = x86integer.immediate(mut out, p, 0, (~0 / maximum) - product, true)
+    large = x86.op(mut out, p, 0x4939c30f87) // cmp r11,rax; ja
+    empty = x86.op(mut out, large+4, 0x4c89d84c29d00f86)
+    short = x86.op(mut out, empty+4, 0x4883f8080f82)
+    p = x86.op(mut out, short+4, 0x49ffcb)
+    p = x86.load(mut out, p, 0, state)
+    p = x86.op(mut out, p, 0x4869c0)
+    p = x86.put(mut out, p, 4, factor)
+    p = x86.op(mut out, p, 0x4c01d0)
+    p = divisor(mask, bias, mut out, p)
+    body = x86.op(mut out, p, 0x31d248f7f149ffc2)
+    // Distribute M across the multiply-add. The counter and scale
+    // products no longer depend on the previous remainder in RDX.
+    p = x86.op(mut out, body, 0x4889d6) // mov rsi,rdx
+    p = divisor(mask, bias, mut out, p)
+    p = x86.op(mut out, p, 0x48c7c0ffffffff)
+    p = x86.op(mut out, p, 0x31d248f7f148ffc0) // M = floor((B-1)/d)+1 mod B
+    p = x86.op(mut out, p, 0x4869f8)
+    p = x86.put(mut out, p, 4, factor)
+    p = x86.op(mut out, p, 0x490fafc2480faffe) // M*i, (M*factor)*state
+    p = x86.op(mut out, p, 0x4801f8) // add rax,rdi
+    p = x86.op(mut out, p, 0x48f7e149ffc2) // mul rcx / inc r10
+    p = x86.op(mut out, p, 0x4d39da0f82)
+    p = x86control.rel(mut out, p, body)
+    p = x86.store(mut out, p, 2, state)
+    p = x86.store(mut out, p, 10, index)
+    x86control.rel(mut out, large, p)
+    x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, short, p)
+    return p
 }

@@ -847,6 +847,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     if !plan(src, first, last, mut homes) { return 0 }
     p = x86indexed.histogram(src, first, last, homes[32], mut out, at)
     p = x86indexed.rolling(src, first, last, homes[32], mut out, p)
+    p = x86period.recurrence(src, first, last, mut out, p)
     if homes[33] != 0 { p = x86.op(mut out, p, 0x50 + homes[33]) }
     p = x86row.exchange(homes, mut out, p, false)
     fault = 0
