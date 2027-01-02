@@ -73,6 +73,7 @@ Earlier versions of these programs favored Vela. This is what changed, with the 
 - **Numbers as text:** Rust uses the `itoa` crate, which saves 7% when it writes short lines.
 - **Streams from memory:** Rust's gzip decoder gets its pieces without a copy, which saves 2%.
 - **Byte sums over a map:** Blood no longer checks each addition for overflow, as Vela and Rust do not either. We did not measure the difference.
+- **Short messages:** Apple's zlib prepared a window of 32 KiB for messages of 200 bytes. With 512 bytes it takes about 10% less. For longer messages and for zlib-rs a smaller window did not help.
 - **Interpreters:** `bawk2` and `bjq` run a program written in their own language, so they count as tools. The stream section has a Blood program that only sums a column.
 - **Builds:** The two Rust programs built by `rustc` had no LTO. Adding it changed nothing measurable. The compression rival had no lock file, and the gzip rival used an older zlib-rs.
 
@@ -81,7 +82,6 @@ These differences favor a rival or work both ways, and we left them alone:
 - Vela checks that the lines it prints are valid UTF-8. The regex programs of the rivals do not.
 - In "print short lines" Blood collects its output, while Vela and Rust make one system call per line.
 - Rust's hand-written copy loops use a 1 MiB buffer and Vela's `fs.copy` 128 KiB. Other sizes for Rust are not measured yet.
-- For messages of a few hundred bytes zlib could use a smaller window than its default of 32 KiB. The rivals keep the default, and so does Vela.
 - The homepage regex row times an older Vela program that only accepts two expressions joined by `.*`. The rivals in that row accept any pattern. The regex section times Vela's general module on the same pattern, so quote that one.
 
 ## What the numbers cannot show
