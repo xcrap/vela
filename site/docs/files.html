@@ -153,6 +153,10 @@
 </tbody>
 </table></div>
 <p>A mapped file assumes that its bytes stay the same. See <a href="https://github.com/xcrap/vela/blob/main/docs/map.md#when-the-file-changes">when the file changes</a> before you map a file that other programs write.</p>
+<h2 id="update-files"><a href="#update-files">Update files and remove entries</a></h2>
+<p><code>fs.createPrivate(path, data)</code> creates a new file with mode 0600 before the umask. <code>fs.writeAt(path, offset, data)</code> updates an existing regular file without truncating it. Both return the number of bytes written. A write error can leave partial content.</p>
+<p><code>fs.makeFolder(path)</code> creates one directory with mode 0700 before the umask. <code>fs.rename(from, to)</code> can replace an existing entry. <code>fs.info(path)</code> returns the kind, size, modification time, device and inode of the final name. Use trusted parent paths for these calls.</p>
+<p><code>fs.folder(path, use)</code> rejects <code>..</code>, opens each directory without following links and closes it when the callback returns. Inside the callback, use <code>fs.infoAt(fd, name)</code>, <code>fs.removeAt(fd, name)</code> for a file or link, or <code>fs.removeFolderAt(fd, name)</code> for an empty directory. Each takes a single child name. A concurrent rename can change which entry a later removal finds. See the <a href="https://github.com/xcrap/vela/blob/main/docs/streams.md#updating-files-and-removing-entries">file update guide</a>.</p>
 <h2 id="filter-a-large-file"><a href="#filter-a-large-file">Filter a large file</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> fs
 <span class="keyword">import</span> scan

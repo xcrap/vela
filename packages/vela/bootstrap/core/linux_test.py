@@ -76,7 +76,7 @@ class Linux(Boundary):
         checks = []
         tags = {"u64": "1", "string": "2", "Blob": "B", "u8[]": "9", "mut u8[]": "8",
                 "u64[]": "6", "mut u64[]": "4"}
-        for module in ("linuxsys", "hostsys", "services", "sockets", "reactor", "jobs"):
+        for module in ("linuxsys", "hostsys", "services", "hosted_services", "sockets", "reactor", "jobs"):
             data = (RUNTIME / (module + ".vel")).read_text()
             for line in data.splitlines():
                 if not line.startswith("extern "):
@@ -90,7 +90,7 @@ class Linux(Boundary):
                 checks.append(f'check("linuxsys_{name}", {tag}, "{types}")')
         # The bundle supplies the callback bridge after parsing modules.
         names.update(("reactorInstall", "jobInstall", "jobInstallWord"))
-        public = r"^vc_((?:os|directory|monotonic|socket|worker|reactor|job|pool)[A-Z]\w+):"
+        public = r"^vc_((?:os|directory|file|process|monotonic|socket|worker|reactor|job|pool)[A-Z]\w+):"
         self.assertCountEqual(names, re.findall(public, self.adapters.decode(), re.M))
         for suffix, result in [("", 16777218), ("Word", 16777217)]:
             name = f"linuxsys_jobInstall{suffix}"

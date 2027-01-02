@@ -136,7 +136,15 @@ Labi_map:
 
 // Linux AT_FDCWD is -100, Darwin AT_FDCWD is -2.
 Labi_unlink:
+.ifdef VELA_HOSTED
+    cbz x2, Labi_unlink_file
+    cmp x2, #512
+    b.ne Labi_invalid
+    mov x2, #128                    // Darwin AT_REMOVEDIR
+Labi_unlink_file:
+.else
     cbnz x2, Labi_invalid
+.endif
     cmn x0, #100
     b.ne 1f
     mov x0, #-2
@@ -166,6 +174,11 @@ Labi_open:
     cmp x10, #0x900
     b.eq Labi_open_source
 .ifdef VELA_HOSTED
+    cmp x10, #0x901                // update an existing regular file
+    b.ne Labi_check_fifo
+    orr w9, w9, #1                  // O_WRONLY
+    b Labi_open_source
+Labi_check_fifo:
     cmp x10, #0x101
     b.eq Labi_open_fifo
 .endif
@@ -214,6 +227,8 @@ Labi_statat:
     ldr x9, [sp, #144]
     ldr x10, [sp, #96]
     str x10, [x9, #48]
+    ldp x10, x11, [sp, #48]        // mtime in Linux struct stat layout
+    stp x10, x11, [x9, #88]
     b Labi_stat_done
 Labi_stat:
     sub sp, sp, #160

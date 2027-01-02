@@ -87,7 +87,11 @@ fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
     if name == "linuxsys_osFileRead" { return signature(p, at, 1, "1181") }
     if name == "linuxsys_osRename" { return signature(p, at, 1, "22") }
     if name == "linuxsys_osUnlink" { return signature(p, at, 1, "2") }
-    if name == "linuxsys_directoryOpen" { return signature(p, at, 1, "121") }
+    if name == "linuxsys_directoryMake" { return signature(p, at, 1, "12") }
+    if name == "linuxsys_processEnvironment" { return signature(p, at, 16777218, "2") }
+    if name == "linuxsys_processSpawn" { return signature(p, at, 1, "84") }
+    if name == "linuxsys_fileWriteAt" { return signature(p, at, 1, "191") }
+    if name == "linuxsys_directoryRemove" || name == "linuxsys_directoryOpen" { return signature(p, at, 1, "121") }
     if name == "linuxsys_directoryClose" || name == "linuxsys_workerStop" { return signature(p, at, 0, "1") }
     if name == "linuxsys_directoryRead" || name == "linuxsys_directoryStat" ||
        name == "linuxsys_workerPoll" { return signature(p, at, 1, "18") }

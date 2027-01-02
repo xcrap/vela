@@ -1,7 +1,8 @@
-// Public: size, open, readAt
+// Public: size, open, readAt, writeAt, createPrivate, makeFolder, rename, Info, info, folder, infoAt, removeAt, removeFolderAt
 // The size of a file and reads at any position. Whole files belong to the
 // built-in readBlob, readFile, writeBlob and writeFile.
 import linuxsys
+import scan
 
 fn fileError(path: string, code: u64) -> string {
     n = 0 - code
@@ -76,4 +77,131 @@ fn readAt(file: u64, offset: u64, mut buffer: u8[]) -> Result<u64> {
         found = found + more
     }
     return success(found)
+}
+
+// A snapshot of a name itself, including links. Times are seconds and
+// nanoseconds since the Unix epoch. Device and inode identify the entry.
+struct Info {
+    kind: Kind
+    size: u64
+    modified: i64
+    nanoseconds: u64
+    device: u64
+    inode: u64
+}
+
+fn fileStatus(path: string, code: u64) -> Result<u64> {
+    if code == 0 { return success(0) }
+    if code == 0 - 17 { return failure(path + ": File exists") }
+    if code == 0 - 39 { return failure(path + ": Directory not empty") }
+    return failure(streamError(path, code))
+}
+
+fn makeFolder(path: string) -> Result<u64> {
+    return fileStatus(path, directoryMake(0 - 100, path))
+}
+
+fn rename(oldPath: string, newPath: string) -> Result<u64> {
+    return fileStatus(oldPath + " -> " + newPath, linuxsys.osRename(oldPath, newPath))
+}
+
+fn fileInfo(parent: u64, name: string) -> Result<Info> {
+    data = bytes(128)
+    code = directoryEntry(parent, name, mut data)
+    if code != 0 { return failure(streamError(name, code)) }
+    kind = Kind.Other
+    if (data[17] & 240) == 128 { kind = Kind.File }
+    if (data[17] & 240) == 64 { kind = Kind.Directory }
+    return success(Info(kind, scan.little64(data, 48), i64(scan.little64(data, 88)),
+                        scan.little64(data, 96), scan.little64(data, 0), scan.little64(data, 8)))
+}
+
+fn info(path: string) -> Result<Info> { return fileInfo(0 - 100, path) }
+
+// Resolve each directory through the previous descriptor. No component
+// can redirect a later lookup through a symbolic link. Never accept "..".
+fn folder(path: string, use: scoped fn(u64) -> Result<u64>) -> Result<u64> {
+    if path == "" { return failure("expected a folder path") }
+    root = "."
+    if path[0] == '/' { root = "/" }
+    fd = directoryOpen(0 - 100, root, 1)
+    if fd > 0x7fffffff { return failure(streamError(path, fd)) }
+    start = 0
+    for i in 0..path.len + 1 {
+        if i == path.len || path[i] == '/' {
+            part = slice(path, start, i)
+            start = i + 1
+            if !part.ok || part.value == ".." {
+                directoryClose(fd)
+                return failure("expected a folder path without ..")
+            }
+            if part.value == "" || part.value == "." { continue }
+            next = directoryOpen(fd, part.value, 1)
+            directoryClose(fd)
+            if next > 0x7fffffff { return failure(streamError(path, next)) }
+            fd = next
+        }
+    }
+    result = use(fd)
+    directoryClose(fd)
+    return result
+}
+
+fn fileChild(parent: u64, name: string) -> bool {
+    return parent <= 0x7fffffff && name != "" && name != "." && name != ".." && !contains(name, "/")
+}
+
+fn infoAt(parent: u64, name: string) -> Result<Info> {
+    if !fileChild(parent, name) { return failure("expected a folder and one name") }
+    return fileInfo(parent, name)
+}
+
+// Remove just this entry. A link is unlinked, never traversed. A directory
+// must be empty and requires a separate, explicit operation.
+fn removeAt(parent: u64, name: string) -> Result<u64> {
+    if !fileChild(parent, name) { return failure("expected a folder and one name") }
+    return fileStatus(name, directoryRemove(parent, name, 0))
+}
+
+fn removeFolderAt(parent: u64, name: string) -> Result<u64> {
+    if !fileChild(parent, name) { return failure("expected a folder and one name") }
+    return fileStatus(name, directoryRemove(parent, name, 1))
+}
+
+fn fileWriteAll(path: string, fd: u64, offset: u64, data: u8[]) -> Result<u64> {
+    sent = 0
+    while sent < data.len {
+        count = fileWriteAt(fd, view(data, sent, data.len - sent), offset + sent)
+        if count == 0 - 4 { continue }
+        if count == 0 || count > data.len - sent { return failure(streamError(path, count)) }
+        sent = sent + count
+    }
+    return success(sent)
+}
+
+// Update a regular file. Do not truncate it, create it or follow a final link.
+fn writeAt(path: string, offset: u64, data: u8[]) -> Result<u64> {
+    if offset > 0x7fffffffffffffff - data.len { return failure("writeAt: invalid range") }
+    fd = directoryOpen(0 - 100, path, 4)
+    if fd > 0x7fffffff { return failure(streamError(path, fd)) }
+    status = bytes(128)
+    code = directoryStat(fd, mut status)
+    if code != 0 || (status[17] & 240) != 128 {
+        directoryClose(fd)
+        if code != 0 { return failure(streamError(path, code)) }
+        return failure(path + ": Not a regular file")
+    }
+    result = fileWriteAll(path, fd, offset, data)
+    directoryClose(fd)
+    return result
+}
+
+// Exclusive creation with mode 0600. A write error can leave a partial
+// file. Never unlink the path on failure, as its owner may have changed.
+fn createPrivate(path: string, data: u8[]) -> Result<u64> {
+    fd = linuxsys.osOpen(path, 3)
+    if fd > 0x7fffffff { return fileStatus(path, fd) }
+    result = fileWriteAll(path, fd, 0, data)
+    directoryClose(fd)
+    return result
 }

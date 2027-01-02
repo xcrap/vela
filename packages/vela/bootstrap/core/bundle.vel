@@ -208,6 +208,7 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module == "~managed" || module == "~format" || module == "~services" ||
               module == "~sockets" || module == "~reactor" || module == "~jobs" {
         push(mut files, runtime + part(module, 1, module.len) + ".vel")
+        if module == "~services" { push(mut files, runtime + "hosted_services.vel") }
     } else if module == "modelcheck" || module == "taskgroup" || module == "builder" || module == "scan" || module == "net" ||
               module == "regex" || module == "batch" {
         push(mut files, runtime + module + ".vel")
@@ -229,7 +230,7 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
 
 // Only ENOENT on the sibling permits a project package search. Keep
 // explicit input lists closed and never search relative to the importer.
-fn projectSource(path: string, module: string, mut origins: stringVector) -> string {
+fn projectSource(path: string, module: string, root: string, mut origins: stringVector, mut index: dict) -> string {
     sibling = readFile(path)
     if sibling.ok {
         push(mut origins, path)
@@ -239,6 +240,16 @@ fn projectSource(path: string, module: string, mut origins: stringVector) -> str
     dir = part(path, 0, filenameStart(path))
     entry = dir + "packages/" + module + "/" + module + ".vel"
     packaged = readFile(entry)
+    // Keep existing system.vel projects working. Only a genuine absence
+    // in both project locations admits the distribution's module.
+    if module == "system" && !packaged.ok && packaged.error == entry + ": No such file or directory" {
+        builtin = root + "/packages/vela/src/runtime/system.vel"
+        push(mut origins, builtin)
+        index["!system"] = 1
+        source = readFile(builtin)
+        if !source.ok { fail("cannot read " + builtin) }
+        return source.value
+    }
     if !packaged.ok { fail("cannot load module " + module + " from " + path + " or " + entry) }
     push(mut origins, entry)
     return packaged.value
@@ -345,7 +356,7 @@ fn adapter(module: string, key: string) -> bool {
         return contains(" socketReceive socketSend socketThreshold workerCount workerTake workerPoll workerStop ", " " + key + " ")
     }
     if module == "~services" {
-        return contains(" directoryOpen directoryClose directoryRead directoryStat directoryEntry directoryError monotonicClock ", " " + key + " ")
+        return contains(" directoryOpen directoryClose directoryRead directoryStat directoryEntry directoryError directoryMake directoryRemove fileWriteAt monotonicClock processEnvironment processSpawn ", " " + key + " ")
     }
     return false
 }
@@ -855,6 +866,8 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         target = index[owner + "." + key]
         // Directory services stay private to the runtime. Only fs may use them.
         if target == 0 && owner == "fs" { target = index["~services." + key] }
+        if target == 0 && owner == "system" && hasKey(index, "!system") &&
+            (key == "processEnvironment" || key == "processSpawn") { target = index["~services." + key] }
         if following == '(' && key == "sort" { enqueue(index["~services.sortStrings"], mut meta) }
         if following == '(' && key == "files" { target = fileTarget(s, spans, i, n, index) }
         if following == '(' && key == "escapeHtml" { target = index["~managed.encodeHtml"] }
@@ -1151,7 +1164,7 @@ fn main() {
             file = files[i]
             value = ""
             if userModule(module) && !hasKey(index, "/" + module) {
-                value = projectSource(file, module, mut origins)
+                value = projectSource(file, module, root, mut origins, mut index)
             } else {
                 push(mut origins, file)
                 value = readFile(file)?
@@ -1179,7 +1192,7 @@ fn main() {
             intern("~sockets", mut modules, mut index)
             intern("~reactor", mut modules, mut index)
         }
-        if module == "fs" { intern("~services", mut modules, mut index) }
+        if module == "fs" || (module == "system" && hasKey(index, "!system")) { intern("~services", mut modules, mut index) }
         if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
         if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }
         owner = owner + 1

@@ -18,6 +18,29 @@
     b _vela_darwin_syscall
 .endm
 
+// No child-side runtime after fork, including in an AppKit process.
+// posix_spawn receives the exact path, argument list and environment.
+.Slaunch:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    mov x5, x2
+    mov x4, x1
+    mov x3, #0
+    mov x2, #0
+    mov x1, x0
+    add x0, sp, #16
+    bl _posix_spawn
+    mov x1, #0
+    cbnz w0, Lspawn_error
+    ldr w0, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+Lspawn_error:
+    uxtw x0, w0
+    neg x0, x0
+    ldp x29, x30, [sp], #32
+    ret
+
 // _vela_darwin_syscall has preserved the runtime's live x1..x17 and
 // passes the internal service number in x6. Use libSystem's public ABI.
 .text
@@ -30,6 +53,10 @@ _vela_darwin_service:
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
     stp x23, x24, [sp, #48]
+    cmp x6, #34
+    b.eq Lservice_mkdir
+    cmp x6, #68
+    b.eq Lservice_pwrite
     cmp x6, #61
     b.eq Lservice_names
     cmp x6, #95
@@ -46,6 +73,16 @@ _vela_darwin_service:
     b.eq Lservice_waitpid
     mov x0, #-38                    // ENOSYS
     b Lservice_done
+
+Lservice_mkdir:
+    cmn x0, #100
+    b.ne 1f
+    mov x0, #-2                     // AT_FDCWD
+1:  bl _mkdirat
+    b Lservice_int
+Lservice_pwrite:
+    bl _pwrite
+    b Lservice_long
 
 // List a whole directory in one call, so that no DIR outlives it and the
 // next directory cannot see what is left of this one. fdopendir takes over
