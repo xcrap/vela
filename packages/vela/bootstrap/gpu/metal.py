@@ -12,6 +12,7 @@ nevertheless, in test builds that accept any device, to learn what it gets right
 """
 import atexit
 import functools
+import itertools
 import os
 from pathlib import Path
 import platform
@@ -28,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 # slowly. Apple does not document this variable, which names a folder next to
 # that one. test_shaders_have_a_cache_of_their_own notices if it stops working.
 CACHE = "DIRHELPER_USER_DIR_SUFFIX"
+STARTS = itertools.count(1)  # numbers the folders of empty_cache
 
 
 class Mac(NamedTuple):
@@ -58,7 +60,7 @@ def own_cache():
 
     Each test file is a process, so programs of two files never share one."""
     for left in caches().iterdir():
-        found = re.fullmatch(r"local\.vela\.tests\.([0-9]+)", left.name)
+        found = re.fullmatch(r"local\.vela\.tests\.([0-9]+)(\.[0-9]+)?", left.name)
         # A test that was killed could not remove its folder.
         if found and not left.is_symlink() and left.is_dir() and not running(int(found[1])):
             shutil.rmtree(left, ignore_errors=True)
@@ -70,6 +72,16 @@ def own_cache():
 
 if platform.system() == "Darwin":
     own_cache()
+
+
+def empty_cache():
+    """Settings for one start of a program that has to compile its shaders again.
+
+    A new folder is safer than an emptied one, in which the last program may
+    still store its shaders."""
+    folder = caches() / f"{os.environ[CACHE]}.{next(STARTS)}"
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    return {CACHE: folder.name}
 
 
 def trial():
