@@ -116,7 +116,9 @@ def main(arguments=None):
     parser.add_argument("--shape", action="append", choices=CASES)
     parser.add_argument("--turns", type=int, action="append", help="the longest inner loop, instead of the listed ones")
     parser.add_argument("--json", type=Path, help="a new file for every sample")
+    parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
+    measure.Turn.UNTIL = options.until
     if options.json and options.json.exists():
         parser.error(f"{options.json} exists, use a fresh path")
     if options.rounds < report.ROUNDS:
@@ -132,6 +134,11 @@ def main(arguments=None):
                     found[title] = measured(made, shape, turns, options.rounds, turn)
                     turn.close()
                     print("\n".join(summary(title, found[title])), flush=True)
+    except measure.Busy as error:
+        # Keep the cases that are done.
+        print(f"{error}, {len(found)} cases are done", file=sys.stderr)
+        if not found:
+            return 1
     except (Rejected, FileNotFoundError) as error:
         print(error, file=sys.stderr)
         return 1

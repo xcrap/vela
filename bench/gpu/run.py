@@ -159,7 +159,9 @@ def options_from(arguments):
     parser.add_argument("--repeat-above", type=float, metavar="LOAD",
                         help="also repeat the parts in which the load average was higher")
     parser.add_argument("--json", type=Path, help="a new report file, or a folder with --parts")
+    parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
+    measure.Turn.UNTIL = options.until
     # Six wins in six rounds is the smallest run that can pass the sign test.
     # Nine rounds allow one exception.
     if min(options.rounds, options.large_rounds) < 6 or options.cold < 0 or \
@@ -249,6 +251,10 @@ def measured_parts(options, built, folder, work, parts):
             if options.repeat_above is None or load <= options.repeat_above:
                 continue
             print(f"{target}: repeated, its load average reached {load:.1f}. The old one is {set_aside(target)}")
+        # Waiting for the lock and a busy machine take time as well.
+        if 1.5 * part["seconds"] > measure.Turn.left():
+            print(f"no time left for part {number}. Repeat the command to continue there")
+            return 1
         turn = measure.Turn(measure.LOCK, held=[])
         found = collect(options, built, folder, grouped(part["pieces"]), work, turn)
         write(target, found)
@@ -272,7 +278,7 @@ def main(arguments=None):
                 return plan_parts(options, built, folder, work)
             turn = None if options.check else measure.Turn(measure.LOCK, held=[])
             found = collect(options, built, folder, [(*unit, None) for unit in units(options)], work, turn)
-        except Rejected as error:
+        except (Rejected, measure.Busy) as error:
             print(error, file=sys.stderr)
             return 1
     if options.json:

@@ -136,7 +136,8 @@ def launch(program, workload, size, reps, timeout=300, readings=None):
     start = time.monotonic_ns()
     child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
-    guard = threading.Timer(timeout, child.kill)
+    late = threading.Event()
+    guard = threading.Timer(timeout, lambda: (late.set(), child.kill()))
     guard.start()
     try:
         with child.stdout:
@@ -152,6 +153,8 @@ def launch(program, workload, size, reps, timeout=300, readings=None):
         guard.cancel()
     clocks = readings.between(marks) if readings else []
     text = b"".join(lines).decode("utf-8", "replace")
+    if late.is_set():
+        raise Rejected(f"{program.name} took longer than {timeout} s")
     if child.returncode:
         tail = " / ".join(text.splitlines()[-3:])
         raise Rejected(f"{program.name} exited with {child.returncode}: {tail}")

@@ -750,6 +750,11 @@ class Commands(Workers):
                 covered.setdefault((size, kind), []).extend(range(first, first + count))
         self.assertEqual(covered, {(size, kind): list(range(6)) for size, kind in (
             (8, "complete"), (8, "warm"), (64, "complete"), (64, "warm"), (4096, "complete"))})
+        # A part that cannot end in time does not begin.
+        with mock.patch.object(measure.Turn, "left", lambda: 0):
+            code, out = self.run_main("--binaries", binaries, "--parts", plan, "--json", parts, "--until", "07:00")
+        self.assertEqual((code, list(parts.glob("*.json"))), (1, []))
+        self.assertIn("no time left for part 1. Repeat the command", out)
         self.run_main("--binaries", binaries, "--parts", plan, "--part", 1, "--json", parts)
         self.assertEqual([p.name for p in parts.glob("*.json")], ["part-01.json"])
         kept = (parts / "part-01.json").read_bytes()
@@ -829,6 +834,28 @@ class Locks(Workers):
         with turn:
             pass
         turn.close()
+
+    def test_nothing_starts_after_the_last_moment(self):
+        now = time.mktime((2027, 1, 1, 23, 50, 0, 0, 0, -1))
+        self.assertEqual([measure.moment(text, now) - now for text in ("23:55", "00:55", "23:50")], [300, 3900, 86400])
+        turn = measure.Turn(self.lock)
+        with mock.patch.object(measure.Turn, "UNTIL", time.time() + 60), turn:
+            pass
+        # Also in the middle of a series, and the lock is free afterwards.
+        with mock.patch.object(measure.Turn, "UNTIL", time.time() - 1), self.assertRaisesRegex(measure.Busy, "is over"):
+            with turn:
+                self.fail("entered")
+        with open(self.lock, "a") as other:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Waiting for the lock ends then too.
+            with mock.patch.object(measure.Turn, "UNTIL", time.time() + 0.2), self.assertRaises(measure.Busy):
+                with measure.Turn(self.lock):
+                    self.fail("entered")
+
+    def test_a_stuck_program_gives_the_lock_back(self):
+        with mock.patch.object(measure, "LONGEST", 0.3), mock.patch.dict(os.environ, {"FAKE_SLEEP": "20"}):
+            row = self.measure([self.fake("vela")], rounds=6)
+        self.assertIn("vela took longer than 0.3 s", row["rejected"])
 
     def test_a_turn_ends_after_its_budget(self):
         held = []

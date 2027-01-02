@@ -95,7 +95,7 @@ python3 -B bench/gpu/run.py --check
 python3 -B bench/gpu/run.py --domain matrix --workload product --json .build/product.json
 ```
 
-`--check` compares checksums and times nothing. Only its device programs take the lock, one at a time, because they would disturb the measurements of others. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock.
+`--check` compares checksums and times nothing. Only its device programs take the lock, one at a time, because they would disturb the measurements of others. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock. A program that runs longer than 60 seconds under the lock is killed and its size rejected. `--until 07:00` starts nothing after that time, here and in the two tools for first runs below.
 
 The full comparison is split into parts of about 90 seconds under the lock that can run at different times. Planning runs every program once in the same way as `--check` and estimates from CPU and device time, so it also compares every checksum. A size that takes longer is spread over several parts by rounds. All parts use the same binaries.
 

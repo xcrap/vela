@@ -96,7 +96,9 @@ def main(arguments=None):
     parser.add_argument("--all", action="store_true", help="also measure every other workload at its largest usual size")
     parser.add_argument("--only", action="append", metavar="NAME", help="measure only these workloads")
     parser.add_argument("--json", type=Path, help="a new file for every sample")
+    parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
+    measure.Turn.UNTIL = options.until
     if options.json and options.json.exists():
         parser.error(f"{options.json} exists, use a fresh path")
     if options.rounds < report.ROUNDS:
@@ -124,6 +126,11 @@ def main(arguments=None):
                     verdict, lines = summary(title, runs, *names, options.limit)
                     found[f"{worker} {title}"] = {**verdict, "runs": runs}
                     print("\n".join(lines), flush=True)
+    except measure.Busy as error:
+        # Keep the cases that are done.
+        print(f"{error}, {len(found)} cases are done", file=sys.stderr)
+        if not found:
+            return 1
     except (Rejected, FileNotFoundError) as error:
         print(error, file=sys.stderr)
         return 1
