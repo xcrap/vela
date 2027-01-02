@@ -845,7 +845,170 @@ class ScalarLoops(unittest.TestCase):
     asr x2, x0, #63
     add x2, x0, x2, lsr #61
 """, "\n".join(init), "\n".join(check), 1)
-                self.assertEqual(bytes.fromhex("48 29 f3 48 8d 7b 07 48 0f 49 fb") in image, not jump)
+                self.assertEqual(bytes.fromhex("48 8d 7b 07 48 29 f7 48 29 f3 48 0f 49 fb") in image, not jump)
+
+    def test_parallel_bias_uses_wrapping_sign_and_preserves_aliases(self):
+        for bits in (1, 3, 7, 8, 31, 32, 63):
+            for left, right in ((0, 1), (MASK, 2), ((1 << 63)-1, MASK), (1 << 63, 1)):
+                raw = (left - right) & MASK
+                adjusted = (raw + ((1 << bits)-1 if raw >> 63 else 0)) & MASK
+                quotient = (adjusted - ((adjusted >> 63) << 64)) >> bits
+                for rhs in (1, 2):
+                    # An alias of the temporary must be read before the bias.
+                    code = f"""
+    sub x0, x0, x{rhs}
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #{64-bits}
+    asr x20, x2, #{bits}
+"""
+                    check = []
+                    for reg, want in ((0, raw), (2, adjusted), (20, quotient & MASK)):
+                        check += load(4, want) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+                    image = self.counted(code, "\n".join(load(0, left) + load(rhs, right)),
+                                         "\n".join(check), 1)
+                    self.assertEqual(bytes.fromhex("48 29 f7 48 29 f3 48 0f 49 fb") in image,
+                                     bits <= 31 and rhs == 1)
+
+    def test_shifted_local_keeps_live_result_and_copy_entry(self):
+        for shift in ("lsr", "asr"):
+            word = (1 << 64) - 25
+            result = (word if shift == "lsr" else -25) >> 3
+            for edge, live in (("", False), ("", True), ("cbz x7, .copy", False)):
+                body = f"""
+    {edge}
+    {shift} x0, x2, #3
+.copy:
+    mov x20, x0
+    {"mov x9, x0" if live else "mov x0, x19"}
+"""
+                want = 7 if edge else result & MASK
+                check = load(4, want) + ["cmp x20, x4", "b.ne vc_trap"]
+                if live:
+                    check += ["cmp x9, x4", "b.ne vc_trap"]
+                else:
+                    check += ["cmp x0, #8", "b.ne vc_trap"]
+                init = load(2, word) + ["mov x0, #7", "mov x19, #8"]
+                image = self.counted(body, "\n".join(init), "\n".join(check), 1)
+                modrm = "fc" if shift == "asr" else "ec"
+                self.assertEqual(bytes.fromhex(f"49 89 fc 49 c1 {modrm} 03") in image,
+                                 not edge and not live)
+
+    def test_adjusted_steps_and_magnitude_preserve_loop_state(self):
+        for bits in (1, 4, 17, 31):
+            body = f"""
+    mov x0, x21
+    mov x1, x22
+    sub x0, x0, x1
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #{64-bits}
+    asr x0, x2, #{bits}
+    mov x20, x0
+    mov x0, x22
+    mov x1, x20
+    add x0, x0, x1
+    mov x22, x0
+    mov x0, x20
+    movz x1, #0
+    cmp x0, x1
+    b.ge .positive
+    mov x0, x19
+    mov x1, x20
+    neg x1, x1
+    add x0, x0, x1
+    mov x19, x0
+    b .done
+.positive:
+    mov x0, x19
+    mov x1, x20
+    add x0, x0, x1
+    mov x19, x0
+.done:
+    mov x0, x22
+    add x21, x21, #37
+"""
+            for start, target in ((0, 0), (111, MASK - 2), (MASK, 1 << 63), (1 << 63, 0)):
+                total = MASK - 17
+                pos = start
+                init = load(19, total) + load(21, target) + load(22, start)
+                for _ in range(13):
+                    diff = (target - pos) & MASK
+                    diff -= (diff >> 63) << 64
+                    adjusted = diff + ((1 << bits)-1 if diff < 0 else 0)
+                    step = (abs(diff) >> bits) * (-1 if diff < 0 else 1)
+                    pos = (pos + step) & MASK
+                    total = (total + abs(step)) & MASK
+                    target = (target + 37) & MASK
+                checks = []
+                for reg, want in ((0, pos), (1, abs(step)), (2, adjusted & MASK), (19, total),
+                                  (20, step & MASK), (21, target), (22, pos)):
+                    checks += load(4, want) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+                image = self.counted(body, "\n".join(init), "\n".join(checks), 13)
+                self.assertIn(bytes.fromhex("48 29 cf 48 29 cb 48 0f 49 fb"), image)
+                self.assertIn(bytes.fromhex("48 f7 de 49 0f 48 f4 49 01 f1"), image)
+
+    def test_direct_counter_preserves_entries_operands_and_exit_flags(self):
+        for edge in ("", "cbz x7, .save", "cbz x7, .bound", "cbz x7, .compare",
+                     "mov x2, x0", "mov x2, x1", "alias"):
+            alias = edge == "alias"
+            live = {"mov x2, x0": 3, "mov x2, x1": 4}.get(edge)
+            check = f"cmp x2, #{live}\n    b.ne vc_trap" if live else ""
+            stop = 1 if alias else 4
+            index = 0 if edge in ("cbz x7, .bound", "cbz x7, .compare") else stop
+            image = self.execute(f"""
+    mov x0, #0
+    mov x1, #0
+    mov x7, #0
+    mov x8, #4
+    mov x19, #4
+    mov x20, #4
+.Lrepeat52:
+    {edge if live else ""}
+    mov x0, x19
+    mov x1, x20
+    {edge if edge.startswith("cbz") else ""}
+    add x0, x7, #1
+.save:
+    mov x7, x0
+.bound:
+    mov x1, x{7 if alias else 8}
+.compare:
+    cmp x0, x1
+    b.lo .Lrepeat52
+    b.ne vc_trap
+    b.lo vc_trap
+    cmp x0, #{stop}
+    b.ne vc_trap
+    cmp x1, #{stop}
+    b.ne vc_trap
+    cmp x7, #{index}
+    b.ne vc_trap
+    {check}
+    mov x0, #0
+""")
+            self.assertEqual(bytes.fromhex("49 83 c2 01 4d 39") in image, not edge)
+
+        image = self.execute("""
+    mov x7, #0
+    mov x8, #300
+.Lrepeat53:
+    mov x0, x7
+    mov x1, x8
+    add x0, x7, #128
+    mov x7, x0
+    mov x1, x8
+    cmp x0, x1
+    b.lt .Lrepeat53
+    b.le vc_trap
+    b.lo vc_trap
+    cmp x0, #384
+    b.ne vc_trap
+    cmp x7, #384
+    b.ne vc_trap
+    cmp x1, #300
+    b.ne vc_trap
+    mov x0, #0
+""")
+        self.assertIn(bytes.fromhex("49 81 c2 80 00 00 00 4d 39 da 0f 8c"), image)
 
     def test_bias_follows_conditional_negation(self):
         for val in [-5, 5]:
