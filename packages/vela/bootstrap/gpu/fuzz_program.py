@@ -75,6 +75,7 @@ class Generator:
     updates = 0  # how many kernels combine values with elements that iterations share
     turning = 0  # how many loops and functions run inner loops whose length only the data decides
     wrapping = 0  # how many blocks compare a sum, difference or product that may have wrapped
+    limits = 0  # how many values meet a constant near a power of two, on one side of any operator
     whole = False  # only integers, many of them close to what 32 bits can hold
     reads = False
 
@@ -323,9 +324,131 @@ class Generator:
         body.insert(self.random.randint(first, len(body)), statement)
 
     def value(self, t, depth=3):
+        if self.limits and self.loops and self.chance(self.limits):
+            return self.crossing(t)
         # A short expression hides nothing that goes wrong in it.
         self.budget = self.random.choice((1, 1, 2, 3) if self.simple else (1, 2, 14, 14))
         return self.expr(t, depth)
+
+    def near(self, t):
+        """A constant where a type or a conversion to f32 reaches its limit.
+        Metal's optimizer sees it, unlike the same number in an array."""
+        r = self.random
+        if t == "f32":
+            return const(t, r.choice((0, 0x80000000)) | r.choice((0x4B7FFFFF, 0x4B800000, 0x4EFFFFFF, 0x4F000000, 0x4F7FFFFF, 0x4F800000, 0x5A000000, 0x5F000000, 0x3DCCCCCD, 0x3EAAAAAB)))
+        powers = [k for k in (24, 31, 32, 32, 32, 53, 63, 64) if k <= {"u32": 32, "i64": 63}.get(t, 64)]
+        value = 2**r.choice(powers) + r.choice((-1, -1, -2, -3, -r.randint(4, 300), -r.randint(4, 300), -2**r.randint(8, 22), 0, 1, r.randint(2, 300)))
+        value = min(value, 2**{"u32": 32, "i64": 63}.get(t, 64) - 1)
+        return const(t, -value if t == "i64" and self.chance(0.4) else value)
+
+    def moving(self, t):
+        """Something else in every thread, often of a size that the compiler
+        knows. Most of it needs no check, so nothing keeps the compiler from
+        calculating with the constant beside it."""
+        r = self.random
+        u = lambda n: const("u64", n)
+        i = r.choice(self.loops)
+        value = r.choice((i, i, binary("&", i, u(255)), binary("&", i, u(255)), binary("+", binary("&", i, u(r.choice((15, 255, 4095)))), u(1)),
+                          binary("%", i, u(r.choice((3, 10, 1000)))), binary(">>", i, u(r.randint(1, 9))), binary("*", i, u(r.choice((3, 65537, 2654435761))))))
+        if self.chance(0.2):
+            value = self.leaf("u64")
+        if t == "u64":
+            return ["inv", t, value] if self.chance(0.1) else value
+        if t == "u32":
+            value = ["cast", t, binary("&", value, u(2**32 - 1))]
+            return ["inv", t, value] if self.chance(0.2) else value
+        if t == "i64":
+            value = ["cast", t, binary("&", value, u(2**63 - 1))]
+            return binary("-", value, const(t, r.choice((3, 128, 30000)))) if self.chance(0.4) else value
+        return binary("+", ["cast", t, value], const(t, r.choice((0x3F800000, 0x3F000000))))
+
+    def crossing(self, t):
+        """A constant at a limit on one side of an operator and a moving value
+        on the other, sometimes with a second one around it."""
+        r = self.random
+        if t == "bool":
+            kind = r.choice(self.types)
+            sides = [self.crossing(kind) if self.chance(0.3) else self.moving(kind), self.near(kind)]
+            return ["cmp", t, r.choice(("<", "<=", ">", ">=", "==", "!=")), *r.sample(sides, 2)]
+        if t == "f32":
+            pick, x = r.random(), self.moving(t)
+            if pick < 0.3:
+                # The constant meets the integer, and then comes the rounding.
+                kind = r.choice(("u64", "u32", "i64"))
+                made = self.crossing(kind)
+                return ["cast", t, ["cast", "u64", made] if kind == "u32" else made]
+            return binary(r.choice("+-*/"), *r.sample((x, self.near(t)), 2))
+        if t == "u64" and self.chance(0.3):
+            return ["cast", t, self.crossing("u32")]
+        x, c, op = self.moving(t), self.near(t), r.choice(("/", "/", "/", "%", "%", "%", "+", "-", "*", "&", "|", "^", "<<", ">>"))
+        if self.chance(0.2):
+            x = binary(r.choice("+-*&|^"), x, self.near(t))
+        elif self.chance(0.15):
+            # Close to the limit without being a constant.
+            c = binary(r.choice("-^"), c, self.moving(t))
+        if op in ("<<", ">>"):
+            made = ["bin", t, op, *r.choice(((c, binary("&", r.choice(self.loops), const("u64", 127))), (x, const("u64", r.choice((1, 8, 24, 31, 32, 33, 53, 63))))))]
+        else:
+            left, right = (c, x) if self.chance(0.6) else (x, c)
+            if op in "/%" and self.danger and self.chance(0.3):
+                # The divisor is a quotient or a rest itself. Nobody makes
+                # sure that either of them is not zero.
+                return binary(op, left, binary(r.choice("/%"), r.choice((left, right)), self.moving(t)))
+            made = binary(op, left, binary("|", right, const(t, 1)) if op in "/%" else right)
+        if self.chance(0.25):
+            other = self.near(t)
+            made = binary(r.choice("+-*&|^/%"), made, binary("|", other, const(t, 1)))
+        return made
+
+    def folded(self, array, name, t, alone=False):
+        """Store an integer, or combine it with what the element already holds."""
+        kind, value = ELEMENT[array["element"]], var(t, name)
+        index = self.own(array, (array.get("offsets") or [0])[0])
+        if t != "u64":
+            value = ["cast", "u64", value]
+        if array["element"] != "u64":
+            value = binary("&", value, const("u64", {"u8": 255, "f32": 2**23 - 1}.get(array["element"], 2**32 - 1)))
+        if array["element"] in ("u32", "f32"):
+            value = ["cast", kind, value]
+        if not alone and array["element"] != "f32":
+            value = binary("^", ["load", kind, array["name"], index], value)
+        return ["store", array["name"], index, value]
+
+    def told(self):
+        """Calculate where a condition has just told the compiler the value of
+        a length, a number from outside the loop or the loop variable."""
+        r = self.random
+        t, total, test = r.choice(("u64", "u64", "u32", "u32", "i64")), self.name("g"), None
+        full = [a for a in self.arrays if a["length"] in ("n", None) and a["element"] != "string"]
+        for _ in range(r.choice((1, 1, 2, 3))):
+            pick, known = r.random(), const("u64", r.choice(SIZES[6:] + LARGE))
+            if pick < 0.5 and full:
+                side = ["len", "u64", r.choice(full)["name"]]
+            elif pick < 0.7:
+                side = var("u64", "n")
+            elif pick < 0.85:
+                side, known = var("u64", r.choice(("m", "w"))), const("u64", r.randint(0, 5))
+            else:
+                side, known = r.choice(self.loops), const("u64", r.choice((0, 1, 5, 64, 255, 300)))
+            one = ["cmp", "bool", "==", *r.sample((side, known), 2)]
+            if self.chance(0.2):
+                one = ["and", "bool", ["cmp", "bool", "<=", side, known], ["cmp", "bool", ">=", side, known]]
+            test = ["and", "bool", test, one] if test else one
+        if self.chance(0.5):
+            # Every length at once, because the shader may rely on any of them.
+            test, size = None, const("u64", r.choice(SIZES[6:] + LARGE))
+            for array in self.arrays:
+                if array["length"] in ("n", "5", None):
+                    one = ["cmp", "bool", "==", ["len", "u64", array["name"]], const("u64", 5) if array["length"] == "5" else size]
+                    test = ["and", "bool", test, one] if test else one
+            test = test or ["cmp", "bool", "==", var("u64", "n"), size]
+        def value():
+            if self.chance(0.4):
+                return self.crossing(t)
+            # What the shader hides from the compiler, see semantics.md.
+            return binary(r.choice("/%"), const(t, 2**32 - r.randint(1, 24)), binary("|", self.moving(t), const(t, 1)))
+        made = ["if", test, [["set", total, value()]], [["set", total, value()]] if self.chance(0.3) else []]
+        return ["let", total, self.constant(t)], [made], total, t
 
     def stored(self, array, depth=3):
         value = self.value(ELEMENT[array["element"]], depth)
@@ -344,6 +467,11 @@ class Generator:
         self.writes = writes
         mark = len(self.scope)
         body = []
+        if self.limits and self.loops and writes and self.chance(0.4):
+            # Nothing else, because a second calculation of the same kind can
+            # keep the compiler from using what it knows about the first.
+            start, made, total, t = self.told()
+            return [start, *made, *(self.folded(array, total, t, True) for array in writes)]
         for _ in range(r.randint(0, 0 if self.simple else 2)):
             body.append(self.local())
         if inner and depth < 2 and self.chance(0.05 if self.simple else 0.3):
@@ -354,6 +482,13 @@ class Generator:
                 start, made, total, t = found
                 body += [start, *made]
                 self.scope.append((total, t, "local"))
+        shown = []
+        for _ in range(3 if self.limits and self.loops and writes else 0):
+            if self.chance(self.limits):
+                start, made, total, t = self.told()
+                body += [start, *made]
+                self.scope.append((total, t, "local"))
+                shown.append((total, t))
         if self.whole and self.loops and self.chance(0.6):
             found = self.guarded()
             if found:
@@ -396,6 +531,8 @@ class Generator:
             body.append(store)
             if self.chance(0.1):
                 body.append(["store", array["name"], self.own(array), self.stored(array, 2)])
+        # Without this, hardly any of them would reach an array.
+        body += [self.folded(r.choice(writes), total, t) for total, t in shown]
         if self.chance(0.08):
             self.insert(body, ["if", self.value("bool", 2), [["continue"]], []])
         del self.scope[mark:]
