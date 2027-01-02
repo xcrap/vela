@@ -1,5 +1,6 @@
 // Turns one call from the program into Metal commands.
 #import "bridge.h"
+#include <stdlib.h>
 
 size_t vela_gpu_gather(uint64_t index, const uint64_t *args, uint64_t *words,
                        struct vela_gpu_array *arrays, size_t limit) {
@@ -44,8 +45,16 @@ volatile uint32_t *vela_gpu_fault_word(void) { return fault_buffer().contents; }
 // faster in a product of 128 by 128. If the threads differ in their work, the
 // last large group keeps one core busy while the others wait. A Mandelbrot of
 // 512 by 512 took 1.4 times as long with 1,024 threads as with 256.
+static NSUInteger largest_group(void) {
+#ifdef VELA_GPU_TEST
+    const char *wanted = getenv("VELA_GPU_GROUP"); // for thresholds.py
+    if (wanted) return strtoul(wanted, NULL, 10);
+#endif
+    return 256;
+}
+
 static MTLSize group(id<MTLComputePipelineState> pipeline, uint64_t dims, MTLSize grid) {
-    NSUInteger most = MIN(pipeline.maxTotalThreadsPerThreadgroup, 256);
+    NSUInteger most = MIN(pipeline.maxTotalThreadsPerThreadgroup, largest_group());
     NSUInteger width = dims == 2 ? pipeline.threadExecutionWidth : most;
     return MTLSizeMake(MIN(width, grid.width), MIN(most / width, grid.height), 1);
 }

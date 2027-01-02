@@ -1,7 +1,11 @@
 // Loops of several kinds for thresholds.py, each timed a few times in one
 // process.
 //
-//     thresholds KIND SIZE STEPS REPS
+//     thresholds KIND SIZE STEPS REPS REST
+//
+// The first run of a loop waits for its shader and belongs to the setup. Then
+// the program leaves the GPU alone for REST milliseconds, so that the next run
+// meets the clock of an idle device and the others that of a busy one.
 import linuxsys
 
 fn nanos() -> u64 {
@@ -69,57 +73,131 @@ fn hash(mut x: u32[], mut v: u32[], steps: u64) {
     }
 }
 
+fn series(a: f32[], b: f32[], mut out: f32[]) {
+    for i in 0..out.len {
+        t = b[i]
+        for k in 0..32 { t = t * f32(0.5) + a[i] }
+        out[i] = t
+    }
+}
+
+// The three counters of a pixel, as in a histogram of an image.
+fn count(a: u32[], mut bins: u32[]) {
+    for p in a {
+        r = u64(p & u32(255))
+        g = u64((p >> 8) & u32(255)) + 256
+        b = u64((p >> 16) & u32(255)) + 512
+        bins[r] = bins[r] + u32(1)
+        bins[g] = bins[g] + u32(1)
+        bins[b] = bins[b] + u32(1)
+    }
+}
+
+// Two dimensions, with the same work for each thread.
+fn turn(a: u32[], side: u64, mut out: u32[]) {
+    for row in 0..side {
+        for col in 0..side { out[row * side + col] = a[col * side + row] }
+    }
+}
+
+// A Mandelbrot set, where the work of the threads differs a lot.
+fn dust(side: u64, scale: f32, mut out: u32[]) {
+    for y in 0..side {
+        for x in 0..side {
+            cx = f32(f64(x)) * scale - f32(2.0)
+            cy = f32(f64(y)) * scale - f32(1.5)
+            zx = f32(0.0)
+            zy = f32(0.0)
+            steps = 256
+            for n in 0..256 {
+                xx = zx * zx
+                yy = zy * zy
+                if xx + yy > f32(4.0) {
+                    steps = n
+                    break
+                }
+                zy = f32(2.0) * zx * zy + cy
+                zx = xx - yy + cx
+            }
+            out[y * side + x] = u32(steps)
+        }
+    }
+}
+
 fn number(s: string) -> u64 {
     n = 0
     for c in s { n = n * 10 + (c - '0') }
     return n
 }
 
-fn floatLoops(kind: string, n: u64, steps: u64, reps: u64) {
+fn wait(milliseconds: u64) {
+    now = nanos()
+    end = now + milliseconds * 1000000
+    while now < end { now = nanos() }
+}
+
+fn report(run: u64, start: u64) {
+    spent = text(nanos() - start)
+    if run == 0 { print("setup " + spent) } else { print("sample " + spent) }
+}
+
+fn floatLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
     a = f32s(n)
     b = f32s(n)
     out = f32s(n)
     // The first loop that is offered waits for the device to get ready.
-    first = nanos()
+    start = nanos()
     for i in 0..n {
         a[i] = f32(f64(i % 1000)) * f32(0.25) + f32(1.0)
         b[i] = f32(f64(i % 77)) + f32(0.5)
     }
-    print("setup " + text(nanos() - first))
-    for r in 0..reps {
-        start = nanos()
+    for r in 0..reps + 1 {
+        if r == 1 { wait(rest) }
+        if r > 0 { start = nanos() }
         if kind == "add" { add(a, b, mut out) }
         if kind == "roots" { roots(a, b, mut out) }
+        if kind == "series" { series(a, b, mut out) }
         if kind == "walk" { walk(mut a, mut b, steps) }
-        print("sample " + text(nanos() - start))
+        report(r, start)
     }
     sum = 0.0
     for i in 0..n { sum = sum + f64(out[i]) + f64(a[i]) }
     print(sum)
 }
 
-fn wordLoops(kind: string, n: u64, steps: u64, reps: u64) {
+fn wordLoops(kind: string, n: u64, steps: u64, reps: u64, rest: u64) {
     a = u32s(n)
     b = u32s(n)
     out = u32s(n)
+    bins = u32s(768)
+    side = 0
+    while (side + 1) * (side + 1) <= n { side = side + 1 }
+    scale = f32(3.0 / f64(side))
     // The first loop that is offered waits for the device to get ready.
-    first = nanos()
+    start = nanos()
     for i in 0..n {
         a[i] = u32((i * 2654435761 >> 7) & 4294967295)
         b[i] = u32((i * 40503 >> 3) & 4294967295)
     }
-    print("setup " + text(nanos() - first))
-    for r in 0..reps {
-        start = nanos()
+    if kind == "one" {
+        for i in 0..n { a[i] = u32(9408399) }
+    }
+    for r in 0..reps + 1 {
+        if r == 1 { wait(rest) }
+        if r > 0 { start = nanos() }
         if kind == "blend" { blend(a, b, mut out) }
         if kind == "mix" { mix(a, b, mut out) }
         if kind == "lookup" { lookup(a, b, mut out) }
         if kind == "divide" { divide(a, b, mut out) }
         if kind == "hash" { hash(mut a, mut b, steps) }
-        print("sample " + text(nanos() - start))
+        if kind == "one" || kind == "many" { count(a, mut bins) }
+        if kind == "turn" { turn(a, side, mut out) }
+        if kind == "dust" { dust(side, scale, mut out) }
+        report(r, start)
     }
     sum = 0
     for i in 0..n { sum = sum + u64(out[i]) + u64(a[i]) }
+    for i in 0..768 { sum = sum + u64(bins[i]) * i }
     print(sum)
 }
 
@@ -128,5 +206,10 @@ fn main() {
     n = number(arg(2))
     steps = number(arg(3))
     reps = number(arg(4))
-    if kind == "add" || kind == "roots" || kind == "walk" { floatLoops(kind, n, steps, reps) } else { wordLoops(kind, n, steps, reps) }
+    rest = number(arg(5))
+    if kind == "add" || kind == "roots" || kind == "series" || kind == "walk" {
+        floatLoops(kind, n, steps, reps, rest)
+    } else {
+        wordLoops(kind, n, steps, reps, rest)
+    }
 }
