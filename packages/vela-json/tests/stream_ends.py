@@ -101,8 +101,10 @@ class StreamEnds(unittest.TestCase):
         for size in (*range(1, 70), 100, *range(SHORT - 3, SHORT + 4), 300, *range(COPY - 4, COPY + 5), 700, 2200):
             docs += [b"1" * size, b"-" + b"9" * size, b"0." + b"3" * size, b"0." + b"0" * size + b"1", b"1" * size + b".5", b"7" * size + b"e-5", b"1." + b"2" * size + b"E+10",
                      b'"' + b"x" * size + b'"', b'"' + b"\\n" * size + b'"', b'"' + b"x" * size + b'\\u00e9"', b'"' + "é".encode() * size + b'"', b" " * size + b"true", b"null" + b" " * size]
-        # And the same with something behind the value.
-        docs += [doc + end for doc in docs for end in (b",", b" 1", b"\0")]
+        # And the same behind a space, or with something behind the value. Many
+        # tokens there keep the kernel from making a copy first.
+        docs += [b" " + doc for doc in docs]
+        docs += [doc + end for doc in docs for end in (b",", b" 1", b"\0", b" 1" * 60)]
         self.verdicts(docs)
 
     def test_cut_scalars(self):
@@ -122,7 +124,8 @@ class StreamEnds(unittest.TestCase):
     def test_scalars_and_more_text(self):
         """A scalar may go on in the next window, or has ended already."""
         docs = [front + value + end for value in VALUES for front in (b"", b" " * 200) for end in (b"", b" ", b" " * 200, b"1", b",", b'"')]
-        docs += [b'"' + b"\\n" * size + end for size in (5, 100, 150, 400) for end in (b"", b'"', b'" ', b'" 1', b"\\")]
+        docs += [front + b'"' + b"\\n" * size + end for front in (b"", b" ") for size in (5, 100, 150, 400) for end in (b"", b'"', b'" ', b'" 1', b"\\", b'"' + b" " * 200, b'"' + b" 1" * 90)]
+        docs += [front + value + b" 1" * 300 for front in (b"", b" ") for value in VALUES]
         self.assertEqual(set(self.compare(docs, more=1)), {0, 3})
 
     def test_scalars_and_full_columns(self):
@@ -282,6 +285,14 @@ class StreamEnds(unittest.TestCase):
         longer one before. Put characters, good and bad, at every place. A
         count of checked bytes that ends inside a character is refused."""
         calls = []
+        # One to four bytes, where the copy takes the first, middle and last.
+        # A count may not go beyond the first bad byte: that is a promise of
+        # the caller, and the kernel does not look at it again.
+        for byte in range(256):
+            one = bytes([byte])
+            for doc in (one, b'"' + one, one + b"1", b'"' + one + b'"', b"1" + one + b" ", b'"' + one + b'\x80"', b'"\xc3' + one + b'"', b'"a' + one + b'"', b'"' + one + b'a"'):
+                good = next(n for n in range(len(doc), -1, -1) if doc[:n].decode(errors="ignore").encode() == doc[:n] and b"\0" not in doc[:n])
+                calls += [(doc, [0] * 16 + [checked], COLUMNS[0], None if checked else int(good == len(doc) and events(doc) != "0")) for checked in range(good + 1)]
         for size in (*range(5, 70), 127, 128, 129, *range(SHORT - 2, SHORT + 3), 190):
             whole = b'["' + b"x" * (size - 4) + b'"]'
             for part in (b"\xff", b"\x80", b"\xc3", b"\xe4\xba", b"\xed\xa0\x80", b"\0", *(c.encode() for c in "é京🌊")):
@@ -293,6 +304,19 @@ class StreamEnds(unittest.TestCase):
                     if good:
                         calls += [(doc, [0] * 16 + [at + some], COLUMNS[0], int(inside and some == len(part))) for some in range(1, len(part) + 1)]
         calls += [(b"\0" * n + doc, [0] * 17, COLUMNS[0], 0) for n in (1, 2, 200) for doc in (b"", b"1", b"[1]", b"[" + b"1," * 100 + b"1]")]
+        self.calls((("streamBytes", 17),), calls)
+
+    def test_windows_cut_anywhere(self):
+        """A window that more text follows may end inside a character. Then
+        the count of checked bytes ends in front of it."""
+        calls = []
+        for size in (SHORT - 20, 260, 700):
+            whole = b'["' + b"x" * size + "é京🌊z🌊".encode() + b'",12,"' + "京é".encode() + b'"]'
+            for bad in b"", b"\x80", b"\xe4\xba", b"\xf0\x9f\x8c", b"\0":
+                for at in {0, 1, 3, 6, 10} if bad else {0}:
+                    doc = whole[:size + 2 + at] + bad + whole[size + 2 + at:]
+                    for end in range(size, len(doc) + 1):
+                        calls += [(doc[:end], [0] * 14 + [1, 0, checked], columns, None) for checked in (0, 1, size) for columns in (COLUMNS[0], COLUMNS[2])]
         self.calls((("streamBytes", 17),), calls)
 
 
