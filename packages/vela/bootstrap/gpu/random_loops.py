@@ -2,7 +2,7 @@
 
     addresses   indices that subtract, and signed numbers that a power of two divides
     shared      iterations that change the same element, or nearly do it in one step
-    quotients   indices that divide by an argument or a length, which may be zero
+    quotients   indices that divide by an argument or a length, which may be zero, and stops after a store
 
 Each loop is a function. Those of one family take the same arguments. A program
 of the first two families runs all its loops in a row, and each starts from the
@@ -81,13 +81,25 @@ def store(r, test):
     return ["for y in 0..r - 12 {", f"for c in 0..{columns} {{", test("c"), *body, "}", "}"]
 
 
+def behind(r, test):
+    """Rows of bytes that the checked version stored 4 GiB too far without ^ zero: the counter is
+    subtracted in the middle of the sum, and a row is as long as an argument says."""
+    columns = r.choice(("3", "5", "u64(k)"))
+    terms = r.choice(([" + 50", " + (m - u64(k))", f" + {columns}"], [" + 3", " + u64(j)", " + u64(k)"]))
+    terms.insert(r.choice((1, 1, 3)), " - c")
+    at = "y * W" + "".join(terms)
+    body = [f"at = {at}", "z[at] = y & 255"] if r.random() < 0.6 else [f"z[{at}] = y & 255"]
+    outside = r.random() < 0.4
+    return ["for y in 0..r - 12 {", test("y") if outside else "", f"for c in 0..{columns} {{", "" if outside else test("c"), *body, "}", "}"]
+
+
 def address(r, real):
     """A loop that loads, stores or updates at a place that subtracts. With real it tests an f32, which
     leaves it only the checked version. Returns its kind and its lines."""
     def test(i): return f"if f[{i}] > f32(9.0) {{ continue }}" if real else ""
     kind = r.choice(("load", "load", "load", "store", "store", "update"))
     if kind == "store":
-        return kind, store(r, test)
+        return kind, r.choice((store, store, behind))(r, test)
     turns = r.choice(("w[i] % 6", "6", "u64(a[i] & u32(7))", "(w[i] - w[i + 1]) % 6", "u64(j)", "x[i] & 3"))
     base = "base = " + r.choice(("i + 64", "w[i] % 4000 + 8", "i * 3 / 4 + u64(k)", "n / 3 + x[i]"))
     own = r.random() < 0.4
@@ -210,8 +222,23 @@ def divided(r, names, depth=0):
     return f"({e})"
 
 
+def late(r):
+    """A loop that may have to stop after it changed its own element. Running such an iteration
+    again would change the element back, and then nothing stops it."""
+    change = f"out[i] = out[i] ^ u32({r.choice(('i * 7', 'w[i] & 255', 'i + k', 'w[i] % (n + 1)'))} & 4095)"
+    at = f"u64(out[i]) {r.choice(('+ k', '/ n', '+ i % 9', '* 2', '+ m', '% n', ''))}"
+    item = f"s = s * 31 + {r.choice((f'u64(a[{at}])', f'x[{at}]'))}"
+    form = r.random()
+    if form < 0.4: lines = [f"if {r.choice(('w[i] & 1 == 0', 'i % 3 != 1', 'n > 0'))} {{", change, "}", item]
+    elif form < 0.7: lines = [f"for c in 0..{r.choice(('1', '3', '(k & 7) + 1'))} {{", change.replace("i * 7", "i * 7 + c"), "}", item]
+    else: lines = [f"for c in 0..{r.choice(('3', '5'))} {{", change, item, "}"]
+    return "late", ["for i in 0..out.len {", "s = i", *lines, r.choice(("z[i] = s & 255", "out[i] = out[i] + u32(s & 7)")), "}"]
+
+
 def quotient(r, real):
     """A loop that loads at such indices, also under conditions and in inner loops."""
+    if r.random() < 0.3:
+        return late(r)
     names, lines = [], [f"p = {r.choice(('n', 'n', 'm', 'n / m', 'n + 1', 'n + k', 'i / n', 'x.len', 'n * 2', 'i % n', 'n - 1'))}", "s = i"]
     if r.random() < 0.15: lines.append(f"p = p {r.choice('+*-')} {r.choice(('1', 'k', '9223372036854775808'))}")
     if r.random() < 0.5:
@@ -271,7 +298,7 @@ def program(family, loops, sizes):
     text += f'    show("start", {passed})\n    for turn in 0..3 {{\n'
     for name, _, _ in loops:
         text += f"        {name}({family.call})\n        show(\"{name}\", {passed})\n"
-    text += f"        for i in 0..n {{ f[i] = f32FromBits(u32({SMALL})) }}\n        if turn == 1 {{ f[n / 3] = f32FromBits(u32(1)) }}\n    }}\n}}\nfn main() {{\n"
+    text += f"        for i in 0..n {{ f[i] = f32FromBits(u32({SMALL})) }}\n        if turn == 1 {{\n            f[n / m / 2] = f32FromBits(u32(1))\n            f[n / 3] = f32FromBits(u32(1))\n        }}\n    }}\n}}\nfn main() {{\n"
     return text + "".join(f"    run({n}, {m})\n" for n, m in sizes) + "}\n"
 
 

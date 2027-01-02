@@ -19,7 +19,8 @@ of the planner. The short run has to fail then:
     the addition for negative numbers in vela_shift_divide, see prelude.vel
     the sign in vela_shift_remainder
     ^ zero around the indices of the quick version, see values.vel
-    ^ zero around the loads of the checked version, see expressions.vel
+    ^ zero around the loads or the stores of the checked version, see position in expressions.vel
+    vela_report for a fault after a store of the quick version, see test in quick.vel: return false instead
     the test for another store in an update, see updates.vel
     the test that the index of an update does not change in between
     the carry of a 64-bit update in scatter.vel
@@ -133,7 +134,7 @@ def quotients(seed, count, each):
             edges = [job for pair in pool.map(shortest, starts) for job in pair]
             results = pool.map(lambda job: (job, run(cpu, *job)[0], run(gpu, *job, **DEVICE)), edges + jobs)
             for job, want, (got, trace) in results:
-                stats["quotient"] += bool(reached(trace))
+                stats[loops[job[0]][1]] += bool(reached(trace))
                 stats["stopped"] += want[0] == 70
                 if got != want:
                     found.append(f"seed {seed}, arguments {job}: {want} on the CPU, {got} with the device\n"
@@ -162,13 +163,13 @@ class RandomLoops(unittest.TestCase):
             self.assertGreaterEqual(stats[kind], number, dict(stats))
 
     def test_addresses(self):
-        self.check_family("addresses", 1, 20, {"load": 9, "store": 6, "update": 5, "repeated on the CPU": 20})
+        self.check_family("addresses", 1, 20, {"load": 9, "store": 9, "update": 2, "repeated on the CPU": 22})
 
     def test_shared_elements(self):
         self.check_family("shared", 4, 60, {"update": 14, "repeated on the CPU": 15})
 
     def test_quotients(self):
-        self.check_family("quotients", 1, 12, {"quotient": 75, "stopped": 45, "at the edge": 36})
+        self.check_family("quotients", 1, 12, {"quotient": 34, "late": 12, "stopped": 27, "at the edge": 22})
 
 
 def main():

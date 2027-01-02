@@ -97,7 +97,7 @@ Both versions take from one budget, and a thread that starts over keeps only wha
 
 `quick_test.py` has a test for each fact that removes its code from the Metal source and fails unless the result is then wrong. It also compares random loops with the checked version and with the CPU.
 
-`random_loops_test.py` runs many small random loops through the whole compiler, all close to an earlier mistake: indices that subtract, signed divisions, elements that iterations share, and quotients. The suite gives it a few seconds. With `--seeds 1-100` it runs as long as you like.
+`random_loops_test.py` runs many small random loops through the whole compiler, all close to an earlier mistake: indices that subtract, signed divisions, elements that iterations share, quotients, and stops after a store. The suite gives it a few seconds. With `--seeds 1-100` it runs as long as you like.
 
 ## Reductions
 
