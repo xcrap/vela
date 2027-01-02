@@ -241,9 +241,9 @@ template <typename T> static void integers(const char *name) {
     for (ulong x : factors) for (ulong y : factors) {
         const T a = T(x), b = T(y);
         uint zero = 0, rest = 0;
-        const T first = vela_divide(a, b, zero), second = vela_remainder(a, b, rest);
+        const T first = vela_divide(a, b, 0u, zero), second = vela_remainder(a, b, 0u, rest);
         printf("%s %lu %lu %lu %lu %u %u\\n", name, ulong(a), ulong(b), ulong(first), ulong(second), zero, rest);
-        if (b != 0 && (first != vela_divide(a, b) || second != vela_remainder(a, b))) return;
+        if (b != 0 && (first != vela_divide(a, b, 0u) || second != vela_remainder(a, b, 0u))) return;
     }
 }
 int main() {
@@ -389,7 +389,7 @@ class Helpers(unittest.TestCase):
 
     def test_a_missing_guard_is_noticed(self):
         guards = {
-            "b == -1 ? long(0ul - ulong(a)) : a / b": "a / b", "b == -1 ? 0l : a % b": "a % b", "if (b == 0) { trap |= 2u; return 0; }": "",
+            "b == -1 ? long(0ul - ulong(a)) : ": "", "b == -1 ? 0l : ": "", "if (b == 0) { trap |= 2u; return 0; }": "",
             "if (n >> 53 == 0) return float(n);": "", "-vela_float(0ul - ulong(n))": "-vela_float(ulong(-n))",
             "if (power > 190u) return ~0ul;": "", "if (power > 189u) return": "if (power > 250u) return"}
         for guard in guards:

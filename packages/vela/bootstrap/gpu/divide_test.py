@@ -1,13 +1,16 @@
-"""Divide constants just below 2^32 by unknown numbers on the device.
+"""Divisions that Metal's compiler gets wrong unless the shader hides their
+numbers from it.
 
     python3 -B packages/vela/bootstrap/gpu/divide_test.py
 
-Metal's compiler gets C / x and C % x wrong if it knows C and divides in 32
-bits, for each C from 2^32 - 1 down to about 2^32 - 129. See semantics.md. So
-the shader hides every dividend. A shape that happens to be right on one Mac
-may be wrong on the next, and it does not matter whether the program spells C
-as a literal. This test therefore also looks at the text, without a device.
+It makes two mistakes, see semantics.md. C / x and C % x are wrong if it knows
+C and divides in 32 bits, for each C from 2^32 - 1 down to about 2^32 - 129.
+And in a / (a / b) it forgets the test of b for zero. A shape that happens to
+be right on one Mac may be wrong on the next, and it does not matter whether
+the program spells C as a literal. This test therefore also looks at the text,
+without a device.
 """
+import itertools
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +20,7 @@ import unittest
 from library_test import Image
 from metal import environment, needs_device
 from plan_test import ROOT
+from shader_test import DIVIDE, Program
 
 TOP = 2**32 - 1
 MANY = 300  # constants below 2^32
@@ -100,12 +104,18 @@ class Divisions(unittest.TestCase):
     def test_every_dividend_is_hidden(self):
         kernels, text = Image(self.path / "gpu").kernels()
         self.assertLessEqual(set(self.names), {place for _, place in kernels})
+        # The last functions of the library come before the first kernel or
+        # function, which has its name in a comment.
         body = text[text.index("\n// "):]
-        # Divisors are never literals here.
-        signs = re.findall(r"(.{9}) [/%] |vela_(?:divide|remainder)\((.*?),", body)
-        self.assertGreater(len(signs), 2 * MANY)
-        open = [one or other for one, other in signs if "^ zero" not in one + other]
-        self.assertEqual((len(open), open[:3]), (0, []))
+        # No divisor is a literal here.
+        self.assertEqual(re.findall(r".* [/%] .*", body), [])
+        calls = re.findall(r"vela_(?:divide|remainder)\(.*?, zero(?:, trap)?\)", body)
+        self.assertEqual(len(calls), len(re.findall(r"vela_(?:divide|remainder)\(", body)))
+        self.assertGreater(len(calls), 2 * MANY)
+        for name, sign in (("vela_divide", "/"), ("vela_remainder", "%")):
+            helper = text[text.index(f"T {name}("):text.index("\n// ")]
+            self.assertIn(f"(a ^ zero) {sign} (b ^ zero)", helper)
+        self.assertEqual(set(re.findall(r"uint zero = (.*?);", re.sub(r"args\[\d+\]", "args[N]", body))), {"uint(args[N] >> 63)"})
 
     @needs_device()
     def test_constants_just_below_32_bits(self):
@@ -119,6 +129,63 @@ class Divisions(unittest.TestCase):
         self.assertEqual([line.split()[0] for line in want], self.names)
         wrong = [line.split()[0] for line, right in zip(got, want) if line != right]
         self.assertEqual((wrong, len(got)), ([], len(want)))
+
+
+# Numerators of the inner division. None stands for the outer one.
+INSIDE = (None, 1000, 2**32 - 5)
+
+
+def nested():
+    """A division whose divisor is another one, as name, type, signs, inner
+    dividend and whether the program itself asks for zero before it divides."""
+    for t, outer, inner, number, asks in itertools.product(("u32", "u64", "i64"), "/%", "/%", INSIDE, (False, True)):
+        name = f"c_{t}_{'over' if outer == '/' else 'rest'}_{'over' if inner == '/' else 'rest'}_{number or 'same'}{'_asked' if asks else ''}"
+        yield name, t, outer, inner, number, asks
+
+
+def nested_source():
+    text = ""
+    for name, t, outer, inner, number, asks in nested():
+        array = "u32" if t == "u32" else "u64"
+        load = "{}[i]" if t != "i64" else "i64({}[i])"
+        over = "a" if number is None else f"{t}({number})" if t != "u64" else str(number)
+        none = "0" if t == "u64" else f"{t}(0)"
+        keep = "out[i] = {}" if t == "u64" else "out[i] = u64({})"
+        lines = [f"a = {load.format('x')}", f"b = {load.format('y')}"]
+        if asks: lines.append(f"if b != {none} {{ c = {over} {inner} b\n if c != {none} {{ {keep.format(f'a {outer} c')} }} }}")
+        else: lines.append(keep.format(f"a {outer} ({over} {inner} b)"))
+        text += f"fn {name}(x: {array}[], y: {array}[], mut out: u64[]) {{\n for i in 0..out.len {{\n " + "\n ".join(lines) + "\n }\n}\n"
+    return text
+
+
+def divided(a, b, sign):
+    """As the CPU does it: towards zero, the remainder has the sign of a, and
+    the lowest i64 divided by -1 is itself."""
+    quotient = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+    if quotient == 2**63 and b < 0: return a if sign == "/" else 0
+    return quotient if sign == "/" else a - quotient * b
+
+
+@needs_device()
+class Nested(unittest.TestCase):
+    def test_no_test_for_zero_is_lost(self):
+        program = Program(nested_source())
+        edges = {"u32": (0, 1, 2, 3, 7, 999, 1000, 1001, 2**31, 2**32 - 6, 2**32 - 5, 2**32 - 1)}
+        edges["u64"] = edges["u32"] + (2**32, 2**32 + 1, 2**63, 2**64 - 1)
+        edges["i64"] = tuple(x % 2**64 for x in (*edges["u32"], *(-x for x in edges["u32"]), 2**63 - 1, -2**63))
+        for name, t, outer, inner, number, asks in nested():
+            with self.subTest(name):
+                def number_of(x): return x - 2**64 if t == "i64" and x >> 63 else x
+                x, y = zip(*itertools.product(edges[t], repeat=2))
+                want, codes = [], []
+                for a, b in zip(map(number_of, x), map(number_of, y)):
+                    c = divided(a if number is None else number, b, inner) if b else 0
+                    # Nothing is stored after a trap, or if the program has asked.
+                    want.append(divided(a, c, outer) % 2**64 if c else 9)
+                    codes.append(0 if c or asks else DIVIDE)
+                faults, (got,) = program.on_device(name, [x, y, [9] * len(x)], len(x))
+                self.assertEqual(faults, codes)
+                self.assertEqual(got, want)
 
 
 if __name__ == "__main__":

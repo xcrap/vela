@@ -226,7 +226,7 @@ REMOVED = {
     "store": (r"if \(\w+ >= len_out\) trap \|= 1u;", "", "AddressSanitizer"),
     "store in rows": (r"if \(\w+ >= len_big\) trap \|= 1u;", "", "AddressSanitizer"),
     "product of signed numbers": (r"(v_w\[\w+\]) \* ulong\(v_s\)", r"long(\1) * v_s", "signed integer overflow"),
-    "division": (r"vela_divide\((long\(v_w\[\w+\]\)), v_s, trap\)", r"\1 / v_s", "division by zero"),
+    "division": (r"vela_divide\((long\(v_w\[\w+\]\)), v_s, zero, trap\)", r"\1 / v_s", "division by zero"),
     "shift": (r"\(v_k & 63ul\)", "v_k", "shift exponent"),
 }
 

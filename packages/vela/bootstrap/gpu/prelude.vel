@@ -49,11 +49,18 @@ fn operation(name: string, symbol: string, lost: string) -> string {
         "    if (r != r || (abs(r) < 0x1p-126f && " + lost + ")) trap |= 8u;\n    return r;\n}\n"
 }
 
+// Metal's compiler makes two mistakes with divisions, see semantics.md. It gets
+// some constants divided by an unknown number wrong, and a division may make it
+// forget a test of its divisor for zero. So a division sees neither of the
+// numbers that the rest of the kernel knows. zero comes from the arguments of
+// the kernel, and only they know that it is zero. It has 32 bits. The compiler
+// still sees when a u64 fits in 32 bits and then divides faster.
 fn integers(name: string, symbol: string, negative: string) -> string {
-    return "\ntemplate <typename T> static T " + name + "(T a, T b) { return a " + symbol + " b; }\n" +
-        "static long " + name + "(long a, long b) { return b == -1 ? " + negative + " : a " + symbol + " b; }\n" +
-        "template <typename T> static T " + name + "(T a, T b, thread uint &trap) {\n" +
-        "    if (b == 0) { trap |= 2u; return 0; }\n    return " + name + "(a, b);\n}\n"
+    return "\ntemplate <typename T> static T " + name + "(T a, T b, uint zero) { return (a ^ zero) " + symbol + " (b ^ zero); }\n" +
+        "static long " + name + "(long a, long b, uint zero) {\n" +
+        "    return b == -1 ? " + negative + " : (a ^ zero) " + symbol + " (b ^ zero);\n}\n" +
+        "template <typename T> static T " + name + "(T a, T b, uint zero, thread uint &trap) {\n" +
+        "    if (b == 0) { trap |= 2u; return 0; }\n    return " + name + "(a, b, zero);\n}\n"
 }
 
 fn code(id: u64) -> string {

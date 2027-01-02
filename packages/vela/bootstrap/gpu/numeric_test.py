@@ -29,8 +29,8 @@ ADAPTER = """
 static uint vela_odd(float x) { uint trap = 0; vela_take(as_type<uint>(x), trap); return trap != 0; }
 static float vela_u64_f32(ulong n) { return vela_float(n); }
 static float vela_i64_f32(long n) { return vela_float(n); }
-static long vela_sdiv(long a, long b) { return vela_divide(a, b); }
-static long vela_smod(long a, long b) { return vela_remainder(a, b); }
+static long vela_sdiv(long a, long b) { return vela_divide(a, b, 0u); }
+static long vela_smod(long a, long b) { return vela_remainder(a, b, 0u); }
 static long vela_f32_i64(float x) { return vela_long(as_type<uint>(x)); }
 static ulong vela_f32_u64(float x) { return vela_ulong(as_type<uint>(x)); }
 static uint vela_f32_quiet(uint bits) { return vela_quiet(bits); }
