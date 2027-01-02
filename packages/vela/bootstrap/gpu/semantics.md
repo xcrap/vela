@@ -275,14 +275,17 @@ A division by 1 or -1 costs nothing. Negative powers stay real divisions, and so
 
 Metal reads the text of a library on a single core, and it compiles several libraries side by side. So [libraries.vel](libraries.vel) divides the source of a program into up to four, one for each 6,000 bytes, and the bridge compiles them at the same time and then all kernels side by side as before. Each library has the helpers and one or more kernels, with the functions that they call. This shortens the first start of a program on a Mac, before Metal's shader cache knows it.
 
-Before the bridge did this, a small program of its own compiled the sources of the three benchmark programs twelve times each with an empty cache. These are the medians of the whole process in milliseconds:
+Whole processes through the bridge on an M4 Pro, in milliseconds, as the median of 12 starts with the lowest and the highest:
 
-| Source | One library | Four at once | One for each kernel |
+| Program | Cache | One library | Up to four |
 | --- | --- | --- | --- |
-| Image, 17 kernels | 140 | 108 | 101 |
-| Particles, 9 kernels | 115 | 88 | 84 |
-| Matrix, 15 kernels | 89 | 79 | 84 |
+| Image, `sobel` | empty | 139.8 (132.4 to 153.4) | 99.1 (95.8 to 112.5) |
+| Particles, `tumble` | empty | 119.5 (114.3 to 123.6) | 93.7 (91.4 to 96.2) |
+| Matrix, `product` | empty | 106.3 (102.0 to 111.7) | 91.3 (88.4 to 93.3) |
+| Image, `sobel` | filled | 23.7 (21.1 to 28.5) | 23.0 (21.4 to 26.7) |
+| Particles, `tumble` | filled | 23.8 (20.6 to 706.6) | 23.1 (21.5 to 25.5) |
+| Matrix, `product` | filled | 32.4 (30.9 to 38.5) | 33.2 (30.9 to 37.8) |
 
-One for each kernel needs up to four times as much work on all cores and gains little. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing.
+With a filled cache, the differences are smaller than the spread. A small program without the bridge also tried one library for each kernel. That was 7 ms faster than four for the image program, 4 ms faster for the particles and 5 ms slower for the matrices, and it needs up to four times as much work on all cores. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing.
 
 An error in one library refuses every kernel, as with a single one, and names the line of the whole source. [libraries_test.py](libraries_test.py) checks that, and that each library has all that its kernels need.
