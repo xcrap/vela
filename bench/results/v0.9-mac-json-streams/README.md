@@ -1,5 +1,7 @@
 # JSON streams on Apple Silicon
 
+**[Later runs](../v0.9-mac-json-short/README.md) measured a newer Vela against the same rivals.** This page keeps the results of the first official runs.
+
 Vela, Blood, Rust's serde_json and simdjson each read one document, validate it, visit every value and print 13 counters. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of 24 turns, a number fixed beforehand, on an Apple M4 Pro (10 performance and 4 efficiency cores) with macOS 27.2.1, with blood 0.0.24 (store vintage #e480e909), rustc 1.98.1 and simdjson v5.4.1, at Vela revision `be71a81`.
 
 Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
