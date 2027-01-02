@@ -180,6 +180,20 @@ class StreamEnds(unittest.TestCase):
             if want:
                 self.assertEqual(words(kernel[3])[0], 2 ** 32 - below, (text, new, below))
 
+    def test_long_number_in_front(self):
+        """A number for the exact reader in front of the copy.
+
+        After such a number the walker loads the address of the text from word
+        8920 of its frame. In the copy that word was just stored, and SAMPLES
+        have their long numbers there. These texts are read from the document
+        first, so they need the store at the entry as well. The probe fills
+        the stack before each call, with nothing that is a mapped address."""
+        long = b"12345678901234567890123"
+        docs = [b"[" + long + b"," + b"1," * n + b"1]" for n in (80, 200, 500)]
+        docs += [b"[" + long + b"," + b"1," * 200 + long + b"]", b'{"a":' + long + b"," + b'"b":1,' * 90 + b'"c":' + long + b"}"]
+        self.assertGreaterEqual(min(map(len, docs)), SHORT)
+        self.verdicts(docs)
+
     def test_values_of_numbers(self):
         """The copy may not change a bit of a number next to the end."""
         rng = random.Random(2)
