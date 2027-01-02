@@ -46,6 +46,7 @@ def midpoints():
                     digits = str(midpoint + delta)
                     q = len(digits) - 1 - shift - padding
                     yield f"{digits[0]}.{digits[1:]}e{q:+}"
+                    yield f"{digits}e-{shift + padding}"
 
 
 def valid():
@@ -187,7 +188,7 @@ fn main() {
             result = self.run_cmd(program, path)
             self.assertEqual(list(map(int, result.stdout.split())), expected, program.name)
 
-        # Trap if an ordinary exponent or a long fractional prefix
+        # Trap if an ordinary exponent or a long decimal prefix
         # re-enters the portable body, even if it would round correctly.
         label = "user_9600_json_portableNumber:"
         self.assertIn(label, asm)
@@ -207,10 +208,13 @@ fn main() {
         for pos in range(20, 65):
             for char in ("!", "é", "E+", "."):
                 invalid.append("1." + "9" * pos + char + "0" * (65 - pos))
+                invalid.append("9" * pos + char + "0" * (65 - pos))
         for pos in range(22):
             for char in ("!", "é", "E", ".", ":", "/", " ", "\n"):
                 invalid.append("1" * pos + char + "0" * (22 - pos))
-        for doc in ("|".join(invalid), "", "0.", "1e", "2.5e-", "1.23456789012345678"):
+        long = str(((1 << 53) + 1) * 5**53) + "000000e-59"
+        cuts = [long[:i] for i in range(len(long) + 1)]
+        for doc in ("|".join(invalid), "0.", "1e", "2.5e-", "1.23456789012345678", *cuts):
             path.write_text(doc)
             slow, fast, narrow = [self.run_cmd(program, path).stdout for program in programs]
             self.assertEqual(fast, slow)
