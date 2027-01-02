@@ -9,8 +9,8 @@
 // another one. That keeps an image in one color fast, where all threads would
 // wait for the same element of the table.
 //
-// On an M4 Pro, counting the three colors of 16 million random pixels took 0.43
-// instead of 4.1 ms, and with one color 0.42 instead of 0.48 ms. Short loops over
+// On an M4 Pro, counting the three colors of 16 million random pixels took 0.46
+// instead of 4.1 ms, and with one color 0.42 instead of 0.52 ms. Short loops over
 // one color lose a little: 50 instead of 42 microseconds for 262,144 pixels.
 //
 // The body of the loop is a function that runs once for each iteration. What
