@@ -301,12 +301,14 @@ class VectorLoops(unittest.TestCase):
     def test_slot_spill_can_alias_header(self):
         # The saved index overwrites the length before the call. A stale
         # length would incorrectly make this slot appear to be in range.
+        # There is no stack below the header for the message, so stop first.
+        stop = (b".Kbad_slot:", b".Kbad_slot:\n    b vc_trap\n")
         for helper in ("vc_vector_slot", "vc_byte_slot"):
             code = vector(1, (7,), byte=helper == "vc_byte_slot")
             code.extend(["mov x0, x21", "add x8, x21, #16", "mov sp, x8",
                          "mov x1, #0", "str x1, [sp, #-16]!", f"bl {helper}",
                          "ldr x1, [sp], #16", "mov sp, x27", "ldp x29, x30, [sp], #16"])
-            self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70)
+            self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70, replace=stop)
 
     def test_slot_state_across_exchange(self):
         # The next checked address replaces the length and flags. Either
