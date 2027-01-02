@@ -234,7 +234,7 @@ This is the largest size of each workload as a whole process, with the compiled 
 
 Programs for which ordinary Vela needs less than about 30 ms are missing here, because they end before the GPU is ready. The first start after a build takes 84 to 147 ms, because macOS compiles the shaders then.
 
-All of this was measured once, at revision `6d93355`, while a system service kept one core busy. Since then, the device and not the CPU saves arrays above 16 MiB instead of 32 before a loop updates them, and signed 64-bit divisions by a power of two count as much longer. The table does not show that. The [full results](../bench/results/v0.9-mac-gpu/README.md) have every size, warm loops, hand-written Metal, the samples and the build commands.
+All of this was measured once, at revision `6d93355`, while a system service kept one core busy. Since then, the device and not the CPU saves arrays above 16 MiB instead of 32 before a loop updates them, signed 64-bit divisions by a fixed power of two became shifts, and every index hides from Metal's compiler how it was calculated. The table does not show that. The [full results](../bench/results/v0.9-mac-gpu/README.md) have every size, warm loops, hand-written Metal, the samples and the build commands.
 
 ## Comparisons
 
