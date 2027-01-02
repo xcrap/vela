@@ -551,6 +551,13 @@ def render(values, template="report.md"):
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m[1], m[0]), (HERE / template).read_text())
 
 
+def newer(folder, later, rivals, these):
+    """Point from an older page to later runs, once these exist."""
+    if not (folder.resolve().parent / later / "small-one.json").exists():
+        return ""
+    return f"**[Later runs](../{later}/README.md) measured a newer Vela against {rivals}.** This page keeps the results of {these}.\n\n"
+
+
 def finish(folder, page, check):
     """Write README.md, or compare it with the samples."""
     left = sorted(set(re.findall(r"\{\{(\w+)\}\}", page)))
@@ -580,8 +587,6 @@ if __name__ == "__main__":
     found = fill(load("one.json"), load("two.json"), both("extended"), load("variants.json"),
                  f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small"), load("broken.json"))
     found["doubts"] = doubts(load("variants.json"))
-    later = args.folder.resolve().parent / "v0.9-mac-json-short"
-    found["newer"] = ("**[Later runs](../v0.9-mac-json-short/README.md) measured a newer Vela against the same rivals.** This page keeps the results "
-                      "of the first official runs.\n\n") if (later / "one.json").exists() else ""
+    found["newer"] = newer(args.folder, "v0.9-mac-json-short", "the same rivals", "the first official runs")
     found["background"] = background((args.folder / "conditions.txt").read_text(), load("one.json")["machine"])
     finish(args.folder, render(found), args.check)

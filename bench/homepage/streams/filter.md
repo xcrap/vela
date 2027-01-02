@@ -1,6 +1,6 @@
 # Filtering JSON records on Apple Silicon
 
-Each program reads an array of records and prints the `id` of every record with a `status` of at least 500. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of {{turns}} turns, a number fixed beforehand, on {{machine}}, with {{rust}} and {{blood}}, at Vela revision `{{revision}}`.
+{{newer}}Each program reads an array of records and prints the `id` of every record with a `status` of at least 500. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of {{turns}} turns, a number fixed beforehand, on {{machine}}, with {{rust}} and {{blood}}, at Vela revision `{{revision}}`.
 
 Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
 

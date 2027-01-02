@@ -2,9 +2,9 @@
 
 usage: malformed.py TRANSFORMS FOLDER
 
-TRANSFORMS is the directory of ../json/build.py that holds the programs, and
-FOLDER has the two reports of their timed runs. The programs have to be the ones
-in these reports. The result goes to FOLDER/malformed.json, for pages.py.
+TRANSFORMS is the directory of ../json/build.py that holds the programs. If
+FOLDER already has the two reports of their timed runs, the programs have to be
+the ones in these reports. pages.py compares them again. The result goes to FOLDER/malformed.json, for pages.py.
 
 The documents have the mistakes that filters.py uses, in records with the fields
 that the transforms read. Most mistakes are in a field that nobody asks for.
@@ -109,7 +109,7 @@ if __name__ == "__main__":
     table = broken.programs(args.transforms, args.transforms.resolve())
     table = {mode: table[mode][1] for mode in ("filter", "minify")}
     hashes = {mode: {name: build.digest(Path(command[0])) for name, command in rows.items()} for mode, rows in table.items()}
-    known = timed(args.folder)
+    known = timed(args.folder) if (args.folder / "transforms-one.json").exists() else {n: d for rows in hashes.values() for n, d in rows.items()}
     if other := [name for rows in hashes.values() for name, digest in rows.items() if known.get(name) != digest]:
         sys.exit("not the programs of the timed runs: " + ", ".join(other))
     with lock.exclusive():

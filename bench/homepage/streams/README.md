@@ -148,17 +148,19 @@ Every published run has 24 turns, and 20 for the transforms. We fixed these numb
 
 ## Measure a newer Vela
 
-[rerun.py](rerun.py) repeats the official runs with a newer Vela and the rivals of the first ones. The first command copies the rivals, the documents and the controls of an earlier build, refuses any that is not the program of the published reports, builds every Vela program and compares all answers with Python. It times nothing.
+[rerun.py](rerun.py) repeats official runs with a newer Vela and the rivals of the first ones. [third.py](third.py) holds the plan: the groups, their order, their turns and the published runs that each group is shown beside. The first command copies the rivals, the documents and the small Vela program of an earlier build, refuses any that is not the program of the published reports, builds every Vela program and compares all answers with Python. It times nothing.
 
 ```sh
 python3 -B "$b/rerun.py" build .build/newer .build/streams .build/transforms
-python3 -B "$b/rerun.py" run .build/newer bench/results/v0.9-mac-json-short --minutes 12
-python3 -B "$b/short.py" bench/results/v0.9-mac-json-short
+python3 -B "$b/rerun.py" run .build/newer bench/results/v0.9-mac-json-third --minutes 7
+python3 -B "$b/third.py" bench/results/v0.9-mac-json-third
 ```
 
-The second command needs a quiet Mac for about nine minutes. Start it in the foreground or from bash. Both commands go on where they were stopped. A finished report is never measured again. A stopped one moves to the build directory, starts again from the beginning and leaves its start in `conditions.txt`. With `--minutes`, the groups at the end of the fixed order are left out if their two runs cannot finish in time: first the controls, then the extended documents and then the single values. The results stay in `run.log` in the build directory until all runs are done.
+The second command needs a quiet Mac for about six minutes. Start it in the foreground or from bash. It does not start while another program holds the benchmark lock, at a lowered priority, in a checkout with changes or new files, or with programs that the first command has not checked. Both commands go on where they were stopped. A finished report is never measured again. A stopped one moves to the build directory, starts again from the beginning and leaves its start in `conditions.txt`. With `--minutes`, the groups at the end of the fixed order are left out if their two runs cannot finish in time. The results stay in `run.log` in the build directory until all runs are done.
 
-[short.py](short.py) writes the page from [short.md](short.md). It shows the verdicts and times of both sets, names every comparison that Vela does not win at the top, and never calls a faster Vela a win. It refuses reports whose rivals, documents, turns or orders differ from the plan. The public programs of Vela have to differ from the first ones.
+[third.py](third.py) writes the page from [third.md](third.md). It shows the verdicts and times of both sets, names every comparison that Vela does not win at the top, and never calls a faster Vela a win. It refuses reports whose rivals, documents, turns or orders differ from the plan. The small and public programs of Vela have to differ from the published ones.
+
+[short.py](short.py) and [short.md](short.md) did the same for the second set, which also had the larger documents and the controls. Its runner is `rerun.py` at commit `bb4196c7`.
 
 ## Find the hot code
 

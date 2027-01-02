@@ -6,7 +6,7 @@ usage: rerun.py build DIR FROM [FROM_TRANSFORMS]
 build copies the rivals, the documents and the controls of the earlier build
 FROM, refuses any that is not the program of the published reports, builds all
 Vela programs from this checkout and compares the answers of every program with
-Python. It times nothing. run measures each group of short.py twice and writes
+Python. It times nothing. run measures each group of third.py twice and writes
 the reports for its page to FOLDER.
 
 Both can be stopped and started again with the same command. build goes on
@@ -35,10 +35,11 @@ import controls
 import filters
 import run
 import short
+import third as plan
 
 PUBLISHED = build.ROOT / "bench/results" / short.FIRST
-# Expected seconds of one run, from the first official runs and the number of turns.
-EXPECTED = {"small": 36, "public": 15, "numbers": 13, "values": 24, "extended": 75, "controls": 95}
+# The small Vela program of these runs takes part in the group of single values.
+EARLIER = build.ROOT / "bench/results" / plan.PREVIOUS["values"]
 
 
 def python(*args, **more):
@@ -83,8 +84,8 @@ def rivals(out):
     for key, path in found.items():
         if build.digest(path) != wanted[key]:
             sys.exit(f"{path} is not the program of the first official runs")
-    if build.digest(out / short.BEFORE) != wanted["stream", "vela-small"]:
-        sys.exit("the small Vela program is not the one of the first official runs")
+    if build.digest(out / plan.BEFORE) != json.loads((EARLIER / "small-one.json").read_text())["binaries_sha256"]["vela-small"]:
+        sys.exit("the small Vela program is not the one of the second official runs")
     if controls.assembly() != (out / "kernel.c").read_text():
         sys.exit("hash.s has changed, so the rivals with it need another build")
     return len(found)
@@ -97,7 +98,7 @@ def copy(out, source, source_transforms):
         for path in old.iterdir():
             if path.is_file() and not path.name.startswith("vela"):
                 subprocess.run(["cp", "-c", path, new / path.name], check=True)
-    subprocess.run(["cp", "-c", source / "vela-small", out / short.BEFORE], check=True)
+    subprocess.run(["cp", "-c", source / "vela-small", out / plan.BEFORE], check=True)
 
 
 def vela(out):
@@ -108,15 +109,20 @@ def vela(out):
     build.build_vela(out, build.HERE / "small.vel", "vela-small")
     filters.build_vela(out)
     python("bench/homepage/json/build.py", transforms(out), out, "--vela-only")
+    python("bench/homepage/json/build.py", transforms(out), out, "--control")
 
 
 def steps(out, source, source_transforms):
     """Return {name: work} in order."""
     here = build.HERE
 
-    def malformed():
+    def long_documents():
         (out / "broken.json").unlink(missing_ok=True)
         python(here / "broken.py", out, transforms(out), "--json", out / "broken.json")
+
+    def short_documents():
+        (out / "malformed.json").unlink(missing_ok=True)
+        python(here / "malformed.py", transforms(out), out)
 
     return {
         "copy the rivals and documents": lambda: copy(out, source, source_transforms),
@@ -125,17 +131,26 @@ def steps(out, source, source_transforms):
         "check the public files": lambda: python(here / "run.py", out),
         "check the number files": lambda: python(here / "run.py", out, "--numbers"),
         "check the small documents": lambda: python(here / "small.py", out),
-        "check the single values": lambda: python(here / "small.py", out, "--values", "--also", f"{short.BEFORE}={short.BEFORE}"),
+        "check the single values": lambda: python(here / "small.py", out, "--values", "--also", f"{plan.BEFORE}={plan.BEFORE}"),
         "check the other documents": lambda: python(here / "run.py", out, "--extended"),
         "check the controls": lambda: python(here / "controls.py", out, "--no-build"),
         "check the filters": lambda: python(here / "filters.py", out),
         "check boundary cases": lambda: python(here / "test_streams.py", out),
-        "check long malformed documents": malformed,
+        "check the transforms": lambda: python("bench/homepage/json/run.py", transforms(out), *control(out)),
+        "check short malformed documents": short_documents,
+        "check long malformed documents": long_documents,
         "compare the rivals once more": lambda: rivals(out)}
 
 
+def control(out):
+    """Let the Vela transform with a UTF-8 check in every round join the modes that read a document."""
+    return "--also", f"{plan.CONTROL}={transforms(out) / 'vela-transform-utf8'}", "--also-for", "filter,minify"
+
+
 def hashes(out):
-    return {"/".join(key): build.digest(path) for key, path in programs(out).items()} | {short.BEFORE: build.digest(out / short.BEFORE)}
+    """Return the hash of everything that is timed or checked."""
+    found = {**programs(out), ("stream", plan.BEFORE): out / plan.BEFORE, ("transform", plan.CONTROL): transforms(out) / "vela-transform-utf8"}
+    return {"/".join(key): build.digest(path) for key, path in found.items()}
 
 
 def prepare(out, source, source_transforms):
@@ -156,14 +171,14 @@ def prepare(out, source, source_transforms):
 
 
 def command(kind, out, path):
-    here, turns = build.HERE, ["--repeat", short.TURNS[kind]]
+    here, turns = build.HERE, ["--repeat", plan.TURNS[kind]]
     table = [here / "controls.py", out, "--no-build", "--table"]
     return {"small": [here / "small.py", out, *turns, "--json", path],
-            "values": [here / "small.py", out, "--values", "--also", f"{short.BEFORE}={short.BEFORE}", *turns, "--json", path],
+            "values": [here / "small.py", out, "--values", "--also", f"{plan.BEFORE}={plan.BEFORE}", *turns, "--json", path],
             "public": [*table, "--only", ",".join(run.DRIVERS), *turns, "--json", path],
             "numbers": [*table, "--numbers", *turns, "--json", path],
-            "extended": [here / "run.py", out, "--extended", *turns, "--wall", path],
-            "controls": [*table, *turns, "--json", path]}[kind]
+            "filter": [here / "filters.py", out, *turns, "--json", path],
+            "transforms": ["bench/homepage/json/run.py", transforms(out), *control(out), "--turns", plan.TURNS[kind], "--json", path]}[kind]
 
 
 def note(folder, when, name):
@@ -190,13 +205,14 @@ def measure(out, folder, minutes):
     run.lock.refuse_taken()
     run.lock.refuse_held_back()
     folder.mkdir(parents=True, exist_ok=True)
-    if not (folder / "broken.json").exists():
-        shutil.copyfile(out / "broken.json", folder / "broken.json")
+    for name in ("broken.json", "malformed.json"):
+        if not (folder / name).exists():
+            shutil.copyfile(out / name, folder / name)
     began = time.monotonic()
     left = []
-    for kind in short.TURNS:
-        todo = [n for n in ("one", "two") if not (folder / short.name(kind, n)).exists()]
-        if todo and (left or minutes and time.monotonic() - began + EXPECTED[kind] * len(todo) > 60 * minutes):
+    for kind in plan.TURNS:
+        todo = [n for n in ("one", "two") if not (folder / plan.name(kind, n)).exists()]
+        if todo and (left or minutes and time.monotonic() - began + plan.EXPECTED[kind] * len(todo) > 60 * minutes):
             left.append(kind)
             continue
         for n in todo:
@@ -209,7 +225,7 @@ def measure(out, folder, minutes):
             with (out / "run.log").open("a") as log:
                 python(*command(kind, out, part), stdout=log, stderr=log)
             note(folder, "after", f"{kind}-{n}")
-            part.rename(folder / short.name(kind, n))
+            part.rename(folder / plan.name(kind, n))
             print(f"   {time.monotonic() - start:.0f} s", flush=True)
     print(f"all done after {(time.monotonic() - began) / 60:.1f} minutes" if not left else
           f"no time for {', '.join(left)}. The same command measures what is left", flush=True)
