@@ -43,9 +43,9 @@ class Dashboard(unittest.TestCase):
             charts.home_json.stream_rows(reports)
 
     def test_writing_medians(self):
-        report = json.loads((charts.CURRENT / "public/streams/transform-cpu.json").read_bytes())
+        report = json.loads((charts.CURRENT / "public/streams/expanded.json").read_bytes())
         board = charts.home_json.table(report)
-        self.assertEqual(board.count("data-cost="), 36)
+        self.assertEqual(board.count("data-cost="), 40)
         case = report["cases"]["minify records"]
         # The unchecked compactor must never win the validating column.
         case["samples"]["simdjson minify"]["cpu_ns"] = [1] * 20
@@ -55,8 +55,26 @@ class Dashboard(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incorrect median"):
             charts.home_json.table(report)
 
+    def test_writing_repeat(self):
+        path = charts.CURRENT / "public/streams"
+        first, repeat = [json.loads((path / f).read_bytes()) for f in ("expanded.json", "expanded-longer.json")]
+        costs = charts.home_json.writing_repeat(first, repeat)
+        self.assertIn("Quote one long string", costs)
+        board = charts.home_json.table(first, repeat)
+        self.assertEqual(board.count("data-cost="), 4 * (10 + len(costs)))
+        self.assertIn('id="batch-repeat"', board)
+        repeat["cases"]["quote long"]["input_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "changed workers or inputs"):
+            charts.home_json.writing_repeat(first, repeat)
+
+    def test_writing_requires_irregular_input(self):
+        report = json.loads((charts.CURRENT / "public/streams/expanded.json").read_bytes())
+        del report["cases"]["minify irregular"]
+        with self.assertRaisesRegex(ValueError, "Unexpected JSON output protocol"):
+            charts.home_json.table(report)
+
     def test_writing_requires_every_worker_and_turn(self):
-        report = json.loads((charts.CURRENT / "public/streams/transform-cpu.json").read_bytes())
+        report = json.loads((charts.CURRENT / "public/streams/expanded.json").read_bytes())
         case = report["cases"]["filter records"]
         case["samples"]["blood typed"]["cpu_ns"].pop()
         with self.assertRaisesRegex(ValueError, "Bad CPU samples"):

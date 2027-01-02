@@ -166,16 +166,16 @@ footer a:last-child{margin-left:auto}
 :is(#writing-picker,#streams-picker){align-self:center;max-width:100%}
 :is(#writing-picker,#streams-picker):empty{display:none}
 :is(#writing-picker,#streams-picker) button{white-space:nowrap;flex:auto}
-:is(#writing-table,#streams-table,#confirmation-table) td{width:18%}
-:is(#writing-table,#streams-table,#confirmation-table) th:first-child{width:28%}
-:is(#writing-table,#streams-table,#confirmation-table) tbody tr:hover{background:#14141208}
+:is(#writing-table,#streams-table,#confirmation-table,#batches-table) td{width:18%}
+:is(#writing-table,#streams-table,#confirmation-table,#batches-table) th:first-child{width:28%}
+:is(#writing-table,#streams-table,#confirmation-table,#batches-table) tbody tr:hover{background:#14141208}
 .writing-summary{padding:0 0 18px;font-size:clamp(16px,1.3vw,21px)}
 .writing-summary strong{padding-inline:.25em;background:var(--accent)}
 .writing-note{color:#494843;max-width:76ch;font-size:14px}
 @media(max-width:600px){
  :is(#writing-picker,#streams-picker) button{padding:10px 8px;font-size:11px}
- :is(#writing-table,#streams-table,#confirmation-table) td,:is(#writing-table,#streams-table,#confirmation-table) th{font-size:clamp(9px,2.4vw,11px);padding-inline:1px}
- :is(#writing-table,#streams-table,#confirmation-table) td>*{padding-inline:1px}
+ :is(#writing-table,#streams-table,#confirmation-table,#batches-table) td,:is(#writing-table,#streams-table,#confirmation-table,#batches-table) th{font-size:clamp(9px,2.4vw,11px);padding-inline:1px}
+ :is(#writing-table,#streams-table,#confirmation-table,#batches-table) td>*{padding-inline:1px}
 }
-#stream-repeat{margin-top:16px}
-#stream-repeat .rivals{margin-top:0}
+:is(#stream-repeat,#batch-repeat){margin-top:16px}
+:is(#stream-repeat,#batch-repeat) .rivals{margin-top:0}

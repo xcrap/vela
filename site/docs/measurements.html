@@ -168,7 +168,29 @@
 </tbody></table></div>
 <p>Times are median milliseconds per pass across <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/wall.json">12 trials</a>. Each trial includes startup and file loading, spread over 20 passes for GSoC and Canada and 30 for CITM. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/README.md">21 public comparisons</a> also cover search, command-line tools, compression, decimals, images and WebAssembly size.</p>
 <h3 id="write-json"><a href="#write-json">Writing JSON on Linux</a></h3>
-<p>Vela used less CPU time per byte than Blood on 8 of nine tasks, Rust on 9 and both on 8. These are median CPU nanoseconds per input byte over 20 turns on Linux. Lower is better. Each column shows the fastest mode that checks the full input. Every program had to match an independent answer byte for byte. <a href="../benchmarks/#writing">Switch between absolute times and ratios to Blood or Rust</a>.</p>
+<p>The expanded run adds a document with irregular nesting, field names and values. All ten tasks ran on the merged build for 20 turns each. The nine shared tasks used identical inputs, expected output and rival binaries across builds. Vela used less CPU time per byte than both Blood and Rust on all ten tasks. On the new document, Vela took 2.07 ns per byte, Blood 2.97 and Rust 4.96. The fastest fully validating implementation on that document was simdjson at 1.54 ns per byte. <a href="https://github.com/xcrap/vela/commit/9dbe952d690e48d68b9a1a126608ffc6e1eb0c7b">Vela 9dbe952</a> · <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/expanded.json">All samples</a> · <a href="../benchmarks/#writing">Compare to Blood or Rust</a></p>
+<div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
+<tr><td>Quote ASCII</td><td>0.1894</td><td>0.3375</td><td>1.0907</td><td>0.2373</td></tr>
+<tr><td>Quote escapes</td><td>0.4116</td><td>9.2875</td><td>5.7470</td><td>4.6126</td></tr>
+<tr><td>Quote Unicode</td><td>0.2062</td><td>0.2787</td><td>1.2364</td><td>0.2383</td></tr>
+<tr><td>Quote short strings</td><td>1.9903</td><td>2.4306</td><td>2.8073</td><td>1.6775</td></tr>
+<tr><td>Quote mixed text</td><td>0.6856</td><td>1.4962</td><td>1.8094</td><td>0.9378</td></tr>
+<tr><td>Quote one long string</td><td>0.0479</td><td>0.1188</td><td>1.3696</td><td>0.0124</td></tr>
+<tr><td>Filter records</td><td>1.3845</td><td>2.1868</td><td>3.5139</td><td>1.7401</td></tr>
+<tr><td>Minify records</td><td>1.1793</td><td>2.3308</td><td>3.3289</td><td>1.1108</td></tr>
+<tr><td>Minify irregular JSON</td><td>2.0734</td><td>2.9689</td><td>4.9601</td><td>1.5393</td></tr>
+<tr><td>Minify CITM</td><td>0.5735</td><td>0.8575</td><td>1.5866</td><td>0.5378</td></tr>
+</tbody></table></div>
+<p>Lower is better. Each column gives the lowest median CPU nanoseconds per input byte among fully validating modes. We kept all 1,100 sample differences, including 42 at or below zero. Each turn targets 128 MiB of extra work after subtracting one round. Startup and output costs can obscure small differences.</p>
+<h4 id="expanded-repeat"><a href="#expanded-repeat">Repeat with longer batches</a></h4>
+<p>The lead on one long string changed from Blood in the original run to Vela in the expanded run. We repeated this task and the two other tasks where a worker had at least five nonpositive differences in 20 turns. The same programs and files ran for 20 more turns, targeting 1,024 MiB per sample. Vela used less CPU time per byte than both Blood and Rust on all three repeats. We kept all 300 differences, including 2 at or below zero. <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/expanded-longer.json">Repeat samples</a> use CPU nanoseconds per input byte.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
+<tr><td>Quote escapes</td><td>0.3270</td><td>9.0558</td><td>5.8006</td><td>4.6322</td></tr>
+<tr><td>Quote Unicode</td><td>0.1301</td><td>0.3600</td><td>1.1497</td><td>0.2708</td></tr>
+<tr><td>Quote one long string</td><td>0.0529</td><td>0.0742</td><td>1.1085</td><td>0.0594</td></tr>
+</tbody></table></div>
+<h4 id="original-writing"><a href="#original-writing">Original run on 4fa9f73</a></h4>
+<p>Vela used less CPU time per byte than Blood on 8 of nine tasks, Rust on 9 and both on 8. These are median CPU nanoseconds per input byte over 20 turns on Linux. Lower is better. Each column shows the fastest mode that checks the full input. Every program had to match an independent answer byte for byte.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
 <tr><td>Quote ASCII</td><td>0.1290</td><td>0.3788</td><td>1.1444</td><td>0.2712</td></tr>
 <tr><td>Quote escapes</td><td>0.3241</td><td>9.5654</td><td>5.9725</td><td>4.6571</td></tr>

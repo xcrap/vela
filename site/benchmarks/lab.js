@@ -176,9 +176,9 @@ function prepareRivals() {
   select('all');
   function reveal() {
     const target = document.getElementById(location.hash.slice(1));
-    if (target?.matches('#speed [data-result], #speed, #builds, #repeat, #writing, #streams')) {
+    if (target?.matches('#speed [data-result], #speed, #builds, #repeat, #writing, #streams, #stream-repeat, #batch-repeat')) {
       if (target.hidden) select('all');
-      if (target.id === 'repeat') target.open = true;
+      if (target.matches('details')) target.open = true;
       target.scrollIntoView();
     }
   }
@@ -188,8 +188,9 @@ function prepareRivals() {
 
 function prepareJSON(key, measure, absolute, relative) {
   const picker = document.getElementById(key + '-picker');
-  const unit = document.getElementById(key + '-unit');
-  const rows = [...document.querySelectorAll('#' + key + '-table tbody tr')];
+  const tables = [...document.querySelectorAll('#' + key + ' table[aria-describedby]')];
+  const units = tables.map(table => document.getElementById(table.getAttribute('aria-describedby')));
+  const rows = tables.flatMap(table => [...table.querySelectorAll('tbody tr')]);
   picker.className = 'switch';
   const labels = [measure,'vs Blood','vs Rust'];
   function show(index) {
@@ -202,12 +203,13 @@ function prepareJSON(key, measure, absolute, relative) {
       }
     }
     [...picker.children].forEach((button,i) => button.setAttribute('aria-pressed',String(i === index)));
-    unit.textContent = index ? relative + ' ' + labels[index] + ' at 1× · lower is better'
+    const caption = index ? relative + ' ' + labels[index] + ' at 1× · lower is better'
       : absolute + ' · lower is better';
+    for (const unit of units) unit.textContent = caption;
   }
   labels.forEach((label,i) => {
     const button = item(picker,'button','',label);
-    button.setAttribute('aria-controls',key + '-table');
+    button.setAttribute('aria-controls',tables.map(table => table.id).join(' '));
     button.onclick = () => show(i);
   });
   arrowKeys(picker);

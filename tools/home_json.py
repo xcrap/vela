@@ -8,7 +8,7 @@ CASES = {
     "quote unicode": "Quote Unicode", "quote short": "Quote short strings",
     "quote mixed": "Quote mixed text", "quote long": "Quote one long string",
     "filter records": "Filter records", "minify records": "Minify records",
-    "minify citm_catalog": "Minify CITM",
+    "minify irregular": "Minify irregular JSON", "minify citm_catalog": "Minify CITM",
 }
 WORKERS = {
     "quote": {"vela", "blood", "rust", "simdjson", "simdjson loop"},
@@ -20,14 +20,14 @@ PARTIAL = {"simdjson on-demand", "simdjson minify"}
 NAMES = ("Vela", "Blood", "Rust", "simdjson")
 
 
-def rows(report):
+def rows(report, cases=CASES):
     """Use every signed sample and the fastest fully validating mode per reader."""
     if (report["platform"] != "linux" or report["clock"] != "child user + system CPU ns"
-            or set(report["cases"]) != CASES.keys() or set(report["partial"]) != PARTIAL
+            or set(report["cases"]) != cases.keys() or set(report["partial"]) != PARTIAL
             or report["turns"] != 20 or report["batch_mib"] <= 0):
         raise ValueError("Unexpected JSON output protocol")
     result = {}
-    for case, title in CASES.items():
+    for case, title in cases.items():
         data = report["cases"][case]
         size = data["bytes"]
         expected = WORKERS[case.split()[0]]
@@ -93,12 +93,43 @@ def stream_rows(reports):
     return results
 
 
-def table(report):
+def table(report, repeat=None):
     costs = rows(report)
     both = sum(v < min(b, r) for v, b, r, _ in costs.values())
     summary = (f'Vela used less CPU time per byte than both Blood and Rust '
                f'on <strong>{both} of {len(costs)}</strong> tasks.')
-    return comparison_table("writing", "JSON output", "Task", costs, summary)
+    primary = comparison_table("writing", "JSON output", "Task", costs, summary)
+    if repeat is None:
+        return primary
+    more = writing_repeat(report, repeat)
+    led = sum(v < min(b, r) for v, b, r, _ in more.values())
+    confirm = (f'With longer batches, Vela used less CPU time per byte than both languages on '
+               f'<strong>{led} of {len(more)}</strong> repeated tasks.')
+    return "\n".join((
+        primary,
+        '<details class="rivals" id="batch-repeat"><summary>Repeat with 1 GiB batches</summary>',
+        comparison_table("batches", "Longer JSON writing batches", "Task", more, confirm),
+        '<p id="batches-unit" class="writing-note">CPU ns per input byte · 20 more turns per program</p>',
+        '</details>',
+    ))
+
+
+def writing_repeat(first, repeat):
+    """Repeat the long string and any task with frequent nonpositive CPU differences."""
+    cases = {name: CASES[name] for name, row in first["cases"].items()
+             if name == "quote long" or any(sum(x <= 0 for x in worker["cpu_ns"]) >= 5
+                                            for worker in row["samples"].values())}
+    if (first["batch_mib"] != 128 or repeat["batch_mib"] != 1024
+            or repeat["revision"] != first["revision"] or repeat["flags"] != first["flags"]):
+        raise ValueError("JSON writing repeat changed protocol")
+    costs = rows(repeat, cases)
+    for name in cases:
+        previous, current = first["cases"][name], repeat["cases"][name]
+        if (any(current[key] != previous[key] for key in ("bytes", "input_sha256", "output_sha256"))
+                or any(repeat["binaries_sha256"][worker] != first["binaries_sha256"][worker]
+                       for worker in current["samples"])):
+            raise ValueError("JSON writing repeat changed workers or inputs")
+    return costs
 
 
 def stream_table(reports, repeats):

@@ -665,7 +665,8 @@ def with_results(html, current=CURRENT):
     html = html[:html.index(start)+len(start)] + "\n" + home_json.stream_table(stream_data, stream_repeat) + "\n" + html[html.index(end):]
     start, end = "<!-- measured writing -->", "<!-- end measured writing -->"
     require(html.count(start) == html.count(end) == 1, "JSON output markers")
-    costs = home_json.table(json.loads((current / "public/streams/transform-cpu.json").read_bytes()))
+    costs = home_json.table(json.loads((current / "public/streams/expanded.json").read_bytes()),
+                            json.loads((current / "public/streams/expanded-longer.json").read_bytes()))
     html = html[:html.index(start)+len(start)] + "\n" + costs + "\n" + html[html.index(end):]
     start, end = "<!-- measured builds -->", "<!-- end measured builds -->"
     require(html.count(start) == html.count(end) == 1, "measurement markers")

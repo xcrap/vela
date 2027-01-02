@@ -39,6 +39,37 @@ The table reports median elapsed milliseconds per pass except for the three gzip
 
 ## JSON output
 
+### Expanded run on [`9dbe952`](https://github.com/xcrap/vela/commit/9dbe952d690e48d68b9a1a126608ffc6e1eb0c7b)
+
+The expanded run adds a document with irregular nesting, field names and values. All ten tasks ran on the merged build for 20 turns each. The nine shared tasks used identical inputs, expected output and rival binaries across builds. Vela used less CPU time per byte than both Blood and Rust on all ten tasks. On the new document, Vela took 2.07 ns per byte, Blood 2.97 and Rust 4.96. The fastest fully validating implementation on that document was simdjson at 1.54 ns per byte.
+
+| Task | Vela | Blood | Rust | simdjson |
+| --- | ---: | ---: | ---: | ---: |
+| Quote ASCII | 0.1894 | 0.3375 | 1.0907 | 0.2373 |
+| Quote escapes | 0.4116 | 9.2875 | 5.7470 | 4.6126 |
+| Quote Unicode | 0.2062 | 0.2787 | 1.2364 | 0.2383 |
+| Quote short strings | 1.9903 | 2.4306 | 2.8073 | 1.6775 |
+| Quote mixed text | 0.6856 | 1.4962 | 1.8094 | 0.9378 |
+| Quote one long string | 0.0479 | 0.1188 | 1.3696 | 0.0124 |
+| Filter records | 1.3845 | 2.1868 | 3.5139 | 1.7401 |
+| Minify records | 1.1793 | 2.3308 | 3.3289 | 1.1108 |
+| Minify irregular JSON | 2.0734 | 2.9689 | 4.9601 | 1.5393 |
+| Minify CITM | 0.5735 | 0.8575 | 1.5866 | 0.5378 |
+
+Lower is better. Each column gives the lowest median CPU nanoseconds per input byte among fully validating modes. We kept all 1,100 sample differences, including 42 at or below zero. Each turn targets 128 MiB of extra work after subtracting one round. Startup and output costs can obscure small differences. [All samples](streams/expanded.json) include the partial modes.
+
+### Expanded run with longer batches
+
+The lead on one long string changed from Blood in the original run to Vela in the expanded run. We repeated this task and the two other tasks where a worker had at least five nonpositive differences in 20 turns. The same programs and files ran for 20 more turns, targeting 1,024 MiB per sample. Vela used less CPU time per byte than both Blood and Rust on all three repeats. We kept all 300 differences, including 2 at or below zero. [Repeat samples](streams/expanded-longer.json) use the same units as the first table.
+
+| Task | Vela | Blood | Rust | simdjson |
+| --- | ---: | ---: | ---: | ---: |
+| Quote escapes | 0.3270 | 9.0558 | 5.8006 | 4.6322 |
+| Quote Unicode | 0.1301 | 0.3600 | 1.1497 | 0.2708 |
+| Quote one long string | 0.0529 | 0.0742 | 1.1085 | 0.0594 |
+
+### Original run on `4fa9f73`
+
 Vela used less CPU time per byte than Blood on 8 of nine tasks, Rust on 9 and both on 8. These are median CPU nanoseconds per input byte over 20 turns on Linux. Lower is better. Each column shows the fastest mode that checks the full input. Every program had to match an independent answer byte for byte.
 
 | Task | Vela | Blood | Rust | simdjson |
