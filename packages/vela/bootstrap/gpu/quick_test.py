@@ -1636,8 +1636,11 @@ def renamed(name, seed):
         value = f"t * {2 * k + 3} + {r.randrange(100)}"
         pick = r.randrange(11)
         if pick < 5: lines.append(store(value))
-        # A bare name is stored without a copy, and then it changes.
-        elif pick == 10 and array == "o": lines += [f"o[{r.choice(names)}] = t", "t = t * 31 + 1"]
+        # A bare name is stored without a copy, and then it changes. If it is a
+        # part of the index, the same text names another element after that.
+        elif pick == 10 and array == "o":
+            place = r.choice(names)
+            lines += [f"o[{place}] = t", "t = t * 31 + 1", f"t = t + o[{place}]"]
         elif pick < 7: lines.append(f"t = t * 31 + {load()}")
         elif pick == 7: lines.append(store(f"{load()} + {load()} * 5 + t"))
         elif pick == 8: lines.append(f"if t & 1 == 0 {{ t = t + {load()} }}")
