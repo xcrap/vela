@@ -1480,6 +1480,13 @@ class Updates(Case):
                 plan = self.planned(loop)
                 self.assertEqual([table for _, _, _, table in plan.records()], [0])
                 self.assertEqual(sum(roles(plan)), 0)
+        # Each record holds the index of its own version, and that one its own.
+        plan = self.planned("for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1) }\nfor i in 0..n { wide[w[i]] = wide[w[i]] + 1 }")
+        self.assertEqual([table for _, _, _, table in plan.records()], [2, 3, 2, 3])
+        # A thread holds back one change for each update, and at most 40.
+        for count, tables in ((40, [1, 1]), (41, [0])):
+            plan = self.planned("for i in 0..n { " + "\n ".join(f"bins[w[i] + {at}] = bins[w[i] + {at}] + u32(1)" for at in range(count)) + " }")
+            self.assertEqual([table for _, _, _, table in plan.records()], tables)
         # Nothing else has this version.
         plan = self.planned("for i in 0..n { bins[i] = bins[i] + a[i] }")
         self.assertEqual([table for _, _, _, table in plan.records()], [0])

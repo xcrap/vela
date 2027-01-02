@@ -71,7 +71,8 @@ LOOPS = {
 # These get no tables, most because the steps of their inner loops are not known.
 UNKNOWN = ("inner loop", "backwards", "backwards in 32 bits", "read in an inner loop", "too many updates")
 SIZES = (300007, 1, 2, 31, 32, 33, 64, 1000, 4103)
-ELEMENTS = (1, 2, 3, 5, 16, 256, 2047, 5003)
+# The last is one u32 more than the memory of a group holds.
+ELEMENTS = (1, 2, 3, 5, 16, 256, 2047, 5003, 8193)
 
 
 def program():
@@ -196,7 +197,9 @@ class Updated(combine_test.Programs):
         updates = "\n ".join(f"bins[(x + {k}) % m] = bins[(x + {k}) % m] + u32(x & 255)" for k in range(40))
         loops = (f"for i in 0..w.len {{ x = w[i]\n {updates} }}",
                  f"for y in 0..5 {{ for i in 0..w.len / 5 {{ x = w[y * (w.len / 5) + i]\n {updates} }} }}",
-                 f"for y in 0..w.len / 1000 {{ for i in 0..1000 {{ x = w[y * 1000 + i]\n {updates} }} }}")
+                 f"for y in 0..w.len / 1000 {{ for i in 0..1000 {{ x = w[y * 1000 + i]\n {updates} }} }}",
+                 # A row is too short for threads with two iterations.
+                 f"for y in 0..w.len / 40 {{ for i in 0..40 {{ x = w[y * 40 + i]\n {updates} }} }}")
         text = [f"fn work{at}(w: u64[], m: u64, mut bins: u32[]) {{\n{loop}\n}}" for at, loop in enumerate(loops)]
         calls = "\n".join(f"work{at}(w, 769, mut bins)\nfor i in 0..bins.len {{ sum = (sum ^ u64(bins[i])) * 1099511628211 }}\nprint(sum)" for at in range(len(loops)))
         text.append("fn main() {\nw = array(2000000)\nfor i in 0..w.len { w[i] = (i * 11400714819323198485) >> 11 }\nbins = u32s(769)\nsum = 7\n"
@@ -204,6 +207,30 @@ class Updated(combine_test.Programs):
         trace = self.same(self.build("pieces", "\n".join(text)))
         for at in range(len(loops)):
             self.assertRegex(trace, rf"kernel=vela_k\d+_table place=work{at} .* pieces=([3-9]|\d\d)")
+
+    def test_one_loop(self):
+        programs = self.build("one", """fn work(w: u64[], mut bins: u32[]) {
+    for i in 0..w.len { bins[w[i] & 7] = bins[w[i] & 7] + u32(1) }
+}
+fn main() {
+    w = array(20000)
+    bins = u32s(8)
+    for i in 0..w.len { w[i] = i * i >> 3 }
+    for step in 0..3 { work(w, mut bins) }
+    for x in bins { print(x) }
+}
+""", VELA_GPU_TEST="1")
+        # If the shader for tables is missing, the version without them still runs
+        # on the device. The first shader that the program asks for fills w.
+        for point, suffix in (("", "_table"), ("pipeline:2", "")):
+            trace = self.same(programs, VELA_GPU_FAIL=point)
+            self.assertEqual(re.findall(r"^vela-gpu: (\w+) kernel=vela_k\d+(\w*) place=work ", trace, re.M), [("dispatch", suffix)] * 3)
+        # With this setting, a shader that reads behind its arguments gets a zero.
+        # Otherwise it may get a number so large that one thread does everything,
+        # which is right but takes 400 times as long.
+        want = self.run_one(programs[0])
+        got = self.run_one(programs[1], VELA_GPU="force", MTL_SHADER_VALIDATION="1")
+        self.assertEqual((got.returncode, got.stdout), (want.returncode, want.stdout))
 
     def spoiled(self, name, loop, spoil, **variables):
         return self.build(name, "import scan\n" + SPOILED.replace("LOOP", loop).replace("SPOIL", spoil), **variables)

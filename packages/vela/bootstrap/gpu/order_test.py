@@ -285,6 +285,10 @@ class Generated(unittest.TestCase):
         tables = [kernel for kernel in kernels if re.match(r"kernel void vela_k\d+_table\(", kernel)]
         self.assertEqual(sum("vela_change_" in kernel for kernel in kernels if kernel not in tables), len(updates_test.LOOPS) + len(loops))
         self.assertGreater(len(tables), len(updates_test.LOOPS))
+        # The bridge numbers the tables of a kernel in the order of their arrays.
+        for kernel in tables:
+            places = re.findall(r"threadgroup atomic_uint \*\w+ \[\[threadgroup\((\d+)\)\]\]", kernel)
+            self.assertEqual(places, [str(place) for place in range(len(places))])
         self.read("updates", source)
         # Around the body of a loop, each barrier and each hidden index counts.
         seen = 0

@@ -231,6 +231,10 @@ for i in 0..n {
     out[200 + i] = out[200 + i] * u32(5) + a[i]
     out[k + i] = out[k + i] * u32(7) + a[i]
 }""", runs(100, 300, n=100) + runs(200, 201, 250, 299, 101, 199, n=100, device=False)),
+    # The distance itself is large enough here.
+    "neighbors at a distance": ("for i in 0..n { out[i] = out[i] * u32(3) + a[i]\n out[k + i] = out[k + i + 1] * u32(5) + a[i] }", runs(200, n=199, device=False)),
+    "neighbors of two halves": ("for i in 0..n { out[i] = out[i] * u32(3) + a[i]\n out[k + i] = out[k + i] * u32(5) + a[i]\n out[k + i + 1] = out[k + i + 1] ^ a[i] }", runs(200, n=199, device=False)),
+    "distance that changes": ("for i in 0..n { x1 = w[i] & 127\n out[i] = out[i] * u32(3) + a[i]\n out[i + 128 + x1] = out[i + 128 + x1] * u32(5) + a[i] }", CPU),
     "pairs in two halves": ("for i in 0..n { out[i * 2] = out[i * 2] * u32(3) + a[i]\n out[i * 2 + 1] = a[i]\n out[i * 2 + k] = out[i * 2 + k] * u32(5) }",
                             runs(200, 201, n=100) + runs(198, 203, n=99) + runs(199, 197, 1, 3, n=100, device=False)),
     "rows in two halves": ("for i in 0..n { for j in 0..20 { out[i * 20 + j] = out[i * 20 + j] * u32(3) + a[j]\n"
