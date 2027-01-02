@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
 from metal import environment, mac, uses_device  # noqa: E402
 
 NAMES = ["premultiply", "grayscale", "lumaPlane", "adjust", "over", "blurRows",
-         "blurColumns", "sobel", "convolve", "mandelbrot", "testCard"]
+         "blurColumns", "sobel", "convolve", "mandelbrot", "testCard", "histogram", "recolor"]
 OP = {name: n for n, name in enumerate(NAMES)}
 
 
@@ -62,8 +62,25 @@ def grid_cases():
     return out
 
 
+def color_cases():
+    """Images for the counters. The number after the seed says how many different
+    pixels there are, and 0 stands for random ones. With few different values the
+    most threads meet at one counter."""
+    out = []
+    sizes = [(0, 0), (1, 1), (13, 7), (199, 1), (200, 1), (201, 1), (64, 64), (640, 480)]
+    for name in ["histogram", "recolor"]:
+        for colors in (1, 2, 12, 14, 16, 0):
+            for i, (w, h) in enumerate(sizes):
+                out.append(case(name, w, h, [0, 3][i % 2], 20 + i, colors))
+        out.append(case(name, 256, 256, 0, 0))
+        out.append(case(name, 1500, 1100, 0, 9, 14))
+    return out
+
+
 def size_of(spec):
     op, w, h = map(int, spec.split(",")[:3])
+    if op == OP["histogram"]:
+        return 4 * (w * h + 768)
     words = w * h * (3 if op == OP["over"] else 1 if op in (9, 10) else 2)
     return 4 * (words + (25 if op == OP["convolve"] else 0))
 
@@ -78,6 +95,7 @@ class ImageTest(unittest.TestCase):
                         cls.tmp / "oracle"], check=True)
         cls.probe = cls.build("image_probe.vel", "probe")
         cls.example = cls.build("main.vel", "example")
+        cls.counter = cls.build("histogram.vel", "counter")
 
     @classmethod
     def build(cls, source, name, *flags):
@@ -104,11 +122,12 @@ class ImageTest(unittest.TestCase):
             errors.append(r.stderr)
         return "".join(errors)
 
-    def pipeline(self, program, **env):
+    def pipeline(self, program, mode="pipeline", **env):
+        """Compare the printed lines of a runnable example with the oracle's."""
         errors = []
         for size in [(0, 3), (1, 1), (1, 40), (40, 1), (101, 67), (320, 200)]:
             size = list(map(str, size))
-            want = subprocess.run([self.tmp / "oracle", "pipeline", *size], check=True,
+            want = subprocess.run([self.tmp / "oracle", mode, *size], check=True,
                                   capture_output=True, text=True).stdout
             got = subprocess.run([program, *size], capture_output=True, text=True,
                                  env={**self.env, **env})
@@ -128,6 +147,12 @@ class ImageTest(unittest.TestCase):
 
     def test_neighbors(self):
         self.check(self.probe, grid_cases())
+
+    def test_colors(self):
+        self.check(self.probe, color_cases())
+
+    def test_stretched_example(self):
+        self.pipeline(self.counter, "stretch")
 
     def test_example(self):
         self.pipeline(self.example)
@@ -155,13 +180,15 @@ class ImageTest(unittest.TestCase):
     def test_device(self):
         probe = self.build("image_probe.vel", "gpu-probe", "--with-gpu")
         example = self.build("main.vel", "gpu-example", "--with-gpu")
-        cases = point_cases() + grid_cases()
+        counter = self.build("histogram.vel", "gpu-counter", "--with-gpu")
+        cases = point_cases() + grid_cases() + color_cases()
         # The flagged program must also be right when it never uses the device.
         self.assertNotIn("vela-gpu: dispatch", self.check(probe, cases, VELA_GPU="off", VELA_GPU_TRACE="1"))
         if mac().reason:
             self.skipTest("compared on the CPU only, " + mac().reason)
         trace = self.check(probe, cases, VELA_GPU="require", VELA_GPU_TRACE="1")
         trace += self.pipeline(example, VELA_GPU="require", VELA_GPU_TRACE="1")
+        trace += self.pipeline(counter, "stretch", VELA_GPU="require", VELA_GPU_TRACE="1")
         self.refusals(probe, VELA_GPU="require")
         self.assertNotIn("vela-gpu: fallback", trace)
         places = re.findall(r"^vela-gpu: dispatch .*?\bplace=(\S+)", trace, re.M)

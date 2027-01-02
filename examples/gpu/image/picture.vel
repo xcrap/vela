@@ -1,0 +1,33 @@
+// Sizes from the command line and pictures as files, for the examples here.
+import scan
+
+const most = 16777215  // The largest u32 array.
+
+fn side(value: string, usual: u64) -> u64 {
+    if value == "" { return usual }
+    n = scan.integer(value, 0)
+    if n.end != value.len || n.value < 0 { fail("usage: [WIDTH HEIGHT [OUTPUT.ppm]]") }
+    return u64(n.value)
+}
+
+// Stops if an array cannot hold this many pixels.
+fn checkPixels(width: u64, height: u64) {
+    if width > most || height > most || width * height > most {
+        fail("an image holds at most 16777215 pixels")
+    }
+}
+
+// Writes the colors without alpha.
+fn savePpm(path: string, image: u32[], width: u64, height: u64) -> Result {
+    header = "P6\n" + text(width) + " " + text(height) + "\n255\n"
+    data = heap(header.len + image.len * 3)
+    for i in 0..header.len { data[i] = header[i] }
+    for i in 0..image.len {
+        p = u64(image[i])
+        at = header.len + i * 3
+        data[at] = p & 255
+        data[at + 1] = (p >> 8) & 255
+        data[at + 2] = (p >> 16) & 255
+    }
+    return writeBlob(path, freeze(data))
+}

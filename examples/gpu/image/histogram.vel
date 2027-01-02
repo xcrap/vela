@@ -1,0 +1,47 @@
+// Counts the color levels of a pale picture and uses the counts to restore its
+// contrast. The checksums do not depend on --with-gpu.
+//
+//   ./vela run examples/gpu/image/histogram.vel -- 1280 720 stretched.ppm
+//
+// Width and height default to 640 and 480. The optional file shows the pale
+// picture above the stretched one.
+import picture
+import pixels
+
+fn report(name: string, bins: u32[], color: u64) {
+    used = pixels.levels(bins, color)
+    print(name + " uses levels " + text(used.low) + " to " + text(used.high))
+}
+
+fn main() {
+    width = picture.side(arg(1), 640)
+    height = picture.side(arg(2), 480)
+    picture.checkPixels(width, height * 2)
+    count = width * height
+
+    card = u32s(count)
+    pixels.testCard(mut card, width, height, u32(7))
+    pale = u32s(count)
+    pixels.adjust(card, mut pale, i64(30), i64(96))
+
+    bins = pixels.histogram(pale)
+    report("red", bins, 0)
+    report("green", bins, 1)
+    report("blue", bins, 2)
+    print("histogram " + text(pixels.checksum(bins)))
+
+    curve = pixels.stretchCurve(bins)
+    vivid = u32s(count)
+    pixels.recolor(pale, curve, mut vivid)
+    print("stretched " + text(pixels.checksum(vivid)))
+
+    if arg(3) != "" {
+        both = u32s(count * 2)
+        for i in 0..count {
+            both[i] = pale[i]
+            both[count + i] = vivid[i]
+        }
+        picture.savePpm(arg(3), both, width, height * 2)?
+        print("wrote " + arg(3))
+    }
+}

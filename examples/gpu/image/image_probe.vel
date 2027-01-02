@@ -52,6 +52,16 @@ fn fill(mut pixels: u32[], start: u64, seed: u64) {
     }
 }
 
+// An image of `colors` different pixels in random order.
+fn fillPalette(mut pixels: u32[], seed: u64, colors: u64) {
+    state = seed * 2654435761 + 777
+    for i in 0..pixels.len {
+        state = state * 6364136223846793005 + 1442695040888963407
+        pick = (state >> 33) % colors
+        pixels[i] = u32(((pick + seed) * 2654435761) & 4294967295)
+    }
+}
+
 fn fillPlane(mut plane: u8[], seed: u64) {
     state = seed * 2654435761 + 54321
     for i in 0..plane.len {
@@ -119,7 +129,19 @@ fn run(spec: string, mut file: u8[], begin: Cursor) -> Cursor {
         return putPixels(mut file, c, out)
     }
 
+    if op >= 11 && v[5] > 0 { fillPalette(mut input, seed, v[5]) }
     c = putPixels(mut file, c, view(input, start, count))
+    if op >= 11 {
+        // A whole image and a view of it both lead to the same counters.
+        bins = pixels.histogram(view(input, start, count))
+        if whole {
+            again = pixels.histogram(input)
+            if pixels.checksum(again) != pixels.checksum(bins) { fail("a view counts differently") }
+        }
+        if op == 11 { return putPixels(mut file, c, bins) }
+        curve = pixels.stretchCurve(bins)
+        if whole { pixels.recolor(input, curve, mut out) } else { pixels.recolor(view(input, start, count), curve, mut out) }
+    }
     if op == 0 {
         if whole { pixels.premultiply(input, mut out) } else { pixels.premultiply(view(input, start, count), mut out) }
     }
