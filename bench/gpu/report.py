@@ -220,44 +220,85 @@ def same_code(runs):
 def unequal(runs, kind):
     """Why the programs of a case did not run under equal conditions. A case is
     one workload at one size in one kind of measurement."""
+    whole, single = beyond_limits(runs, kind)
+    return whole or next(iter(single.values()), None)
+
+
+def beyond_limits(runs, kind):
+    """A reason against the whole case, or one for each program that waited for
+    the GPU so often that its own clock fell. Such a program says nothing about
+    the others, so only its own comparisons are lost. A slow CPU program spoils
+    the case, because without it the GPU could look better than it is."""
     if len({run["round"] for run in runs}) < ENOUGH[kind]:
-        return None
+        return None, {}
     ready, used = middles(runs, lambda run: run.get("ready_ghz")), middles(runs, cpu_clock)
     # With a thread on every core the clock is lower by design.
     used = {name: ghz for name, ghz in used.items() if threads(name) == 1}
     alone = {name: ghz for name, ghz in used.items() if not name.startswith(DEVICE)}
-    for text, found, limit in (("before the start of", ready, CLOCK), ("in", alone, CLOCK), ("in", used, CLOCK_DEVICE)):
+    def reason(text, found, low, high):
+        return f"unequal clock of the CPU, {found[low]:.2f} GHz {text} {low} and {found[high]:.2f} GHz {text} {high}"
+    for text, found, limit in (("before the start of", ready, CLOCK), ("in", alone, CLOCK)):
         if pair := apart(found, limit):
-            return (f"unequal clock of the CPU, {found[pair[0]]:.2f} GHz {text} {pair[0]} and "
-                    f"{found[pair[1]]:.2f} GHz {text} {pair[1]}")
+            return reason(text, found, *pair), {}
     times = same_code(runs)
     if times and abs(times - 1) > SAME_CODE:
-        return f"the loops of vela-auto took {times:.2f} times as long as those of vela, although none was offered to the GPU"
-    return None
+        return (f"the loops of vela-auto took {times:.2f} times as long as those of vela, "
+                "although none was offered to the GPU"), {}
+    single = {}
+    while pair := apart(used, CLOCK_DEVICE):
+        if not pair[0].startswith(DEVICE):
+            return reason("in", used, *pair), {}
+        single[pair[0]] = reason("in", used, *pair)
+        del used[pair[0]]
+    return None, single
 
 
-def judge(row):
-    """Mark each case of this size that is beyond a limit."""
-    row.pop("unequal", None)
-    found = {kind: reason for kind in KINDS if (reason := unequal(row.get(kind, []), kind))} if "rejected" not in row else {}
-    if found:
-        row["unequal"] = found
+# Reports before format 7 dropped the whole case for one such program.
+SINGLE = 7
+
+
+def judge(row, single=True):
+    """Mark each case of this size that is beyond a limit, and each program
+    that is left out of one."""
+    row.pop("unequal", None), row.pop("left_out", None)
+    for kind in KINDS if "rejected" not in row else ():
+        whole, programs = beyond_limits(row.get(kind, []), kind)
+        if programs and not single:
+            whole, programs = next(iter(programs.values())), {}
+        if whole:
+            row.setdefault("unequal", {})[kind] = whole
+        if programs:
+            row.setdefault("left_out", {})[kind] = programs
     return row
+
+
+def reasons(row):
+    """Everything beyond a limit at this size, by kind."""
+    return {**{kind: "; ".join(found.values()) for kind, found in row.get("left_out", {}).items()}, **row.get("unequal", {})}
+
+
+def left_out(row, kind):
+    return row.get("left_out", {}).get(kind, {})
 
 
 def usable(row, kind):
     return "rejected" not in row and kind not in row.get("unequal", {})
 
 
+def fair(row, kind):
+    """The runs of this case without those of a program that is left out."""
+    return [run for run in row.get(kind, []) if run["program"] not in left_out(row, kind)] if usable(row, kind) else []
+
+
 def beyond(report):
     """Every case beyond a limit as (domain, workload, size, kind, reason)."""
     return [(domain, result["workload"], row["size"], kind, reason) for domain, entry in report["domains"].items()
             for result in entry.get("workloads", []) for row in result["rows"]
-            for kind, reason in row.get("unequal", {}).items()]
+            for kind, reason in reasons(row).items()]
 
 
 def verdicts(row, kind, ours):
-    runs, value = by_program(row.get(kind, []), lambda run: run), VALUES[kind]
+    runs, value = by_program(fair(row, kind), lambda run: run), VALUES[kind]
     if ours not in runs:
         return None
     def versus(name):
@@ -322,6 +363,9 @@ def table(report, kind, ours):
             cells = {column(n): (f"{ratio(1 / v['time_over_rival'])}{unclear[n]} " if v["time_over_rival"] else "") +
                      MARKS[v["verdict"]] for n, v in got["versus"].items()}
             notes |= {f"{column(n)} in {title} is {n.partition(':')[2]}" for n in got["versus"] if ":" in n}
+            for name in left_out(row, kind):
+                if name in rivals(ours, [name]):
+                    cells[column(name)] = "left out"
             for name, reason in row.get("omitted", {}).items():
                 if name in rivals(ours, [name]):
                     cells[column(name)] = "not run"
@@ -363,10 +407,10 @@ def first_wins(result, kind, ours):
         if cpu:
             found.setdefault(EVERY, {})[row["size"]] = "win" if set(cpu) == {"win"} else "no"
     for row in result["rows"]:
-        if not usable(row, kind):
-            # A size that cannot be used is a gap. Nothing below it may count as a win.
-            for sizes in found.values():
-                sizes[row["size"]] = "rejected"
+        # A size that cannot be used is a gap. Nothing below it may count as a win.
+        gone = left_out(row, kind)
+        for name in found if not usable(row, kind) or ours in gone else set(gone) & set(found):
+            found[name][row["size"]] = "rejected"
     return {column(name): (crossover(sizes), max(sizes)) for name, sizes in found.items()}
 
 
@@ -397,7 +441,7 @@ TITLES = {"vela-auto": "`--with-gpu`"}
 
 def against_groups(row, kind, ours):
     """One verdict for each group, or nothing if this size cannot be used."""
-    runs = by_program(row.get(kind, []), VALUES[kind]) if usable(row, kind) else {}
+    runs = by_program(fair(row, kind), VALUES[kind])
     if ours not in runs:
         return None
     found = {}
@@ -460,7 +504,7 @@ def cold_table(report):
     rows = []
     for title, result in workloads(report):
         for row in result["rows"]:
-            runs = row.get("cold", []) if usable(row, "cold") else []
+            runs = fair(row, "cold")
             times = {cache: by_program([r for r in runs if r["cache"] == cache], process_time)
                      for cache in ("cleared", "filled")}
             for name, cleared in times["cleared"].items():
@@ -533,6 +577,10 @@ CLOCK_TEXT = (f"Every program starts after the same work on one core. The table 
               f"design.")
 
 
+SINGLE_TEXT = (" If only a program that waits for the GPU has too low a clock, only that program is left out of the case, "
+               "since its own waiting lowers it.")
+
+
 EARLY_TEXT = ("Without VELA_GPU a loop can come before its shader is ready. Then it runs on the CPU, at once or after it "
               "waited. The table has every size at which this happened in the first loop of a process. A number above 1 in "
               "the last column is a cost of the default mode and not a fault of the measurement.")
@@ -548,7 +596,7 @@ def early_loops(report):
     rows = []
     for title, result in workloads(report):
         for row in result["rows"]:
-            runs = [run for kind in ("complete", "warm") if usable(row, kind) for run in row.get(kind, [])]
+            runs = fair(row, "complete") + fair(row, "warm")
             sides = by_program(runs, lambda run: run)
             every, plain = sides.get("vela-auto", []), sides.get("vela", [])
             ours = [run["samples"][0]["wall_ns"] for run in every if early(run)]
@@ -610,9 +658,11 @@ def rejections(report):
         for row in result["rows"]:
             if "rejected" in row:
                 lines.append(f"- {title} at {row['size']} REJECTED: {row['rejected']}")
-            for kind, reason in row.get("unequal", {}).items():
+            for kind, reason in reasons(row).items():
                 before = row.get("repeated", {}).get(kind)
-                lines.append(f"- {title} at {row['size']}, {kind}, NOT USABLE: {reason}. " + (
+                what = f"{kind}, NOT USABLE" if kind in row.get("unequal", {}) else \
+                    f"{kind}, only {' and '.join(left_out(row, kind))} LEFT OUT"
+                lines.append(f"- {title} at {row['size']}, {what}: {reason}. " + (
                     "It was not repeated yet" if not before else f"The repeat failed: {before['failed']}" if "failed" in before
                     else f"The first measurement: {before['reason']}"))
     return lines
@@ -621,7 +671,8 @@ def rejections(report):
 def repeats(report):
     """Cases that were beyond a limit at first and within all of them in the repeat."""
     return [f"- {title} at {row['size']}, {kind}: {before['reason']}" for title, result in workloads(report)
-            for row in result["rows"] for kind, before in row.get("repeated", {}).items() if usable(row, kind)]
+            for row in result["rows"] for kind, before in row.get("repeated", {}).items()
+            if kind not in reasons(row)]
 
 
 def render(report, subjects=("vela-gpu", "vela-auto")):
@@ -648,7 +699,8 @@ def render(report, subjects=("vela-gpu", "vela-auto")):
     loops = early_loops(report)
     sections.append(("First loop of a process in the default mode", [EARLY_TEXT, "", *loops] if loops else []))
     clocks_of = clock_table(report)
-    sections.append(("Clock of the CPU", [CLOCK_TEXT, "", *clocks_of] if clocks_of else []))
+    text = CLOCK_TEXT + SINGLE_TEXT * (report["format"] >= SINGLE)
+    sections.append(("Clock of the CPU", [text, "", *clocks_of] if clocks_of else []))
     for title, body in sections:
         if body:
             lines += [f"## {title}", "", *body, ""]
@@ -689,9 +741,9 @@ def replace(joined, again):
         row, second = old.get((title, size), {}), new[title, size]
         if kind in row.get("repeated", {}):
             raise ValueError(f"{title} at {size}, {kind} was repeated more than once")
-        if kind not in row.get("unequal", {}):
+        if kind not in reasons(row):
             raise ValueError(f"{title} at {size}, {kind} was repeated without a reason")
-        row.setdefault("repeated", {})[kind] = {"reason": row["unequal"][kind], "runs": row[kind]}
+        row.setdefault("repeated", {})[kind] = {"reason": reasons(row)[kind], "runs": row[kind]}
         if "rejected" in second:
             # Without a second measurement the first one stays, and stays unusable.
             row["repeated"][kind]["failed"] = second["rejected"]
@@ -699,7 +751,7 @@ def replace(joined, again):
         if second["checksum"] != row["checksum"]:
             raise ValueError(f"{title} at {size} has a different checksum in its repeat")
         row[kind] = second[kind]
-        judge(row)
+        judge(row, joined["format"] >= SINGLE)
 
 
 def combine(reports):
@@ -708,8 +760,9 @@ def combine(reports):
     if not first:
         raise ValueError("a repeat means nothing without the parts before it")
     for other in reports:
-        for key in ("kind", "format", "machine", "revision", "rounds", "large_rounds", "rest_for_all", "work_before_ms"):
-            if other[key] != first[0][key]:
+        for key in ("kind", "format", "machine", "revision", "rounds", "large_rounds", "rest_for_all", "work_before_ms",
+                    "rest_ms"):
+            if other.get(key) != first[0].get(key):
                 raise ValueError(f"the parts differ in {key}")
     joined = {**first[0], "domains": {}, "shader_caches": {}}
     for key, join in (("load_before", max), ("load_after", max), ("longest_lock_s", max), ("lock_s", sum), ("lock_periods", sum)):
@@ -732,7 +785,7 @@ def combine(reports):
                     raise ValueError(f"{domain}/{result['workload']} {error}") from None
     for _, result in workloads(joined):
         # The rounds of one case can lie in several parts, so judge them together.
-        result["rows"] = [judge(dict(row)) for row in result["rows"]]
+        result["rows"] = [judge(dict(row), joined["format"] >= SINGLE) for row in result["rows"]]
     for report in again:
         replace(joined, report)
     return joined

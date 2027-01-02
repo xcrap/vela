@@ -44,6 +44,14 @@ def listing(domain):
     return json.loads((build.HERE / domain / "workloads.json").read_text())
 
 
+def described(options, domain, name):
+    """A listing with what this run leaves out of it."""
+    plan = dict(listing(domain)[name])
+    if options.cold_workload and name not in options.cold_workload:
+        plan["cold"] = False
+    return {**plan, "fewer": (options.fewer or {}).get(f"{domain}/{name}", {})}
+
+
 def units(options):
     """Everything to measure as (domain, workload, size)."""
     for domain in options.domain or DOMAINS:
@@ -55,10 +63,10 @@ def units(options):
 
 def blank(options, built):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    return {"kind": "vela-gpu-comparison", "format": 6, "started": now, "machine": build.machine(),
+    return {"kind": "vela-gpu-comparison", "format": 7, "started": now, "machine": build.machine(),
             "toolchains": built["toolchains"], "revision": built["revision"], "rounds": options.rounds,
             "large_rounds": options.large_rounds, "cold_starts": options.cold, "rest_for_all": measure.Turn.EVERY,
-            "work_before_ms": round(Ready.WARM * 1000), "load_before": os.getloadavg(), "domains": {}}
+            "work_before_ms": round(Ready.WARM * 1000), "rest_ms": round(measure.Turn.REST * 1000), "load_before": os.getloadavg(), "domains": {}}
 
 
 def collect(options, built, folder, chosen, turn=None):
@@ -66,7 +74,7 @@ def collect(options, built, folder, chosen, turn=None):
     the checksums of one run per program."""
     result = blank(options, built)
     for domain, name, size, wanted in chosen:
-        plan = listing(domain)[name]
+        plan = described(options, domain, name)
         kept = built["domains"][domain]
         programs = build.programs(folder / domain, kept["sha256"], os.cpu_count(), plan)
         entry = result["domains"].setdefault(domain, {**kept, "workloads": []})
@@ -80,7 +88,7 @@ def collect(options, built, folder, chosen, turn=None):
         entry["workloads"][-1]["rows"].append(row)
         print(f"{domain}/{name} at {size}: " + (f"REJECTED, {row['rejected']}" if "rejected" in row else
               "same checksum in " + ", ".join(sorted({r["program"] for r in report.runs_of(row)}))) +
-              "".join(f". {kind} is beyond a limit, {reason}" for kind, reason in row.get("unequal", {}).items()))
+              "".join(f". {kind} is beyond a limit, {reason}" for kind, reason in report.reasons(row).items()))
     if turn:
         turn.close()
     held = turn.held if turn else []
@@ -108,20 +116,27 @@ def unloaded(run):
 
 
 def estimate(row, plan, size, options):
-    """(kind, rounds, seconds per round) for the pieces of this size."""
-    found = []
+    """(kind, rounds, seconds per round) for the pieces of this size, and what
+    its slow CPU programs leave out."""
+    found, less = [], {}
     for kind, _, count in measure.pieces(plan, size, options):
         seconds = 0
         for run in row["complete"]:
+            if not measure.takes_part(run["program"], kind, options):
+                continue
             process, device = unloaded(run), run["program"].startswith(report.DEVICE)
-            rest = measure.Turn.REST * (device or measure.Turn.EVERY) + Ready.WARM
+            rest = max(Ready.WARM, measure.Turn.REST * (device or measure.Turn.EVERY))
             if kind == "cold":
                 seconds += 2 * (process + rest) * run["program"].startswith(build.BUNDLED)
                 continue
             sample = process * min(1, run["samples"][0]["wall_ns"] / run["process_ns"])
-            seconds += rest + process + ((options.reps or plan["reps"]) - 1) * sample * (kind == "warm")
+            reps, own = options.reps or plan["reps"], {}
+            if options.spare and not device and (own := measure.fewer(reps, sample, process, count, kind)):
+                less.setdefault(f"{size} {kind}", {})[run["program"]] = own
+            took = rest + process + (own.get("reps", reps) - 1) * sample * (kind == "warm")
+            seconds += took * own.get("rounds", count) / count
         found.append((kind, count, seconds))
-    return found
+    return found, less
 
 
 def split(costs, limit):
@@ -156,7 +171,16 @@ def options_from(arguments):
                         help="start programs that never use the GPU without half a second of rest")
     parser.add_argument("--work-before", type=int, default=100, metavar="MS",
                         help="work on one core before every start, in milliseconds")
-    parser.add_argument("--clock", action="store_true", help="find the shortest work that is enough, and measure nothing else")
+    parser.add_argument("--rest", type=int, metavar="MS",
+                        help="time without work for the GPU before a program that may use it, 600 if not given. It "
+                             "includes the work on the CPU")
+    parser.add_argument("--clock", action="store_true",
+                        help="find the shortest work and the shortest rest that are enough, and measure nothing else")
+    parser.add_argument("--spare", action="store_true",
+                        help="with --plan: fewer repetitions and rounds for slow CPU programs, see PROTOCOL.md")
+    parser.add_argument("--no-forced-process", dest="forced_process", action="store_false",
+                        help="leave Vela forced onto the GPU and hand-written Metal out of the whole processes")
+    parser.add_argument("--cold-workload", action="append", metavar="NAME", help="cold starts only of these workloads")
     parser.add_argument("--binaries", type=Path, help="build here once and reuse the programs afterwards")
     parser.add_argument("--check", action="store_true", help="build and compare checksums without timing")
     parser.add_argument("--plan", type=Path, metavar="FILE", help="estimate the time and write the parts")
@@ -170,13 +194,20 @@ def options_from(arguments):
     parser.add_argument("--json", type=Path, help="a new report file, or a folder with --parts")
     parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
+    options.fewer = None
     measure.Turn.UNTIL, measure.Turn.EVERY = options.until, not options.rest_device_only
     Ready.WARM = options.work_before / 1000
+    if options.rest:
+        measure.Turn.REST = options.rest / 1000
     # Six wins in six rounds is the smallest run that can pass the sign test.
     # Nine rounds allow one exception.
     if min(options.rounds, options.large_rounds) < 6 or options.cold < 0 or \
             (options.reps is not None and options.reps < 2) or options.work_before < 20:
         parser.error("use at least 6 rounds, 2 repetitions, 20 ms of work and no negative cold count")
+    if options.rest is not None and options.rest < 500:
+        parser.error("the GPU needs 0.4 seconds to return to its lowest clock, so use at least 500 ms of rest")
+    if options.spare and not options.plan:
+        parser.error("--spare needs --plan, because the plan decides it before anything is measured")
     if options.again and not options.parts:
         parser.error("--again needs --parts")
     if options.parts and not (options.binaries and options.json):
@@ -197,17 +228,21 @@ def write(path, value):
 
 def plan_parts(options, built, folder):
     found = collect(options, built, folder, [(*unit, None) for unit in units(options)])
-    costs = []
+    costs, fewer = [], {}
     for domain, entry in found["domains"].items():
         for result in entry["workloads"]:
-            plan = listing(domain)[result["workload"]]
+            plan = described(options, domain, result["workload"])
             for row in result["rows"]:
                 if "rejected" not in row:
                     place = domain, result["workload"], row["size"]
-                    costs += [(place, *cost) for cost in estimate(row, plan, row["size"], options)]
+                    costed, less = estimate(row, plan, row["size"], options)
+                    costs += [(place, *cost) for cost in costed]
+                    if less:
+                        fewer.setdefault(f"{domain}/{result['workload']}", {}).update(less)
     parts = split(costs, options.part_seconds)
     write(options.plan, {"revision": built["revision"], "rounds": options.rounds, "cold": options.cold,
                          "large_rounds": options.large_rounds, "reps": options.reps, "rest_for_all": measure.Turn.EVERY,
+                         "forced_process": options.forced_process, "cold_workload": options.cold_workload, "fewer": fewer,
                          "parts": parts})
     for number, part in enumerate(parts, 1):
         print(f"part {number}: {part['seconds']:.0f} s, " + ", ".join(
@@ -242,7 +277,7 @@ def run_parts(options, built, folder):
     plan = json.loads(options.parts.read_text())
     if plan["revision"] != built["revision"]:
         raise Rejected("the plan belongs to other binaries")
-    for name in ("rounds", "cold", "large_rounds", "reps"):
+    for name in ("rounds", "cold", "large_rounds", "reps", "forced_process", "cold_workload", "fewer"):
         setattr(options, name, plan[name])
     measure.Turn.EVERY = plan["rest_for_all"]
     options.json.mkdir(parents=True, exist_ok=True)
@@ -282,7 +317,7 @@ def repeat(options, built, folder, found):
     """Measure every case beyond a limit once more, with all of its rounds."""
     pieces = []
     for domain, name, size, kind, reason in report.beyond(found):
-        count = {k: rounds for k, _, rounds in measure.pieces(listing(domain)[name], size, options)}[kind]
+        count = {k: rounds for k, _, rounds in measure.pieces(described(options, domain, name), size, options)}[kind]
         pieces.append([domain, name, size, kind, 0, count])
         print(f"{domain}/{name} at {size}, {kind}, once more: {reason}")
     second = collect(options, built, folder, grouped(pieces), measure.Turn(measure.LOCK, held=[]))
@@ -330,10 +365,19 @@ def find_work(options, built, folder):
         if not reason:
             enough = length
             break
+    rests, rest = {}, None
+    if enough:
+        forced = next((program for program in programs if program.name == "vela-gpu"), None)
+        if forced:
+            rests, rest = measure.cooled(forced, "mandelbrot", 1000, 64, turn)
+            print("first repetition after a long one on the GPU: " + ", ".join(
+                f"{' '.join(map(str, clocks))} MHz after {ms} ms" for ms, clocks in rests.items()) +
+                  f": {f'{rest} ms are enough' if rest else 'no rest is known to be enough'}")
     turn.close()
     if options.json:
         write(options.json, {"kind": "vela-gpu-work-before", "machine": build.machine(), "revision": built["revision"],
-                             "limit": report.CLOCK, "work_before_ms": enough, "tried": tried})
+                             "limit": report.CLOCK, "work_before_ms": enough, "tried": tried,
+                             "rest_ms": rest, "gpu_mhz_after_ms": rests})
     if enough is None:
         print("no length is enough. Do not measure with --rest-device-only")
     return 1 if enough is None else 0
