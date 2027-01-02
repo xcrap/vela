@@ -286,6 +286,16 @@ class Generated(unittest.TestCase):
         self.assertEqual(sum("vela_change_" in kernel for kernel in kernels if kernel not in tables), len(updates_test.LOOPS) + len(loops))
         self.assertGreater(len(tables), len(updates_test.LOOPS))
         self.read("updates", source)
+        # Around the body of a loop, each barrier and each hidden index counts.
+        seen = 0
+        for kernel in {re.sub(r"\d+", "0", kernel): kernel for kernel in tables}.values():
+            body = re.search(rf"^static void held_{re.search('k[0-9]+', kernel)[0]}\(.*?^}}\n", source, re.M | re.S)[0]
+            trap_order.read(body + kernel)
+            for part in re.finditer(r" \^ zero|^    threadgroup_barrier.*\n", kernel, re.M):
+                with self.assertRaises(trap_order.Unknown, msg=part[0]):
+                    trap_order.read(body + kernel[:part.start()] + kernel[part.end():])
+                seen += 1
+        self.assertGreater(seen, 50)
 
     def test_random_programs(self):
         first, _, last = os.environ.get("ORDER_SEEDS", "1-60").partition("-")

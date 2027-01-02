@@ -50,7 +50,7 @@ AROUND = re.compile(r"""(    const uint group = whole\.x \* whole\.y;
 )+    threadgroup_barrier\(mem_flags::mem_threadgroup\);
 (    for \(uint k = own; .*; k \+= group\) \{
 (        const uint all = LOAD\(k \^ zero\), memory_order_relaxed\);
-        if \(all != \w+\) atomic_fetch_\w+_explicit\(\(device atomic_uint \*\)v_\w+ \+ \(k \^ zero\), all, memory_order_relaxed\);
+        if \(all != ~?\w+\) atomic_fetch_\w+_explicit\(\(device atomic_uint \*\)v_\w+ \+ \(k \^ zero\), all, memory_order_relaxed\);
 |        const uint low = LOAD\(2 \* k \^ zero\), memory_order_relaxed\), high = LOAD\(2 \* k \+ 1 \^ zero\), memory_order_relaxed\);
         vela_change_halves\(\(device atomic_uint \*\)\(v_\w+ \+ \(k \^ zero\)\), ulong\(low\) \| \(ulong\(high\) << 32\)\);
 )    \}
