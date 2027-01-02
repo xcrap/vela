@@ -21,7 +21,7 @@ Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela comp
 We wrote these rules, the text of this page and its generator on 2 January 2027, before the first of these runs.
 
 - Each group has two separate runs, and both count. The numbers of turns were fixed beforehand: 30 for the small documents and the single values, 24 for the other files and 42 for the controls. Every program comes first equally often, and equally often right after each other one.
-- A win needs at least 3% less median CPU time and a repeatable lead over paired turns, in both runs. The same margin against Vela is a loss. Everything else is a tie that we cannot decide.
+- A win needs at least 3% less median CPU time and a repeatable lead over paired turns, in both runs. The same margin against Vela is a loss. Everything else is inconclusive.
 - Each group is judged as a group of its own, as in the first runs.
 - Every row stays on this page, whatever the result. A run that stops early starts again from the beginning, and the page says so. A finished run is never repeated.
 - If time runs out, the controls are left out first, then the documents under "More documents" and then the single values. The results play no part in that.{{slower}}
@@ -60,6 +60,8 @@ These are the three files of the public benchmark. Vela checks UTF-8 once per pr
 
 ## Controls
 
+The [first page](../v0.9-mac-json-streams/README.md#where-the-gsoc-result-comes-from) explains these builds.
+
 {{controls}}
 
 ## Long malformed documents
@@ -68,7 +70,7 @@ Before any time was measured, every program got {{broken_valid}} valid documents
 
 {{broken}}
 
-The record filter and the transforms in this table are also built from the newer Vela. We did not measure their times again, so their [results](../v0.9-mac-json-filter/README.md) and [pages](../v0.9-mac-json-transforms/README.md) belong to `{{first_revision}}`.
+The record filter and the transforms in this table are also built from the newer Vela. We did not measure their times again, so the pages of the [record filter](../v0.9-mac-json-filter/README.md) and the [transforms](../v0.9-mac-json-transforms/README.md) show the older Vela.
 
 ## Compilers
 

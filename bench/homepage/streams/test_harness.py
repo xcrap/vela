@@ -1106,6 +1106,7 @@ class Short(unittest.TestCase):
                            (change("small", "order", "", run.schedule(["vela", "vela-small", *results.RIVALS], 30)), "order of small")):
             with self.assertRaisesRegex(ValueError, text):
                 self.page(*args)
+        self.page(*change("controls", "binaries_sha256", "vela-stream", "old"))
         args = self.sets()
         for r in args[1]["controls"]:
             r["rounds"] = 24
@@ -1117,7 +1118,7 @@ class Short(unittest.TestCase):
         lines = text.splitlines()
         # A run that stopped leaves its start behind.
         page = self.page(first, now, "\n".join([lines[0].replace("10:00:00", "09:59:00"), *lines]), *rest)
-        self.assertIn("1 of the runs stopped early and started again from the beginning: small-one. The samples", page)
+        self.assertIn("These runs stopped early and started again from the beginning: small-one. Their first samples", page)
         for wrong in ([*lines, *lines[:2]], lines[1:], lines[2:], [*lines[:1], "something"], [lines[0].replace("10:00:00", "10:00:01"), *lines[1:]]):
             with self.assertRaises(ValueError, msg=wrong[:3]):
                 self.page(first, now, "\n".join(wrong), *rest)

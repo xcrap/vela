@@ -80,8 +80,7 @@ def background(text, reports):
     # Over all runs together, because the readings only have whole seconds.
     share = sum(used for *_, used in done.values()) / sum(seconds(start, end) for start, end, _ in done.values())
     return (f"fseventsd, a macOS service, used {share:.0f}% of one core while they ran. " +
-            (f"{len(stopped)} of the runs stopped early and started again from the beginning: {listed(stopped)}. The samples that they had "
-             "until then count for nothing. " if stopped else "No run was stopped or repeated. "))
+            (f"These runs stopped early and started again from the beginning: {listed(stopped)}. Their first samples count for nothing. " if stopped else "No run was stopped or repeated. "))
 
 
 def same(first, now):
@@ -103,7 +102,8 @@ def same(first, now):
             changed = {n for n, digest in r["binaries_sha256"].items() if digest != old["binaries_sha256"][n]}
             if any(not n.startswith("vela") for n in changed):
                 raise ValueError("a rival is another program than in the first runs")
-            if changed != {n for n in r["binaries_sha256"] if n.startswith("vela")}:
+            # stream.vel does not use the kernel, so its program can stay the same.
+            if not {n for n in r["binaries_sha256"] if n.startswith("vela")} - {"vela-stream"} <= changed:
                 raise ValueError("these are not the programs of a newer Vela")
     last = max(t for reports in first.values() for r in reports for row in r["rows"].values() for t in row["started"])
     if last >= min(t for reports in now.values() for r in reports for row in r["rows"].values() for t in row["started"]):
