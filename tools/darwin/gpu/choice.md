@@ -97,7 +97,7 @@ The fitted `threads` comes closest in the judging half, with 1.76. It looked goo
 The third condition is strict in two ways:
 
 - In four judged loops no choice can meet it. The device wins when it is awake and loses after a pause, and each side is more than 1.5 times as slow as the other in one of the two states: `products` with 65,536 elements and 2 million operations (1.91), `jumps` with 65,536 and 3 million (1.88), and `divisions` with 1,024 elements in 1 step (1.55) and in 10 (1.51).
-- The present rule misses it by far more, with up to 118 times. That is `products` with 64 elements in 100 steps: 0.076 ms on the CPU and 8.95 on the device. Every loss of more than 11 times is a loop of `products`.
+- The present rule missed it by far more, with up to 118 times. That is `products` with 64 elements in 100 steps: 0.076 ms on the CPU and 8.95 on the device. Every loss of more than 11 times is a loop of `products`. [Linear inner loops](#linear-inner-loops) tells what became of them.
 
 Without `products`, the worst choice of today takes 10.96 times as long as the better side: `quotients` with 65,536 elements and 3 million operations stays on the CPU because of the limit of 4 million. In the judging half it is 9.99, the same case of `adds`.
 
@@ -107,7 +107,29 @@ A rule on the thread time alone overrates the CPU for loops whose operations wai
 
 In `t = p / (t + 1.5)` every operation needs the result of the one before. In long loops of this kind, one operation took the CPU 2.5 to 2.7 ns in `adds`, `quotients` and `roots`, ten times the 0.25 ns of the estimate. So such a loop belongs on the device even with 64 elements, where the thread time speaks against it. The factor of four in the rules with a table was too low for that, and no fixed factor fits: with 65,536 elements the same operations took 0.3 ns at 3 turns and 0.7 at 11, because the CPU then works on several elements at once.
 
-The opposite happens in `products`, where the CPU takes 64 turns of the inner loop at once. See `affine.vel` in [the compiler](../../../packages/vela/bootstrap/affine.vel).
+The opposite happens in `products`, where the CPU takes 64 turns of the inner loop at once.
+
+## Linear inner loops
+
+That loop, `t = t * 6364136223846793005 + p`, is linear, and [affine.vel](../../../packages/vela/bootstrap/affine.vel) replaces 64 of its turns by one step. The estimate counted all of them, so the largest losses came from there. This is corrected since then, and not with a fitted constant: the planner asks `affine.vel` itself and marks the kernel, and the bridge divides the turns by 64. See `linear.vel` in the [planner's guide](../../../packages/vela/bootstrap/gpu/README.md#shader-calling-convention).
+
+Default mode before and after, as medians of 7 rounds on the same Mac with a load average of 10 to 11. Each pair has the time after a pause and the repeated one. `almost` is the same loop with the number of the turn instead of `p`, which `affine.vel` does not accept.
+
+| Loop | Elements, steps, turns | CPU | Before | After |
+| --- | --- | --- | --- | --- |
+| `products` | 65,536, 1, 63 | 3.580, 3.551 ms | 0.711, 0.254 ms, device | 0.719, 0.252 ms, device |
+| | 65,536, 1, 64 | 0.102, 0.105 ms | 0.679, 0.279 ms, device | 0.106, 0.109 ms, CPU |
+| | 65,536, 1, 97 | 1.436, 1.408 ms | 0.742, 0.276 ms, device | 0.667, 0.252 ms, device |
+| | 1,024, 1, 2,604 | 0.075, 0.075 ms | 1.028, 0.478 ms, device | 0.080, 0.078 ms, CPU |
+| | 64, 100, 833 | 0.075, 0.073 ms | 8.519, 2.820 ms, device | 0.078, 0.071 ms, CPU |
+| | 4,096, 10, 97 | 0.967, 1.007 ms | 0.799, 0.356 ms, device | 0.976, 0.980 ms, CPU |
+| | 1,024, 100, 51 | 4.500, 4.661 ms | 1.756, 1.429 ms, device | 1.776, 1.346 ms, device |
+| | 65,536, 10, 97 | 15.462, 15.153 ms | 1.901, 1.460 ms, device | 1.900, 1.484 ms, device |
+| `almost` | 65,536, 1, 64 | 3.194, 3.186 ms | 0.706, 0.226 ms, device | 0.732, 0.232 ms, device |
+| | 65,536, 1, 97 | 5.575, 5.463 ms | 0.760, 0.265 ms, device | 0.769, 0.265 ms, device |
+| | 64, 100, 833 | 5.983, 5.934 ms | 8.534, 2.877 ms, device | 8.127, 2.836 ms, device |
+
+One loop got slower: 4,096 elements in 10 steps of 97 turns now take 1.2 times as long after a pause and 2.8 times repeated. The CPU really does 4.3 million operations there, and the limit for a batch of 10 steps is 8.3 million. Any other loop with as little work stays on the CPU as well. The present limits are too high for it, as the grid shows for 65,536 elements.
 
 ## For another attempt
 
