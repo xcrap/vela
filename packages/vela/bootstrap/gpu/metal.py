@@ -10,23 +10,66 @@ tests that should notice it. There are three cases:
 A virtual Mac has a device without Apple7. suite.py --trial uses it
 nevertheless, in test builds that accept any device, to learn what it gets right.
 """
+import atexit
 import functools
 import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import tempfile
 from typing import NamedTuple
 import unittest
 
 HERE = Path(__file__).resolve().parent
+# macOS keeps the compiled shaders of a program without a bundle identifier in
+# one folder for all such programs, and with gigabytes in it each of them starts
+# slowly. Apple does not document this variable, which names a folder next to
+# that one. test_shaders_have_a_cache_of_their_own notices if it stops working.
+CACHE = "DIRHELPER_USER_DIR_SUFFIX"
 
 
 class Mac(NamedTuple):
     case: str
     device: str
     reason: str  # why no test can use a device, empty in case b
+
+
+def caches():
+    """Where macOS keeps the shader caches of this user."""
+    found = Path(os.confstr(65538))  # _CS_DARWIN_USER_CACHE_DIR, which Python has no name for
+    # Once the variable is set, this could name the folder inside.
+    return found.parent if found.name == os.environ.get(CACHE) else found
+
+
+def running(process):
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def own_cache():
+    """Give the programs that this process starts a shader cache that goes with it.
+
+    Each test file is a process, so programs of two files never share one."""
+    for left in caches().iterdir():
+        found = re.fullmatch(r"local\.vela\.tests\.([0-9]+)", left.name)
+        # A test that was killed could not remove its folder.
+        if found and not left.is_symlink() and left.is_dir() and not running(int(found[1])):
+            shutil.rmtree(left, ignore_errors=True)
+    folder = caches() / f"local.vela.tests.{os.getpid()}"
+    os.environ[CACHE] = folder.name
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    return folder
+
+
+if platform.system() == "Darwin":
+    own_cache()
 
 
 def trial():
@@ -59,8 +102,10 @@ def mac():
 
 
 def settings():
-    """What makes a build and the program accept the device of a trial."""
-    return {"VELA_GPU_TEST": "1", "VELA_GPU_ANY_DEVICE": "1"} if trial() else {}
+    """What every program of a test needs, even one that gets no other variables:
+    the shader cache, and in a trial what makes it accept the device."""
+    cache = {CACHE: os.environ[CACHE]} if CACHE in os.environ else {}
+    return cache | ({"VELA_GPU_TEST": "1", "VELA_GPU_ANY_DEVICE": "1"} if trial() else {})
 
 
 def environment(**variables):

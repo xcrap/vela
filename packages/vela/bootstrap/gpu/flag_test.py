@@ -504,7 +504,7 @@ class Flagged(Case):
         # Correct with or without a device, and quiet unless asked.
         out = self.built("--with-gpu", "-o", "out")
         for mode in ({}, {"VELA_GPU": "off"}, {"VELA_GPU": "force"}):
-            done = subprocess.run([out], env={"HOME": os.environ["HOME"], **mode}, capture_output=True, text=True,
+            done = subprocess.run([out], env={"HOME": os.environ["HOME"], **settings(), **mode}, capture_output=True, text=True,
                                   timeout=300)
             self.assertEqual((done.returncode, done.stdout, done.stderr), (0, triple_sum(), ""), mode)
 

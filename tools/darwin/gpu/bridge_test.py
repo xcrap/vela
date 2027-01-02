@@ -5,11 +5,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "packages/vela/bootstrap/gpu"))
-from metal import environment, needs_device, trial  # noqa: E402
+from metal import CACHE, caches, environment, needs_device, trial  # noqa: E402
 
 SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "stream.m", "batch.m", "memory.m", "buffers.m")
 LINE = re.compile(r"vela-gpu: (dispatch|batch|fallback|summary)((?: [a-z_]+=\S+)+)")
@@ -65,6 +66,16 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.of("dispatch"), [])
         self.assertEqual(self.of("summary")[0]["dispatches"], "0")
         return self.of("fallback")[0]
+
+    def test_shaders_have_a_cache_of_their_own(self):
+        # Without it every test run slows down other programs, see metal.py.
+        self.run_case("lengths", mode="require")
+        folder = caches() / os.environ[CACHE]
+        # The system may store them a moment after the program has ended.
+        late = time.monotonic() + 5
+        while not (found := [*folder.glob("com.apple.metal/*/*.data")]) and time.monotonic() < late:
+            time.sleep(0.05)
+        self.assertTrue(found, "the shaders went to another folder")
 
     def test_lengths_and_ranges_match_the_cpu(self):
         # require makes a silent CPU run impossible.
