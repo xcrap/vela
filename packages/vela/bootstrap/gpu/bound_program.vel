@@ -734,6 +734,10 @@ fn indexLarge(a: u32[], w: u64[], mut out: u32[]) {
     }
 }
 
+fn inverted(a: u32[], b: u8[], mut out: u32[]) {
+    for i in 0..b.len { out[i] = a[~((b[i] & 7) + 18446744073709551596)] }
+}
+
 fn valueLarge(a: u32[], w: u64[], mut out: u32[]) {
     for i in 0..w.len {
         t = i * 1073741824

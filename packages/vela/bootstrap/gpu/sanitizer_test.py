@@ -87,6 +87,12 @@ static ulong size() {
     if (below(8)) return extent;
     return below(2) ? extent + below(4) : below(extent + 1);
 }
+// Where a piece of a loop starts.
+static ulong within(ulong first, ulong end) {
+    if (below(3)) return first;
+    const ulong late = end - below(70) - 1;
+    return below(2) || late < first || late >= end ? first + below(extent + 1) : late;
+}
 static ulong limit() { return wild && below(8) == 0 ? number(64) : below(3) ? extent : below(extent + 1); }
 // An array of exactly its length, so that Clang notices the first byte after it.
 template <typename T> struct Array {
@@ -186,7 +192,7 @@ def driver(kernel, vela, source):
         first = f"{limits[low]}ul" if limits[low].isdecimal() else "0"
         text += [f"    args[{low + 1}] = {f'nv_{named[1]}' if known else 'extent' if fitting else 'limit()'};",
                  # A piece of a loop starts later than the loop, but never earlier.
-                 f"    args[{low}] = {'0' if limits[low] == '0' else f'{first} + (below(3) ? 0 : below(extent + 1))'};",
+                 f"    args[{low}] = {'0' if fixture else f'within({first}, args[{low + 1}])'};",
                  f"    if (args[{low}] >= args[{low + 1}]) return 0;"]
         if known:
             measured.pop(f"v_{named[1]}", None)

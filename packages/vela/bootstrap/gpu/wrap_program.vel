@@ -273,4 +273,161 @@ fn stepsGrow(a: u32[], w: u64[], n: u64, mut out: u32[]) {
     }
 }
 
+fn sumWithLargeNumber(a: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i + 18446744073709551613] }
+}
+
+fn byteWithLargeNumber(a: u32[], b: u8[], mut out: u32[]) {
+    for i in 0..b.len { out[i] = a[b[i] + 18446744073709551610] }
+}
+
+fn productWithLargeNumber(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i * 9223372036854775809] + a[k * 4611686018427387904] }
+}
+
+fn productOfByte(a: u32[], b: u8[], mut out: u32[]) {
+    for i in 0..b.len { out[i] = a[(b[i] & 3) * 9223372036854775809] }
+}
+
+fn productTwice(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i * 4096 * 4503599627370496] + a[(k + 1) * 4611686018427387904] }
+}
+
+fn sumOfProducts(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[k * 8589934592 + k * 8589934592] }
+}
+
+fn lengthTimes(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[w.len * 4611686018427387904] }
+}
+
+fn shiftOfByte(a: u32[], b: u8[], mut out: u32[]) {
+    for i in 0..b.len { out[i] = a[b[i] % 5 << 62] }
+}
+
+fn byteLess(a: u32[], b: u8[], mut out: u32[]) {
+    for i in 0..b.len { out[i] = a[(b[i] & 7) - 3] }
+}
+
+fn times(x: u64) -> u64 { return x * 4611686018427387904 }
+
+fn timesInFunction(a: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[times(i)] }
+}
+
+fn signedNegative(a: u32[], b: u8[], mut out: u32[]) {
+    for i in 0..b.len { out[i] = a[u64(i64(b[i] & 15) - i64(3))] }
+}
+
+fn signedEdge(w: u64[], mut big: u64[]) {
+    for i in 0..w.len { big[i] = u64(i64(w[i] & 7) + i64(9223372036854775804)) + u64(i64(w[i] & 7) - i64(3)) }
+}
+
+fn signedDouble(w: u64[], mut big: u64[]) {
+    for i in 0..w.len { big[i] = u64(i64(w[i]) * i64(2)) + u64(-i64(w[i])) }
+}
+
+fn signedLargeQuotient(w: u64[], mut big: u64[]) {
+    for i in 0..w.len { big[i] = u64(i64(w[i]) / i64(3)) + u64(i64(w[i]) % i64(7)) }
+}
+
+fn stepsLarge(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = 3
+        for j in 0..n { t = t + 1099511627776 }
+        out[i] = a[t]
+    }
+}
+
+fn stepsLargeNested(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        t = 3
+        for y in 0..n {
+            for x in 0..n { t = t + 65536 }
+        }
+        out[i] = a[t]
+    }
+}
+
+fn stepsOfWords(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = 3
+        for j in 0..2 { t = t + w[i] }
+        out[i] = a[t]
+    }
+}
+
+fn endInBranch(n: u64, k: u64, mut big: u64[]) {
+    for i in 0..n {
+        if i * 3 != k { big[i] = i * 4 }
+    }
+}
+
+fn argumentInBranch(a: u32[], k: u64, mut big: u64[]) {
+    for i in 0..big.len {
+        big[i] = k * 4
+        if k < a.len { big[i] = u64(a[k]) }
+    }
+}
+
+fn lengthAsNumber(b: u8[], e: u8[], mut big: u64[]) {
+    for i in 0..big.len { big[i] = b.len * 4 + e.len * 3 }
+}
+
+fn signedArgument(s: i64, mut big: u64[]) {
+    for i in 0..big.len { big[i] = u64(s * i64(2047)) + u64(i64(i) - s) }
+}
+
+fn sizeOfSteps(n: u64, mut big: u64[]) {
+    for i in 0..big.len {
+        t = 3
+        for j in n..n + 4 { t = t + j }
+        big[i] = t
+    }
+}
+
+fn placeThenUse(a: u32[], w: u64[], k: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = k * 4 + i
+        if w[i] > 3 { out[i] = a[t] }
+    }
+}
+
+fn changedName(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = a[w[i] % a.len]
+        x = w[i]
+        if x < a.len {
+            x = x + 1
+            t = t + a[x]
+        }
+        out[i] = t
+    }
+}
+
+fn changedEnd(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        m = n
+        t = a[n]
+        for j in 0..3 {
+            t = t + a[m]
+            m = m + w[i]
+        }
+        out[i] = t
+    }
+}
+
+fn changedSide(a: u32[], c: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        x = w[i] & 7
+        y = w[i] >> 60
+        t = a[0]
+        if x < y {
+            y = 0
+            t = t + c[y - x + 9]
+        }
+        out[i] = t
+    }
+}
+
 fn main() {}
