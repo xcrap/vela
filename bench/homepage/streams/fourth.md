@@ -2,7 +2,7 @@
 
 We measured a newer Vela against Blood, Rust and simdjson again. Since our [third runs](../v0.9-mac-json-third/README.md), this has changed in Vela:
 
-- **Numbers in short documents:** The JSON kernel no longer waits for the calculated position of a number at the start of a document. This wait was the cause of the two speeds that the [page of the third runs](../v0.9-mac-json-third/README.md#limits) describes. The section [Two speeds](#two-speeds) shows whether they are gone.{{hash_change}}{{filter_change}}
+- **Numbers in short documents:** The JSON kernel no longer waits for the calculated position of a number at the start of a document. This wait was the cause of the two speeds that Vela showed in the [third runs](../v0.9-mac-json-third/README.md#limits). The section [Two speeds](#two-speeds) shows whether they are gone. Rust showed two speeds as well, and we do not know why.{{hash_change}}{{filter_change}}
 
 These runs use Vela at `{{revision}}`, and the third ones used `{{published_revision}}`. The builds of Blood, Rust and simdjson, the documents, the number of turns, their order, the 3% margin and the Mac are the same. The published results stay as they are, and this page shows both. **A faster Vela is not a win.** A win needs a rival that is slower in the same runs.
 
