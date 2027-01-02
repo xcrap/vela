@@ -79,7 +79,8 @@ static const uint8_t few_roles[5] = { [4] = U64 | VELA_GPU_WRITE };
 static const uint8_t many_roles[32] = { [31] = U64 | VELA_GPU_WRITE };
 static const uint8_t most_roles[511] = { [510] = U64 | VELA_GPU_WRITE };
 static const uint8_t over_roles[512] = { [511] = U64 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER, FEW, MANY, MOST, OVER };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER, FEW, MANY, MOST, OVER, LINEAR };
+// A turn of the inner loop of the last one has 3 operations and all else 7.
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120, 0 },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120, 0 },
@@ -98,8 +99,9 @@ const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "many", "spare32", many_roles, sizeof many_roles, 1, 0, 0, 120, 0 },
     { "most", "spare511", most_roles, sizeof most_roles, 1, 0, 0, 120, 0 },
     { "most", "spare512", over_roles, sizeof over_roles, 1, 0, 0, 120, 0 },
+    { "scale", "linear", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED | 3 << VELA_GPU_TURN_SHIFT | 7 << VELA_GPU_OUTSIDE_SHIFT, 0, 120, 0 },
 };
-const uint64_t vela_gpu_kernel_count = 17;
+const uint64_t vela_gpu_kernel_count = 18;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -156,6 +158,19 @@ static void run_scaled(uint64_t kernel, uint64_t n, uint64_t start, uint64_t wor
 }
 
 static void run_scale(uint64_t n, uint64_t start, uint64_t work) { run_scaled(SCALE, n, start, work); }
+
+// Ten steps of a loop whose inner one makes 64 turns, and an ordinary loop.
+static void run_linear_batch(uint64_t n, uint64_t other) {
+    uint32_t *a = array(n, 4), *b = array(n, 4);
+    uint64_t *c = array(n, 8), work = n * (7 + 3 * 64), steps = 10;
+    uint64_t ok = OFFER(BEGIN, steps * (work + other), 0, steps, ADDRESS(a), ADDRESS(b), ADDRESS(c));
+    for (uint64_t i = 0; ok && i < steps; i++) {
+        ok = OFFER(LINEAR, work, 0, n, 3, ADDRESS(a), ADDRESS(b));
+        if (ok && other) ok = OFFER(SCALE, other, 0, n, 3, ADDRESS(a), ADDRESS(b));
+    }
+    OFFER(END, 0, 0, ok);
+    release(a, 4); release(b, 4); release(c, 8);
+}
 
 static void run_fuse(uint64_t n) {
 #pragma clang fp contract(off)
@@ -391,6 +406,22 @@ int main(int argc, char **argv) {
         run_scale(1 << 20, 0, HUGE_WORK);
         uint64_t threads[] = { 1000, 1, 3, 32767, 32768 };
         for (int i = 0; i < 5; i++) run_scale(threads[i], 0, value);
+    } else if (!strcmp(what, "linear")) {
+        // Iterations and turns on both sides of each limit, for a loop that the
+        // CPU shortens and then for one that it does not.
+        static const uint64_t sides[][2] = { { 65536, 63 }, { 65536, 64 }, { 40000, 94 }, { 40000, 93 },
+                                             { 1280, 256000 }, { 1279, 256000 } };
+        run_scale(1 << 20, 0, HUGE_WORK);
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < 6; i++)
+                run_scaled(k ? SCALE : LINEAR, sides[i][0], 0, sides[i][0] * (7 + 3 * sides[i][1]));
+    } else if (!strcmp(what, "steps")) {
+        // The CPU needs 10 of the 199 operations of each iteration. So the
+        // linear loop is enough for a batch, or not, or with the other one.
+        run_scale(1 << 20, 0, HUGE_WORK);
+        run_linear_batch(100000, 0);
+        run_linear_batch(40000, 900000);
+        run_linear_batch(40000, 0);
     } else if (!strcmp(what, "heavy")) {
         // Three threads do most of the work in a batch that looks worthwhile.
         uint32_t *a = array(300, 4), *b = array(300, 4);

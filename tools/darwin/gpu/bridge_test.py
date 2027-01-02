@@ -260,6 +260,25 @@ class Bridge(unittest.TestCase):
                 self.run_case("threads", work, mode="require")
                 self.assertEqual(len(self.of("dispatch")), 6)
 
+    def test_a_loop_that_the_cpu_shortens(self):
+        # The CPU makes 64 turns of a linear inner loop at once, so the same
+        # estimate is worth a dispatch only if the kernel is not marked.
+        every = [1 << 20] + [65536, 65536, 40000, 40000, 1280, 1279] * 2
+        self.run_case("linear")
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 65536, 40000, 1280, *every[7:]])
+        self.assertEqual([(f["place"], f["reason"], f["detail"]) for f in self.of("fallback")], [("linear", "cost", "linear_steps")])
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "3")
+        for mode in ("force", "require"):
+            self.run_case("linear", mode=mode)
+            self.assertEqual([int(f["n"]) for f in self.of("dispatch")], every)
+            self.assertEqual(self.of("fallback"), [])
+        # A batch counts such loops in the same way, each for all its steps.
+        self.run_case("steps")
+        self.assertEqual(len(self.of("batch")), 2)
+        self.assertEqual([(f["reason"], f["detail"]) for f in self.of("fallback")], [("cost", "linear_steps_in_a_batch")])
+        self.run_case("steps", mode="require")
+        self.assertEqual(len(self.of("batch")), 3)
+
     def test_how_long_an_iteration_may_take(self):
         # Up to 100 ms any loop may, and up to 500 ms one that gains ten times.
         self.run_case("holds")

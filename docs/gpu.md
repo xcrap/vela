@@ -152,7 +152,7 @@ The device gives each iteration of a loop its own thread, and a single thread is
 
 In the [particle example](../examples/gpu/particles/README.md), where each body attracts each other one, a tenth of a second is reached near 74,000 bodies and half a second near 368,000. With 16,384 bodies, an iteration took about a third of the estimate.
 
-For a loop that stays on the CPU, the trace shows `reason=cost` with `detail=few_iterations` or `detail=long_iterations`. `VELA_GPU=force` and `VELA_GPU=require` lift these limits and run the loop on the device. The screen can freeze until it ends, and macOS may stop it.
+For a loop that stays on the CPU, the trace shows `reason=cost` with `detail=few_iterations` or `detail=long_iterations`. A third detail, `linear_steps`, stands for a loop whose inner loop only repeats a step like `t = t * 5 + p` on whole numbers. The CPU can take 64 turns of it at once, so it is often done before the device would be. `VELA_GPU=force` and `VELA_GPU=require` lift these limits and run the loop on the device. The screen can freeze until it ends, and macOS may stop it.
 
 **While the loop runs**, a second limit covers what the estimate cannot judge: an inner `while`, and an inner `for` whose length is not known before the loop starts, such as `0..i` or a range that ends at a loaded value. If an iteration contains one of these, all its inner loops share a limited time, also those in called functions. It is enough for about 4.4 million turns of an empty `while`, 95,000 array accesses, half a million `f32` divisions or 40,000 64-bit divisions by a variable. These are counted with their longest times, and every access counts as one that jumps through a large array. So the real time is usually shorter.
 

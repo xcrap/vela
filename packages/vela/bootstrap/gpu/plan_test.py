@@ -702,6 +702,119 @@ fn main() {
         self.assertEqual(self.flags(f"{mixed}\n for i in 0..n {{ out[i] = u32(short(i) & 255) }}", top=self.SHORT), [0, 16])
 
 
+class Linear(Case):
+    """The planner marks a kernel whose only inner loop the optimizer shortens.
+
+    Both must read a loop in the same way. So this compares the mark with the
+    code that the optimizer writes for the CPU loop of the same program. It
+    fails as soon as affine.vel accepts something else or takes another number
+    of turns at once. Loops without a mark run as they did before there were
+    any, and those in MISSED are the known ones that should have one.
+    """
+
+    YES = ("t = t * 6364136223846793005 + p", "t = K * t + p", "t = (t) * 5 + p", "t = (t + p) * 5", "t = t * 3\n u = u + t",
+           "t = t + u\n u = u + p\n p = p * 7", "s = s * 3 + h", "q = t * 3\n t = q + 1", "t = t * 65536 + 4294967296",
+           "t = 4 * 5 + t", "t = u64(t) * 3 + p", "t = u64(s) * 3 + 1", "t = u64(c) + t", "t = p", "t = 5", "t = t" + 9 * " + 1")
+    NO = ("t = t * K + p", "t = t * 5 + (p)", "t = t * 5 + j", "t = t * 5 + u64(p)", "t = t * 5 + u64(c)", "t = u64(c + c) + t", "t = t * p", "t = p + t * 3", "t = t ^ 5", "t = (t << 3) + p",
+          "t = t + u\n u = u + p\n p = p * 7\n s = s + h", "t = t * 3 + 1\n if t > 5 { t = 3 }", "t = t * 3 + 1\n continue",
+          "t = t" + 10 * " + 1", "t = t * 6364136223846793005 + 6364136223846793005\n u = u * 6364136223846793005 + 1")
+    MISSED = ("t = u64(u32(9)) + t", "t = three(p) + t", "for k in 0..m { t = t * 3 + 1 }")
+
+    def mark(self, flags):
+        """Operations in a turn and outside of the loop, where the bridge looks for them."""
+        header = (ROOT / "tools/darwin/gpu/vela_gpu.h").read_text()
+        turn, outside = (int(re.search(rf"VELA_GPU_{name}_SHIFT = (\d+)", header)[1]) for name in ("TURN", "OUTSIDE"))
+        self.assertEqual(flags & 0xff & ~49, 0, "a flag that the planner does not use here")
+        return flags >> turn & 255, flags >> outside
+
+    def compare(self, loops):
+        """The marks of loops and the numbers of turns in their CPU code."""
+        text = "const K = 6364136223846793005\nfn three(a: u64) -> u64 { return a * 3 }\n"
+        for i, loop in enumerate(loops):
+            text += (f"fn body{i}(mut x: u64[], m: u64, h: i64, c: u32) {{\nfor i in 0..x.len {{\np = x[i]\nt = p\nu = p + 1\ns = i64(p)\n"
+                     f"{loop}\nx[i] = t + u + u64(s)\n}}\n}}\n")
+        plan = self.plan(text + "fn main() { print(1) }\n")
+        self.assertEqual(plan.kernels, len(loops), plan.loops)
+        marks = [self.mark(flags) for flags, _, _, _ in plan.records()[:plan.kernels]]
+        base = subprocess.run([TOOLS / "vela-core", "--darwin", "--gpu", plan.path], capture_output=True, check=True, timeout=120)
+        (plan.path.parent / "base.s").write_bytes(base.stdout)
+        done = subprocess.run([TOOLS / "vela-optimize", plan.path.parent / "base.s"], capture_output=True, text=True, check=True, timeout=120)
+        parts = re.split(r"(?m)^user_\d+_body(\d+):$", done.stdout)
+        turns = {int(i): re.findall(r"cmp x2, #(\d+)\nb\.lo \.Lscalar", code) for i, code in zip(parts[1::2], parts[2::2])}
+        self.assertEqual(len(turns), len(loops))
+        return [(marks[i], turns[i]) for i in range(len(loops))]
+
+    def same(self, bodies):
+        bridge = (ROOT / "tools/darwin/gpu/bridge.m").read_text()
+        once = re.search(r"TURNS_AT_ONCE = (\d+);", bridge)[1]
+        found = self.compare([f"for j in 0..m {{ {body} }}" for body in bodies])
+        for body, ((turn, _), code) in zip(bodies, found):
+            with self.subTest(body):
+                self.assertEqual(code, [once] if turn else [])
+        return [turn != 0 for (turn, _), _ in found]
+
+    def test_chosen_loops(self):
+        self.assertEqual(self.same(self.YES + self.NO), [True] * len(self.YES) + [False] * len(self.NO))
+        for (turn, _), code in self.compare([f"for j in 0..m {{ {body} }}" for body in self.MISSED]):
+            self.assertEqual((turn, len(code)), (0, 1))
+
+    def test_random_loops(self):
+        pick = random.Random(7)
+
+        def number():
+            return str(pick.choice((0, 1, 5, 65535, 65536, 1 << 32, (1 << 48) + 1, pick.getrandbits(64), pick.getrandbits(20))))
+
+        def value(depth):
+            kind = pick.random()
+            if depth == 0 or kind < 0.2:
+                return pick.choice(("t", "t", "u", "u", "p", "p", number(), number(), "K", "j", "'a'") if kind < 0.02 else ("t", "u", "p", number()))
+            right = value(0) if kind < 0.95 else f"({value(depth - 1)})"
+            left = value(depth - 1)
+            if pick.random() < 0.1:
+                left = f"u64({left})"
+            elif pick.random() < 0.03:
+                right = f"u64({right})"
+            return f"{f'({left})' if ' ' in left else left} {'^' if kind > 0.99 else pick.choice('++-*')} {right}"
+
+        bodies = ["\n ".join(f"{pick.choice('ttup')} = {value(pick.randint(1, 3))}" for _ in range(pick.randint(1, 3))) for _ in range(480)]
+        marked = sum((self.same(bodies[i:i + 40]) for i in range(0, len(bodies), 40)), [])
+        self.assertGreater(min(marked.count(True), marked.count(False)), 60)
+
+    def test_operations(self):
+        # Operations in a turn and outside of the loop, also if the estimate
+        # knows the number of turns. A loop that is not alone has no mark.
+        for loop, mark in {
+            "for j in 0..m { t = t * 3 + p }": (3, 7),
+            "for j in 0..100 { t = t * 3 + p }": (3, 7),
+            "for j in 3..u64(h) { t = t * 3 + p }": (3, 8),
+            "if p > 3 { for j in 0..m { t = t * 3 + p } }": (3, 9),
+            "for j in 0..m { t = t * 3 + p }\n for j in 0..m { u = u * 3 + 1 }": (0, 0),
+            "for j in 0..m { for k in 0..m { t = t * 3 + p } }": (0, 0),
+            "for j in 0..m { t = t * 3 + p }\n for j in 0..m { u = u ^ t }": (0, 0),
+            "for j in 0..m { u = u ^ t }\n for j in 0..m { t = t * 3 + p }": (0, 0),
+            "for j in 0..m { u = u ^ t\n for k in 0..m { t = t * 3 + p } }": (0, 0),
+            "j = 0\n while j < m { t = t * 3 + p\n j = j + 1 }": (0, 0),
+            "q = 0\n while q < m { q = q + 1 }\n for j in 0..m { t = t * 3 + p }": (0, 0),
+        }.items():
+            with self.subTest(loop):
+                (found, _), = self.compare([loop])
+                self.assertEqual(found, mark)
+        # The flags of a loop over two dimensions count its own inner loop.
+        plan = self.body("for y in 0..n { for x in 0..k { t = u64(a[y])\n for j in 0..n { t = t * 3 + 1 }\n out[y * k + x] = u32(t & 255) } }")
+        self.assertEqual([self.mark(flags)[0] for flags, _, _, _ in plan.records()], [3])
+
+    def test_the_bridge_reads_the_mark(self):
+        # The same estimate for both, and only the first needs no device to refuse.
+        text = "".join(f"fn {name}(mut x: u64[], m: u64) {{\nfor i in 0..x.len {{\np = x[i]\nt = p\nfor j in 0..m {{ t = t * 5 + {value} }}\nx[i] = t\n}}\n}}\n"
+                       for name, value in (("steps", "p"), ("almost", "j")))
+        entry = self.work / "marked.vel"
+        entry.write_text(text + "fn main() {\nx = array(65536)\nsteps(mut x, 64)\nalmost(mut x, 64)\nprint(text(x[9]))\n}\n")
+        subprocess.run([ROOT / "vela", "build", entry, "--with-gpu", "-o", self.work / "marked"], check=True, capture_output=True, env=environment())
+        traced = subprocess.run([self.work / "marked"], capture_output=True, text=True, check=True, env=environment(VELA_GPU_TRACE="1")).stderr
+        self.assertRegex(traced, r"fallback kernel=\S+ place=steps reason=cost code=0 detail=linear_steps\n")
+        self.assertNotIn("place=almost reason=cost", traced)
+
+
 class Largest(Case):
     """The largest value of an expression decides which checks a kernel needs."""
 

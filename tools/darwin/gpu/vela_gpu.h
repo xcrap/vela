@@ -24,6 +24,12 @@ enum {
     VELA_GPU_END = 4,       // closes a batch, has no shader
     VELA_GPU_BOUNDED = 16,  // the work estimate is an upper bound for the loop
     VELA_GPU_TWICE = 32,    // a thread may start over, so it can take twice its estimate
+    // Eight bits from the first one hold the operations in a turn of the only
+    // inner loop, if the CPU takes many turns of that at once, see linear.vel.
+    // Otherwise they are zero. Sixteen from the second one then hold all other
+    // operations of an iteration. Both count as in the work estimate.
+    VELA_GPU_TURN_SHIFT = 8,
+    VELA_GPU_OUTSIDE_SHIFT = 16,
 };
 
 // A batch runs the offered loops of a whole step loop without waiting after

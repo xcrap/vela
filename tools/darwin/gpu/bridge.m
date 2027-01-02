@@ -1,5 +1,6 @@
 // Runs one offered loop on the GPU, or declines it with every array intact.
 #import "bridge.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,7 +8,19 @@
 static bool dispatched; // memory.m may hold buffers from here on
 
 // One operation took the CPU between 0.1 and 3 ns in the examples.
-double vela_gpu_cpu_ns(uint64_t work) { return work / 4.0; }
+double vela_gpu_cpu_ns(double work) { return work / 4; }
+
+// So many turns of a linear step become a single one on the CPU, see affine.vel.
+// Those left over at the end stay as they are.
+static const double TURNS_AT_ONCE = 64;
+
+double vela_gpu_cpu_work(uint64_t index, uint64_t work, MTLSize grid) {
+    uint64_t flags = vela_gpu_kernels[index].flags, turn = flags >> VELA_GPU_TURN_SHIFT & 0xff;
+    if (!turn) return work;
+    double iterations = (double)grid.width * grid.height, each = work / iterations;
+    double outside = MIN(flags >> VELA_GPU_OUTSIDE_SHIFT & 0xffff, each), turns = (each - outside) / turn;
+    return iterations * (outside + turn * (turns - (TURNS_AT_ONCE - 1) * floor(turns / TURNS_AT_ONCE)));
+}
 
 // The screen can stand still while an iteration runs, since a loop is split only
 // between them: the shorter time hardly shows, and the longer one is a visible
@@ -21,7 +34,7 @@ static const double SHORT_HOLD_NS = 100e6, LONG_HOLD_NS = 500e6, GAIN = 10;
 bool vela_gpu_holds_too_long(uint64_t index, uint64_t work, MTLSize grid) {
     double hold = vela_gpu_hold_ns(index, work, grid, 1);
     return hold > LONG_HOLD_NS ||
-        (hold > SHORT_HOLD_NS && vela_gpu_cpu_ns(work) < GAIN * vela_gpu_thread_ns(work, grid));
+        (hold > SHORT_HOLD_NS && vela_gpu_cpu_ns(vela_gpu_cpu_work(index, work, grid)) < GAIN * vela_gpu_thread_ns(work, grid));
 }
 
 // Is a loop with this many scalar operations worth a dispatch of about
@@ -29,7 +42,9 @@ bool vela_gpu_holds_too_long(uint64_t index, uint64_t work, MTLSize grid) {
 // to share the work the CPU is faster.
 static const char *not_worth(uint64_t index, uint64_t work, MTLSize grid) {
     if (work < 4000000 || work >> 63) return "";
-    if (vela_gpu_thread_ns(work, grid) >= vela_gpu_cpu_ns(work)) return "few iterations";
+    double cpu = vela_gpu_cpu_work(index, work, grid);
+    if (cpu < 4000000) return "linear steps";
+    if (vela_gpu_thread_ns(work, grid) >= vela_gpu_cpu_ns(cpu)) return "few iterations";
     return vela_gpu_holds_too_long(index, work, grid) ? "long iterations" : NULL;
 }
 
@@ -38,7 +53,7 @@ static const char *not_worth(uint64_t index, uint64_t work, MTLSize grid) {
 // one operation takes the CPU 0.1 to 0.6 ns. They drew level at 14, 5 and 8
 // million operations, and at 36 million in 1,000 steps. These are the best
 // times on a busy machine, so they are still provisional.
-static bool worth_batch(uint64_t work, uint64_t steps) {
+bool vela_gpu_worth_batch(double work, uint64_t steps) {
     return work >= 8000000 + steps * 32768 && work < UINT64_C(1) << 63;
 }
 
@@ -49,7 +64,7 @@ static bool worth_batch(uint64_t work, uint64_t steps) {
 // estimated at 2.9. Setup takes at least 8 ms and mostly 10 to 20, or 45 to 120
 // with new shaders. A loop that is done by then does not wait at all.
 // All these times come from one M4 Pro. Nobody has measured another Mac.
-static uint64_t patience(uint64_t work) {
+static uint64_t patience(double work) {
     double cpu = vela_gpu_cpu_ns(work);
     return cpu < 20e6 ? 0 : (uint64_t)cpu;
 }
@@ -120,13 +135,13 @@ static struct vela_gpu_refusal offer(uint64_t index, const uint64_t *args, MTLSi
     if (vela_gpu_mode == VELA_GPU_OFF) refusal.reason = VELA_GPU_SWITCHED_OFF;
     else if (vela_gpu_forked) refusal.reason = VELA_GPU_FORKED;
     else if (grid.width > UINT32_MAX || grid.height > UINT32_MAX) refusal.reason = VELA_GPU_EXTENT;
-    else if (!eager && begin && !worth_batch(args[0], grid.width)) refusal.reason = VELA_GPU_COST;
+    else if (!eager && begin && !vela_gpu_worth_batch(args[0], grid.width)) refusal.reason = VELA_GPU_COST;
     else if (!eager && !begin && (refusal.detail = not_worth(index, args[0], grid))) refusal.reason = VELA_GPU_COST;
     else if (!eager && paused(index, &refusal.code)) refusal.reason = VELA_GPU_BACKOFF;
     if (refusal.reason) return refusal;
     @autoreleasepool {
         id<MTLComputePipelineState> pipeline =
-            vela_gpu_pipeline(index, eager ? UINT64_MAX : patience(args[0]), &refusal);
+            vela_gpu_pipeline(index, eager ? UINT64_MAX : patience(vela_gpu_cpu_work(index, args[0], grid)), &refusal);
         if (refusal.reason) return refusal;
         dispatched = true;
         // A batch has no pipeline of its own but waits for all others.

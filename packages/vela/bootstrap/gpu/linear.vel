@@ -1,0 +1,139 @@
+// Does the CPU take several turns of an inner range at once?
+//
+// affine.vel lets the optimizer do that if each turn is the same linear step
+// on a few 64-bit numbers, as in `x = x * 5 + y`. Then the CPU needs a fraction
+// of the time that the operations suggest, while the device makes every turn.
+//
+// The question goes to affine.vel itself, which knows what is linear and how
+// long a body may be. The optimizer reads the body from lines of assembly, and
+// its `update` turns each line into one operation of four words. This file does
+// the same from the syntax tree, with the lines that compiler.vel would write.
+// Linear in plan_test.py compares both for many loops.
+import affine
+import indices
+import program
+import tree
+import typing
+
+// Names have the numbers below this one and the two registers the next two.
+// Any name after the first few makes the optimizer refuse the loop anyway.
+fn registers() -> u64 { return 160 }
+
+fn line(mut ops: vector, tag: u64, into: u64, left: u64, right: u64) {
+    push(mut ops, tag)
+    push(mut ops, into)
+    push(mut ops, left)
+    push(mut ops, right)
+}
+
+fn slotOf(mut seen: vector, g: u64) -> u64 {
+    for i in 0..seen.len { if seen[i] == g { return i } }
+    push(mut seen, g)
+    return seen.len - 1
+}
+
+// Does a name or a number stand in the source as it is? A named constant is a
+// number here, but the compiler loads it and anything in parentheses in
+// another way, which the optimizer does not read. A comment behind the
+// parenthesis hides it here, and then the estimate for the CPU is too low.
+fn plain(data: u8[], nodes: u64[], n: u64) -> bool {
+    at = nodes[n*5+1]
+    if indices.kindAt(nodes, n) == tree.kindNum() && data[at] - '0' > 9 && data[at] != 39 { return false }
+    while at > 0 && data[at-1] <= ' ' { at = at - 1 }
+    return at == 0 || data[at-1] != '('
+}
+
+// A local variable, not a field of a record.
+fn isLocal(b: u64[], g: u64) -> bool { return g != 0 && b[g+4] == b[g] }
+
+// Load a name or a number into a register. A number that tells where it is
+// known takes the place of the register in the next operation.
+fn operand(nodes: u64[], links: u64[], b: u64[], mut ops: vector, mut seen: vector, n: u64, register: u64) -> bool {
+    kind = indices.kindAt(nodes, n)
+    if kind == tree.kindVar() {
+        if !isLocal(b, links[n]) || seen.len >= registers() { return false }
+        line(mut ops, 512, registers() + register, slotOf(mut seen, links[n]), 0)
+        return true
+    }
+    if kind != tree.kindNum() { return false }
+    // One line for each 16 bits up to the highest that is set.
+    value = nodes[n*5+2]
+    line(mut ops, 768, registers() + register, value & 65535, 0)
+    for i in 1..4 {
+        if value >> 16 * i != 0 { line(mut ops, 768, registers() + register, value & ((1 << 16 * i + 16) - 1), 0) }
+    }
+    return true
+}
+
+// u64 or i64, for which the lines are the same.
+fn integer(kind: u64) -> bool { return kind & 255 == 1 || kind & 255 == 2 }
+
+// The compiler writes nothing for a cast between them, nor for one of a u32,
+// which fills its register with zeros. Only u32 arithmetic needs another line.
+fn uncast(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], n: u64) -> u64 {
+    if indices.kindAt(nodes, n) != tree.kindCall() || links[n] != 0 { return n }
+    name = words[nodes[n*5+2]]
+    inner = nodes[n*5+3]
+    if name != "u64" && name != "i64" { return n }
+    if kinds[inner] & 255 == 24 && indices.kindAt(nodes, inner) == tree.kindVar() { return inner }
+    if !integer(kinds[inner]) { return n }
+    return uncast(words, nodes, kinds, links, inner)
+}
+
+// Leave the value of an expression in the first register.
+fn value(words: stringVector, data: u8[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut ops: vector, mut seen: vector, n: u64) -> bool {
+    if indices.kindAt(nodes, n) != tree.kindBinary() { return operand(nodes, links, b, mut ops, mut seen, n, 0) }
+    op = indices.operatorAt(nodes, n)
+    code = 0
+    if op == '-' { code = 1 }
+    else if op == '*' { code = 2 }
+    else if op != '+' { return false }
+    left = uncast(words, nodes, kinds, links, nodes[n*5+2])
+    right = nodes[n*5+3]
+    if !value(words, data, nodes, kinds, links, b, mut ops, mut seen, left) { return false }
+    // The compiler puts anything else on the stack first.
+    if !plain(data, nodes, right) || !operand(nodes, links, b, mut ops, mut seen, right, 1) { return false }
+    first = registers()
+    second = registers() + 1
+    if indices.kindAt(nodes, left) == tree.kindNum() {
+        code = code | 256
+        first = nodes[left*5+2]
+    }
+    if indices.kindAt(nodes, right) == tree.kindNum() {
+        code = code | 512
+        second = nodes[right*5+2]
+    }
+    line(mut ops, code, registers(), first, second)
+    return true
+}
+
+// Is the body of this inner range such a step?
+fn step(words: stringVector, data: u8[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], loop: u64) -> bool {
+    first = nodes[loop*5+3]
+    if indices.kindAt(nodes, loop) != tree.kindRange() || kinds[first] & 255 != 1 { return false }
+    ops = vector()
+    seen = vector()
+    at = nodes[nodes[nodes[first*5+4]*5+4]*5+3]
+    while at != 0 {
+        if indices.kindAt(nodes, at) != tree.kindAssign() || !integer(kinds[nodes[at*5+3]]) || !isLocal(b, links[at]) { return false }
+        // The variable of the loop changes outside of its body.
+        if !value(words, data, nodes, kinds, links, b, mut ops, mut seen, uncast(words, nodes, kinds, links, nodes[at*5+3])) { return false }
+        line(mut ops, 512, slotOf(mut seen, links[at]), registers(), 0)
+        at = nodes[at*5+4]
+    }
+    for i in 0..seen.len { if seen[i] == links[loop] { return false } }
+    lines = array(ops.len)
+    for i in 0..ops.len { lines[i] = ops[i] }
+    names = array(4)
+    rows = array(104)
+    return affine.vela_affine(lines, registers(), mut names, mut rows) != 0
+}
+
+// Bits 8 to 31 of the flags of a kernel, see vela_gpu.h. turn and outside are
+// operations. Numbers that do not fit leave the kernel as it is.
+fn flags(turn: u64, outside: u64) -> u64 {
+    if turn > 255 || outside > 65535 { return 0 }
+    return turn << 8 | outside << 16
+}
+
+fn flagBits() -> u64 { return 0xffffff00 }
