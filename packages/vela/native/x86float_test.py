@@ -12,6 +12,7 @@ import x86comparison_test
 from x86row_test import MASK, load
 
 CACHE = bytes.fromhex("66 4d 0f 7e fb 66 4d 0f 6e")  # save X26, initialize XMM15
+COUNTER = bytes.fromhex("49 ff c2 4c 89 d3")  # inc r10 / mov rbx,r10
 
 
 def bits(x):
@@ -109,6 +110,44 @@ class FloatLoops(unittest.TestCase):
                                                 (MASK, 157, 5e20, .5), (11, 2, 1e30, .25)):
                 code = self.recurrence(carry, seed, count, initial, weight, 4095)
                 self.assertIn(CACHE, code)
+                self.assertIn(COUNTER, code)
+
+    def test_terminal_counter_liveness_and_wrapping(self):
+        for extra, bound in (("", 9), ("mov x7, x6", 9), ("mov x6, x6", 9), ("", 6)):
+            # Start at UINT64_MAX. X0 wraps to zero on the first step,
+            # then supplies the next sample. Comparing to X6 exits early.
+            final = int(bound == 9)
+            init = load(6, MASK) + ["mov x0, #7", "mov x19, #0", "mov x9, #1"]
+            post = load(27, bits(7.0)) + ["cmp x19, x27", "b.ne vc_trap"]
+            for reg in (0, 1, 6):
+                post += [f"cmp x{reg}, #{final}", "b.ne vc_trap"]
+            if extra == "mov x7, x6":
+                post += ["cmp x7, #0", "b.ne vc_trap"]
+            image = self.execute("\n".join(init) + f"""
+.Lrepeat23:
+    ucvtf d0, x0
+    fmov x0, d0
+    mov x1, x19
+    fmov d0, x0
+    fmov d1, x1
+    fadd d0, d0, d1
+    fmov x0, d0
+    mov x19, x0
+    fmov d0, x0
+    fcvtzu x0, d0
+    {extra}
+    add x0, x6, #1
+    mov x6, x0
+    mov x1, x{bound}
+    cmp x0, x1
+    b.lo .Lrepeat23
+    b.ne vc_trap
+    b.lo vc_trap
+""" + "\n".join(post))
+            self.assertIn(CACHE, image)
+            self.assertEqual(COUNTER in image, not extra and bound == 9)
+        alternate = self.recurrence(19, 3, 5, 0.125, 0.5, 4095, alternate=True)
+        self.assertIn(COUNTER, alternate)
 
     def test_loop_immediates_need_exact_sign_extension_and_dead_x1(self):
         for factor in (0x7fffffff, 0x80000000, 0xffffffff80000000, 0xffffffff7fffffff):

@@ -903,6 +903,30 @@ fn outside(w: u64, carry: u64) -> bool {
     return (w & 0xbfe0fc00) == 0x8b000000 || (w & 0xffe0fc00) == 0x9b007c00
 }
 
+// An induction variable kept in an XMM home would otherwise cross to a
+// general register and back on every iteration. R10 is free throughout
+// the scalar loop. Cache the counter only if the increment and its copy
+// are its only uses. No other instruction may observe a stale home.
+fn terminalCounter(src: u8[], first: u64, start: u64, stop: u64, last: u64) -> u64 {
+    if stop > last-4 { return 0 }
+    step = word(src, last-4)
+    reg = (step >> 5) & 31
+    bound = word(src, last-2)
+    if x86.assigned(reg) < 16 || reg == 26 || step != (0x91000400 | (reg << 5)) ||
+       word(src, last-3) != (0xaa0003e0 | reg) || (bound & 0xffe0ffff) != 0xaa0003e1 ||
+       ((bound >> 16) & 31) == reg { return 0 }
+    for i in first..last-4 {
+        w = word(src, i)
+        // The floating groups themselves only access X0, X1, D0 and D1.
+        if i >= start && i < stop && !transfer(w) { continue }
+        if (w & 31) == reg { return 0 }
+        if (w & 0xdf800000) == 0xd2800000 { continue } // MOVZ or MOVK
+        // Conservatively include immediate fields in the source check.
+        if ((w >> 5) & 31) == reg || ((w >> 16) & 31) == reg { return 0 }
+    }
+    return reg
+}
+
 // Only the first entry takes the fast path. Every interior instruction
 // remains addressable in the ordinary translation. The caller has proved
 // a single back edge to first and no other registered specializations.
@@ -950,12 +974,17 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     }
     p = x86.load(mut out, at, 11, 26)
     p = x86.store(mut out, p, x86.assigned(carry), 26)
+    counter = terminalCounter(src, first, start, stop, last)
+    if counter != 0 { p = x86.load(mut out, p, 10, counter) }
     body = p
     i = first
     while i < last-1 {
         if i == start {
             p = emitCached(src, start, stop-start, carry, bounded, publish, mut out, p)
             i = stop
+        } else if counter != 0 && i == last-4 {
+            p = x86.op(mut out, p, 0x49ffc24c89d3) // inc r10 / mov rbx,r10
+            i = i+2
         } else {
             w = word(src, i)
             if !outside(w, carry) { return 0 }
@@ -995,6 +1024,7 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     p = x86.save(mut out, p)
     if (publish & 1) != 0 { p = storeDouble(mut out, p, 0) }
     if (publish & 2) != 0 { p = scalar(mut out, p, 0xf2410f118f, 1) }
+    if counter != 0 { p = x86.store(mut out, p, 10, counter) }
     p = x86.store(mut out, p, 11, 26)
     p = x86.op(mut out, p, 0xe9)
     return x86.put(mut out, p, 4, offsets[last+1]-p-4)
