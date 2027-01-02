@@ -16,6 +16,7 @@ import ranges
 import spelling
 import tree
 import typing
+import weights
 
 struct Real {
     code: string
@@ -552,6 +553,13 @@ fn wide64(
     y = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
     if op == '/' || op == '%' {
         literal = spelling.isNumber(nodes, spelling.literal(words, nodes, right))
+        by = spelling.divisor(words, nodes, n)
+        if t == 2 && weights.byShift(by) {
+            id = prelude.shiftDivide()
+            if op == '%' { id = prelude.shiftRemainder() }
+            helper(mut q, id)
+            return prelude.called(id) + "(" + bare(x) + prelude.places(by)
+        }
         return quotient(mut q, op, x, y, divides(words, nodes, kinds, links, b, v, m, fast, q, n), literal)
     }
     if t == 2 && (op == '+' || op == '-' || op == '*') {

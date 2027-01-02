@@ -102,6 +102,15 @@ fn nearby(f: f32[], x: u8[], mut z: u8[]) {
 fn known(w: u8[], a: u64[], mut z: u8[]) {
     for i in 0..a.len { if a[i] > 7 { z[i] = w[a[i] % 5000 - (90 - i % 9) + 900] } }
 }
+// This index has 32 bits in the quick version and never wraps. But without the
+// 500 it can be below zero, and then the load went wrong.
+fn short(x: u8[], g: u32[], mut z: u8[]) {
+    for i in 0..z.len {
+        s = 0
+        for c in 0..6 { s = s * 31 + x[u64(g[i] & u32(7)) + (u64(g[i] & u32(4095)) + 500 - (i % 9 ^ 1))] }
+        z[i] = s & 255
+    }
+}
 fn lastOnes(w: u8[], a: u64[], mut out: u64[]) {
     for i in 0..out.len {
         end = u32((w[i] - a[i]) % 6)
@@ -133,8 +142,12 @@ fn main() {
     nearby(f, w, mut y)
     k = heap(n)
     known(w, a, mut k)
+    g = u32s(n)
+    for i in 0..n { if i % 3 == 0 { g[i] = u32(a[i] & 4294967295) } }
+    b = heap(n)
+    short(w, g, mut b)
     h = 0
-    for i in 0..n { h = h * 31 + z[i] * 65536 + y[i] * 256 + k[i] }
+    for i in 0..n { h = h * 31 + b[i] * 16777216 + z[i] * 65536 + y[i] * 256 + k[i] }
     print(h)
     h = 0
     for x in o { h = h * 31 + x }
@@ -196,7 +209,7 @@ class Addresses(unittest.TestCase):
             self.assertEqual([run.returncode for run in runs], [0, 0], runs[1].stderr)
             self.assertEqual(runs[1].stdout, runs[0].stdout)
             places = re.findall(r"^vela-gpu: dispatch .*place=(\w+)", runs[1].stderr, re.M)
-            self.assertLessEqual({"turned", "lastOnes", "mirror", "nearby", "known"}, set(places), runs[1].stderr)
+            self.assertLessEqual({"turned", "lastOnes", "mirror", "nearby", "known", "short"}, set(places), runs[1].stderr)
 
     def test_walk_that_found_it(self):
         program = Program(quick_test.HELPERS + quick_test.Walk("walk 312", True).function("c_312"))

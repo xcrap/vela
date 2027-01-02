@@ -417,17 +417,19 @@ class Bounded(Case):
 
     def test_division(self):
         # A slow operation takes long, but it is still one operation.
-        half = "fn half(x: u64) -> u64 { return x / 2 }\nfn part(x: u64, y: u64) -> u64 { return x / y }\nfn outer(x: u64) -> u64 { return part(x, 3) }"
+        half = "const page = 4096\nfn half(x: u64) -> u64 { return x / 2 }\nfn part(x: u64, y: u64) -> u64 { return x / y }\nfn outer(x: u64) -> u64 { return part(x, 3) }"
         wide = "a: u32[], b: u32[], w: u64[], z: i64, n: u64, k: u64, mut out: u32[], mut sums: u64[]"
         slow, quick = TIME["division(1, 0, true)"], TIME["division(24, 0, false)"]
         for least, most, loops in (
             (slow, slow + 500, ("sums[i] = w[i] / k", "sums[i] = w[i] % k", "sums[i] = 7 / (w[i] | 1)", "sums[i] = u64(i64(w[i]) / z)",
                 "sums[i] = w[i] / 3", "sums[i] = w[i] % 1000003", "sums[i] = u64(i64(w[i]) / 3)", "m = 7\n sums[i] = w[i] / m",
-                # Metal's compiler makes no shift of a signed division.
-                "sums[i] = u64(i64(w[i]) / 256)", "sums[i] = u64(i64(w[i]) % 2)", "sums[i] = u64(i64(w[i]) / i64(4096))", "sums[i] = u64(z / -2)",
+                # The shader makes no shift of these, nor of a divisor with a name.
+                "sums[i] = u64(z / -2)", "sums[i] = u64(z % -256)", "sums[i] = u64(z / i64(9223372036854775808))", "m = 4096\n sums[i] = w[i] / m",
+                "sums[i] = part(w[i], 8)", "m = i64(4096)\n sums[i] = u64(z / m)",
                 "sums[i] = w[i] / 18446744073709551615", "sums[i] = part(w[i], 3)", "sums[i] = outer(w[i])",
                 "if i == 9 { sums[i] = w[i] / k } else { sums[i] = 1 }", "sums[i] = w[i] / (k & 7 | 8)")),
-            (0, 300, ("sums[i] = w[i] / 8", "sums[i] = w[i] % 65536", "sums[i] = w[i] / 1", "m = 4096\n sums[i] = w[i] / m", "sums[i] = half(w[i])")),
+            (0, 300, ("sums[i] = w[i] / 8", "sums[i] = w[i] % 65536", "sums[i] = w[i] / 1", "sums[i] = half(w[i])", "sums[i] = w[i] / page")),
+            (TIME["division(2, 256, false)"], 500, ("sums[i] = u64(i64(w[i]) / 256)", "sums[i] = u64(i64(w[i]) % 2)", "sums[i] = u64(i64(w[i]) / i64(4096))", "sums[i] = u64(z / i64(page))")),
             (quick, quick + 200, ("out[i] = a[i] / u32(k & 255 | 256)", "out[i] = a[i] % b[i]")),
             (TIME["division(24, 7, false)"], quick + 100, ("out[i] = a[i] / u32(7)", "out[i] = a[i] % u32(1000003)")),
             (2 * slow, 2 * slow + 500, ("sums[i] = w[i] / k + w[i] / 3", "sums[i] = part(part(w[i], 7), k | 1)")),
