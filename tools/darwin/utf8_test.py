@@ -178,6 +178,8 @@ class Utf8(unittest.TestCase):
         # that the routine leaves alone. The new code must leave it alone too.
         for name in ("text", "as_text"):
             self.assertEqual(used["new_" + name][0] & ~used["old_" + name][0], 0, name)
+        # packages/vela-json/src/arm64/stream.s keeps values in the others.
+        self.assertEqual(used["new_scan"][0] & ~sum(1 << r for r in range(9, 15)), 0)
         saved = sum(1 << r for r in range(19, 30))
         for name in ("new_text", "new_as_text", "new_scan", "new_core"):
             self.assertEqual(used[name][0] & saved, 0, name)

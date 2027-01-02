@@ -41,7 +41,7 @@ class StreamEnds(unittest.TestCase):
         """Run each text as text and as bytes, in turns against the page in
         front and behind, and return the results of the kernel."""
         docs, results = list(docs), []
-        for name, size in (("stream", 16), ("portableStreamBytes", 17)):
+        for name, size in (("stream", 16), ("portableStreamBytes", 17), ("streamBytes", 17)):
             cases = [(doc, mode, some) for i, doc in enumerate(docs) for mode, some in ((0, columns[i % len(columns)]), (1 + i % 2, columns[0]))]
             requests = [self.probe.request(name, doc, [0] * 14 + [more, 0] + [0] * (size - 16), *some, mode=mode, salt=i * 0x9E3779B97F4A7C15 % (1 << 64), counts={1: 0, 2: 0, 3: 0})
                         for i, (doc, mode, some) in enumerate(cases)]
@@ -51,6 +51,16 @@ class StreamEnds(unittest.TestCase):
                 if name == "stream" and mode:
                     results.append(kernel[1])
         return results
+
+    def calls(self, forms, calls):
+        """Calls are (text, state, columns, result), None for any result."""
+        for name, size in forms:
+            requests = [self.probe.request(name, doc, state[:size], *columns, mode=at % 3, counts={1: 0, 2: 0, 3: 0}) for at, (doc, state, columns, _) in enumerate(calls)]
+            for (doc, state, columns, result), (kernel, portable, reason) in zip(calls, self.probe.call(requests), strict=True):
+                self.assertFalse(reason, (name, doc, state, columns, reason))
+                self.assertEqual(kernel[:3], portable[:3], (name, doc, state, columns))
+                if result is not None:
+                    self.assertEqual(kernel[:2], ("returned", result), (name, doc, state, columns))
 
     def verdicts(self, docs):
         docs = list(docs)
@@ -94,6 +104,17 @@ class StreamEnds(unittest.TestCase):
             for (doc, least), (kernel, _, reason) in zip(calls, self.probe.call(requests), strict=True):
                 self.assertFalse(reason, (name, doc, least, reason))
                 self.assertEqual(kernel[:2], ("returned", int(events(doc) != "0")), (name, doc, least))
+
+    def test_checked_bytes(self):
+        """state[16] counts bytes behind the cursor. It cannot exceed the rest."""
+        far = (1 << 32, 1 << 63, 2 ** 64 - 1)
+        calls = []
+        for doc in (b"[1]", b'["ab",{"k":[]}]', b"[" + b"1.5," * 40 + b"2]", b"[" + b'"abc",' * 90 + b"2]"):
+            for front in (b"", b"  ", b"x" * 200):
+                n, at = len(doc), len(front) if front[:1] == b"x" else 0
+                rest = n + len(front) - at
+                calls += [(front + doc, [at] + [0] * 15 + [some], COLUMNS[0], int(some <= rest)) for some in (0, 1, rest - 1, rest, rest + 1, rest + 2, *far)]
+        self.calls((("streamBytes", 17),), calls)
 
     def test_every_length(self):
         """Every length up to a few blocks behind the longest copy, and each

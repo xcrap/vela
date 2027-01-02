@@ -445,6 +445,44 @@ class StreamBytes(NativeCase):
         self.refused(bad + [doc for doc in docs if first_bad(doc) is not None], WHOLE)
         self.finish(6426, 0)
 
+    def test_long_windows_inside_a_character(self):
+        """With more text to follow, the kernel takes only windows of at least
+        176 bytes. They may still end inside a character."""
+        tail = b"," + stream_rules.TAIL + b"]"
+        docs = [head + "é京🌊é京🌊".encode() + close + tail for head, close in ((b'["' + b"x" * 200, b'"'), (b'[{"' + b"x" * 200, b'":1}'))]
+        self.assertEqual([line[0] for line in self.run_all(docs, CUTS)], [1, 1])
+        self.refused([docs[0].replace("京".encode(), bad, 1) for bad in BAD if bad != b"\0"], CUTS)
+        self.finish(2 + len(BAD) - 1, 0)
+
+    def test_columns(self):
+        """Each column by itself can be too short. A full one leaves the count
+        of the bytes that need no second check in state[16]."""
+        exe = self.build("""
+import json
+fn call(data: u8[], k: u64, s: u64, n: u64) {
+    state = array(17)
+    keys = array(k)
+    strings = array(s)
+    numbers = array(n)
+    result = json.streamBytes(data, mut state, mut keys, mut strings, mut numbers)
+    print(text(result) + " " + text(state[0]) + " " + text(state[1]) + " " + text(state[15]) + " " + text(state[16]))
+}
+fn main() {
+    data = readBlob(arg(1))?
+    for k in 0..3 { call(view(data, 0, data.len), k, 2, 1) }
+    for s in 0..3 { call(view(data, 0, data.len), 2, s, 1) }
+    for n in 0..2 { call(view(data, 0, data.len), 2, 2, n) }
+}
+""")
+        refused = "0 0 0 0 0"
+        # The second item has no room, and begins at byte 5, 3 or 7.
+        for doc, good in ((b"[1]", "1 3 5 0 0"), (b"[1,2]", "2 3 0 0 2"), (b'["a","b","c"]', "2 5 0 0 8"), (b'{"a":1,"b":2}', "2 7 3 0 6")):
+            path = self.base / "columns"
+            path.write_bytes(doc)
+            run = subprocess.run([exe, path], capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.returncode, run.stderr), (0, ""))
+            self.assertEqual(run.stdout.splitlines(), [refused, refused, good, refused, refused, good, refused, good], doc)
+
     def test_state(self):
         """Refuse arrays that are too short and words that cannot be right."""
         exe = self.build("""

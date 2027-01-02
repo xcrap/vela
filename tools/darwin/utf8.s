@@ -277,6 +277,8 @@
     b.hi .Uscan_return
     tbz x0, #63, .Uscan_plain
     ldr x9, [x9]
+// The JSON stream kernel enters here, with x1 = start of x11 bytes at least 1,
+// relative to x9. It relies on x3 to x8 and x15 to x17 staying as they are.
 .Uscan_plain:
     add x1, x9, x1
     cmp x11, #19
