@@ -14,8 +14,8 @@
 // kinds belongs to the planner except for bit 36, set here on a node whose
 // subtree contains a check, and for bits 31 and 38, see prove. info runs parallel to the declarations d. At a
 // function it has bit 0 after emission, bit 1 if it takes the trap word, bit
-// 2 if it can set it, bit 3 if it returns a checked float and bit 4 if it takes
-// the budget. The next word holds the time of one call, see called in budget.vel.
+// 2 if it can set it, bit 3 if it returns a checked float, bit 4 if it takes
+// the budget and bit 5 if it takes the zero of p[14]. The next word holds the time of one call, see called in budget.vel.
 // At each of its parameters it has bit 0 for a checked float.
 //
 // p[0]  names in scope, listed from p[64]
@@ -32,6 +32,7 @@
 // p[11] one in a kernel whose ranges pay nothing, see budget.vel
 // p[12] one if the text so far mentions what is left of the budget
 // p[13] helpers used for updates of shared elements, see scatter.vel
+// p[14] one if the text so far mentions the zero that hides a dividend
 // The slot of every name follows at p[4096], then a word per name that is
 // one if the name is an f32 operand in the current kernel or function. A slot
 // holds the type in its low byte, bit 8 for a checked float, bit 9 for the

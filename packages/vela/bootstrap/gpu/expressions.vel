@@ -107,6 +107,25 @@ fn floatOperation(op: u64) -> u64 {
     return 0
 }
 
+// Metal's compiler gets C / x and C % x wrong if it knows C, divides in 32 bits
+// and C lies just below 2^32. See semantics.md. It may know a number that is no
+// literal in the program, so every dividend is hidden behind a zero that only
+// the arguments of the kernel know. The zero has 32 bits. The compiler still
+// sees when a u64 fits in 32 bits and then divides faster. A literal divisor
+// needs no care: it divides either an unknown number or a known one, which the
+// compiler does by itself.
+fn dividend(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, hidden: bool, tight: bool) {
+    if !hidden {
+        value(words, d, nodes, kinds, info, mut p, mut out, n, tight)
+        return
+    }
+    p[14] = 1
+    spelling.openIf(mut out, tight)
+    value(words, d, nodes, kinds, info, mut p, mut out, n, true)
+    spelling.add(mut out, " ^ zero")
+    spelling.closeIf(mut out, tight)
+}
+
 fn binary(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
     op = (nodes[5*n] >> 8) & 65535
     a = nodes[5*n+2]
@@ -136,9 +155,10 @@ fn binary(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
         // Only a divisor of -1 needs care once zero is excluded.
         divisor = spelling.literal(words, nodes, b)
         direct = known && (t != 2 || (spelling.isNumber(nodes, divisor) && nodes[5*divisor+2] >> 63 == 0))
+        hidden = !spelling.isNumber(nodes, divisor)
         if direct {
             spelling.openIf(mut out, tight)
-            value(words, d, nodes, kinds, info, mut p, mut out, a, true)
+            dividend(words, d, nodes, kinds, info, mut p, mut out, a, hidden, true)
             spelling.symbol(mut out, op)
             value(words, d, nodes, kinds, info, mut p, mut out, b, true)
             spelling.closeIf(mut out, tight)
@@ -148,7 +168,7 @@ fn binary(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
         if op == '%' { id = prelude.remainder() }
         facts.helper(mut p, id)
         spelling.add(mut out, prelude.called(id) + "(")
-        value(words, d, nodes, kinds, info, mut p, mut out, a, false)
+        dividend(words, d, nodes, kinds, info, mut p, mut out, a, hidden, false)
         spelling.add(mut out, ", ")
         value(words, d, nodes, kinds, info, mut p, mut out, b, false)
         if !known {
@@ -284,6 +304,11 @@ fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
             }
             spelling.add(mut out, "trap")
             p[9] = 1
+        }
+        if info[f] & 32 != 0 {
+            if d[f+6] > 0 || info[f] & 2 != 0 { spelling.add(mut out, ", ") }
+            spelling.add(mut out, "zero")
+            p[14] = 1
         }
         if info[f] & 4 != 0 { facts.checks(mut p) }
         spelling.add(mut out, ")")

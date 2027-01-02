@@ -122,6 +122,12 @@ The budget also limits how long one thread can hold up the screen, because the d
 
 Every load and store pays as one that jumps through a large array and misses all caches, and every division of 64 bits as the slowest that was found. So a loop over neighboring elements runs out of its budget long before that time. After a rest of the GPU, its clock starts at 338 MHz and rises while the loop runs, so the first loop can take longer.
 
+## Constants just below 2^32 as dividends
+
+Metal's compiler gets `C / x` and `C % x` wrong if it knows `C`, divides in 32 bits, and `C` lies just below 2^32. On an M4 Pro with macOS 27.2 this holds for each `C` from 2^32 - 1 down to 2^32 - 24 and for some down to about 2^32 - 129: `4294967295u / 3` with the 3 from a buffer gives 3579139454. A division of `ulong` or `long` is affected too if the compiler sees that both numbers fit in 32 bits. Right in every case tried are `x / C` and `x % C`, other constants, a `C` that comes from a buffer, and divisions in 64 bits. Safe math, precise functions and the order of the checks around the division do not help, and a shape that is right on one Mac was wrong on another.
+
+The compiler also learns `C` from a variable, a sum or a function, so its spelling in the program says nothing. The shader therefore hides every dividend: `a ^ zero`, where `zero` is the highest bit of the length of an array. No array is that long, but the compiler cannot know it. `zero` is a `uint`, so the upper half of a `ulong` stays as it was and a division of small numbers stays one of 32 bits. Functions get `zero` as their last argument. Only a dividend over a literal is not hidden, because an unknown dividend is no problem and a known one leaves nothing to divide on the device. [divide_test.py](divide_test.py) runs the constants from 2^32 - 1 down to 2^32 - 300 in all three types and looks for a dividend that is not hidden.
+
 ## Sums over loop counters in 64 bits
 
 Metal's optimizer replaces a loop that adds up its counter by the formula `n * (n - 1) / 2`. The product needs one bit more than the type, so for 64-bit values the intermediate code contains a multiplication of 65 bits. `xcrun metal -O2 -S -emit-llvm` shows it as `mul i65`. The library still compiles. Creating the pipeline then ends the compiler service with a fatal error in LLVM's code generator, macOS saves a crash report, and the kernel cannot run. For 32-bit values the product has 33 bits, which works.

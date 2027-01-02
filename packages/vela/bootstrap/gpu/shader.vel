@@ -20,6 +20,7 @@ fn reset(words: stringVector, mut p: u64[]) {
     for i in 1..13 {
         if i != 7 { p[i] = 0 }
     }
+    p[14] = 0
     for i in 0..words.len { p[4096+words.len+i] = 0 }
 }
 
@@ -81,9 +82,16 @@ fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut i
         // An argument may already have set the word.
         p[2] = 1
     }
-    spelling.add(mut out, ")\n{")
     p[4] = 1
-    statements.statements(words, d, nodes, kinds, info, mut p, mut out, nodes[5*root+3], 0)
+    body = byteVector()
+    statements.statements(words, d, nodes, kinds, info, mut p, mut body, nodes[5*root+3], 0)
+    if p[14] != 0 {
+        info[f] = info[f] | 32
+        if d[f+6] > 0 || info[f] & 2 != 0 { spelling.add(mut out, ", ") }
+        spelling.add(mut out, "uint zero")
+    }
+    spelling.add(mut out, ")\n{")
+    spelling.append(mut out, body)
     spelling.add(mut out, "\n}\n")
     if p[3] != 0 { info[f] = info[f] | 4 }
 }
@@ -218,6 +226,14 @@ fn kernel(
     if p[9] != 0 {
         facts.line(mut out, p)
         spelling.add(mut out, "uint trap = 0;")
+    }
+    if p[14] != 0 {
+        // No array has 2^63 elements, but Metal's compiler does not know that.
+        // Every kernel stores into some array.
+        i = 0
+        while !isArray(plans[r+10+3*i]) { i = i + 1 }
+        facts.line(mut out, p)
+        spelling.add(mut out, "const uint zero = uint(args[" + text(leading+i) + "] >> 63);")
     }
     for i in 0..free {
         name = plans[r+9+3*i]
