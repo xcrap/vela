@@ -307,6 +307,46 @@ class FlatRows(NativeCase):
         for i in range(1, len(key) - 1):
             other = key[:i] + b"!" + key[i+1:]
             cases.append((b'[' + key + b',' + other + b',' + key + b']', 0, 13))
+        # Repeated array objects can share an exact validated span. Vary
+        # the indentation before the first key, then every later byte.
+        item = br'{"a":[true,null,false,-0,1e2,{}],"a":"\uD83C\uDF0A","q":[]}'
+        pair = b'[' + item + b',{\n   ' + item[1:] + b']'
+        cases.extend((pair[:cut], 0, 13) for cut in range(len(pair)+1))
+        for i in range(1, len(item)):
+            other = item[:i] + b"!" + item[i+1:]
+            cases.append((b'[' + item + b',' + other + b',' + item + b']', 0, 13))
+        cases.extend((b'[' + item + b',' + b'['*d + item + b']'*(d+1), 0, 13)
+                     for d in (1, 123, 124, 125))
+        for width in (21, 22, 23, 24, 25, 30, 31, 32, 33, 39, 40, 41, 500, 501, 502, 503, 504, 505):
+            row = b'{"a":"' + b"x"*width + b'"}'
+            cases.append((b'[' + row + b',' + row + b']', 0, 14))
+            nested = b'[' + row + b',["hello",' + row + b'],' + row + b']'
+            cases.append((b'xx' + nested, 2, 15))
+        # Identical slot and width, distinct values. An input ending
+        # immediately before the final brace must fail without a read.
+        original = b'{"a":"abcdefghijklmnopqrstuvwxyz0123456789","n":1}'
+        alias = original.replace(b"yz", b"zy")
+        for changed in (alias, original[:-1], original[:-2], original[:-1] + b"]"):
+            cases.append((b'[' + original + b',' + changed, 0, 13))
+            cases.append((b'[' + original + b',' + changed + b',' + original + b']', 0, 14))
+        for d in (123, 124, 125):
+            deep = b'['*d + item + b']'*d
+            cases.append((b'[' + deep + b',' + item + b']', 0, 14))
+        # Consecutive single-byte changes span all 32 slot indices.
+        # Swapping the first two key bytes preserves the sum, but both
+        # the name and the number must come from the replacement row.
+        rows32 = [b'{"a' + bytes([48+i]) + br'-a-long-field-with-a-repeated-prefix":[true,"\t",'
+                  + str(i).encode() + b']}' for i in range(32)]
+        aliases = [row[:2] + row[3:4] + row[2:3] + row[4:row.rindex(b",")+1] + str(i+40).encode() + b']}'
+                   for i, row in enumerate(rows32)]
+        batch = b'[' + b','.join(rows32 + rows32[::-1] + aliases + aliases + rows32) + b']'
+        for offset, n in ((0, 13), (4095, 14), (65537, 15)):
+            cases.append((b"x"*offset + batch + b",next", offset, n))
+        for start in ((1 << 32) + 1, (1 << 63) - 1, MASK - 31):
+            cases.append((batch, start, 13))
+        # A nested object hit supersedes the pending outer snapshot.
+        outer = b'{"rows":[' + rows32[0] + b'],"x":null}'
+        cases.append((b'[' + rows32[0] + b',' + outer + b',' + outer + b']', 0, 13))
         # Warm the dispatch on the first token. Test both sides of the
         # 20-byte lookahead, and every position of the point in the prefix.
         for value in (b"1.2", b"12.3456", b"123.456789012345678", b"-22.45e-2",
@@ -382,6 +422,13 @@ class FlatRows(NativeCase):
         # Treat semicolon as comma in the adjacent-key shortcut.
         accepted = subtree_expected(b'{"a":1,"b":2}', 0, 13)
         detect("66 81 3c 33 2c 22 75", 4, ord(";"), b'{"a":1;"b":2}', accepted)
+
+        # Redirect only the repeated object's number sum to its string hash.
+        broken = subtree_expected(pair, 0, 13)
+        bits = ((1 << 63) + struct.unpack("<Q", struct.pack("<d", 100.0))[0]) & MASK
+        broken[-1] = (broken[-1] - bits) & MASK
+        broken[-2] = (broken[-2] + bits) & MASK
+        detect("48 8b 42 78 49 01 41 60", 7, 0x58, pair, broken)
 
     def test_member_prefix(self):
         self.build_pair(MEMBERS, "49 ff 41 10 49 01 69 40 4d 01 71 50")

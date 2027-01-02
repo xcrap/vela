@@ -247,6 +247,27 @@ fn stringSlot(mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, p, 0x48c1e939)
 }
 
+// Compare two in-range spans of at least 32 bytes. RDI and R10 point
+// to their starts, ECX holds the length. The caller patches short misses.
+fn sameSpan(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    // Compare the first 16 bytes, then every full block from the end.
+    // The overlap at the front avoids any load outside either value.
+    p = x86.op(mut out, at, 0xf30f6f07)
+    p = x86.op(mut out, p, 0xf3410f6f0a)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    changed = x86.op(mut out, p, 0x3dffff000075)
+    loop = x86.op(mut out, changed+1, 0x83e910)
+    p = x86.op(mut out, loop, 0xf30f6f040f)
+    p = x86.op(mut out, p, 0xf3410f6f0c0a)
+    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
+    different = x86.op(mut out, p, 0x3dffff000075)
+    p = x86.op(mut out, different+1, 0x83e91077)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    push(mut misses, changed)
+    push(mut misses, different)
+    return p
+}
+
 // Reuse a long string only after comparing every raw byte, including
 // both quotes, against a validated value from this traversal. The seed,
 // multiplier and source are constant for its duration. Each slot stores
@@ -269,19 +290,8 @@ fn stringValue(mut out: u8[], at: u64, hash: u64, mut misses: vector) -> u64 {
     short = x86.op(mut out, p, 0x4d39e277) // end exceeds input
     p = x86.op(mut out, short+1, 0x488b3a4801df)
     p = x86.op(mut out, p, 0x4c8d1433)
-    // Compare the first 16 bytes, then every full block from the end.
-    // The overlap at the front avoids any load outside either value.
-    p = x86.op(mut out, p, 0xf30f6f07)
-    p = x86.op(mut out, p, 0xf3410f6f0a)
-    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
-    changed = x86.op(mut out, p, 0x3dffff000075)
-    loop = x86.op(mut out, changed+1, 0x83e910)
-    p = x86.op(mut out, loop, 0xf30f6f040f)
-    p = x86.op(mut out, p, 0xf3410f6f0c0a)
-    p = x86.op(mut out, p, 0x660f74c1660fd7c0)
-    different = x86.op(mut out, p, 0x3dffff000075)
-    p = x86.op(mut out, different+1, 0x83e91077)
-    p = x86.put(mut out, p, 1, loop-p-1)
+    different = vector()
+    p = sameSpan(mut out, p, mut different)
     p = x86.op(mut out, p, 0x8b42084801c6)
     hit = x86.op(mut out, p, 0x488b7a108b520ce9)
     p = hit+4
@@ -289,8 +299,7 @@ fn stringValue(mut out: u8[], at: u64, hash: u64, mut misses: vector) -> u64 {
     x86control.rel(mut out, cold, p)
     out[unused] = p-unused-1
     out[short] = p-short-1
-    out[changed] = p-changed-1
-    out[different] = p-different-1
+    for jump in different { out[jump] = p-jump-1 }
     p = quoted(mut out, p, hash, mut misses)
     p = x86.op(mut out, p, 0x488b842400010000)
     p = x86.op(mut out, p, 0x4989f24929c2)
@@ -313,6 +322,104 @@ fn stringValue(mut out: u8[], at: u64, hash: u64, mut misses: vector) -> u64 {
     out[large] = p-large-1
     out[longer] = p-longer-1
     x86control.rel(mut out, hit, p)
+    return p
+}
+
+// One object in an array can be exactly the same as an earlier one.
+// After the opener and any indentation, mix 32 bytes for a slot. Check
+// the complete raw span through the matching brace before using totals.
+// An equal or shallower start leaves at least the original nesting budget.
+fn arrayObject(mut out: u8[], at: u64, key: u64, mut hits: vector) -> u64 {
+    p = x86control.rel(mut out, x86.op(mut out, at, 0x83fd020f82), key)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x807c2c6e5d0f85), key)
+    p = x86.op(mut out, p, 0x488d4620)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x4c39e00f87), key)
+    // Sum the 32 prefix bytes modulo the slot count. All byte
+    // positions participate, including high bytes of decimal text.
+    p = x86.op(mut out, p, 0xf30f6f0433)
+    p = x86.op(mut out, p, 0xf30f6f4c3310)
+    p = x86.op(mut out, p, 0x660ffcc1660fefc9)
+    p = x86.op(mut out, p, 0x660ff6c1) // psadbw with zero
+    p = x86.op(mut out, p, 0x660f70c84e)
+    p = x86.op(mut out, p, 0x660ffec1660f7ec1)
+    p = x86.op(mut out, p, 0x83e11f)
+    // A nested probe supersedes the pending outer object. There is
+    // only one snapshot, independent of the depth of the document.
+    p = x86.op(mut out, p, 0x31c0)
+    p = x86.op(mut out, p, 0x89842408010000)
+    p = x86.op(mut out, p, 0x898c24180d0000)
+    p = x86.op(mut out, p, 0x0fa38c240c010000)
+    first = x86.op(mut out, p, 0x0f83)
+    p = x86.op(mut out, first+4, 0x89cac1e207)
+    p = x86.op(mut out, p, 0x488d9414900d0000)
+    deep = x86.op(mut out, p, 0x3b6a100f87)
+    p = x86.op(mut out, deep+4, 0x8b4a084c8d140e)
+    tail = x86.op(mut out, p, 0x4d39e20f87)
+    p = x86.op(mut out, tail+4, 0x488b3a4801df)
+    p = x86.op(mut out, p, 0x4c8d1433)
+    different = vector()
+    p = sameSpan(mut out, p, mut different)
+    equal = x86.op(mut out, p, 0xeb)
+    p = equal+1
+    for jump in different { out[jump] = p-jump-1 }
+    record = x86.op(mut out, p, 0xe9)
+    out[equal] = record+4-equal-1
+    p = x86.op(mut out, record+4, 0x8b4208488d7406ff) // final brace
+    // Packed addition keeps the thirteen wrapping counters independent.
+    for i in 0..6 {
+        p = x86.op(mut out, p, 0xf30f6f4200 | (24+16*i))
+        p = x86.op(mut out, p, 0xf3410f6f4900 | (16*i))
+        p = x86.op(mut out, p, 0x660fd4c8)
+        p = x86.op(mut out, p, 0xf3410f7f4900 | (16*i))
+    }
+    p = x86.op(mut out, p, 0x488b427849014160)
+    p = x86json.fallback(mut out, p, 0xe9, mut hits)
+    x86control.rel(mut out, record, p)
+    x86control.rel(mut out, first, p)
+    x86control.rel(mut out, deep, p)
+    x86control.rel(mut out, tail, p)
+    p = x86.op(mut out, p, 0x89ac2408010000) // pending depth
+    p = x86.op(mut out, p, 0x488dbc24100d0000)
+    p = x86.op(mut out, p, 0x488937)
+    for i in 0..6 {
+        p = x86.op(mut out, p, 0xf3410f6f4100 | (16*i))
+        p = x86.op(mut out, p, 0xf30f7f4700 | (24+16*i))
+    }
+    p = x86.op(mut out, p, 0x498b416048894778)
+    return x86control.rel(mut out, x86.op(mut out, p, 0xe9), key)
+}
+
+// At a matching close, publish the difference from the saved totals.
+// The object's own count was already included before the probe. Bound
+// the speculative comparison to 512 bytes, even on a prefix collision.
+fn saveObject(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x39ac2408010000)
+    skip = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, skip+4, 0x31c0)
+    p = x86.op(mut out, p, 0x89842408010000)
+    p = x86.op(mut out, p, 0x488dbc24100d0000)
+    p = x86.op(mut out, p, 0x488b074c8d5601)
+    p = x86.op(mut out, p, 0x4929c24983fa20)
+    short = x86.op(mut out, p, 0x0f82)
+    p = x86.op(mut out, short+4, 0x4981fa00020000)
+    long = x86.op(mut out, p, 0x0f87)
+    p = x86.op(mut out, long+4, 0x8b4f08)
+    p = x86.op(mut out, p, 0x0fab8c240c010000)
+    p = x86.op(mut out, p, 0x89cac1e207)
+    p = x86.op(mut out, p, 0x488d9414900d0000)
+    p = x86.op(mut out, p, 0x48890244895208)
+    p = x86.op(mut out, p, 0x896a10)
+    for i in 0..6 {
+        p = x86.op(mut out, p, 0xf3410f6f4100 | (16*i))
+        p = x86.op(mut out, p, 0xf30f6f4f00 | (24+16*i))
+        p = x86.op(mut out, p, 0x660ffbc1)
+        p = x86.op(mut out, p, 0xf30f7f4200 | (24+16*i))
+    }
+    p = x86.op(mut out, p, 0x498b4160482b4778)
+    p = x86.op(mut out, p, 0x48894278)
+    x86control.rel(mut out, skip, p)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, long, p)
     return p
 }
 
@@ -419,9 +526,10 @@ fn compactRoot(mut out: u8[], at: u64, read: u64) -> u64 {
 
 // Fold an arbitrary subtree without unwinding between object members.
 // The escape counter, 13 private totals and 128 closing delimiters fit
-// in 240 bytes. The next 32 hold a validity bitmap and a saved cursor,
-// followed by 128 private string slots of 24 bytes each. The 3344-byte
-// frame never grows with depth. R14 retains the output, EBP the depth.
+// in 240 bytes. The next 32 hold two bitmaps, a cursor and a depth.
+// After 128 private string slots of 24 bytes each come one pending and
+// 32 complete records of 128 bytes each. The frame never grows with
+// depth. R14 retains the output, EBP the depth.
 // Neither a failed speculation nor malformed input may publish totals.
 fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 8, 4)
@@ -437,7 +545,9 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = compactRoot(mut out, p, read)
     p = x86.op(mut out, p, 0x55415141544155)
     p = x86.op(mut out, p, 0x415656)
-    p = x86.op(mut out, p, 0x4881ec100d0000)
+    p = x86.op(mut out, p, 0x4881ec00100000)
+    p = x86.op(mut out, p, 0x48892c24) // touch the first stack page
+    p = x86.op(mut out, p, 0x4881ec900d0000)
     p = x86.op(mut out, p, 0x4d89c64989e0)
     p = x86.op(mut out, p, 0x4c8d4c240831ed)
     p = x86.op(mut out, p, 0x4c8b63f84989fd)
@@ -447,6 +557,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x49896960)
     p = x86.op(mut out, p, 0xf30f7f8424)
     p = x86.put(mut out, p, 4, 240) // all string slots invalid
+    p = x86.op(mut out, p, 0x4889ac2408010000) // no object slots or snapshot
     p = x86json.repeatByte(mut out, p, 2, 32)
     p = x86json.repeatByte(mut out, p, 3, 2)
     p = x86json.repeatByte(mut out, p, 4, 92)
@@ -504,14 +615,19 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x040288442c70) // closer = opener + 2
     p = x86.op(mut out, p, 0xffc548ffc6)
     p = x86json.flatToken(mut out, p, skip, mut misses)
-    empty = x86.op(mut out, p, 0x3a442c6f74)
-    dispatch = empty+1
+    hits = vector()
+    p = x86json.fallback(mut out, p, 0x3a442c6f0f84, mut hits)
+    ordinary = x86.op(mut out, p, 0x3c220f85)
+    p = x86control.rel(mut out, x86.op(mut out, ordinary+4, 0x807c2c6f5d0f84), value)
+    dispatch = arrayObject(mut out, p, quotedKey, mut hits)
+    x86control.rel(mut out, ordinary, dispatch)
     p = x86control.rel(mut out, x86.op(mut out, dispatch, 0x807c2c6f7d0f84), key)
     p = x86control.rel(mut out, x86.op(mut out, p, 0xe9), value)
     // Only the opener can take the empty branch. A comma requires
     // another key or value even if followed by the matching closer.
-    out[empty] = p-empty-1
+    for hit in hits { x86control.rel(mut out, hit, p) }
     close = p
+    p = saveObject(mut out, p)
     p = x86.op(mut out, p, 0x48ffc6ffcd)
     x86control.rel(mut out, numberDone, p)
     x86control.rel(mut out, scalarDone, p)
@@ -541,7 +657,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
         p = x86.op(mut out, p, 0x49014600 | (8*i))
     }
     p = x86.op(mut out, p, 0x4889f3)
-    p = x86.op(mut out, p, 0x4881c4180d0000)
+    p = x86.op(mut out, p, 0x4881c4981d0000)
     p = x86.op(mut out, p, 0x415e415d415c4159)
     p = x86.op(mut out, p, 0x5d41ffa7f0000000)
     for miss in misses { x86control.rel(mut out, miss, p) }
@@ -549,7 +665,7 @@ fn tree(mut out: u8[], at: u64) -> u64 {
     p = x86.store(mut out, p, 11, 3)
     p = x86.store(mut out, p, 14, 4)
     p = x86.op(mut out, p, 0x4c89ef)
-    p = x86.op(mut out, p, 0x4881c4100d0000)
+    p = x86.op(mut out, p, 0x4881c4901d0000)
     p = x86.op(mut out, p, 0x5e415e415d415c)
     p = x86.op(mut out, p, 0x41595d)
     x86control.rel(mut out, tagged, p)
