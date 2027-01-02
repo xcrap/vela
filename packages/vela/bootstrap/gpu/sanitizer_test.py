@@ -11,10 +11,14 @@ exactly its length, and lengths, limits, scalars and elements are often at the
 edge of their type. It needs no GPU.
 
 A kernel with a quick version also runs without it on the same values, and both
-must store the same. The quick version trusts one test at its start instead of
-testing each index. So in many runs an array is as short as this test accepts.
-If a bound there is too low by one, the kernel reads behind this array. The
-programs are those of order_test.py.
+must store the same. Only with f32 may the checked one report what the other
+does not, because it stops at every NaN, and the quick one only where a NaN is
+stored or compared.
+
+The quick version trusts one test at its start instead of testing each index.
+So in many runs an array is as short as this test accepts. If a bound there is
+too low by one, the kernel reads behind this array. The programs are those of
+order_test.py.
 """
 from pathlib import Path
 import os
@@ -26,6 +30,8 @@ import unittest
 import order_test
 import undefined_test
 
+# The fault word of a run has one bit for each code that a thread reported.
+ONLY_FLOAT = 1 << 4
 LIBRARY = undefined_test.LIBRARY.replace("#include <cmath>\n", """#include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -56,7 +62,6 @@ inline uint simd_min(uint x) { return x; }
 inline uint simd_max(uint x) { return x; }
 inline bool simd_is_first() { return true; }
 inline uint simd_broadcast_first(uint x) { return x; }
-inline uint min(uint x, uint y) { return x < y ? x : y; }
 inline uint max(uint x, uint y) { return x > y ? x : y; }
 inline ulong min(ulong x, ulong y) { return x < y ? x : y; }
 inline ulong max(ulong x, ulong y) { return x > y ? x : y; }
@@ -223,7 +228,7 @@ def driver(kernel, vela, source):
     text += ["    try {", "        checked_only = false;", *(tabled(name, source, arrays, grid) or ["        all(fault);"])]
     text += [f"        {v}.swap();" for v in written]
     text += ["        checked_only = true;", "        all(other);", "    } catch (int) { return 1; }"]
-    text += ["    if (bool(fault) != bool(other)) return -1;", "    if (fault) return 2;"]
+    text += [f"    if (bool(fault) != bool(other)) return !fault && other == {ONLY_FLOAT} ? 2 : -1;", "    if (fault) return 2;"]
     text += [f"    if (!{v}.same()) return -1;" for v in written]
     return "\n".join([*text, "    return 3;", "}\n"])
 
@@ -264,6 +269,10 @@ def program(source, vela):
     text = re.sub(r"(?m)^( *(?:while|for) \(.*\{|do \{)$", r"\1 tick();", source)
     text = re.sub(r"if \((quick_k\d+\(.*\))\) return;", r"if (!checked_only && \1) { quick++; return; }", text)
     text = re.sub(r" \[\[\w+(\(\d+\))?\]\]", "", text).replace("kernel void", "static void")
+    report = "atomic_store_explicit(fault, ctz(trap) + 1, memory_order_relaxed);"
+    if text.count(report) != 1:
+        raise AssertionError("vela_report looks different")
+    text = text.replace(report, "fault->fetch_or(1u << (ctz(trap) + 1));")
     # The frame comes after the library and before the first kernel.
     at = text.index("using namespace metal;\n") + len("using namespace metal;\n")
     main = ["int main() {"]
@@ -284,7 +293,8 @@ def execute(work, source, vela):
         (directory / "metal_stdlib").write_text(LIBRARY)
         text, _ = program(source, vela)
         (directory / "kernels.cpp").write_text(text)
-        made = subprocess.run(["/usr/bin/clang++", "-std=c++20", "-O1", "-w", "-g1", "-fsanitize=address,undefined,float-cast-overflow",
+        # Clang does not know the Metal pragma that keeps a * b + c at two roundings.
+        made = subprocess.run(["/usr/bin/clang++", "-std=c++20", "-O1", "-ffp-contract=off", "-w", "-g1", "-fsanitize=address,undefined,float-cast-overflow",
                                "-fno-sanitize-recover=all", "-I", directory, directory / "kernels.cpp", "-o", directory / "kernels"],
                               capture_output=True, text=True)
         if made.returncode:

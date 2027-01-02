@@ -75,7 +75,7 @@ GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries 
 
 Every kernel holds a checked version, which tests each access and each `f32` operation and computes in the width of the Vela types. Many kernels first call a quick version, a function `quick_k<n>` that computes in 32 bits and replaces most tests by a few at its start. It returns `true` once it has done the work of its thread. It returns `false` before its first store if one of its assumptions does not hold. Then the same thread runs the checked version from the start. So a thread that starts over leaves nothing half written, and neither the other threads nor a later kernel of a batch can tell.
 
-A kernel has no quick version if it uses `f32`, if it combines values of all threads, if its threads may change the same element or if `quick.vel` cannot express its loop. Nothing else decides the choice. In particular, no fact is assumed because a program is likely to fulfil it.
+A kernel has no quick version if it combines values of all threads, if its threads may change the same element, if it would have to test an `f32` after a store or if `quick.vel` cannot express its loop. Nothing else decides the choice. In particular, no fact is assumed because a program is likely to fulfil it.
 
 | Fact | Settled by | If it does not hold |
 | --- | --- | --- |
@@ -85,6 +85,8 @@ A kernel has no quick version if it uses `f32`, if it combines values of all thr
 | An inner loop runs at most 2^24 times, or 2^16 times if a sum over several loops needs it | A test at the start | Checked version |
 | An `i64` argument lies within 2^20 of zero | A test at the start | Checked version |
 | An `i64` from a `u64[]` that is a factor or the value of a name lies within 2^16 of zero | A test at the load, which marks the thread in `low` | Checked version. After a store no such fact is used |
+| An `f32` from an array, an argument or a division is zero or at least 2^-51, and no operation has a subnormal operand or result | A test at the load, which marks the thread in `low`. The rest follows at compile time from two exponents, see [semantics.md](semantics.md#f32-in-the-quick-version) | Checked version. A kernel that would test one after a store has only that version |
+| No NaN that was computed is stored, and none is compared | A test at the store or the comparison | Checked version. In a store that follows another one it is a fault, as in the checked version |
 | A value declared with 32 bits fits, and no `int` operation overflows | Compile time. `ranges.vel` derives it from the facts above, the types, the conditions around a statement and the steps of counted loops | The value keeps 64 bits |
 | An index under a condition, or one that comes from an element, is inside its array | A test at the access | Fault |
 | A divisor is not zero, `u32(x)` keeps its value and a stored byte is at most 255 | Compile time, or a test at the operation | Fault |

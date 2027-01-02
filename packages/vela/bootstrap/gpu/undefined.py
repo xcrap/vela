@@ -27,7 +27,8 @@ The quick version of a kernel does calculate with signed numbers of 32 bits,
 after tests at its start that keep them small. So the reader follows the limits
 from there through constants and conversions, and such an operation has to fit.
 Where a variable changes, or a function gets or returns a value, only the planner
-knows the limits. It also knows that a loop ends before such a divisor is zero.
+knows the limits. It also knows that a loop ends before such a divisor is zero,
+and which variable is small enough to be a shift count without a mask.
 The reader lists these operations as proofs, and sanitizer_test.py runs them.
 Anything else without a limit is refused.
 
@@ -501,8 +502,12 @@ class Reader:
             raise Unknown(f"{self.name}: shifts {a.type} by {b.type}: {self.line()}")
         if kind in SIGNED and op == "<<":
             self.complain("shifts a signed number left")
-        if b.range is None or b.range[0] < 0 or b.range[1] >= WIDTH[kind]:
-            self.complain(f"shifts {WIDTH[kind]} bits by a count that may be larger")
+        what = f"shifts {WIDTH[kind]} bits by a count that may be larger"
+        # A guard is a mask of 31 or 63. A larger one is part of the program.
+        if self.quick and b.changes and (b.range is None or b.range[1] > 127):
+            self.proofs.append(f"{self.name}: {what}: {self.line()}")
+        elif b.range is None or b.range[0] < 0 or b.range[1] >= WIDTH[kind]:
+            self.complain(what)
         self.note(f"{kind} {op} " + ("literal" if b.literal is not None else "count"))
         result = Value(kind, changes=a.changes or b.changes)
         if op == "<<" or b.literal is None:
@@ -654,7 +659,7 @@ class Reader:
             return Value(name, word if word is not None and name in WIDTH and 0 <= word < 1 << (WIDTH[name] - 1) else None,
                          converted(inputs[0], name), inputs[0].changes)
         if name in BUILTIN:
-            return Value(BUILTIN[name] or promoted(inputs[0].type))
+            return Value(BUILTIN[name] or promoted(inputs[0].type), range=(0, 64) if name == "popcount" else None)
         kinds = tuple(value.type for value in inputs)
         for function in self.functions.get(name, []):
             filled = function.inputs

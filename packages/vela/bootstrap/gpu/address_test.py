@@ -94,7 +94,7 @@ fn mirror(x: u8[], last: u32, mut z: u8[]) {
         for c in 0..8 { z[y * 8 + u64(last) - c] = x[y * 8 + c] }
     }
 }
-// A kernel with f32 has no quick version.
+// The comparison of two f32 numbers decides whether the byte is stored.
 fn nearby(f: f32[], x: u8[], mut z: u8[]) {
     for i in 0..z.len { if f[i] < f32(9.0) { z[i] = x[i - u64(x[i])] } }
 }
@@ -161,7 +161,7 @@ fn main() {
 
 @needs_device()
 class Addresses(unittest.TestCase):
-    compare, values = quick_test.Walks.compare, quick_test.Walks.values
+    compare, arguments, values = quick_test.Walks.compare, quick_test.Walks.arguments, quick_test.Walks.values
 
     def test_every_form(self):
         quick = 0

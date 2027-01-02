@@ -377,6 +377,7 @@ typedef std::atomic<uint> atomic_uint;
 struct uint2 { uint low, high; uint2(uint a, uint b) : low(a), high(b) {} };
 template <typename T, typename F> T as_type(F x) { return std::bit_cast<T>(x); }
 inline ulong clz(ulong x) { return x == 0 ? 64 : __builtin_clzl(x); }
+inline uint min(uint x, uint y) { return x < y ? x : y; }
 inline uint subsat(uint x, uint y) { return x > y ? x - y : 0; }
 inline uint ctz(uint x) { return x == 0 ? 32 : __builtin_ctz(x); }
 inline void atomic_store_explicit(atomic_uint *to, uint x, std::memory_order) { *to = x; }
@@ -389,7 +390,7 @@ CALLS = """
 #include <cstdio>
 static const ulong words[] = {WORDS};
 static const ulong factors[] = {FACTORS};
-static const uint floats[] = {FLOATS};
+static const uint floats[] = {FLOATS}, divisors[] = {DIVISORS};
 static const uint shares[] = {1, 3, 2048, WHOLE - 1, WHOLE}, budgets[] = {0, 1, 2, 1000, 8192, WHOLE - 1, WHOLE};
 template <typename T> static void integers(const char *name) {
     for (ulong x : factors) for (ulong y : factors) {
@@ -419,6 +420,16 @@ int main() {
         uint trap = 0;
         vela_take(x, trap);
         printf("float %u %lu %ld %u %u\\n", x, vela_ulong(x), vela_long(x), vela_quiet(x), trap);
+        uint low = ~0u, other = ~0u, nan = ~0u, unsure = ~0u;
+        const uint same = as_type<uint>(vela_kept(as_type<float>(x), low)), copy = as_type<uint>(vela_kept(x, other));
+        const uint bits = vela_bits(as_type<float>(x), nan), compared = as_type<uint>(vela_sure(as_type<float>(x), unsure));
+        printf("rank %u %u %u %u %d %d %u %d %u %d\\n", x, vela_rank(as_type<float>(x)), same, copy, low >= vela_enough, other >= vela_enough,
+            bits, nan >= vela_enough, compared, unsure >= vela_enough);
+        for (uint y : divisors) {
+            uint zero = 0, small = ~0u;
+            const float r = vela_quotient(as_type<float>(x), as_type<float>(y), zero, small);
+            printf("quotient %u %u %u %u %d\\n", x, y, r != r ? NAN_BITS : as_type<uint>(r), zero, small >= vela_enough);
+        }
         for (uint y : floats) {
             const float a = as_type<float>(x), b = as_type<float>(y);
             vela_add(a, b, trap), vela_sub(a, b, trap), vela_mul(a, b, trap), vela_div(a, b, trap), vela_sqrt(a, trap);
@@ -443,12 +454,14 @@ int main() {
 """
 EVERY = f"""fn work({PARAMETERS}) {{
 for i in 0..w.len {{
+    less = f[i] < x
     big[i] = (w[i] / k + w[i] % k) ^ u64(s / i64(k) + s % i64(k)) ^ u64(f64(x)) ^ u64(i64(f64(x))) ^ u64(s / 256) ^ u64(s % 256)
     out[i] = f32Bits(sqrt(f[i] + x) - f[i] * x / f32(f64(w[i])) * f32(f64(s))) ^ u32(w[i])
     f[i] = f32(f64(f[i]))
     t = 0
     for j in 0..i / k {{ t = t + j * k }}
     while t % 7 != 3 {{ t = t + 1 }}
+    if less {{ t = t + 1 }}
     big[i] = big[i] + t
 }}
 }}
@@ -463,15 +476,18 @@ for i in 0..w.len {{
 fn main() {{}}
 """.replace("f: f32[]", "mut f: f32[]")
 
-# Only the quick version of a kernel with f32 needs these, and there is none
-# yet. With the first one they appear in the text, and this test fails until
-# CALLS runs them.
-WAITING = {"vela_rank", "vela_kept", "vela_bits", "vela_quotient"}
-
 
 def float_bits(x):
     """The bits of a number that was rounded to f64 and then to f32."""
     return struct.unpack("<I", struct.pack("<f", float(x)))[0]
+
+
+def float_bits_near(x):
+    """The same with an infinity for a number that is too large."""
+    try:
+        return float_bits(x)
+    except OverflowError:
+        return float_bits(math.copysign(math.inf, x))
 
 
 def truncated(bits, low, high):
@@ -495,13 +511,15 @@ class Helpers(unittest.TestCase):
         cls.factors = edges((2, 7, 31, 32, 62, 63), 10)
         sizes = [0, 1, 0x7FFFFF, 0x7F800000, 0x7F800001, 0x7FC00000, 0x7FFFFFFF, *((126 + i << 23) + d for i in range(0, 129) for d in (-1, 0, 1, 0x555555))]
         cls.floats = sorted({x | sign for x in sizes for sign in (0, 1 << 31)})
+        # 2^-51 appears as a quotient, and so do its neighbors.
+        cls.divisors = [float_bits(sign * x) for sign in (1, -1) for x in (0.0, 1.0, 1.5, 0.75, 3.0, 2.0**51, 2.0**76, 2.0**127, 2.0**-126, 2.0**-149, math.inf, math.nan)]
 
     def run_helpers(self, text):
         with tempfile.TemporaryDirectory(dir=self.work) as directory:
             (Path(directory) / "metal_stdlib").write_text(LIBRARY)
             code = Path(directory) / "helpers.cpp"
             calls = CALLS
-            for name, numbers in {"WORDS": self.words, "FACTORS": self.factors, "FLOATS": self.floats, "WHOLE": [WHOLE]}.items():
+            for name, numbers in {"WORDS": self.words, "FACTORS": self.factors, "FLOATS": self.floats, "DIVISORS": self.divisors, "WHOLE": [WHOLE], "NAN_BITS": [0x7FC00000]}.items():
                 calls = calls.replace(name, ", ".join(f"{x}ul" for x in numbers))
             code.write_text(text + calls)
             program = Path(directory) / "helpers"
@@ -512,7 +530,7 @@ class Helpers(unittest.TestCase):
     def test_every_helper_runs(self):
         named = set(re.findall(r"^(?:template <typename T> )?static \w+ (vela_\w+)\(", self.text, re.M))
         known = set(re.findall(r"static \w+ (vela_\w+)\(|static T \" \+ name", (HERE / "prelude.vel").read_text())) - {""}
-        self.assertEqual(named, (known | set(re.findall(r'return "(vela_\w+)"', (HERE / "prelude.vel").read_text()))) - WAITING)
+        self.assertEqual(named, (known | set(re.findall(r'return "(vela_\w+)"', (HERE / "prelude.vel").read_text()))))
         for name in named:
             self.assertIn(name + "(", CALLS)
 
@@ -521,7 +539,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(done.stderr, "")
         self.assertEqual(done.returncode, 0)
         lines = [line.split() for line in done.stdout.splitlines()]
-        self.assertEqual(len(lines), (3 + 5 * 7) * len(self.factors)**2 + 5 * 7 + (2 + 62) * len(self.words) + len(self.floats) + 16)
+        self.assertEqual(len(lines), (3 + 5 * 7) * len(self.factors)**2 + 5 * 7 + (2 + 62) * len(self.words) + (2 + len(self.divisors)) * len(self.floats) + 16)
 
         def signed(x):
             return x - 2**64 if x >> 63 else x
@@ -554,6 +572,21 @@ class Helpers(unittest.TestCase):
                 size = x & 0x7FFFFFFF
                 want = [truncated(x, 0, 2**64 - 1), truncated(x, LOWEST, 2**63 - 1), x | 0x400000 if size > 0x7F800000 else x,
                         8 if 0 < size < 0x800000 or size > 0x7F800000 else 0]
+            elif kind == "rank":
+                # Only a number between zero and 2^-51 is not enough, and only the bits or a comparison of a NaN.
+                x, *got = numbers
+                fine = not 0 < x & 0x7FFFFFFF < 0x26000000
+                number = x & 0x7FFFFFFF <= 0x7F800000
+                want = [(2 * x - 1) % 2**32, x, x, fine, fine, x, number, x, number]
+            elif kind == "quotient":
+                x, y, *got = numbers
+                a, b = (struct.unpack("<f", struct.pack("<I", w))[0] for w in (x, y))
+                if b == 0:
+                    want = [0, 2, 1]
+                else:
+                    r = 0x7FC00000 if math.isnan(a) or math.isnan(b) or math.isinf(a) and math.isinf(b) else float_bits_near(a / b)
+                    # A result that is zero must come from a zero.
+                    want = [r, 0, r & 0x7FFFFFFF >= 0x26000000 or a == 0]
             elif kind == "turn":
                 each, left, *got = numbers
                 want = [int(left > each), max(left - each, 0)]

@@ -250,7 +250,12 @@ fn conflicts(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u
 // only the whole loop can start over.
 fn test(mut q: u64[], mut out: byteVector, more: string) {
     condition = more
-    if q[2] & 2 != 0 { condition = anyOf("low < vela_enough", condition) }
+    if q[2] & 2 != 0 {
+        // A small number is no reason to leave the device, so only the checked
+        // version may meet one after a store.
+        if q[8] != 0 { values.refuse(mut q) }
+        condition = anyOf("low < vela_enough", condition)
+    }
     if q[8] == 0 && condition != "" {
         write(mut out, q, "if (" + condition + ") return false;")
         condition = ""

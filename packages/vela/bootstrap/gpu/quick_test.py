@@ -26,7 +26,7 @@ from metal import environment, needs_device
 import operand_test
 import order_test
 import trap_order
-from shader_test import BOUNDS, DIVIDE, FLOAT, LONG, RANGE, MIXERS, ROOT, TOP, Comparison, Program, Written, half, rng, run, word
+from shader_test import BOUNDS, DIVIDE, FLOAT, GPU, LONG, RANGE, MIXERS, ROOT, TOP, Comparison, Program, Written, half, rng, run, word
 
 # What only a program with f32 values contains.
 REAL = re.compile(r"f32|f64|mixf|parts|\b[xg]\[|\bf\b|\bv_real\b")
@@ -50,12 +50,6 @@ def flags_of(source):
         paths[0].write_text(source)
         run([Program.fixture, *paths])
         return dict(order_test.flags_of(paths[2].read_bytes()))
-
-
-def uses_real(source, name):
-    """Whether the body of a function mentions an f32."""
-    body = source[source.index(f"fn {name}("):].split("\n}\n")[0]
-    return REAL.search(body[body.index("{"):]) is not None
 
 
 def f32(x):
@@ -155,6 +149,15 @@ fn c_rows(a: u32[], n: u64, mut out: u32[]) {
 
 fn c_quotient(a: u32[], k: u64, n: u64, mut out: u32[]) {
     for i in 0..out.len { out[i] = a[i / (k / n)] + a[i / n] }
+}
+
+// One row, as nested loops have it.
+fn c_row(a: f32[], b: f32[], width: u64, n: u64, row: u64, mut out: f32[]) {
+    for x in 0..n {
+        total = f32(0.0)
+        for k in 0..width { total = total + a[row * width + k] * b[k * n + x] }
+        out[x] = total
+    }
 }
 
 fn c_blur(pixels: u8[], width: u64, radius: u64, mut out: u8[]) {
@@ -260,12 +263,12 @@ class Shapes(Comparison):
         for x, y in zip(got, self.program.on_cpu(name, values)):
             self.assertEqual(x, y, name)
         left = self.program.unfinished(name, values, threads)
-        quick = quick and (Program.floats or not uses_real(SHAPES, name))
         self.assertEqual(left, 0 if quick else threads, f"{name}: threads left to the checked version")
 
     def test_common_shapes_need_no_second_start(self):
         def reals(n, low=-9.0, high=9.0): return [f32(rng.uniform(low, high)) for _ in range(n)]
         self.check("c_product", [reals(20 * 30), reals(30 * 20), 30, 20, [0] * 400], 400)
+        self.check("c_row", [reals(20 * 30), reals(30 * 20), 30, 20, 19, [0] * 20], 20)
         pixels = [rng.randrange(256) for _ in range(500)]
         self.check("c_blur", [pixels, 500, 8, [0] * 500], 500)
         self.check("c_blur", [pixels, 500, 0, [0] * 500], 500)
@@ -463,7 +466,6 @@ class Facts(Comparison):
 
     def needed(self, name, values, threads, pattern, wrong, words=None):
         """wrong lists the threads that trap. Without one, words or the CPU give the expected result."""
-        if uses_real(FACTS, name) and not Program.floats: return
         part = re.search(pattern, self.source[self.source.index(f"// {name}, with one test"):])
         part = part or re.search(pattern, self.source)
         self.assertIsNotNone(part, f"{pattern} is not in the source")
@@ -615,7 +617,218 @@ fn c_reached(data: u64[], at: u64[], by: u64[], mut out: u64[]) {
 """
 
 
+# Each operation alone and in the chains that real loops contain. The names
+# appear in the table of f32 operations in semantics.md.
+REALS = {
+    "load": ("x[i] + y[i] * f32(0.0)", "f32"),
+    "copy": ("x[i]", "f32"),
+    "copyNegated": ("-x[i]", "f32"),
+    "widened": ("f32(f64(x[i]))", "f32"),
+    "negate": ("-(x[i] * y[i])", "f32"),
+    "add": ("x[i] + y[i]", "f32"),
+    "subtract": ("x[i] - y[i]", "f32"),
+    "multiply": ("x[i] * y[i]", "f32"),
+    "square": ("x[i] * x[i] + y[i]", "f32"),
+    "divide": ("x[i] / y[i]", "f32"),
+    "root": ("f32(sqrt(f64(x[i]))) + y[i]", "f32"),
+    "squareOfDifference": ("(x[i] - y[i]) * (x[i] - y[i])", "f32"),
+    "productOfSums": ("(x[i] + y[i]) * (x[i] - y[i])", "f32"),
+    "threeFactors": ("x[i] * y[i] * x[i] * y[i]", "f32"),
+    "literals": ("x[i] * f32(0.1) + y[i] * f32(0.000001) + f32(1.5)", "f32"),
+    "throughDoubles": ("f32(f64(x[i]) * f64(y[i])) + f32(f64(x[i]) + f64(y[i]))", "f32"),
+    "integers": ("f32(f64(u64(f32Bits(x[i])))) * y[i] + f32(f64(i64(i) - i64(700)))", "f32"),
+    "bits": ("f32Bits(x[i] * y[i])", "u32"),
+    "less": ("x[i] * y[i] < y[i]", "bool"),
+    "lessEqual": ("x[i] + y[i] <= y[i]", "bool"),
+    "greater": ("x[i] - y[i] > y[i] * y[i]", "bool"),
+    "greaterEqual": ("x[i] >= y[i]", "bool"),
+    "equal": ("x[i] * y[i] == y[i] * y[i]", "bool"),
+    "notEqual": ("x[i] != y[i]", "bool"),
+    "notLess": ("!(x[i] < y[i])", "bool"),
+    "apart": ("x[i] < y[i] || x[i] > y[i]", "bool"),
+    "notApart": ("!(x[i] < y[i]) && !(x[i] > y[i])", "bool"),
+    "toWord": ("u64(f64(x[i] * y[i]))", "u64"),
+    "toSigned": ("u64(i64(f64(x[i] + y[i])))", "u64"),
+}
+
+
+def reals_source():
+    source = ""
+    for name, (value, kind) in REALS.items():
+        store = {"f32": f"kept[i] = {value}", "u32": f"out[i] = {value}", "u64": f"out[i] = u32({value} & 0xffffffff) ^ u32({value} >> 32)",
+                 "bool": f"if {value} {{ out[i] = u32(1) }} else {{ out[i] = u32(0) }}"}[kind]
+        source += f"fn c_{name}(x: f32[], y: f32[], mut kept: f32[], mut out: u32[]) {{\n    for i in 0..out.len {{ {store} }}\n}}\n"
+    return source + """
+fn soft(x: f32, y: f32) -> f32 {
+    if x < y { return x * y }
+    return x + y
+}
+fn c_steps(x: f32[], y: f32[], mut kept: f32[], mut out: u32[]) {
+    for i in 0..out.len {
+        sum = f32(0.0)
+        last = y[i]
+        for j in 0..5 {
+            if last > x[i] { last = last * f32(0.5) } else { sum = sum + last * x[i] }
+            sum = sum + soft(last, x[i])
+        }
+        kept[i] = sum
+        out[i] = f32Bits(last)
+    }
+}
+fn c_fading(x: f32[], y: f32[], mut kept: f32[], mut out: u32[]) {
+    for i in 0..out.len {
+        last = x[i]
+        for j in 0..90 { if last > y[i] { last = last * f32(0.5) } }
+        kept[i] = last
+        out[i] = u32(0)
+    }
+}
+fn c_either(x: f32[], y: f32[], mut kept: f32[], mut out: u32[]) {
+    for i in 0..out.len {
+        one = x[i]
+        if x[i] > y[i] { one = x[i] * y[i] }
+        kept[i] = one * one
+        out[i] = u32(0)
+    }
+}
+"""
+
+PICKED = """
+fn picked(first: bool, x: f32, y: f32) -> f32 {
+    if first { return x }
+    return y
+}
+"""
+# What a compiler likes to rewrite, although a NaN, an infinity, -0 or the
+# rounding then gives something else. Both versions must keep them.
+REWRITES = {
+    **{f"compared{i}": text for i, text in enumerate((
+        "x[i] < y[i] || x[i] > y[i]", "!(x[i] < y[i] || x[i] > y[i])", "!(x[i] < y[i]) && !(x[i] > y[i])", "x[i] <= y[i] && x[i] >= y[i]",
+        "x[i] <= y[i] || x[i] >= y[i]", "x[i] < y[i] || x[i] >= y[i]", "x[i] < y[i] || x[i] == y[i]", "x[i] < y[i] && x[i] > y[i]",
+        "x[i] <= y[i] && x[i] != y[i]", "x[i] != y[i] || x[i] < y[i]", "x[i] < f32(0.0) || x[i] > f32(0.0)", "x[i] - y[i] == f32(0.0)",
+        "!(x[i] >= y[i])", "x[i] == x[i]", "x[i] != x[i]", "x[i] * y[i] < f32(0.0) || x[i] * y[i] > f32(0.0)"))},
+    "least": "picked(x[i] < y[i], x[i], y[i])", "leastEqual": "picked(x[i] <= y[i], x[i], y[i])",
+    "most": "picked(x[i] > y[i], x[i], y[i])", "mostEqual": "picked(x[i] >= y[i], x[i], y[i])", "either": "picked(x[i] == y[i], x[i], y[i])",
+    "size": "picked(x[i] < f32(0.0), -x[i], x[i])", "sizeEqual": "picked(x[i] <= f32(0.0), -x[i], x[i])", "positive": "picked(x[i] < f32(0.0), f32(0.0), x[i])",
+    "clamped": "picked(picked(x[i] > f32(0.0), x[i], f32(0.0)) < f32(1.0), x[i], f32(1.0))",
+    "plusZero": "x[i] + f32(0.0)", "minusZero": "x[i] - f32(0.0)", "zeroMinus": "f32(0.0) - x[i]", "negatedDifference": "-(x[i] - y[i])", "negatedSum": "-(x[i] + y[i])",
+    "timesOne": "x[i] * f32(1.0)", "timesZero": "x[i] * f32(0.0)", "timesMinusOne": "x[i] * f32(-1.0)", "minusItself": "x[i] - x[i]", "byItself": "x[i] / x[i]",
+    "thereAndBack": "x[i] + y[i] - y[i]", "upAndDown": "x[i] * y[i] / y[i]", "third": "x[i] / f32(3.0)", "tenth": "x[i] / f32(10.0)", "quarter": "x[i] / f32(4.0)",
+    "commonFactor": "x[i] * f32(3.0) + x[i] * f32(5.0)", "literalsLast": "x[i] + f32(0.1) + f32(0.2)", "literalFactors": "x[i] * f32(0.1) * f32(10.0)",
+    "rootOfSquare": "f32(sqrt(f64(x[i] * x[i])))", "squareOfRoot": "f32(sqrt(f64(x[i]))) * f32(sqrt(f64(x[i])))", "inverse": "f32(1.0) / (f32(1.0) / x[i])",
+}
+
+
+# For each row of the table in semantics.md a mistake in the quick version, as a
+# part of its text and what takes its place. X and Y stand for the two elements.
+NORMAL = ("vela_enough = 0x4bffffffu", "vela_enough = 0x00ffffffu")  # every number that is not subnormal
+PLANTED = {
+    "load": ("low = min(low, vela_rank(x)); return x;", "return x;"),
+    "copy": ("const uint value1 = v_x[v_i ^ zero];", "const uint value1 = as_type<uint>(as_type<float>(v_x[v_i ^ zero]) + 0.0f);"),
+    "copyNegated": ("v_x[v_i ^ zero] ^ 0x80000000u", "as_type<uint>(0.0f - as_type<float>(v_x[v_i ^ zero]))"),
+    "negate": ("-(X * Y)", "0.0f - (X * Y)"),
+    "multiply": NORMAL, "add": NORMAL, "subtract": NORMAL,
+    "threeFactors": ("vela_kept(vela_kept(X * Y, low) * X, low)", "((X * Y) * X)"),
+    "squareOfDifference": ("vela_kept(X - Y, low)", "(X - Y)"),
+    "divide": ("low = min(low, x == 0.0f ? ~0u : as_type<uint>(r) << 1);", ""),
+    "root": ("precise::sqrt(X)", "(1.0f / precise::rsqrt(X))"),
+    "integers": ("float(v_x[v_i ^ zero])", "float(int(v_x[v_i ^ zero]))"),
+    "literals": ("as_type<float>(0x3dcccccdu)", "as_type<float>(0x3dccccccu)"),
+    "throughDoubles": ("(X * Y) + (X + Y)", "fma(X, Y, X + Y)"),
+    "apart": ("if (x != x) low = 0u;\n    return x;", "return x;"), "notApart": ("if (x != x) low = 0u;\n    return x;", "return x;"),
+    "less": ("vela_sure(X * Y, low) < ", "vela_sure(X * Y, low) <= "), "lessEqual": ("vela_sure(X + Y, low) <= ", "vela_sure(X + Y, low) < "),
+    "greater": ("vela_sure(X - Y, low) > ", "vela_sure(X - Y, low) >= "), "greaterEqual": ("vela_sure(X, low) >= ", "vela_sure(X, low) > "),
+    "equal": ("vela_sure(X * Y, low) == ", "vela_sure(X * Y, low) >= "), "notEqual": ("vela_sure(X, low) != ", "vela_sure(X, low) < "),
+    "notLess": ("!(vela_sure(X, low) < ", "!(vela_sure(X, low) <= "),
+    "toWord": ("vela_ulong(as_type<uint>(X * Y))", "ulong(vela_long(as_type<uint>(X * Y)))"),
+    "toSigned": ("vela_long(as_type<uint>(X + Y))", "long(vela_ulong(as_type<uint>(X + Y)))"),
+    "bits": ("if (x != x) low = 0u;", ""),
+    "square": (" || value1 != value1) return false;", ") return false;"),
+    "fading": ("low = min(low, vela_rank(v_last));", ""),
+    "either": ("low = min(low, vela_rank(v_one));", ""),
+}
+
+
 @needs_device()
+class Reals(Comparison):
+    """Every f32 operation on all pairs of numbers at an edge, bit for bit."""
+    @classmethod
+    def setUpClass(cls):
+        cls.program = Program(reals_source() + PICKED + "".join(
+            f"fn c_keeps_{name}(x: f32[], y: f32[], mut kept: f32[], mut out: u32[]) {{\n    for i in 0..out.len {{ {code} }}\n}}\n"
+            for name, value in REWRITES.items()
+            for code in [f"if {value} {{ out[i] = u32(1) }} else {{ out[i] = u32(2) }}" if name.startswith("compared") else f"kept[i] = {value}"]))
+
+    def edges(self):
+        sizes = [0x25800000, 0x25ffffff, 0x26000000, 0x26000001, 0x267fffff,  # around 2^-51
+                 0x00800000, 0x00800001, 0x00ffffff, 0x01000000, 0x1f800000, 0x20000000, 0x33800000,  # 2^-126, 2^-64, 2^-63, 2^-24
+                 f32(1), f32(1) + 1, f32(1) - 1, f32(2.5), f32(0.1), f32(3), f32(16777216), f32(1e10), 0x5f000000, 0x5f800000, 0x7f000000, 0x7f7fffff]
+        usual = [f32(rng.uniform(1, 2) * 2.0 ** rng.randrange(-8, 9)) for _ in range(10)]
+        odd = [0, 0x7f800000]
+        never = [1, 0x007fffff, 0x00400000, 0x7fc00000, 0x7fc12345, 0x7f800001]
+        edges = [w | sign for w in sizes + usual + odd + never for sign in (0, 0x80000000)]
+        plain = {w | sign for w in usual for sign in (0, 0x80000000)}
+        return [(x, y) for x in edges for y in edges], plain
+
+    def results(self, name, pairs, version=None):
+        """The faults, and the pairs whose result has other bits than on the CPU."""
+        n = len(pairs)
+        values = [[x for x, _ in pairs], [y for _, y in pairs], [0] * n, [0] * n]
+        faults, got = self.program.on_device(f"c_{name}", values, n, version=version)
+        want = self.program.on_cpu(f"c_{name}", values)
+        return faults, [(hex(x), hex(y), hex(got[0][i]), hex(want[0][i]), got[1][i], want[1][i]) for i, (x, y) in enumerate(pairs)
+                        if faults[i] == 0 and (got[0][i], got[1][i]) != (want[0][i], want[1][i])]
+
+    def test_operations_at_their_edges(self):
+        pairs, plain = self.edges()
+        # A root of a negative number is a NaN, and nothing positive gets below one by halves.
+        signs = {"root": 0, "fading": 1}
+        for name in [*REALS, "steps", "fading", "either"]:
+            with self.subTest(name):
+                # A division by zero stops the CPU. Facts.test_divisor has it.
+                mine = [p for p in pairs if name != "divide" or p[1] << 1 & 0xffffffff]
+                faults, wrong = self.results(name, mine)
+                reasons, _ = self.results(name, mine, "reasons")
+                self.assertEqual(wrong, [], f"{name}: x, y, stored, expected")
+                # It gives up only where the checked version does as well. Half
+                # of the roots are NaN.
+                self.assertEqual([(hex(x), hex(y)) for i, (x, y) in enumerate(mine) if faults[i] and not reasons[i]], [])
+                self.assertLess(sum(1 for f in faults if f), len(mine) * 2 // 3)
+                few = [p for p in mine if p[0] in plain and p[1] in plain and not (name in signs and p[signs[name]] >> 31)]
+                inputs = [[x for x, _ in few], [y for _, y in few], [0] * len(few), [0] * len(few)]
+                self.assertEqual(self.program.unfinished(f"c_{name}", inputs, len(few)), 0, f"{name} does not use the quick version")
+
+    def test_tempting_rewrites(self):
+        pairs, _ = self.edges()
+        for name in REWRITES:
+            mine = [p for p in pairs if name not in ("upAndDown", "byItself", "inverse") or p[name == "upAndDown"] << 1 & 0xffffffff]
+            if name == "inverse": mine = [p for p in mine if p[0] & 0x7fffffff != 0x7f800000]  # It divides by 1 / x.
+            for version in (None, "checked"):
+                with self.subTest(name, version=version or "quick"):
+                    faults, wrong = self.results(f"keeps_{name}", mine, version)
+                    self.assertEqual(wrong, [], "x, y, stored, expected")
+                    self.assertIn(0, faults)
+
+    def test_a_mistake_in_any_operation_is_noticed(self):
+        pairs, _ = self.edges()
+        text = self.program.metal.read_text()
+        for name, change in PLANTED.items():
+            with self.subTest(name):
+                part, other = (t.replace("X", "vela_kept(v_x[v_i ^ zero], low)").replace("Y", "vela_kept(v_y[v_i ^ zero], low)") for t in change)
+                self.assertIn(part, text)
+                mine = [p for p in pairs if name != "divide" or p[1] << 1 & 0xffffffff]
+                self.assertNotEqual(self.results(name, mine, ["without", part, other])[1], [])
+
+    def test_each_row_has_a_kernel_and_a_mistake(self):
+        table = (GPU / "semantics.md").read_text().split("## `f32` in the quick version\n")[1].split("\n## ")[0]
+        rows = [line.strip("| ").split(" | ") for line in table.splitlines() if line.startswith("| ")][2:]
+        self.assertGreater(len(rows), 14)
+        named = [re.findall(r"`(\w+)`", row[-1]) for row in rows]
+        for row, kernels in zip(rows, named):
+            self.assertTrue(set(kernels) & set(PLANTED), row[0])
+        self.assertEqual({name for kernels in named for name in kernels}, {*REALS, "steps", "fading", "either"})
+
+
 class Starts(unittest.TestCase):
     """Which threads start over, and what that may cost."""
     @classmethod
@@ -916,12 +1129,27 @@ class Operands(Comparison):
             operand_test.Operands.compare(self, taken[i:i + operand_test.MANY], quick=True)
 
 
+STORE = re.compile(r"^( +)(out|g|z|three|bytes|halves)\[.*?\] = (.*)$")
+
+
+def collected(store):
+    """The same value for a variable."""
+    pad, array, value = store.groups()
+    name = {"g": "v_real", "halves": "v_word"}.get(array, "v_sum")
+    return f"{pad}{name} = {value}" if array == "g" else f"{pad}{name} = {name} * {'u32(5)' if array == 'halves' else 5} + ({value})"
+
+
 class Walk(Written):
     """A random loop body with loads, stores, counters and inner loops. Some
-    threads trap. With whole there is no f32 in it."""
+    threads trap. With whole there is no f32 in it. A kernel that tests an f32
+    after a store has only its checked version. So with f32 every other seed is
+    late: it collects what the others store and stores at its end."""
+    odd = 1
+
     def __init__(self, number, whole=False):
         super().__init__(number)
         self.whole = whole
+        self.late = not whole and int(number.split()[-1]) % 2 == 0
         self.scope = [{"u64": ["i", "m", "k", "a[i]", "w[i]"], "i64": ["t"], "u32": ["b[i]"], "f32": ["x[i]", "f"], "bool": []}]
         self.loops = ["i"]
 
@@ -1044,12 +1272,16 @@ class Walk(Written):
                 self.scope[-1].setdefault("u64" if value.isdigit() else kind, []).append(f"v{self.names}")
         return lines
 
+    def last(self):
+        return ["z[i] = v_sum >> 3 & 255", "three[3 * i + 2 - (w[i] & 1)] = v_sum"]
+
     def function(self, name):
         self.scope.append({"u64": ["v_sum"], "i64": ["v_balance"], "u32": ["v_word"], "f32": ["v_real"]})
         start = ["v_sum = 0", "v_balance = i64(0)", "v_word = u32(0)", "v_real = f32(0.0)"]
         body = self.statements("        ", 3) + self.statements("        ", 3)
         end = ["out[i] = v_sum ^ u64(v_balance) ^ u64(v_word)", "g[i] = v_real"]
         if self.whole: start, end = start[:3], end[:1]
+        if self.late: body, end = [STORE.sub(collected, line) for line in body], self.last() + end
         return (f"fn {name}(a: u64[], b: u32[], x: f32[], w: u8[], few: u8[], parts: f32[], m: u64, k: u64, t: i64, f: f32, "
                 "mut out: u64[], mut g: f32[], mut z: u8[], mut three: u64[]) {\n    for i in 0..z.len {\n"
                 + "\n".join(["        " + line for line in start] + body + ["        " + line for line in end]) + "\n    }\n}\n")
@@ -1142,8 +1374,59 @@ class Backward(Walk):
             if r.random() < 0.3: lines.append(pad + self.keep())
         return lines
 
+    def last(self):
+        return super().last() + ["bytes[bytes.len - 3 * (z.len - i) + 2 - (w[i] & 1)] = v_sum & 127", "halves[3 * i + 2 - (i & 1)] = v_word"]
+
     def function(self, name):
         return super().function(name).replace("mut three: u64[])", "mut three: u64[], mut bytes: u8[], mut halves: u32[])")
+
+
+class Decided(Backward):
+    """The same where f32 numbers decide more, often with two comparisons of the
+    same numbers, and where many of them are NaN. Metal's compiler joins such
+    comparisons and forgets what a NaN does."""
+    odd = 8  # times as many special numbers
+
+    def __init__(self, number, whole=False):
+        super().__init__(number, whole)
+        self.late = True
+
+    def decision(self, x, y):
+        r = self.r
+
+        def one(sign):
+            if r.random() < 0.3: return f"(({y}) {dict(zip('<>', '><')).get(sign[0], sign[0]) + sign[1:]} ({x}))"
+            return f"(({x}) {sign} ({y}))"
+        pick = r.random()
+        if pick < 0.5:  # x is less or greater, in one of its forms
+            signs = r.choice(("<>", "><"))
+            joined = f"({one(signs[0])} || {one(signs[1])})" if r.random() < 0.6 else f"(!{one(signs[0])} && !{one(signs[1])})"
+        else:
+            parts = [r.choice(("", "", "!")) + one(r.choice(("<", ">", "<=", ">=", "==", "!="))) for _ in range(2)]
+            if pick < 0.6: return f"({parts[0]})"
+            joined = f"({parts[0]} {r.choice(('||', '&&'))} {parts[1]})"
+        return f"(!{joined})" if r.random() < 0.2 else joined
+
+    def any_value(self, kind, depth):
+        r = self.r
+        if kind != "bool" or r.random() < 0.25: return super().any_value(kind, depth)
+        x, y = (self.value("f32", 1 if r.random() < 0.3 else 0) for _ in range(2))
+        return self.decision(x, "f32(0.0)" if r.random() < 0.2 else y)
+
+    def function(self, name):
+        """Each iteration begins with such decisions. Another one picks between
+        the first two stores. The compiler joins most comparisons only there, and
+        if no operand has a test of its own. So the numbers have names."""
+        r, text = self.r, super().function(name)
+
+        def decision():
+            return self.decision(*r.sample(("x[i]", "one", "other", "f", "f32(0.0)"), 2))
+        start = "v_real = f32(0.0)\n"
+        if text.count("        " + start) != 1: raise AssertionError("the loop looks different")
+        more = f"        one = x[{r.choice(('i', 'x.len - 1 - i', 'i / 2 + 3'))}]\n        other = parts[i % parts.len]\n"
+        more += "".join(f"        if {decision()} {{ v_word = v_word + u32({1 << 20 + bit}) }}\n" for bit in range(2))
+        pick = f"if {decision()} {{ three[3 * i] = 1 }} else {{ three[3 * i] = 2 }}"
+        return text.replace(start, start + more).replace(f"        {self.last()[0]}\n", f"        {pick}\n        {self.last()[0]}\n")
 
 
 class Known(Backward):
@@ -1201,47 +1484,70 @@ class Walks(Comparison):
         self.walk(Walk, True)
 
     def test_random_walks(self):
-        self.floats()
         self.walk(Walk, False)
+
+    def test_numbers_that_decide(self):
+        self.walk(Decided, False, 30)
+
+    def test_numbers_that_decide_without_a_test(self):
+        """Then Metal's compiler has to get some of them wrong. Otherwise the test above proves nothing."""
+        program = Program(HELPERS + "\n".join(Decided(f"walk {seed}").function(f"c_{seed}") for seed in range(30)))
+        head, body = "static float vela_sure(float x, thread uint &low) {\n", "    if (x != x) low = 0u;\n"
+        self.assertIn(head + body, program.metal.read_text())
+        wrong = set()
+        for seed, trial in itertools.product(range(30), range(3)):
+            name = f"c_{seed}"
+            values = self.arguments(program, name, random.Random(f"{seed} {trial}"), 48, Decided.odd)
+            try:
+                exact = program.on_cpu(name, values)
+            except AssertionError as error:
+                if "exited 70" not in str(error): raise
+                continue
+            faults, got = program.on_device(name, values, 48, version=["without", head + body, head])
+            if any(faults[i] == 0 and got[0][i] != exact[0][i] or faults[i] == 0 and got[3][3*i] != exact[3][3*i] for i in range(48)): wrong.add(seed)
+        self.assertNotEqual(wrong, set())
 
     def test_backward_walks_without_f32(self):
         self.walk(Backward, True, 20)
 
     def test_backward_walks(self):
-        self.floats()
         self.walk(Backward, False, 20)
 
     def test_known_ranges_without_f32(self):
         self.walk(Known, True, 20)
 
     def test_known_ranges(self):
-        self.floats()
         self.walk(Known, False, 20)
-
-    def floats(self):
-        # Only preparing the program says whether f32 is on.
-        Program.prepare()
-        if not Program.floats: self.skipTest("kernels with f32 have no quick version yet")
 
     def walk(self, shape, whole, usual=60):
         wanted, first = int(os.environ.get("WALKS", usual)), int(os.environ.get("WALK_SEED", 0))
-        done = [0, 0, 0, 0]
+        done = [0, 0, 0]
         for start in range(first, first + wanted, 30):
             seeds = range(start, min(start + 30, first + wanted))
             program = Program(HELPERS + "\n".join(shape(f"walk {seed}", whole).function(f"c_{seed}") for seed in seeds))
             for seed in seeds:
                 for trial in range(3):
                     with self.subTest(seed, trial=trial):
-                        self.compare(program, f"c_{seed}", random.Random(f"{seed} {trial}"), done)
-        print(f"{done[0]} threads, {done[1]} by the quick version, {done[2]} with a fault, {done[3]} with an unnecessary one")
+                        self.compare(program, f"c_{seed}", random.Random(f"{seed} {trial}"), done, shape.odd)
+        print(f"{done[0]} threads, {done[1]} by the quick version, {done[2]} with a fault")
         self.assertGreater(done[1], done[0] // 5)
-        self.assertLess(done[3], done[0] // 50)
 
-    def compare(self, program, name, r, done):
-        n = 48
+    def arguments(self, program, name, r, n, odd=1):
         values = self.values(r, n)
         if "halves" in dict.fromkeys(key for key, _, _ in program.kernels[name]):
             values += [[r.getrandbits(7) | 128 for _ in range(3 * n)], [r.getrandbits(32) for _ in range(3 * n)]]
+        # The device takes the first kind as it is: zeros, infinities, 2^-51 and
+        # the largest number. A thread that meets one of the others mostly gives up.
+        for kind, counts in (((0x80000000, 0x7f800000, 0xff800000, 0x26000000, 0xa6000000, 0x7f7fffff), (0, 2, 12)),
+                             ((1, 0x807fffff, 0x00800000, 0x25ffffff, 0x7fc00000, 0xffc12345, 0x7f800001)[-3 if odd > 1 else 0:], (0, 0, 3))):
+            for _ in range(r.choice(counts) * odd):
+                array = values[r.choice((2, 2, 2, 5))]
+                array[r.randrange(len(array))] = r.choice(kind)
+        return values
+
+    def compare(self, program, name, r, done, odd=1):
+        n = 48
+        values = self.arguments(program, name, r, n, odd)
         faults, got = program.on_device(name, values, n)
         reasons, want = program.on_device(name, values, n, version="reasons")
         # A thread that met a NaN or a subnormal number has gone its own way since.
@@ -1267,15 +1573,10 @@ class Walks(Comparison):
             if sure[i] == 0 and exact:
                 # The quick version hides what the checked one would have given.
                 self.assertEqual(part(want), part(exact), shown + " differs from the CPU in the checked version")
-            if sure[i] == 0 and faults[i] == FLOAT:
-                # Below 2^-51 and after a store the quick version cannot decide.
-                done[3] += 1
-            elif sure[i] == 0:
+            if sure[i] == 0:
                 self.assertEqual((faults[i], part(got)), (0, part(want)), shown + " differs from the checked version")
             elif sure[i] != FLOAT:
                 self.assertNotEqual(faults[i], 0, shown + " hides a trap")
-                # Below 2^-51 it may stop earlier, between two stores to one element.
-                if faults[i] == FLOAT: continue
                 # A thread that traps must leave alone what the CPU loop has not reached.
                 flat = [[*p[:3], *itertools.chain(*p[3:])] for p in (part(got), part(want), part(before))]
                 # Where it does store, an earlier value of its own may be left,
@@ -1465,15 +1766,10 @@ fn c_fill(mut a: u32[], k: u32) {{
 }}
 """)
 
-    def test_kernels_with_f32_have_only_the_checked_version(self):
-        Program.prepare()
-        if Program.floats: self.skipTest("quick versions may use f32")
+    def test_kernels_with_f32_have_a_quick_version(self):
         text = metal(SHAPES)
         for k, name in enumerate(re.findall(r"^fn (c_\w+)\(", SHAPES, re.M)):
-            self.assertEqual(f"static bool quick_k{k}(" in text, not uses_real(SHAPES, name), name)
-        walks = HELPERS + "\n".join(Walk(f"walk {seed}").function(f"c_{seed}") for seed in range(100))
-        for part in re.findall(r"^static (?:bool quick_k|\w+ q)\w+\(.*?^}", text + metal(walks), re.M | re.S):
-            self.assertIsNone(re.search(r"float|vela_(kept|bits|rank|quiet)", part.split("\n{\n")[1]), part)
+            self.assertIn(f"static bool quick_k{k}(", text, name)
 
     def test_shared_results_have_only_the_checked_version(self):
         # A thread that starts over would add its values a second time.
