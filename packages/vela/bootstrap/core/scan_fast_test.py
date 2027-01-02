@@ -260,7 +260,7 @@ def hex_cases():
 
 
 def cases():
-    for length in range(64):
+    for length in [*range(64), 64, 65, 95, 127, 128, 129, 191, 192, 257]:
         for i in range(length):
             yield b"x" * i + b"\x80" + b"x" * (length - i - 1)
     for text in ("a" * 27 + "é🌙世界" + "b" * 32, "𝄞" * 16):
@@ -915,6 +915,7 @@ fn main() {
             "41 0f b6 87 1c 02 00 00 85 c0 0f 85",  # cached UTF-8 level
             "41 88 87 1c 02 00 00",  # store the selected level
             "f3 0f 6f 4f e0 66 0f eb c1",  # last two blocks of short ASCII
+            "c4 c1 7d eb 43 20",  # both halves of the final 64-byte range
             "c4 e2 35 00 c9",     # vpshufb ymm
             "62 f2 35 48 00 c9",  # vpshufb zmm
             "62 d2 75 48 8d c9",  # vpermb zmm (VBMI)

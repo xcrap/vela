@@ -323,6 +323,29 @@ fn shortAscii(mut out: u8[], at: u64, success: u64) -> u64 {
     return ok+1
 }
 
+// R8 >= 64 and AVX2 is available. Look for an all-ASCII range before
+// loading the UTF-8 tables. Leave RSI, R8 and the cached level in EAX
+// intact on any high bit, so the full decoder sees the original range.
+fn asciiBlocks(mut out: u8[], at: u64, mut valid: u64[]) -> u64 {
+    p = x86.op(mut out, at, 0x4e8d5c06c04889f7) // last = end-64, rdi = start
+    loop = p
+    p = x86.op(mut out, p, 0xc5fe6f07)
+    p = x86.op(mut out, p, 0xc5fdeb4720) // OR two adjacent blocks
+    high = x86.op(mut out, p, 0xc5fdd7c885c975)
+    p = x86.op(mut out, high+1, 0x4883c7404c39df72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    // The overlap scans up to 63 bytes twice and never crosses end.
+    p = x86.op(mut out, p, 0xc4c17e6f03)
+    p = x86.op(mut out, p, 0xc4c17deb4320)
+    tail = x86.op(mut out, p, 0xc5fdd7c885c975)
+    p = x86.op(mut out, tail+1, 0xc5f877b801000000)
+    valid[0] = x86.op(mut out, p, 0xe9)
+    p = valid[0]+4
+    out[high] = p-high-1
+    out[tail] = p-tail-1
+    return p
+}
+
 fn utf8(mut out: u8[], at: u64) -> u64 {
     p = x86.sync(mut out, at, true)
     p = x86.op(mut out, p, 0x498b37498b7f08) // data, start
@@ -337,7 +360,9 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     small = x86.op(mut out, p, 0x4983f8400f82)
     p = utf8Width(mut out, small+4)
     baseline = x86.op(mut out, p, 0x83f8020f82)
-    table = x86.op(mut out, baseline+4, 0x4c8d15) // lea keeps the flags
+    valid = array(1)
+    p = asciiBlocks(mut out, baseline+4, mut valid)
+    table = x86.op(mut out, p, 0x83f8024c8d15) // cmp level,2 then lea
     noWide = x86.op(mut out, table+4, 0x0f84)
     noVBMI = x86.op(mut out, noWide+4, 0x83f8040f82)
     p = validate(mut out, noVBMI + 4, true, true, false)
@@ -355,6 +380,7 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     bind(mut out, done, p)
     bind(mut out, direct, p)
     success = p
+    bind(mut out, valid[0], success)
     p = x86.sync(mut out, p, false)
     p = x86.store(mut out, p, 0, 0)
     p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
