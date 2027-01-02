@@ -180,10 +180,12 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.one_fallback("arguments")["place"], "spare512")
 
     def test_a_long_loop_runs_in_pieces(self):
-        # The limit is so low that every loop with enough threads is split.
+        # The limit is so low that every loop with enough threads is split. At
+        # 1,000 ns the large plane stayed whole after a small one that took less
+        # than 2,500, because both have the same estimate here.
         for case in ("spin", "lengths", "planes", "wide", "batches"):
             with self.subTest(case=case):
-                self.run_case(case, mode="require", program="failing", VELA_GPU_PIECE_NS="1000")
+                self.run_case(case, mode="require", program="failing", VELA_GPU_PIECE_NS="1000" if case == "batches" else "1")
                 pieces = [int(f["pieces"]) for f in self.of("dispatch") if "pieces" in f]
                 if case != "batches":
                     self.assertGreater(max(pieces), 4)
