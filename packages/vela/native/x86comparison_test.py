@@ -470,6 +470,92 @@ class Comparisons(unittest.TestCase):
                     pair = bytes.fromhex("49 89 5e f0 " + copy)
                     self.assertEqual(image.count(pair), plain.count(pair) + 1)
 
+    def test_literal_arguments_keep_stack_flags_and_suffix_entries(self):
+        # x0 was staged before the group. The next three values are
+        # forwarded, while the last one arrives from a callee-saved local.
+        steps = [
+            "str x0, [sp, #-16]!", "movz x0, #4660", "movk x0, #3, lsl #32",
+            "str x0, [sp, #-16]!", "movz x0, #5, lsl #16", "str x0, [sp, #-16]!",
+            "mov x0, x21", "mov x4, x0", "ldr x3, [sp], #16", "ldr x2, [sp], #16",
+            "ldr x1, [sp], #16", "ldr x0, [sp], #16",
+        ]
+        group = "\n".join(f".arg{i}:\n    {op}" for i, op in enumerate(steps))
+        marker = bytes.fromhex("49 89 5e f0 48 89 de 48 bf 34 12 00 00 03 00 00 00")
+        for start in range(len(steps)):
+            prefix = "".join(f"    {op}\n    nop\n" for op in steps[:start])
+            if start:
+                prefix += f"    b .arg{start}\n"
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x21, #29
+    mov x1, #7
+    str x1, [sp, #-16]!
+    mov x0, #11
+    cmp x1, x0
+{prefix}{group}
+    b.hs vc_trap
+    b.pl vc_trap
+    mov x5, sp
+    cmp x5, x29
+    b.ne vc_trap
+    cmp x0, #7
+    b.ne vc_trap
+    cmp x1, #11
+    b.ne vc_trap
+    movz x5, #4660
+    movk x5, #3, lsl #32
+    cmp x2, x5
+    b.ne vc_trap
+    movz x5, #5, lsl #16
+    cmp x3, x5
+    b.ne vc_trap
+    cmp x4, #29
+    b.ne vc_trap
+"""
+            for i in range(4):
+                body += f"    ldur x5, [sp, #-{16 * (i + 1)}]\n    cmp x5, x{i}\n    b.ne vc_trap\n"
+            body += "    ldp x29, x30, [sp], #16\n"
+            with self.subTest(start=start):
+                self.assertEqual(self.execute(body).count(marker), 1)
+            # Interrupt each pattern in turn. No partial forwarding
+            # through the intervening instruction may survive.
+            if start:
+                plain = body.replace(f".arg{start}:", f".arg{start}:\n    nop")
+                self.assertEqual(self.execute(plain).count(marker), 0)
+
+    def test_literal_argument_widths(self):
+        # All one-to-seven push groups with all possible numbers of
+        # preceding arguments. Probe the actual slots, including XMM homes.
+        code = ["stp x29, x30, [sp, #-16]!", "mov x29, sp"]
+        for last in range(1, 8):
+            for first in range(last):
+                base = 256 * last
+                for i in range(first):
+                    code += [f"movz x12, #{base+i}", "str x12, [sp, #-16]!"]
+                for i in range(first, last):
+                    code += [f"movz x0, #{base+i}", "str x0, [sp, #-16]!"]
+                code += [f"movz x0, #{base+last}", f"mov x{last}, x0"]
+                code += [f"ldr x{i}, [sp], #16" for i in reversed(range(last))]
+                code += ["mov x8, sp", "cmp x8, x29", "b.ne vc_trap"]
+                for i in range(last+1):
+                    code += [f"cmp x{i}, #{base+i}", "b.ne .wrong"]
+                    if i < last:
+                        code += [f"ldur x8, [sp, #-{16 * (i+1)}]", f"cmp x8, x{i}", "b.ne vc_trap"]
+        code += ["ldp x29, x30, [sp], #16", "ret", ".wrong:", "mov x0, x1", "b .Kexit"]
+        image = self.execute("\n".join(code))
+        # Corrupt only the forwarded X1 in a private executable. Require
+        # the exact changed exit code, not just a crash or a failed check.
+        marker = bytes.fromhex("49 89 5e f0 be 01 07 00 00")
+        self.assertEqual(image.count(marker), 1)
+        damaged = bytearray(image)
+        damaged[image.index(marker)+5] = 238
+        with tempfile.TemporaryDirectory() as work:
+            program = Path(work) / "fault"
+            program.write_bytes(damaged)
+            program.chmod(0o700)
+            self.assertEqual(subprocess.run([program], timeout=5).returncode, 238)
+
     def test_checked_index_preserves_wrapping_flags_and_suffixes(self):
         for jump, index in (("", 2), ("b .offset", 4), ("b .copy", 1),
                             ("b .base", 3), ("mov x0, x19\n    b .length", 3)):

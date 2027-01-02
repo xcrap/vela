@@ -849,6 +849,10 @@ fn constantSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
 }
 
 fn constant(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
+    return constantInto(src, i, n, instruction(src, i) & 31, mut out, at)
+}
+
+fn constantInto(src: u8[], i: u64, n: u64, dest: u64, mut out: u8[], at: u64) -> u64 {
     first = instruction(src, i)
     value = 0
     if (first & 0x40000000) == 0 { value = ~0 }
@@ -859,7 +863,80 @@ fn constant(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
         if j == i { value = value ^ bits }
         else { value = (value & ~(65535 << shift)) | bits }
     }
-    return x86integer.writeConstant(first & 31, value, (first & 0x80000000) != 0, mut out, at)
+    return x86integer.writeConstant(dest, value, (first & 0x80000000) != 0, mut out, at)
+}
+
+// The compiler stages arguments in X0, pushing each one before computing
+// the next. Match literal arguments and an optional independent final
+// local, followed by the exact reverse sequence of argument pops.
+// The low bytes of the plan hold span, final register and push count.
+fn literalArguments(src: u8[], i: u64, scans: u64[]) -> u64 {
+    if instruction(src, i) != 0xf81f0fe0 { return 0 }
+    limit = scans.len-1
+    j = i+1
+    for pushes in 1..8 {
+        if j >= limit { return 0 }
+        first = instruction(src, j)
+        j = j+1
+        if (first & 0xff80001f) == 0xd2800000 {
+            end = j+3
+            while j < end && j < limit && (instruction(src, j) & 0xff80001f) == 0xf2800000 {
+                j = j+1
+            }
+            if j < limit && instruction(src, j) == 0xf81f0fe0 {
+                j = j+1
+                continue
+            }
+        } else {
+            local = (first >> 16) & 31
+            if pushes == 1 || local < 19 || local > 28 ||
+               (first & 0xffe0ffff) != 0xaa0003e0 { return 0 }
+        }
+        if j >= limit { return 0 }
+        copy = instruction(src, j)
+        last = copy & 7
+        if (copy & 0xfffffff8) != 0xaa0003e0 || last < pushes || j+last >= limit { return 0 }
+        for k in 0..last {
+            if instruction(src, j+1+k) != 0xf84107e0 + last-1-k { return 0 }
+        }
+        stop = j+last+1
+        for k in i..stop { if scans[k] != 0 { return 0 } }
+        return (pushes << 16) | (last << 8) | (stop-i)
+    }
+    return 0
+}
+
+// Preserve each write below SP in source order. The only other stack
+// accesses are pops of these same private slots and any earlier arguments
+// above them. Forward the former and load the latter at their original
+// offsets. No intervening instruction can observe SP or an argument home.
+fn forwardLiterals(src: u8[], i: u64, plan: u64, mut out: u8[], at: u64) -> u64 {
+    last = (plan >> 8) & 255
+    first = last - ((plan >> 16) & 255)
+    p = x86memory.directTransfer(mut out, at, 14, 0, 0-16, false)
+    if first != 0 { p = x86.store(mut out, p, 3, first) }
+    j = i+1
+    for dest in first+1..last+1 {
+        word = instruction(src, j)
+        if (word & 0xff80001f) == 0xd2800000 {
+            start = j
+            j = j+1
+            while (instruction(src, j) & 0xff80001f) == 0xf2800000 { j = j+1 }
+            p = constantInto(src, start, j-start, dest, mut out, p)
+        } else {
+            p = x86.load(mut out, p, 0, (word >> 16) & 31)
+            p = x86.store(mut out, p, 0, dest)
+        }
+        if dest != last {
+            p = x86memory.directTransfer(mut out, p, 14, dest, 0-16*(dest-first+1), false)
+            j = j+1
+        }
+    }
+    for k in 0..first {
+        p = x86memory.directTransfer(mut out, p, 14, first-1-k, 16*k, true)
+    }
+    if first == 0 { return p }
+    return x86.op(mut out, p, 0x4d8d7600 | (16*first))
 }
 
 // STR X0,[SP,#-16]! / MOV X0,Xlocal / MOV X1,X0 / LDR X0,[SP],#16.
@@ -1199,6 +1276,7 @@ fn stackGroup(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 72 { return forwardLiterals(src, i, tag, mut out, at) }
     if tag >> 32 == 69 { return x86varint.arguments(src, i, tag & 255, offsets, mut out, at) }
     if tag >> 32 == 68 { return x86varint.direct(src, i, tag & 255, offsets, mut out, at) }
     if tag >> 32 == 63 { return stackGroup(src, i, tag & 0xffffffff, mut out, at) }
@@ -1384,6 +1462,13 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             }
         }
         if scans[i] == 0 {
+            plan = literalArguments(src, i, scans)
+            if plan != 0 {
+                span = plan & 255
+                scans[i] = (72 << 32) | plan
+            }
+        }
+        if scans[i] == 0 {
             span = stackPairs(src, i, scans)
             if span != 0 { scans[i] = (63 << 32) | span }
         }
@@ -1451,7 +1536,9 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         at = offsets[i]
         if scans[i] != 0 { at = specialize(src, i, scans[i], offsets, symbols, areas[2], mut out, at) }
         kind = scans[i] >> 32
-        if kind == 29 {
+        if kind == 72 {
+            if at != offsets[i+(scans[i] & 255)] { fail("unstable literal argument size") }
+        } else if kind == 29 {
             if at != offsets[i+2] { fail("unstable row transfer size") }
         } else if kind == 69 || kind == 63 || kind == 57 || kind == 48 || kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
             length = scans[i] & 0xffffffff
