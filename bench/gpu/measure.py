@@ -139,7 +139,9 @@ def timed(turn, agreement, program, workload, size, reps, **facts):
     program, the clock of the GPU in every repetition."""
     if program.evidence:
         turn.rest()
-    facts = {"program": program.name, **facts, "load": os.getloadavg()[0]}
+    # The start in seconds since 1970. If something else used the machine, its
+    # time decides which rounds to drop, and not their values.
+    facts = {"program": program.name, **facts, "load": os.getloadavg()[0], "started": round(time.time(), 1)}
     if not program.evidence:
         return {**facts, **agreement.run(program, workload, size, reps, timeout=LONGEST)}
     result = agreement.run(program, workload, size, reps, turn.readings, LONGEST)

@@ -95,6 +95,7 @@ def main(arguments=None):
     parser.add_argument("--limit", type=float, default=0.1)
     parser.add_argument("--all", action="store_true", help="also measure every other workload at its largest usual size")
     parser.add_argument("--only", action="append", metavar="NAME", help="measure only these workloads")
+    parser.add_argument("--size", type=int, action="append", help="measure only these sizes of them")
     parser.add_argument("--json", type=Path, help="a new file for every sample")
     parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
@@ -105,8 +106,11 @@ def main(arguments=None):
         parser.error(f"use at least {report.ROUNDS} rounds")
     cases = [case for case in CASES + (list(ordinary()) if options.all else [])
              if not options.only or case[1] in options.only]
+    if options.size:
+        cases = [(worker, name, [size for size in sizes if size in options.size]) for worker, name, sizes in cases]
+        cases = [case for case in cases if case[2]]
     if not cases:
-        parser.error("no such workload")
+        parser.error("no such workload or size")
     turn, found, names, late = measure.Turn(measure.LOCK, held=[]), {}, [], False
     try:
         compare.KEPT.mkdir(parents=True, exist_ok=True)

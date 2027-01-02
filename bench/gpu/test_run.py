@@ -669,7 +669,7 @@ class Runs(Workers):
             self.assertEqual({(r["round"], r["program"]) for r in row[kind]},
                              {(n, p) for n in range(6) for p in ("vela-gpu", "vela")})
             self.assertEqual([r["position"] for r in row[kind] if r["program"] == "vela"].count(0), 3)
-            self.assertTrue(all(len(r["samples"]) == reps and r["process_ns"] > 0 and "load" in r for r in row[kind]))
+            self.assertTrue(all(len(r["samples"]) == reps and r["process_ns"] > 0 and "load" in r and abs(time.time() - r["started"]) < 600 for r in row[kind]))
         self.assertEqual(report.verdicts(row, "warm", "vela-gpu")["versus"]["vela"]["verdict"], "loss")
         self.assertEqual(report.device_times(row["warm"]),
                          {"vela-gpu": {"median_ns": 40, "on_device": 12, "repetitions": 12}})
