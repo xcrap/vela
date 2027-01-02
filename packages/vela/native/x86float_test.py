@@ -13,6 +13,7 @@ from x86row_test import MASK, load
 
 CACHE = bytes.fromhex("66 4d 0f 7e fb 66 4d 0f 6e")  # save X26, initialize XMM15
 COUNTER = bytes.fromhex("49 ff c2 4c 89 d3")  # inc r10 / mov rbx,r10
+FUSED = bytes.fromhex("c4 62 f9 b9 f9")  # vfmadd231sd xmm15,xmm0,xmm1
 
 
 def bits(x):
@@ -24,28 +25,43 @@ class FloatLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
     def recurrence(self, carry, seed, steps, initial, factor, mask, extra="", alternate=False, shift=7,
-                   signed=False, subtract=False, intervene="", multiplier=173299, addend=None, keep=False):
+                   signed=False, subtract=False, intervene="", multiplier=173299, addend=None, keep=False,
+                   trace=False, stage=12, add_carry=False, keep_product=False, live_d1=False):
         state, value = seed, initial
+        total = 0
         for _ in range(steps):
             state = (state * multiplier + (13 if addend is None else addend)) & MASK
             sample = float((state >> shift) & mask)
             previous = value
-            delta = (sample - value) * factor
-            value = value - delta if subtract else value + delta
+            delta = (sample + value if add_carry else sample - value) * factor
+            left = value if stage == 12 else sample if stage == 10 else delta
+            value = left - delta if subtract else left + delta
+            total = (total + bits(value)) & MASK
         entry = "b .interior" if alternate else ""
         pre = load(20, seed) + load(carry, bits(initial)) + load(26, MASK-119)
-        converted = min(MASK, max(0, int(value)))
-        if signed:
+        converted = 0 if math.isnan(value) else min(MASK, max(0, int(value)))
+        if signed and not math.isnan(value):
             converted = min(2**63-1, max(-2**63, int(value))) & MASK
         post = []
+        if trace:
+            pre += ["mov x2, #42", "mov x11, #0"]
+            extra += f"\n    add x11, x11, x{carry}"
+            post += load(27, total) + ["cmp x11, x27", "b.ne vc_trap"]
         update = load(1, multiplier) + ["mul x0, x0, x1"]
         update += ["add x0, x0, #13"] if addend is None else load(1, addend) + ["add x0, x0, x1"]
         if keep:
             update.append("mov x7, x1")
             post += load(27, addend) + ["cmp x7, x27", "b.ne vc_trap"]
+        if keep_product:
+            post += load(27, bits(delta)) + ["cmp x7, x27", "b.ne vc_trap"]
+        tail = "" if live_d1 else """
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0"""
         update = "\n".join(update)
         for reg, expected in ((20, state), (carry, bits(value)), (26, MASK-119), (10, bits(sample)),
-                              (6, steps), (0, steps), (1, steps), (2, bits(value)), (3, bits(1.0)),
+                              (6, steps), (0, steps), (1, steps), (2, bits(value)), (3, bits(delta if live_d1 else 1.0)),
                               (12, bits(previous)), (8, converted)):
             post += load(27, expected) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
         return self.execute("\n".join(pre) + f"""
@@ -69,7 +85,7 @@ class FloatLoops(unittest.TestCase):
     mov x1, x{carry}
     fmov d0, x0
     fmov d1, x1
-    fsub d0, d0, d1
+    {"fadd" if add_carry else "fsub"} d0, d0, d1
     fmov x0, d0
     movz x1, #{bits(factor)>>48}, lsl #48
     fmov d0, x0
@@ -77,18 +93,16 @@ class FloatLoops(unittest.TestCase):
     fmul d0, d0, d1
     fmov x0, d0
     mov x1, x0
-    mov x0, x12
+    mov x0, x{stage}
     fmov d0, x0
     fmov d1, x1
     {"fsub" if subtract else "fadd"} d0, d0, d1
     fmov x0, d0
     {intervene}
     mov x{carry}, x0
+    {"mov x7, x1" if keep_product else ""}
     movz x1, #0x3ff0, lsl #48
-    fmov d0, x0
-    fmov d1, x1
-    fmul d0, d0, d1
-    fmov x0, d0
+    {tail}
     fmov d0, x0
     {"fcvtzs" if signed else "fcvtzu"} x0, d0
     mov x8, x0
@@ -111,6 +125,66 @@ class FloatLoops(unittest.TestCase):
                 code = self.recurrence(carry, seed, count, initial, weight, 4095)
                 self.assertIn(CACHE, code)
                 self.assertIn(COUNTER, code)
+
+    def test_exact_power_scaling(self):
+        # With x=3 ulps of zero, round(x + round(-x/2)) is 1 ulp,
+        # while round(x-x/2) is 2. Compare the sum of all result bits
+        # as well as both final samples, D registers and conversion.
+        tiny = math.ldexp(1.0, -1074)
+        for scale in (.5, .125, 2.0**-200, 2.0**-1022):
+            for value in (0., -0., tiny, 3*tiny, -3*tiny, 2.0**-1022,
+                          2.0**-1019, 1.0, -1.0, 1.5e308, math.inf, math.nan):
+                image = self.recurrence(19, 0, 83, value, scale, 255, multiplier=0, addend=0, trace=True)
+                self.assertIn(FUSED, image)
+        self.assertIn(FUSED, self.recurrence(21, 17, 81, -7.5, .25, 4095, trace=True, add_carry=True))
+        for options in ({"factor": .375}, {"factor": -.5}, {"factor": 1.}, {"factor": 2.},
+                        {"factor": .25, "subtract": True}, {"factor": .25, "stage": 1},
+                        {"factor": .25, "stage": 10}, {"factor": .25, "keep_product": True},
+                        {"factor": .25, "live_d1": True},
+                        {"factor": .25, "intervene": "mov x7, x1"}):
+            image = self.recurrence(21, 17, 81, -7.5, mask=4095, trace=True, **options)
+            self.assertNotIn(FUSED, image)
+
+    def test_fma_feature_and_range_guards(self):
+        def marked(image):
+            self.assertEqual(image.count(FUSED), 1)
+            # The probe initializes X2 (RDI) to 42. Exit there if the
+            # selected path runs. Leave the full SSE2 fallback intact.
+            return image.replace(FUSED, bytes.fromhex("6a 3c 58 0f 05"))
+
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "probe"
+
+            def expect(image, status):
+                exe.write_bytes(image)
+                exe.chmod(0o700)
+                self.assertEqual(subprocess.run([exe], timeout=5).returncode, status)
+
+            normal = marked(self.recurrence(21, MASK, 129, -3., .125, 4095, trace=True))
+            features = set(Path("/proc/cpuinfo").read_text().split())
+            expect(normal, 42 if {"avx", "fma"} <= features else 0)
+            cache = bytes.fromhex("41 0f b6 87 1d 02 00 00")
+            self.assertEqual(normal.count(cache), 1)
+            for value, status in ((1, 0), (2, 42)):
+                expect(normal.replace(cache, bytes([0xb8, value, 0, 0, 0, 0x90, 0x90, 0x90])), status)
+            short = self.recurrence(21, MASK, 3, -3., .125, 4095, trace=True)
+            check = bytes.fromhex("53 b8 01 00 00 00 0f a2")
+            self.assertEqual(short.count(check), 1)
+            expect(short.replace(check, bytes.fromhex("b8 3c 00 00 00 0f 05 90")), 0)
+            for check, masked in (("81 e1 00 10 00 18", "81 e1 00 00 00 18"),  # FMA
+                                  ("81 e1 00 10 00 18", "81 e1 00 10 00 10"),  # OSXSAVE
+                                  ("81 e1 00 10 00 18", "81 e1 00 10 00 08"),  # AVX
+                                  ("83 e0 06 83 f8 06", "83 e0 02 83 f8 06")):  # XCR0
+                self.assertEqual(normal.count(bytes.fromhex(check)), 1)
+                expect(normal.replace(bytes.fromhex(check), bytes.fromhex(masked)), 0)
+            for value in (0., 3 * math.ldexp(1., -1074), math.inf, math.nan):
+                small = self.recurrence(19, 0, 129, value, .5, 255, multiplier=0, addend=0, trace=True)
+                expect(marked(small), 0)
+            for sign in (-1., 1.):
+                for exponent, status in ((-1021, 0), (-1020, 42)):
+                    image = self.recurrence(19, 0, 2, math.ldexp(sign, exponent), .25, 255,
+                                            multiplier=0, addend=0, trace=True)
+                    expect(marked(image).replace(cache, bytes.fromhex("b8 02 00 00 00 90 90 90")), status)
 
     def test_terminal_counter_liveness_and_wrapping(self):
         for extra, bound in (("", 9), ("mov x7, x6", 9), ("mov x6, x6", 9), ("", 6)):
