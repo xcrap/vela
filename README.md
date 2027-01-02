@@ -111,6 +111,7 @@ After a function body changes, the standalone compiler can [reuse checks for unc
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
 | [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |
 | [Missed optimizations](docs/explain.md) | Compare the optimized code for a counted loop and a suggested rewrite with `vela explain`. |
+| [Loops on Apple GPUs](#run-loops-on-an-apple-gpu) | Draw and filter [a picture](examples/gpu/image/main.vel) with the experimental `--with-gpu` flag and unchanged source. |
 | [Native adapters](docs/native.md) | Link trusted C code or [export Vela functions to C and Swift](docs/library.md). |
 | [macOS apps](docs/macos-app.md) | Package a Vela program and resources in a signed local `.app`. |
 
@@ -316,6 +317,18 @@ fn main() {
 - `u64` wraps modulo 2⁶⁴. Use decimal or hexadecimal literals with optional underscores. Shifts use the low six bits of the count. Division and remainder by zero are errors. See [Fibonacci](examples/fibonacci.vel), [pixel inversion](examples/pixels.vel) and the [prime sieve](examples/sieve.vel).
 - `i64` uses wrapping two’s-complement arithmetic. Signed division truncates toward zero. `i64` right shifts extend the sign. Decimal fractions and exponent literals use `f64`. Division by either sign of zero fails. Use `i64(x)`, `u64(x)` or `f64(x)` to convert explicitly. Use `floatBits(x)` and `fromBits(n)` to preserve IEEE-754 bits. Conversions between signed and unsigned 64-bit integers preserve bits. Float-to-integer conversion truncates and saturates, mapping NaN to zero.
 - Single quotes denote a byte value of type `u64`. Write `'A'`, `'\n'` or `'\xFF'`. See [byte iteration](examples/bytes.vel).
+
+## Run loops on an Apple GPU
+
+With the experimental `--with-gpu` flag, Vela can run loops whose iterations do not depend on each other on the GPU of a Mac. The source and the results stay the same. Without the flag, a program contains no GPU code.
+
+```sh
+VELA_GPU_TRACE=1 ./vela run examples/gpu/image/main.vel --with-gpu
+```
+
+The trace shows which loops ran on the GPU and why others stayed on the CPU. You need Apple Silicon, macOS 15 or later and the Xcode Command Line Tools.
+
+On an M4 Pro, whole programs with the flag were mostly faster than ordinary Vela (51 of 53) and mostly slower than Rust on all 14 cores (12 wins, 40 losses, one undecided). It wins with large pictures that need some calculation for each pixel. It loses to Rust on all cores with matrix products, simple arithmetic, particles and most smaller inputs. Read [the GPU guide](docs/gpu.md) for the rules and limits, and [the full results](bench/results/v0.9-mac-gpu/README.md) for every size.
 
 ## Coding agents
 
