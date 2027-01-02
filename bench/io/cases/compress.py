@@ -46,18 +46,22 @@ def corpus(ctx):
     top = ctx.data / "corpus"
     record = top / "corpus.json"
     paths = {name: top / (name + ".bin") for name in FILES}
-    if record.exists() and json.loads(record.read_text())["scale"] == ctx.scale:
-        return paths
+    binary = Path.home() / "Library/Developer/Blood/default/blood"
+    machine = binary if binary.is_file() else Path(shutil.which("blood") or sys.executable).resolve()
+    tree = compiler_tree()
+    origin = "Blood 0.0.24 compiler sources" if tree else "generated source tree"
+    if record.exists():
+        old = json.loads(record.read_text())
+        if (old["scale"], old["source"], old["binary"]) == (ctx.scale, origin, machine.name):
+            return paths
     shutil.rmtree(top, ignore_errors=True)
     raw = top / "raw"
     raw.mkdir(parents=True)
     limit = 16 * MIB if ctx.scale == "full" else MIB
     full = fixtures()
-    tree = compiler_tree()
-    origin = "Blood 0.0.24 compiler sources"
     if tree is None:
         full.source(raw / "tree")
-        tree, origin = raw / "tree", "generated source tree"
+        tree = raw / "tree"
     source = bytearray()
     for path in sorted(p for p in tree.rglob("*") if p.is_file() and not p.is_symlink()):
         source += path.read_bytes()
@@ -66,8 +70,6 @@ def corpus(ctx):
     full.log(raw / "log", limit // 90)
     full.table(raw / "table")
     full.events(raw / "events")
-    binary = Path.home() / "Library/Developer/Blood/default/blood"
-    machine = binary if binary.exists() else Path(sys.executable).resolve()
     data = {"source": bytes(source[:limit]), "log": (raw / "log").read_bytes()[:limit],
             "table": (raw / "table").read_bytes()[:limit], "events": (raw / "events").read_bytes()[:limit],
             "macho": machine.read_bytes()[:limit], "random": random.Random(1951).randbytes(limit // 4)}
@@ -113,6 +115,26 @@ def decode(stream, size):
         if not decoder.eof:
             raise ValueError("a stream has no end")
         at += len(window) - len(decoder.unused_data)
+
+
+def check_short_sizes(body, sizes, raw=ROOT / "bench/results/v0.9-mac-io/raw"):
+    """Compare independently decoded outputs with both published passes."""
+    digest = hashlib.sha256(body).hexdigest()
+    for turn in (1, 2):
+        baseline = json.loads((raw / f"pass-{turn}/deflate.json").read_bytes())
+        rows = {r["case"]: r for r in baseline["rows"]}
+        for size in MESSAGES:
+            for level in LEVELS:
+                case = f"compress-short-{level}-{size}"
+                if case not in rows:
+                    raise ValueError(f"{case} missing from published pass {turn}")
+                row = rows[case]
+                if row["inputs"]["WORK/data/messages.bin"]["sha256"] != digest:
+                    raise ValueError(f"{case} has different input from published pass {turn}. Check the pinned Blood sources")
+                before = row["answers"]["vela"][0]
+                after = sizes[f"short-{size}"][str(level)]["vela"]
+                if after > before:
+                    raise ValueError(f"{case} grew from {before} to {after} bytes")
 
 
 def build_rust(ctx):
@@ -171,16 +193,20 @@ def build(ctx):
     path = messages(ctx)
     body = path.read_bytes()
     for size in MESSAGES:
+        expected = [body[at:at + size] for at in range(0, len(body), size)]
         for level in LEVELS:
             for tool, program in programs.items():
                 out = ctx.work / "stream"
                 told = ctx.run(program, level, path, out, size).split()
                 stream = out.read_bytes()
                 pieces = list(decode(stream, size))
-                if b"".join(pieces) != body or len(pieces) != -(-len(body) // size) or told != [b"%d" % len(stream), b"%d" % zlib.crc32(stream)]:
+                if pieces != expected or told != [b"%d" % len(stream), b"%d" % zlib.crc32(stream)]:
                     raise ValueError(f"{tool} level {level} damaged messages of {size} bytes")
                 sizes.setdefault(f"short-{size}", {}).setdefault(str(level), {})[tool] = len(stream)
     (ctx.work / "compress-sizes.json").write_text(json.dumps(sizes, indent=1) + "\n")
+    if ctx.scale == "full" and os.environ.get("IO_CHECK_SIZES") == "1":
+        check_short_sizes(body, sizes)
+        print(f"Checked {len(MESSAGES) * len(LEVELS)} short-message sizes against both published passes", flush=True)
 
 
 def answer(out):
