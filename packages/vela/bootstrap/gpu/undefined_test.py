@@ -172,7 +172,12 @@ class Reader(unittest.TestCase):
         halves = "static void vela_change_halves(device atomic_uint *halves, ulong value) { BODY }\n"
         load = "template <typename T> static T vela_load(const device T *data, ulong i, ulong size, thread uint &trap) { BODY }\n"
         kept = "static uint vela_kept(const device uint *data, ulong i) { BODY }\n"
-        for head, body, whole in ((load, "return data[i];", True), (load, "return data[3];", True), (load, "return data[size];", False), (load, "return data[i - 1ul];", False),
+        table = "static void vela_table_add_wide(threadgroup atomic_uint *table, uint at, ulong value) { BODY }\n"
+        hold = table.replace("BODY", "") + "static void vela_hold_add_wide(threadgroup atomic_uint *table, thread uint &last, thread ulong &held, uint at, ulong value) { BODY }\n"
+        for head, body, whole in ((table, "f(table + at, 1u);", True), (table, "f(table + 2 * at, 1u); f(table + 2 * at + 1, 1u);", True), (table, "f(table + 2 * at - 1, 1u);", False),
+                                  (table, "f(table + (at + 1u - 1u), 1u);", False), (table, "f(table + 4 * at, 1u);", False), (table, "f(table + value, 1u);", False),
+                                  (hold, "if (last != ~0u) vela_table_add_wide(table, last, held);", True), (hold, "vela_table_add_wide(table, last - 1u, held);", False), (hold, "f(table + at, held);", False),
+                                  (change, "f((device atomic_uint *)(a + 2 * at), value);", False), (load, "return data[i];", True), (load, "return data[3];", True), (load, "return data[size];", False), (load, "return data[i - 1ul];", False),
                                   (load, "return data[uint(i)];", False), (load, "return *(data + i);", True), (load, "return *(data + i - 1ul);", False), (load, "return *(i + data);", False),
                                   (load, "return *data;", False), (load, "if (i > 3) { return 0; } return data[i + i];", False), (kept, "return data[i];", False),
                                   (change, "f((device atomic_uint *)(a + at), value);", True), (change, "f((device atomic_uint *)(a + value), at);", False),

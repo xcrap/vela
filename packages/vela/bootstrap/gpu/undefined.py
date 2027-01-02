@@ -36,6 +36,7 @@ undefined_test.py runs them, but a CPU finds every element. A form that the read
 because skipping it could hide an operation.
 """
 from collections import Counter
+import itertools
 import re
 from typing import NamedTuple, Optional
 
@@ -94,7 +95,7 @@ class Function(NamedTuple):
 
 def hides(name):
     """Whether the second number for a helper is the index of an element."""
-    return name == "vela_load" or name.startswith("vela_change_") and name != "vela_change_halves"
+    return name == "vela_load" or name.startswith(("vela_change_", "vela_table_")) and name != "vela_change_halves"
 
 
 def tokens(source):
@@ -256,9 +257,7 @@ class Reader:
         self.functions.setdefault(self.name, []).append(Function(result, tuple(inputs), tuple(names)))
         self.expect("{")
         if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_", "vela_change_", "vela_table_", "vela_hold_")):
-            depth = 1
-            while depth:
-                depth += {"{": 1, "}": -1}.get(self.next(), 0)
+            self.helper({name for name, kind in zip(names, inputs) if "*" in kind}, names[1] if hides(self.name) else None)
         elif not self.block() and result != "void":
             self.at -= 1
             self.complain("may end without a result")
@@ -266,17 +265,20 @@ class Reader:
 
     def helper(self, pointers, guarded):
         """Read a helper up to its end, but only what becomes an address. That
-        is a literal or the index whose calculation every call hides."""
-        depth = 1
+        is a literal or the index whose calculation every call hides. A table
+        has two words for each number of 64 bits, and those stay within it."""
+        depth, form = 1, rf"\d+[ul]*|(2\*)?{guarded}(\+1)?" if self.name.startswith("vela_table_") else rf"\d+[ul]*|{guarded}"
         while depth:
             before, name = self.tokens[self.at - 1][1], self.next()
             depth += {"{": 1, "}": -1}.get(name, 0)
             if before == "*" and self.text == "=":
                 pointers.add(name)
             elif name in pointers and (before in ("+", "-", "*") or self.text not in (",", ")", ";")):
-                place, end = self.tokens[self.at + 1], self.tokens[self.at + 2][1]
-                if before in ("+", "-", "*") or self.text not in ("[", "+") or end not in ("]", ")", ",") or not (place[0] == "number" or place[1] == guarded):
+                place = "".join(token[1] for token in itertools.takewhile(lambda token: token[1] not in ("]", ")", ","), self.tokens[self.at + 1:]))
+                if before in ("+", "-", "*") or self.text not in ("[", "+") or not re.fullmatch(form, place):
                     self.complain("shows an address how its index was calculated")
+            elif name in pointers and hides(self.tokens[self.at - 3][1]) and self.tokens[self.at + 2][1] != ",":
+                self.complain("shows an address how its index was calculated")
 
     def type(self):
         while self.text in SPACES:
@@ -668,7 +670,7 @@ class Reader:
                    for a, b, value in zip(filled, kinds, inputs)):
                 self.note(f"{name} {kinds[0]}" if kinds else name)
                 changes = not name.startswith("vela_") or any(x.changes for x in inputs)
-                if name == "vela_load" or name.startswith(("vela_change_", "vela_table_")):
+                if hides(name):
                     self.address(inputs[1])
                 if any(wanted == "zero" and not value.zero for wanted, value in zip(function.names, inputs)):
                     self.complain("gives a function another word than the zero")
