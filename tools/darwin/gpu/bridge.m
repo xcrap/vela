@@ -48,6 +48,7 @@ static bool worth_batch(uint64_t work, uint64_t steps) {
 // that leaves early can lose more: a Mandelbrot of 64 by 64 needs 1.9 ms and was
 // estimated at 2.9. Setup takes at least 8 ms and mostly 10 to 20, or 45 to 120
 // with new shaders. A loop that is done by then does not wait at all.
+// All these times come from one M4 Pro. Nobody has measured another Mac.
 static uint64_t patience(uint64_t work) {
     double cpu = vela_gpu_cpu_ns(work);
     return cpu < 20e6 ? 0 : (uint64_t)cpu;
