@@ -1598,10 +1598,11 @@
 // What json.streamBytes checks besides, for a text of x9 bytes at x0 that is
 // read from x5 on, with x5 <= x9. state[16] counts the bytes from there on
 // that an earlier call has checked. Leave a window that more text follows to
-// the body, since it may end inside a character. For a long text, leave a
-// first byte that is zero or not ASCII there too: the body looks at that
-// character alone before it reads on, so that a bad one costs little however
-// often it is met.
+// the body: it may end inside a character, and would then be read twice. For a
+// long text, leave a first byte that is zero or not ASCII there too. The body
+// stops in front of a zero byte and does not count it as checked. It looks at
+// any other character alone before it reads on, so that a bad one costs little
+// however often it is met.
 //
 // .Uscan_plain returns the answer in x0. It changes x0 to x2, x9 to x14 and
 // vectors, but not x3 to x8 and x15 to x17.
