@@ -2,6 +2,8 @@
 
 Vela, Rust's serde_json, Blood and simdjson write JSON from strings, from selected fields and from whole documents. Every output has to equal Python's answer byte for byte. We made two separate runs of 20 turns, a number fixed beforehand, at Vela revision `be71a81`. The [stream results](../v0.9-mac-json-streams/README.md) name the Mac and the versions of all tools.
 
+Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
+
 - **quote ascii:** Vela wins against all four. It uses 22 to 23% less CPU time than simdjson, the fastest rival.
 - **quote escapes:** Vela wins against all four. It uses 88% less CPU time than Rust, the fastest rival.
 - **quote unicode:** Vela wins against all four. It uses 21 to 23% less CPU time than simdjson, the fastest rival.
@@ -85,7 +87,8 @@ simdjson On-Demand skips the contents of fields it does not read, and `simdjson:
 ## Limits
 
 - fseventsd, a macOS service, kept one of the 14 cores busy the whole time. It used 4:00.6 minutes of processor time in run one and 4:00.5 in run two. The runs took 4:00 and 3:59 minutes. That was the same for all programs, but we do not know what it costs them. Our other projects on this Mac paused for both runs. [conditions.txt](conditions.txt) holds these readings. The runs took place between 2027-01-02 05:09 and 2027-01-02 05:14 UTC. The one-minute load average ranged from 2.5 to 3.3 in that time. The reports hold the start and the load of every sample.
-- The rivals use the build settings that were fastest on the stream documents. We did not search for better ones on this work.
+- The two runs followed each other directly on the same Mac, so they show repeatability only.
+- The rivals use the build settings that were fastest on the stream documents. We did not search for better ones on this work. The search for the rival builds ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided builds were not tried.
 - The [harness guide](../../homepage/json/README.md) describes the inputs, the work of each program and how to repeat the runs.
 
 [transforms-one.json](transforms-one.json) and [transforms-two.json](transforms-two.json) hold every sample and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py transforms bench/results/v0.9-mac-json-transforms --check`.

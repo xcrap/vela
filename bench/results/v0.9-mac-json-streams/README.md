@@ -2,9 +2,11 @@
 
 Vela, Blood, Rust's serde_json and simdjson each read one document, validate it, visit every value and print 13 counters. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of 24 turns, a number fixed beforehand, on an Apple M4 Pro (10 performance and 4 efficiency cores) with macOS 27.2.1, with blood 0.0.24 (store vintage #e480e909), rustc 1.98.1 and simdjson v5.4.1, at Vela revision `be71a81`.
 
+Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
+
 On the three files of the public benchmark:
 
-- **GSoC:** Vela wins against all three. It uses 77% less CPU time than Blood, the fastest rival.
+- **GSoC:** Vela wins against all three. It uses 77% less CPU time than Blood, the fastest rival. Most of this lead comes from the way Vela computes the sum of the hashes. With the same hash code and a UTF-8 check on every pass, it uses 26% less than simdjson, then the closest rival.
 - **Canada:** Vela wins against all three. It uses 60% less CPU time than Blood, the fastest rival.
 - **CITM:** Vela wins against all three. It uses 41% less CPU time than simdjson, the fastest rival.
 
@@ -242,11 +244,11 @@ Cycles are in millions, medians of 48 alternating trials on the three files abov
 | Blood O3-thin | 277.0 | 148.0 | 105.8 | 1.093 |
 | Blood thin | 276.9 | 149.3 | 105.4 | 1.095 |
 
-Profile-guided builds were not tried.
-
 ## Limits
 
 - fseventsd, a macOS service, kept one of the 14 cores busy the whole time. It used 4:00.6 minutes of processor time in run one and 4:00.5 in run two. The runs took 4:00 and 3:59 minutes. That was the same for all programs, but we do not know what it costs them. Our other projects on this Mac paused for both runs. [conditions.txt](conditions.txt) holds these readings. The runs took place between 2027-01-02 05:08 and 2027-01-02 05:16 UTC. The one-minute load average ranged from 2.4 to 3.8 in that time. The reports hold the start and the load of every turn. Turns keep the programs of one file next to each other, so they share most of the noise that is left.
+- The two runs followed each other directly on the same Mac, so they show repeatability only.
+- The search for the rival builds ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided builds were not tried.
 - A process includes startup, reading the file and printing.
 - We did not measure branch misses. macOS gives these counters only to privileged tools.
 - These results are for Apple Silicon. [Linux x86-64](../v0.9-linux-streaming/public/README.md) runs a different Vela program and has its own results.

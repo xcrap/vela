@@ -2,17 +2,19 @@
 
 Each program reads an array of records and prints the `id` of every record with a `status` of at least 500. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of 24 turns, a number fixed beforehand, on an Apple M4 Pro (10 performance and 4 efficiency cores) with macOS 27.2.1, with rustc 1.98.1 and blood 0.0.24 (store vintage #e480e909), at Vela revision `be71a81`.
 
+Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
+
 - **`array`:** Vela wins against all four. It uses 38% less CPU time than Rust with LTO, the fastest rival.
 - **`spaced`:** Vela wins against all four. It uses 39 to 40% less CPU time than Rust, the fastest rival.
 - **`pretty`:** Vela wins against all four. It uses 40% less CPU time than Rust with LTO, the fastest rival.
 - **`nested`:** Vela wins against all four. It uses 20 to 21% less CPU time than Rust with LTO, the fastest rival.
 - **`optional`:** Vela wins against all four. It uses 17 to 18% less CPU time than Rust with LTO, the fastest rival.
 - **`shuffled`:** Vela wins against all four. It uses 44% less CPU time than Rust with LTO, the fastest rival.
-- **`mixed`:** Vela has no clear lead over Rust (1.02× / 1.01× the CPU time) and Rust with LTO (1.03× / 1.03× the CPU time, a loss in run one).
+- **`mixed`:** Vela has no clear lead over Rust (1.02× / 1.01× the CPU time). Rust with LTO was about 3% ahead in both runs, a loss in run one and inconclusive in run two.
 
 This suite has no simdjson program, so this page says nothing about simdjson. [Filter records](../v0.9-mac-json-transforms/README.md#filter-records) on the transforms page has two.
 
-Rust checks less than Vela here, as listed below, and still counts. Every rival in this suite accepts malformed documents that Vela rejects, so nobody would be left without them. The transforms page also has programs that validate the whole document. There, only those decide whether Vela wins, and the list at the top names the result against each of the others.
+Rust counts here although it checks less than Vela, because every rival in this suite accepts malformed documents that Vela rejects and nobody would be left without them.
 
 ## Times
 
@@ -79,6 +81,8 @@ All five programs were built from source before the first turn. The source hash 
 ## Limits
 
 - fseventsd, a macOS service, kept one of the 14 cores busy the whole time. It used 4:00.6 minutes of processor time in run one and 4:00.5 in run two. The runs took 4:00 and 3:59 minutes. That was the same for all programs, but we do not know what it costs them. Our other projects on this Mac paused for both runs. [conditions.txt](conditions.txt) holds these readings. The runs took place between 2027-01-02 05:10 and 2027-01-02 05:14 UTC. The one-minute load average ranged from 2.7 to 3.2 in that time. The reports hold the start and the load of every turn.
+- The two runs followed each other directly on the same Mac, so they show repeatability only.
+- The search for the rival builds ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided builds were not tried. The search used the stream documents, not this work.
 - A process includes startup, reading the file and printing.
 
 [filter-one.json](filter-one.json) and [filter-two.json](filter-two.json) hold every sample, with the order of the programs and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py filter bench/results/v0.9-mac-json-filter --check`. The [harness guide](../../homepage/streams/README.md) explains how to repeat the runs.
