@@ -169,7 +169,7 @@ A group of steps prints one `batch` line with the number of steps and dispatches
 
 A worker process prints one fallback with `reason=fork` for each loop it meets. It prints a summary only if it fails. A program that leaves through `linuxsys.osExit` prints none.
 
-Without `VELA_GPU`, a loop waits for its shader for as long as the CPU is estimated to need for the loop. If the shader is still not ready, the loop runs on the CPU, so it takes clearly longer than with `VELA_GPU=off`. This repeats with every loop until the shader is ready. A short program such as the example above can therefore end without using the device.
+Without `VELA_GPU`, a loop that the CPU is estimated to finish within 20 ms does not wait for its shader. A longer one waits at most until the preparation has taken as long as the CPU would need. A short program such as the example above can therefore end without using the device.
 
 ## What a dispatch costs
 

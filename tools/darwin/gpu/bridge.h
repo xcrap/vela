@@ -55,7 +55,8 @@ void vela_gpu_refuse(uint64_t index, struct vela_gpu_refusal refusal);
 _Noreturn void vela_gpu_stop(const char *message);
 
 // A build with -DVELA_GPU_TEST can be told to fail with VELA_GPU_FAIL=POINT or
-// POINT:N, where N is the occurrence that fails and 0 means every one.
+// POINT:N, where N is the occurrence that fails and 0 means every one. The point
+// "slow" only makes setup take 200 ms longer.
 #ifdef VELA_GPU_TEST
 bool vela_gpu_fails(const char *point);
 #else
@@ -69,7 +70,7 @@ void vela_gpu_begin_setup(void);
 // Wait until no other thread is setting up. Fine when none ever did.
 void vela_gpu_finish_setup(void);
 // The compiled kernel, or nil with the reason. Waits for a kernel that is not
-// ready yet, but no longer than the patience of the caller.
+// ready yet, but only until setup has taken as long as the caller's patience.
 id<MTLComputePipelineState> vela_gpu_pipeline(uint64_t index, uint64_t patience_ns,
                                               struct vela_gpu_refusal *refusal);
 // Never offer this kernel to the device again.

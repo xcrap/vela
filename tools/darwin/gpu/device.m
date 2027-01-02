@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 struct entry {
     bool settled; // the pipeline or the refusal is final
@@ -128,6 +129,7 @@ static bool compile(id<MTLLibrary> library, uint64_t index, bool again) {
 // a crash, those that were lost get another chance one by one.
 static void prepare(void) {
     id<MTLLibrary> library = nil;
+    if (vela_gpu_fails("slow")) usleep(200000);
     struct vela_gpu_refusal broken = open_library(&library);
     bool *lost = calloc(vela_gpu_kernel_count, sizeof *lost);
     if (!lost) vela_gpu_stop("out of memory");
@@ -173,12 +175,14 @@ void vela_gpu_finish_setup(void) {
 id<MTLComputePipelineState> vela_gpu_pipeline(uint64_t index, uint64_t patience_ns,
                                               struct vela_gpu_refusal *refusal) {
     vela_gpu_begin_setup();
-    uint64_t began = vela_gpu_clock();
     pthread_mutex_lock(&lock);
     while (!entries[index].settled) {
-        uint64_t waited = vela_gpu_clock() - began;
-        if (waited >= patience_ns) break;
-        uint64_t left = MIN(patience_ns - waited, NSEC_PER_SEC);
+        // Counted from the start of setup, all waits of a program together last
+        // no longer than that of its most patient loop.
+        uint64_t elapsed = vela_gpu_clock() - setup_began;
+        if (elapsed >= patience_ns) break;
+        // macOS may end a wait late by half its length, so take short ones.
+        uint64_t left = MIN(patience_ns - elapsed, 2 * NSEC_PER_MSEC);
         struct timespec limit = { (time_t)(left / NSEC_PER_SEC), (long)(left % NSEC_PER_SEC) };
         pthread_cond_timedwait_relative_np(&changed, &lock, &limit);
     }

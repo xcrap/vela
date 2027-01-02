@@ -329,6 +329,20 @@ class Bridge(unittest.TestCase):
         self.run_case("trap")  # enough work to wait
         self.assertEqual(len(self.of("dispatch")), 1)
 
+    def test_a_wait_in_vain_is_short_and_not_repeated(self):
+        # Setup takes more than 200 ms here. A loop that waited 2.9 ms at each
+        # offer would be refused some 70 times, and one with 25 ms 8 times.
+        for work, least in ((11_649_024, 0), (79_999_996, 0), (100_000_000, 25_000_000), (4_000_000_000, None)):
+            with self.subTest(work=work):
+                out = self.run_case("hasty", work, program="failing", VELA_GPU_FAIL="slow")
+                refused, waited = map(int, re.search(r"refused (\d+) times, first after (\d+) ns", out).groups())
+                if least is None:
+                    self.assertEqual(refused, 0)
+                else:
+                    self.assertGreater(refused, 1000)
+                    self.assertGreaterEqual(waited, least)
+                self.assertEqual(len(self.of("dispatch")), 1)
+
     def test_modes_without_a_trace_are_silent(self):
         for mode in (None, "", "off", "force", "require"):
             self.run_case("trap", mode=mode, trace=False)

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "vela_gpu.h"
 
@@ -499,6 +500,14 @@ int main(int argc, char **argv) {
     else if (!strcmp(what, "warming")) {
         // Enough work for a warm device and too little to wait for a cold one.
         for (int i = 0; i < 400; i++) { run_scale(SOME, 0, 5000000); usleep(10000); }
+    } else if (!strcmp(what, "hasty")) {
+        // Offer one loop again and again until its shader is ready.
+        uint32_t *in = array(SOME, 4), *out = array(SOME, 4);
+        uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), waited = 0, refused = 0;
+        while (!OFFER(SCALE, value, 0, SOME, 3, ADDRESS(in), ADDRESS(out)))
+            if (!refused++) waited = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began;
+        printf("refused %llu times, first after %llu ns\n", refused, waited);
+        release(in, 4); release(out, 4);
     } else if (!strcmp(what, "trap")) run_trap(SOME, UINT64_MAX, 1);
     else if (!strcmp(what, "subnormal")) {
         // Forty loops that fault, then forty that do not.
