@@ -343,8 +343,8 @@ fn treeSkip(mut out: u8[], at: u64) -> u64 {
 
 // Empty containers and numeric roots need no delimiter stack, string
 // constants or private array of totals. The caller has already checked
-// the output span and both pointers. Only try a compact numeric array
-// within one page of input, bounding any work repeated on a mixed array.
+// the output span and both pointers. Limit array speculation to 128
+// bytes (two cache lines' worth) so mixed arrays can restart cheaply.
 fn compactRoot(mut out: u8[], at: u64, read: u64) -> u64 {
     ordinary = vector()
     retry = vector()
@@ -366,7 +366,7 @@ fn compactRoot(mut out: u8[], at: u64, read: u64) -> u64 {
     out[items] = p-items-1
     p = x86json.fallback(mut out, p, 0x3c390f87, mut ordinary)
     p = x86.op(mut out, p, 0x488b4bf84829f1)
-    p = x86.op(mut out, p, 0x4881f900100000)
+    p = x86.op(mut out, p, 0x4881f980000000) // remaining <= 128
     p = x86json.fallback(mut out, p, 0x0f87, mut ordinary)
     p = x86.op(mut out, p, 0xffc2)
     out[scalar] = p-scalar-1

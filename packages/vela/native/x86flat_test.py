@@ -165,8 +165,12 @@ def subtree_expected(raw, start, n):
         decoder = json.JSONDecoder(object_pairs_hook=Pairs, parse_int=float)
         value, end = decoder.raw_decode(text)
         # raw_decode can stop before an incomplete fraction or exponent.
+        # A second point or exponent is past the end of the number. The
+        # caller owns that byte, just like any other trailing separator.
         if isinstance(value, float) and end < len(text) and text[end] in ".eE":
-            return failed
+            prefix = text[:end].lower()
+            if "e" not in prefix and (text[end] != "." or "." not in prefix):
+                return failed
         visit(value, 0)
     except ValueError:
         return failed
@@ -319,7 +323,10 @@ class FlatRows(NativeCase):
             cases.extend((raw[:i], 0, 13) for i in range(len(raw) + 1))
             cases.extend((b"xx" + raw[:i], 2, 15) for i in range(len(raw) + 1))
             cases.extend((raw + b",next", 0, n) for n in (12, 13, 14))
-        for width in (4095, 4096, 4097):
+        for raw in (b"-0.12.", b"0.25.4", b"1E4.", b"12e2E+", b"-3.1e-2e", b"12.", b"4.2e+"):
+            cases.extend(((raw, 0, 13), (b"[" + raw + b"]", 0, 13)))
+        for width in (127, 128, 129, 4095, 4096, 4097):
+            cases.append((b"[1]".ljust(width), 0, 13))
             for ending in (b"0]", b"12]", b"null]", b'"end"]', b"1,]", b""):
                 raw = b"[" + b"0," * ((width - 1 - len(ending)) // 2) + ending
                 cases.append((b"xx" + raw.ljust(width), 2, 15))
@@ -363,6 +370,9 @@ class FlatRows(NativeCase):
         wrong[-1] = MASK - 12
         wrong[-2] = (wrong[-2] + 0x3ff0000000000000) & MASK
         detect("4d 01 48 20 49 01 68 60", 7, 0x58, b"[1]", wrong)
+        # Identical prefixes must switch commits at the speculation limit.
+        detect("4d 01 48 20 49 01 68 60", 7, 0x58, b"[1]".ljust(128), wrong)
+        detect("49 8b 41 60 49 01 46 60", 3, 0x58, b"[1]".ljust(129), subtree_expected(b"[0]", 0, 13))
         # Count an empty array as an object, with all other fields intact.
         detect("49 ff 40 08 48 89 cb", 3, 0, b"[]", subtree_expected(b"{}", 0, 13))
         # Increment the caller's key count before the value has validated.
