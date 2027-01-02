@@ -964,6 +964,47 @@ class ScalarLoops(unittest.TestCase):
 """, "\n".join(init), "\n".join(check), 1)
             self.assertIn(bytes.fromhex("48 0f 4c c6 48 01 c0 48 29 c6"), image)
 
+    def test_staged_signed_magnitude_and_alternate_entries(self):
+        body = """
+    mov x0, x20
+.zero:
+    movz x1, #0
+    cmp x0, x1
+    b.{cond} .plain
+    mov x0, x19
+    mov x1, x20
+.negative:
+    neg x1, x1
+    add x0, x0, x1
+    mov x19, x0
+    b .done
+.plain:
+    mov x0, x19
+    mov x1, x20
+    add x0, x0, x1
+    mov x19, x0
+.done:
+"""
+        for cond in ("ge", "gt", "lt", "le"):
+            for value in (0, 7, MASK, 1 << 63, (1 << 63) - 1):
+                sign = 1 if cond in ("ge", "gt") else -1
+                term = (sign * min(value, -value & MASK)) & MASK
+                total = (MASK - 8 + term * 3) & MASK
+                init = load(19, MASK - 8) + load(20, value)
+                check = []
+                for reg, want in ((0, total), (1, term), (19, total), (20, value)):
+                    check += load(2, want) + [f"cmp x{reg}, x2", "b.ne vc_trap"]
+                image = self.counted(body.format(cond=cond), "\n".join(init), "\n".join(check), 3)
+                select = "48" if sign == 1 else "49"
+                self.assertIn(bytes.fromhex(f"48 f7 de 49 0f {select} f4"), image)
+
+        # Enter each skipped region with independent temporaries.
+        init = "mov x19, #10\nmov x20, #5\nmov x0, #9\nmov x1, #3"
+        for label, want in (("zero", 15), ("negative", 6), ("plain", 15)):
+            edge = f"cbz x7, .{label}\n"
+            image = self.counted(edge + body.format(cond="ge"), init, f"cmp x19, #{want}\nb.ne vc_trap", 1)
+            self.assertNotIn(bytes.fromhex("48 f7 de 49 0f 48 f4"), image)
+
     def test_upper_product_select_and_wide_immediate(self):
         body = "\n".join(load(3, MASK)) + """
     umulh x4, x3, x3

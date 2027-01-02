@@ -646,6 +646,42 @@ fn conditionalNeg(src: u8[], first: u64, i: u64, last: u64) -> u64 {
     return neg
 }
 
+// A signed comparison against zero followed by two identical operand
+// loads and an optional NEG computes abs(x) or -abs(x). NEG sets SF
+// from -x. Select the original when -x has the unwanted sign. Zero and
+// MIN are their own wrapping negatives. The register loop requires every
+// later condition, including its exit, to have its own comparison.
+fn magnitude(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    if i+9 >= last || x86row.word(src, i+1) != 0xd2800001 ||
+       x86row.word(src, i+2) != 0xeb01001f { return 0 }
+    branch = x86row.word(src, i+3)
+    if !x86row.condition(branch) || (branch & 15) < 10 { return 0 }
+    source = (x86row.word(src, i) >> 16) & 31
+    left = x86row.word(src, i+4)
+    acc = (left >> 16) & 31
+    if source < 2 || acc < 2 || (x86row.word(src, i) & 31) != 0 ||
+       !x86row.copy(left) || (left & 31) != 0 ||
+       x86row.word(src, i+5) != (0xaa0003e1 | (source << 16)) ||
+       x86row.word(src, i+6) != 0xcb0103e1 ||
+       conditionalNeg(src, first, i+3, last) != i+6 { return 0 }
+    // Resume at the common suffix in the second arm. An earlier edge
+    // must not enter the compare setup, the first arm or either reload.
+    resume = target(branch, i+3) + 2
+    for k in first..i {
+        w = x86row.word(src, k)
+        if jump(w) || zero(w) || x86row.condition(w) {
+            dest = target(w, k)
+            if dest > i && dest < resume { return 0 }
+        }
+    }
+    reg = homes[source]-1
+    p = copyReg(homes[acc]-1, 3, mut out, at)
+    p = copyReg(reg, 6, mut out, p)
+    p = x86.registers(mut out, p, 0xf7, 3, 6)
+    p = x86.registers(mut out, p, 0x0f48 | (branch & 1), 6, reg)
+    return (resume << 32) | p
+}
+
 fn leave(homes: u64[], flags: bool, dest: u64, mut out: u8[], at: u64) -> u64 {
     p = at
     if flags {
@@ -859,6 +895,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
                 continue
             }
             choice = update(src, first, i, last, homes, mut out, p)
+            if choice == 0 { choice = magnitude(src, first, i, last, homes, mut out, p) }
             if choice == 0 { choice = copiedTest(src, first, i, last, homes, mut out, p) }
             if choice == 0 && (w & 31) == 1 {
                 choice = copiedOperand(src, first, i, last, homes, mut out, p)
