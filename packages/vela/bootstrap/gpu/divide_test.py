@@ -13,6 +13,7 @@ without a device.
 import itertools
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -65,6 +66,8 @@ def program():
         for sign in "/%":
             loops += [loop(t, sign, "literal", range(k, k + EACH)) for k in range(0, MANY, EACH)]
             loops += [loop(t, sign, shape, SOME) for shape in SHAPES if shape != "literal"]
+    loops.append(("grid", "fn grid(x: u32[], mut out: u64[]) {\n    for r in 0..64 {\n        for c in 0..128 {\n"
+                  f"            out[r * 128 + c] = u64(u32({TOP - 4}) / (x[c] | u32(1))) + {TOP - 4} / (r + 1)\n        }}\n    }}\n}}\n"))
     helpers = "".join(f"fn most_{t}(k: {t}) -> {t} {{ return {t}({TOP}) - k }}\nfn over_{t}(a: {t}, b: {t}) -> {t} {{ return a / b }}\n"
                       f"fn rest_{t}(a: {t}, b: {t}) -> {t} {{ return a % b }}\n" for t in ("u32", "u64", "i64"))
     calls = "".join(f'    {name}(x, mut out)\n    show("{name}", out)\n' for name, _ in loops)
@@ -116,12 +119,29 @@ class Divisions(unittest.TestCase):
             helper = text[text.index(f"T {name}("):text.index("\n// ")]
             self.assertIn(f"(a ^ T(zero)) {sign} (b ^ T(zero))", helper)
             self.assertIn(f"(a ^ zero) {sign} (b ^ zero)", helper)
-        # A program can ask for a length or an argument, but not for these words.
-        self.assertEqual(set(re.findall(r"uint zero = (.*?);", body)), {"uint(subsat(args[1], args[2]))"})
-        # Nothing else in a kernel compares them either.
-        self.assertEqual(set(re.findall(r"^.*args\[[12]\].*$", body, re.M)),
-                         {"    const uint zero = uint(subsat(args[1], args[2]));", "    const ulong v_i = args[1] + at;",
-                          "    const ulong end_i = args[2];", "    const uint v_i = uint(args[1]) + at;"})
+
+    def test_nothing_else_reads_the_zero(self):
+        """A program can ask for its arguments, and the quick version tests some
+        of them. So the zero is the word behind the last one."""
+        image = Image(self.path / "gpu")
+        kernels, text = image.kernels()
+        table, shapes = image.offset(image.symbols["_vela_gpu_kernels"]), set()
+        for i, (name, place) in enumerate(kernels):
+            # The fourth and fifth word of a record, see vela_gpu.h.
+            count, dims = struct.unpack_from("<2Q", image.data, table + 64 * i + 24)
+            versions = re.findall(rf"^(?:kernel void vela|static bool quick)_{name.removeprefix('vela_')}\(.*?^}}", text, re.M | re.S)
+            self.assertIn(len(versions), (1, 2), place)
+            shapes.add((dims, len(versions)))
+            for version in versions:
+                with self.subTest(place, version=version.split("(")[0]):
+                    self.assertEqual(re.findall(r"^.*\bzero =.*$", version, re.M), [f"    const uint zero = uint(args[{count}]);"])
+                    # No other line reads it, and every index is a number.
+                    indices = [int(k) for k in re.findall(r"\bargs\[(\d+)\]", version)]
+                    self.assertEqual(len(indices), version.count("args["))
+                    self.assertEqual(indices.count(count), 1)
+                    self.assertEqual(max(indices), count)
+        # Both versions in one and two dimensions.
+        self.assertLessEqual({(1, 2), (2, 2)}, shapes)
 
     @needs_device()
     def test_constants_just_below_32_bits(self):

@@ -282,7 +282,6 @@ struct uint2 { uint low, high; uint2(uint a, uint b) : low(a), high(b) {} };
 template <typename T, typename F> T as_type(F x) { return std::bit_cast<T>(x); }
 inline ulong clz(ulong x) { return x == 0 ? 64 : __builtin_clzl(x); }
 inline uint subsat(uint x, uint y) { return x > y ? x - y : 0; }
-inline ulong subsat(ulong x, ulong y) { return x > y ? x - y : 0; }
 inline uint ctz(uint x) { return x == 0 ? 32 : __builtin_ctz(x); }
 inline void atomic_store_explicit(atomic_uint *to, uint x, std::memory_order) { *to = x; }
 namespace precise { using std::sqrt; }

@@ -211,10 +211,10 @@ fn release(mut p: u64[], count: u64) {
 
 fn operand(words: stringVector, p: u64[], name: u64) -> bool { return p[4096+words.len+name] != 0 }
 
-// The operand of an f32 operation must be a checked float.
 // An f32(...) call around one f64 operation that the device may do in f32.
 fn single(kinds: u64[], n: u64) -> bool { return kinds[n] >> 37 & 1 == 1 }
 
+// The operand of an f32 operation must be a checked float.
 fn claim(words: stringVector, nodes: u64[], mut p: u64[], n: u64) {
     kind = nodes[5*n] & 255
     if kind == tree.kindVar() { p[4096+words.len+nodes[5*n+2]] = 1 }

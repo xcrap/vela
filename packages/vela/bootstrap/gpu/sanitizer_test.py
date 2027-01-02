@@ -168,7 +168,10 @@ def driver(kernel, vela, source):
     tests = re.search(QUICK % name.removeprefix("vela_"), source, re.M)
     text = [f"static bool starts_{name}(const ulong *args)\n{{\n{tests[1] if tests else ''}    return true;\n}}",
             f"static int run_{name}() {{", "    ulong args[40] = {};"]
-    for n in sorted({int(n) for n in re.findall(r"args\[(\d+)\]", body)} - set(limits)):
+    # The bridge keeps the word behind the last argument at zero, like args here.
+    # A word that is read a second time is an argument and gets a value.
+    zero = {int(n) for n in re.findall(r"const uint zero = uint\(args\[(\d+)\]\);", body) if body.count(f"args[{n}]") == 1}
+    for n in sorted({int(n) for n in re.findall(r"args\[(\d+)\]", body)} - set(limits) - zero):
         if not re.search(rf"len_\w+ = args\[{n}\]", body):
             text.append(f"    args[{n}] = {scalar(body, n)};")
     measured, elements = {}, {}

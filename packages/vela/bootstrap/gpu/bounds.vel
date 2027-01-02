@@ -202,30 +202,6 @@ fn direct(
     return y
 }
 
-// Whether a lower bound is the start of a loop and code mentions the end of the
-// same loop. The zero that hides divisions is the start minus the end, so no
-// test may compare the two, see semantics.md.
-fn opposed(low: string, code: string) -> bool {
-    start = "from_"
-    if low.len <= start.len { return false }
-    for i in 0..start.len {
-        if low[i] != start[i] { return false }
-    }
-    end = "end_"
-    count = low.len - start.len
-    if code.len < end.len + count { return false }
-    for at in 0..code.len - end.len - count + 1 {
-        k = 0
-        while k < end.len && code[at+k] == end[k] { k = k + 1 }
-        if k < end.len { continue }
-        k = 0
-        while k < count && code[at+end.len+k] == low[start.len+k] { k = k + 1 }
-        // A longer name that starts alike only costs a test.
-        if k == count { return true }
-    }
-    return false
-}
-
 // left - right is at most the greatest left value minus the least right one,
 // as long as it cannot wrap below zero.
 fn difference(
@@ -242,13 +218,12 @@ fn difference(
         if q[10] != 0 { return none() }
         y = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, right, later)
         low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, left)
-        if y.code == "" || low == "0ul" || opposed(low, y.code) { return none() }
+        if y.code == "" || low == "0ul" { return none() }
         if digits(y.code) { raise(mut v, mut q, texts, low, y.top) }
         require(mut needs, low + " < " + y.code)
     }
     low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, right)
     if low == "0ul" { return x }
-    if opposed(low, x.code) { return none() }
     return Bound("(" + x.code + " - " + low + ")", x.top)
 }
 

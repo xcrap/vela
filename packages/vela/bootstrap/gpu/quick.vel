@@ -1256,9 +1256,7 @@ fn kernel(
         if q[9] & 1 != 0 { spelling.add(mut out, "\n    uint trap = 0;") }
         if q[9] & 2 != 0 { spelling.add(mut out, "\n    uint low = ~0u;") }
         if q[9] & 8 != 0 {
-            // The same as in the checked version. The tests above limit the
-            // end, but none of them says that the loop starts before it.
-            spelling.add(mut out, "\n    const uint zero = uint(subsat(args[1], args[2]));")
+            spelling.add(mut out, "\n    " + prelude.zero(1 + 2*plans[r+4] + free))
         }
         spelling.append(mut out, body)
         spelling.add(mut out, "\n}\n")

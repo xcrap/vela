@@ -1202,24 +1202,6 @@ class Text(unittest.TestCase):
                 self.assertIn("static bool quick_k", text)
                 self.assertEqual(trap_order.problems(text), [])
 
-    def test_no_test_compares_the_start_of_a_loop_with_its_end(self):
-        """The zero that hides the numbers of a division is the start minus the
-        end, see semantics.md. A test that says which one is larger would tell
-        Metal's compiler that it is zero."""
-        places = ("i - from", "to - i", "to - 1 - i", "n - i", "i - 1", "i - i", "i + from - from", "to - from - 1", "(i - from) * 2 + 1", "x.len - i", "x.len - 1 - (to - i)")
-        loops = [f"fn c_{at}_{sign}(x: u64[], from: u64, to: u64, n: u64, mut out: u64[]) {{ for i in from..to {{ out[i] = x[{place}] {name} n }} }}"
-                 for at, place in enumerate(places) for sign, name in (("over", "/"), ("rest", "%"))]
-        loops += [f"fn c_two_{at}(x: u64[], from: u64, to: u64, n: u64, mut out: u64[]) {{ for i in from..to {{ for j in {limits} {{ out[i * n + j] = x[{place}] / n }} }} }}"
-                  for at, (limits, place) in enumerate(itertools.product(("from..to", "0..n"), ("i - j", "j - i", "to - i + j", "i - from + j")))]
-        text = metal("\n".join(loops))
-        quick = re.findall(r"^static bool quick_k.*?^}$", text, re.M | re.S)
-        self.assertGreater(len(quick), len(loops) // 2)
-        for body in quick:
-            self.assertEqual(body.count("uint(subsat(args[1], args[2]))"), 1)
-            for line in body.splitlines():
-                for name in re.findall(r"\bfrom_(\w+)", line):
-                    self.assertNotIn(f"end_{name}", line)
-
     def test_the_search_for_bounds_ends(self):
         """Conditions that contradict each other or what declares a name must
         not send the search in circles, nor may chains of names take long."""

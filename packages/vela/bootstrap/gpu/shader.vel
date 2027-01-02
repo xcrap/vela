@@ -255,14 +255,8 @@ fn kernel(
         spelling.add(mut out, "uint trap = 0;")
     }
     if p[14] != 0 {
-        // The start of the loop minus its end, or zero if that is negative.
-        // It always is, because the bridge never dispatches an empty range and
-        // never takes one apart so that a piece starts at the end. Metal's
-        // compiler knows none of that, and the program has no name for these
-        // two words. A length would not do: in a branch such as
-        // if x.len == 100 the compiler knows all of its bits.
         facts.line(mut out, p)
-        spelling.add(mut out, "const uint zero = uint(subsat(args[1], args[2]));")
+        spelling.add(mut out, prelude.zero(leading + free))
     }
     for i in 0..free {
         name = plans[r+9+3*i]

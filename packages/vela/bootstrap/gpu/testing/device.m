@@ -60,7 +60,7 @@ int main(int argc, char **argv) { @autoreleasepool {
             uint64_t k = word();
             need(k < vela_gpu_kernel_count, "no such kernel");
             const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[k];
-            uint64_t args[512] = {0}, head[4];
+            uint64_t args[512] = {0}, head[4]; // the word behind the arguments stays zero
             for (int i = 0; i < 4; i++) head[i] = word();
             args[1] = head[0]; args[2] = head[0] + head[1];
             if (kernel->dims == 2) { args[3] = head[2]; args[4] = head[2] + head[3]; }
@@ -88,7 +88,7 @@ int main(int argc, char **argv) { @autoreleasepool {
                 [encoder setBuffer:buffer offset:0 atIndex:at++];
                 if (role & VELA_GPU_WRITE) [written addObject:buffer];
             }
-            [encoder setBytes:args length:8 * kernel->count atIndex:0];
+            [encoder setBytes:args length:8 * (kernel->count + 1) atIndex:0];
             MTLSize grid = kernel->dims == 2 ? MTLSizeMake(head[3], head[1], 1) : MTLSizeMake(head[1], 1, 1);
             NSUInteger width = MIN(state.maxTotalThreadsPerThreadgroup, grid.width);
             [encoder dispatchThreads:grid threadsPerThreadgroup:MTLSizeMake(MAX(width, 1), 1, 1)];

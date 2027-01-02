@@ -53,7 +53,7 @@ START = re.compile(r"if \((args\[\d+\]|\w+)(?: \+ (?P<a>\d+)ul)? (?P<op>[<>]) (?
 INSIDE = re.compile(r"if \((\w+) (?P<op>>|!=) (?P<n>\d+)ul?\) ")
 # The length of an array or the end of a loop, as the quick version names them.
 SIZE = re.compile(r"(len|end|from)_\w")
-BUILTIN = {"popcount": None, "min": None, "max": None, "subsat": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
+BUILTIN = {"popcount": None, "min": None, "max": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
 
 
 class Unknown(Exception):
