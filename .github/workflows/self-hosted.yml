@@ -2,7 +2,7 @@ name: Standalone Vela
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'perf/io-*']
     paths:
       - '.github/workflows/self-hosted.yml'
       - 'vela'
@@ -30,6 +30,8 @@ on:
       - 'packages/vela/bootstrap/gpu/**'
       - 'tools/darwin/**'
       - 'bench/darwin/**'
+      - 'bench/io/**'
+      - 'tools/measure-io.sh'
       - 'apps/bench.py'
       - 'apps/vela-balance'
       - 'apps/vela-expenses'
@@ -252,3 +254,31 @@ jobs:
             python3 -B "packages/vela/tests/$name.py" || failed="$failed $name"
           done
           test -z "$failed" || { echo "failed:$failed"; exit 1; }
+
+  io-answers:
+    name: Full I/O answers on Apple Silicon
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/perf/io-')
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Prepare pinned rivals and verify every full-size case
+        run: |
+          log="$RUNNER_TEMP/io-answers.log"
+          if ! ./tools/measure-io.sh --check > "$log" 2>&1; then
+            tail -40 "$log"
+            python3 - "$log" <<'PY'
+          from pathlib import Path
+          import sys
+          lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          errors = [line for line in lines if line.startswith("FAIL ")]
+          message = "\n".join(errors or lines[-16:])[-3000:]
+          print("::error::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+          PY
+            exit 1
+          fi
+          grep -E '^Checked | cases passed across ' "$log" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::$(tail -1 "$log")"

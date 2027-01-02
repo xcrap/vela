@@ -252,6 +252,21 @@ class Running(Base):
     def saved(self):
         return {(p.parent.name, p.stem): json.loads(p.read_text()) for p in self.results.glob("raw/pass-*/*.json")}
 
+    def test_answers_only_runs_every_case_without_publishing_times(self):
+        code, text = self.run_it("check", "--scale", "small", "--answers-only")
+        self.assertEqual(code, 0, text)
+        self.assertIn("6 cases passed across 2 sections, 0 failed", text)
+        self.assertNotIn("round ", text)
+        self.assertNotIn("clock time", text)
+        self.assertEqual(len(self.log.read_text().splitlines()), 18)
+        self.assertFalse(self.results.exists())
+        cases = self.out / "cases/tiny.py"
+        cases.write_text(CASES.replace('b"5\\n"', 'b"6\\n" if i == 1 else b"5\\n"'))
+        code, text = self.run_it("check", "--scale", "small", "--answers-only")
+        self.assertEqual(code, 1, text)
+        self.assertIn("gave a wrong answer", text)
+        self.assertIn("5 cases passed across 2 sections, 1 failed", text)
+
     def test_runs_everything_twice_and_then_skips_it(self):
         code, text = self.run_it()
         self.assertEqual(code, 0, text)

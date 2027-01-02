@@ -413,9 +413,10 @@ def note_missing(out, work, scale):
     harness.store(out / "raw/missing.json", (json.dumps([[n, effect] for n, probe, effect in MISSING if not probe(ctx)], indent=1) + "\n").encode())
 
 
-def check(work, scale, sections):
+def check(work, scale, sections, answers_only=False):
     """Every answer, and how long a round of each case would hold the lock."""
     plans, bad, total = plan(work, scale, sections), 0, 0
+    checked = 0
     for section, (ctx, cases) in plans.items():
         for case in cases:
             harness.quiet()
@@ -426,12 +427,19 @@ def check(work, scale, sections):
                 bad += 1
                 print("FAIL", section, error, flush=True)
                 continue
+            checked += 1
+            if answers_only:
+                print(f"ok {section}: {case.name}", flush=True)
+                continue
             quiet = sum(run.each.values())  # without the wait for a busy machine
             hold = quiet * run.warming(harness.BUDGET)
             total += quiet * len(verdict.orders(run.names)) * -(-ROUNDS // len(verdict.orders(run.names))) * PASSES * 1.15
             slow = "  TOO LONG" if hold > HOLD else ""
             print(f"ok {section}: {case.name}   round {quiet:.2f} s{slow}   " +
                   ", ".join(f"{n} {t:.2f}" for n, t in sorted(run.each.items(), key=lambda p: -p[1])), flush=True)
+    if answers_only:
+        print(f"{checked} cases passed across {len(plans)} sections, {bad} failed")
+        return 1 if bad else 0
     print(f"about {total / 60:.0f} minutes of clock time for {PASSES} passes of {ROUNDS} rounds. {bad} failed")
     return 1 if bad else 0
 
@@ -440,19 +448,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("run", "dry", "check", "report", "audit"))
     parser.add_argument("sections", nargs="*", help="only these, for dry and check")
+    parser.add_argument("--answers-only", action="store_true", help="for check, omit timing estimates on shared runners")
     parser.add_argument("--scale", choices=("small", "full"), help="for check")
     parser.add_argument("--rounds", type=int, default=2, help="for dry")
     parser.add_argument("--group", type=int, default=100, help="cases timed together, for dry")
     parser.add_argument("--out", type=Path, help="folder of the raw files and the summary")
     args = parser.parse_args()
     scale = "full" if args.action == "run" else args.scale or ("small" if args.action == "dry" else "full")
+    if args.answers_only and args.action != "check":
+        parser.error("--answers-only is for check")
     if args.action == "run" and args.sections:
         parser.error("a run covers every section, or its summary would be partial")
     unknown = set(args.sections) - set(SECTIONS)
     if unknown:
         parser.error(f"no section named {', '.join(sorted(unknown))}. There are {', '.join(SECTIONS)}")
     out = (args.out or (DRY if args.action == "dry" else OUT)).resolve()
-    work = ROOT / ".build/io-compare" / scale
+    work = ROOT / ".build/io-compare" / ("pinned" if os.environ.get("IO_CHECK_SIZES") == "1" else "") / scale
     sections = [s for s in SECTIONS if not args.sections or s in args.sections]
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # Unwind, which ends the program being timed.
     try:
@@ -476,13 +487,17 @@ def main():
             except BlockingIOError:
                 raise Stop("another run is using this folder") from None
             if args.action == "check":
-                return check(work, scale, sections)
+                return check(work, scale, sections, args.answers_only)
             note_missing(out, work, scale)
             # A dry run takes the lock from others for nothing, so it packs a
             # whole section into as few holds as possible.
             dry = args.action == "dry"
             time_all(out, work, scale, args.rounds if dry else ROUNDS, sections, args.group if dry else GROUP)
         return write_report(out, work, scale)
+    except FileNotFoundError as error:
+        print(f"stopped: missing {error.filename}. For a complete Apple Silicon setup, use ./tools/measure-io.sh --check",
+              file=sys.stderr)
+        return 3
     except Stop as reason:
         print(f"stopped: {reason}", file=sys.stderr)
         return 3
