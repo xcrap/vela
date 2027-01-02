@@ -1475,6 +1475,8 @@ static int wrong(const Case *c) {
     if (want[0] == a->result[0] && want[1] == a->result[1]) return 0;
     return BECAUSE("both forms returned %" PRIu64 " %" PRIu64 ", the grammar says %" PRIu64 " %" PRIu64, a->result[0], a->result[1], want[0], want[1]);
 }
+static int openText; // the text breaks the contract of a string
+static u64 openResults[COUNT];
 static int fails(const Case *c, int fresh) {
     const u64 fills[] = {0, ~0ull, 0x5c5c5c5c5c5c5c5c, c->salt % 251, c->salt};
     stackFill = fills[c->salt / 8 % 5];
@@ -1482,6 +1484,10 @@ static int fails(const Case *c, int fresh) {
     if (tok[c->entry][0][0] == 'L' && c->salt >> 43 & 3) textHead = 0;
     if (fresh || !textHead) put_text(c);
     int bad = differs(c) || wrong(c);
+    if (bad && openText && last[0].outcome != FAULT && last[0].outcome != HUNG && last[1].outcome != FAULT && last[1].outcome != HUNG && !last[0].clobbered && (isStream[c->entry] ? !strstr(reason, "wrote") && !strstr(reason, "changed") : !stray(c))) {
+        if (!openResults[c->entry]++ && getenv("PROBE_OPEN")) { printf("open %s: %s\n  text=", entries[c->entry].name, reason); show(c->text, c->n < 400 ? c->n : 400); printf("\n"); }
+        bad = 0;
+    }
     if (!textHead) { textHead = 8; put_text(c); }
     return bad;
 }
@@ -2391,6 +2397,87 @@ static void stream_sweep(int entry) {
         stream_case(entry, k);
     }
 }
+// One byte value or two that alternate, from any place up to the very end of
+// the text. A loop that passes over some class of bytes needs an end of its
+// own: nothing in such a text stops it. All 256 values, since a kernel may put
+// control bytes or the bytes of a broken character in a class with others.
+static const char *const openings[] = {
+    "", "{", "[", "\"", "\"a", "\"\\", "\"\\u", "\"\\u00", "\"\\u0041", "\"\\ud83d", "\"\\ud83d\\", "\"\\ud83d\\u", "\"\\ud83d\\udc", "\"a\"", "1", "-", "1.", "1e", "1e+", "0", "t", "tr", "true", "f", "n",
+    "{\"k\"", "{\"k\":", "{\"k\":1", "{\"k\":1,", "{\"k\":\"", "{\"k\":\"v\"", "{\"k\":{", "{\"k\":[", "{\"k\":{}", "{\"k\":[]", "{\"k\":-", "{\"k\":1.5", "{\"k\":t", "{\"k\":null", "{\"", "{\"k", "{\"k\\", "{}", "{\"k\":1}", "{} ",
+    "[1", "[1,", "[1.5,2", "[\"a\"", "[\"a\",", "[[", "[[]", "[[1,2],", "[[1,2],[", "[[1,2],[3", "[{}", "[{},", "[]", "[1]", "[true", "[12345678901234567890",
+    "[{\"k\":1}", "[{\"k\":1},", "[{\"k\":1},{", "[{\"k\":1},{\"k\"", "[{\"k\":1},{\"k\":", "[{\"k\":1},{\"k\":2", "[{\"k\":1},{\"k\":2,", "[{\"k\":1},{\"k\":\"", "[{\"k\":1},{\"k\":2}", "[{\"k\":1},{\"k\":[", "[{\"k\":1},{\"k\":{\"m\":",
+    "{\"data\":[{\"a\":1,\"b\":2},{\"a\":3,\"b\":4},{\"b\":", "{\"data\":[{\"a\":1},{\"b\":2},{\"a\":3,", "{\"data\":[{\"a\":1},{\"b\":2},{", "{\"data\":[1,2,3", "{\"data\":[1,2,3,", "{\"id\":1,\"data\":{\"x\":[", "{\"data\":\"", "{\"data\":1,\"data\":",
+    "[{\"id\":1,\"name\":\"abcdefghijklmnop\",\"tags\":[\"x\",\"y\"],\"n\":{\"m\":1}},{\"id\":2,\"name\":\"abcdefghijklmnop\",\"tags\":[",
+    "[{\"id\":1,\"name\":\"abcdefghijklmnop\",\"tags\":[\"x\",\"y\"],\"n\":{\"m\":1}},{\"id\":2,\"name\":\"abcdefghijklmnop\",\"tags\":[\"x\",\"y\"],\"n\":{\"m\":1}"};
+enum { OPENINGS = sizeof openings / sizeof *openings };
+// A text that ends in n bytes of the values a and b, and one call of each of
+// these functions on it.
+static void run_case(int only, int opening, int a, int b, size_t n, u64 index) {
+    size_t k = 0;
+    state = mix(index + 0xf00d);
+    // Some kernels leave the first bytes to their body. Others take a stretch
+    // of ordinary text first.
+    u64 front = below(8);
+    if (front > 3) { k = front == 7 ? below(130) : 16; memset(doc, front == 6 ? '[' : ' ', k); }
+    if (front == 3) for (u64 m = below(60); m--;) k += (size_t)sprintf((char *)doc + k, k ? "\"ab\",8," : "[\"k\",");
+    size_t h = strlen(openings[opening]), from = k;
+    memcpy(doc + k, openings[opening], h);
+    k += h;
+    for (size_t i = 0; i < n; i++) doc[k + i] = (u8)(i & 1 ? b : a);
+    docLen = k + n;
+    if (docLen && chance(10)) doc[docLen - 1] = (u8)"\"}],:0\\ "[below(8)];
+    Case c = {.text = doc, .n = docLen, .mode = chance(85) ? AT_END : 1 + (int)below(2), .salt = rnd()};
+    put_text(&c);
+    u64 own = state;
+    int words = is_text(doc, docLen);
+    for (int e = 0; e < COUNT; e++) {
+        if ((only >= 0 && e != only) || entryFailures[e] > 200) continue;
+        // A string is valid UTF-8 without NUL, and the caller of
+        // portableStreamBytes has checked that. They may still not leave any
+        // other text, but what they return is open.
+        c.entry = e;
+        state = mix(own + (u64)e * 77);
+        arguments(&c);
+        for (int i = 0; i < toks[e]; i++) {
+            if (tok[e][i][0] != 'P') continue;
+            // The last place in front of the run that this kernel may get.
+            size_t at = k, end = k < docLen ? k + 1 : docLen;
+            u64 where = below(10);
+            if (where < 6) for (size_t j = end; j-- > from;) if (fits(tok[e][i][1], doc, j)) { at = j; break; }
+            if (where < 8 && at < docLen) c.value[i] = at;
+        }
+        if (isStream[e] && chance(70)) { memset(contents[1], 0, 16 * 8); c.count[1] = c.count[3] = 0; c.value[2] = c.value[3] = c.value[4] = 300; }
+        openText = !words && tok[e][0][0] != 'B' && strcmp(entries[e].name, "streamBytes") && strcmp(entries[e].name, "hashSpansBytes");
+        if (fails(&c, 0)) report(&c, 0, index);
+        openText = 0;
+    }
+}
+static const u8 pairValues[] = {0, 1, 8, 9, 10, 11, 13, 28, 31, 32, 33, 34, 43, 44, 45, 46, 47, 48, 57, 58, 64, 69, 91, 92, 93, 96, 101, 110, 116, 117, 123, 124, 125, 127, 128, 0xa0, 0xbf, 0xc3, 0xe2, 0xed, 0xf0, 0xff};
+enum { PAIRS = sizeof pairValues };
+static void run_sweep(int only) {
+    for (int a = 0; a < 256; a++) for (int j = 0; j < 150; j++) {
+        state = mix((u64)a * 1000 + (u64)j);
+        int opening = (int)below(OPENINGS), pair = j % 3 == 2;
+        size_t n = chance(50) ? 176 + below(125) : chance(95) ? below(300) : 300 + below(20000);
+        run_case(only, opening, pair ? pairValues[a % PAIRS] : a, pair ? pairValues[below(PAIRS)] : a, n, (u64)a * 1000 + (u64)j);
+    }
+}
+// The same for every opening, value and length, in parts of a whole.
+static int runs(int part, int parts, int only) {
+    handlers();
+    for (int o = 0; o < OPENINGS; o++) for (int a = 0; a < 256 + PAIRS * PAIRS; a++) {
+        if ((o * 256 + a) % parts != part) continue;
+        u64 index = 1000000 + ((u64)o << 24 | (u64)a << 12);
+        int x = a < 256 ? a : pairValues[(a - 256) / PAIRS], y = a < 256 ? a : pairValues[(a - 256) % PAIRS];
+        state = mix(index);
+        int step = a < 256 ? 1 : 11;
+        for (int n = a < 256 ? 0 : (int)below(11); n <= 300; n += step) run_case(only, o, x, y, (size_t)n, index + (u64)n);
+        for (int i = 0; i < 2 && a < 256; i++) run_case(only, o, x, y, i ? 300 + below(2000) : 4096 * (1 + below(8)) - below(40), index + 1000 + (u64)i);
+    }
+    for (int e = 0; e < COUNT; e++) printf("calls %s %" PRIu64 " stopped %" PRIu64 " open %" PRIu64 "\n", entries[e].name, perEntry[e], stopsPer[e], openResults[e]);
+    printf("total calls=%" PRIu64 " scratch=%" PRIu64 " failures=%" PRIu64 "\n", total, notes, failures);
+    return failures != 0;
+}
 // Random documents in this process until the first difference.
 static int seek(u64 seed, u64 count, int only) {
     handlers();
@@ -3001,6 +3088,7 @@ static int sweep(int only) {
     scan_sweep(only);
     near_sweep(only);
     span_sweep(only);
+    run_sweep(only);
     for (int e = 0; e < COUNT; e++) if (isStream[e] && (only >= 0 ? e == only : swept(e))) stream_sweep(e);
     printf("total calls=%" PRIu64 " scratch=%" PRIu64 " failures=%" PRIu64 "\n", total, notes, failures);
     return failures != 0;
@@ -3164,10 +3252,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(mode, "swept")) { for (int e = 0; e < COUNT; e++) if (swept(e)) printf("%s\n", entries[e].name); result = 0; }
     else if (!strcmp(mode, "sweep")) result = sweep(only);
     else if (!strcmp(mode, "call")) result = call_mode();
+    else if (!strcmp(mode, "runs") && argc > 3) result = runs(atoi(argv[2]), atoi(argv[3]), argc > 4 ? find(argv[4]) : -1);
     else if (!strcmp(mode, "kept")) result = kept_mode();
     else if (!strcmp(mode, "numbers")) result = numbers_mode();
     else if (!strcmp(mode, "dump") && argc > 4) result = dump(strtoull(argv[2], 0, 10), strtoull(argv[3], 0, 10), strtoull(argv[4], 0, 10));
-    else fprintf(stderr, "usage: probe fuzz SEED FIRST COUNT [NAME] | seek SEED COUNT [NAME] | sweep [NAME] | swept | kept | call | numbers | dump SEED FIRST COUNT\n");
+    else fprintf(stderr, "usage: probe fuzz SEED FIRST COUNT [NAME] | seek SEED COUNT [NAME] | sweep [NAME] | runs PART PARTS [NAME] | swept | kept | call | numbers | dump SEED FIRST COUNT\n");
     fflush(stdout);
     if (armed) abort();
     exit(result);
