@@ -21,6 +21,7 @@ import tempfile
 import unittest
 
 import order_test
+import undefined
 import undefined_test
 
 LIBRARY = undefined_test.LIBRARY.replace("#include <cmath>\n", """#include <cmath>
@@ -65,9 +66,11 @@ static ulong turns;
 static void tick() { if (++turns > 20000) throw 0; }
 static bool wild, checked_only;
 static ulong extent, quick;
+// The largest numbers that some quick version accepts, see edges below.
+static const ulong edges[] = {EDGES};
 static ulong number(int width) {
     if (!wild || below(2)) return below(2) ? below(4) : extent + below(3) - (extent != 0);
-    const ulong near = (1ul << below(width)) + below(3) - 1;
+    const ulong near = (below(3) ? 1ul << below(width) : edges[below(sizeof edges / sizeof *edges)]) + below(3) - 1;
     const ulong x = below(3) ? near : 0ul - near;
     return width == 64 ? x : x & ((1ul << width) - 1);
 }
@@ -163,8 +166,10 @@ def driver(kernel, vela):
     for low in sorted(limits)[::2]:
         named = re.fullmatch(r"(\w+)\.len", limits[low + 1])
         known = named and f"v_{named[1]}" in [v for _, v, _ in arrays]
+        first = f"{limits[low]}ul" if limits[low].isdecimal() else "0"
         text += [f"    args[{low + 1}] = {f'v_{named[1]}.count' if known else 'extent' if fitting else 'limit()'};",
-                 f"    args[{low}] = {'0' if limits[low] == '0' else 'below(3) ? 0 : below(extent + 1)'};",
+                 # A piece of a loop starts later than the loop, but never earlier.
+                 f"    args[{low}] = {'0' if limits[low] == '0' else f'{first} + (below(3) ? 0 : below(extent + 1))'};",
                  f"    if (args[{low}] >= args[{low + 1}]) return 0;"]
     call = f"{name}(args, &fault, {''.join(v + '.data, ' for _, v, _ in arrays)}{'uint2(x, y)' if grid else 'x'});"
     row, column = ("args[2] - args[1]", "args[4] - args[3]") if grid else ("1ul", "args[2] - args[1]")
@@ -177,6 +182,15 @@ def driver(kernel, vela):
     text += ["    if (bool(fault) != bool(other)) return -1;", "    if (fault) return 2;"]
     text += [f"    if (!{v}.same()) return -1;" for v in written]
     return "\n".join([*text, "    return 3;", "}\n"])
+
+
+def edges(source):
+    """Where the tests at the start of a quick version and in vela_near end.
+    Signed sums and products come closest to an overflow there."""
+    found = {1}
+    for below, most in re.findall(r"if \([\w\[\]]+(?: \+ (\d+)ul)? > (\d+)ul\)", source):
+        found |= {int(below or 0), int(most) - int(below or 0)} - {0}
+    return sorted(found)
 
 
 def program(source, vela):
@@ -194,7 +208,8 @@ def program(source, vela):
                  "            wild = i & 1;", "            extent = i % 7 ? below(12) : below(70);", f"            const int got = run_{name}();",
                  f'            if (got < 0) {{ printf("{name} quick version differs in run %d\\n", i); return 1; }}', "            found[got]++;", "        }",
                  f'        printf("{name} %d %d %d %lu\\n", found[1], found[2], found[3], quick);', "    }"]
-    return text[:at] + FRAME + text[at:] + "\n".join(driver(kernel, vela) for kernel in kernels) + "\n".join([*main, "}\n"]), [kernel[2] for kernel in kernels]
+    frame = FRAME.replace("EDGES", ", ".join(f"{x}ul" for x in edges(source)))
+    return text[:at] + frame + text[at:] + "\n".join(driver(kernel, vela) for kernel in kernels) + "\n".join([*main, "}\n"]), [kernel[2] for kernel in kernels]
 
 
 def execute(work, source, vela):
@@ -229,6 +244,60 @@ REMOVED = {
     "division": (r"vela_divide\((long\(v_w\[\w+\]\)), v_s, zero, trap\)", r"\1 / v_s", "division by zero"),
     "shift": (r"\(v_k & 63ul\)", "v_k", "shift exponent"),
 }
+# A failed operation gives zero, or a number that was cut off. Here such a
+# number meets an index whose range the quick version knows, a count that may
+# wrap, or a signed number close to its limits.
+RANGES = """fn divide(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 1000) / k
+ out[i] = a[t - 10] } }
+fn divideLoaded(a: u32[], w: u64[], mut out: u32[]) { for i in 0..out.len { t = (i + 1000) / (w[i] & 3)
+ out[i] = a[t - 10] } }
+fn divideByte(a: u32[], b: u8[], mut out: u32[]) { for i in 0..b.len { t = (i + 1000) / b[i]
+ out[i] = a[t - 2] } }
+fn divideRow(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 1000) / (k & 7)
+ out[i] = a[t - 100] } }
+fn narrowed(a: u32[], w: u64[], mut out: u32[]) { for i in 0..out.len { t = u64(u32((w[i] & 1) << 32 | 5))
+ out[i] = a[t - 5] } }
+fn signedDivide(a: u32[], s: i64, mut out: u32[]) { for i in 0..out.len { t = (i64(i) + 1000) / s
+ if t > 10 { out[i] = a[u64(t - 10)] } } }
+fn remainder(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 7) % k
+ out[i] = a[t] } }
+fn remainderLast(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = k - 1 - i % k
+ out[i] = a[t] } }
+fn shifted(a: u32[], k: u64, mut out: u32[]) { for i in 0..out.len { t = (i + 64) >> k
+ out[i] = a[t - 1] } }
+fn nearby(a: u32[], w: u64[], mut out: u32[]) { for i in 0..out.len { t = i64(w[i]) + i64(i)
+ if t >= 3 && t < i64(a.len) { out[i] = a[u64(t - 3)] } } }
+fn loaded(a: u32[], w: u64[], k: u64, mut out: u32[]) { for i in 0..out.len { t = 5
+ if w[i + k] > 3 { t = 2 }
+ out[i] = a[t + i - 2] } }
+fn backwards(a: u32[], n: u64, mut out: u32[]) { for i in 0..n { out[i] = a[n - 1 - i] } }
+fn folded(a: u32[], n: u64, mut out: u32[]) { for i in 0..out.len { t = 0
+ for j in i..n { t = t + u64(a[n - 1 - j]) }
+ out[i] = u32(t & 65535) } }
+fn clamped(x: u64, n: u64) -> u64 { if x >= n { return n - 1 }
+ return x }
+fn edge(a: u32[], n: u64, mut out: u32[]) { for i in 0..out.len { out[i] = a[clamped(i + 3, n)] } }
+fn window(a: u32[], n: u64, r: u64, mut out: u32[]) { for i in r..n - r { t = u32(0)
+ for j in 0..2 * r + 1 { t = t + a[i + j - r] }
+ out[i] = t } }
+fn counted(a: u32[], n: u64, mut out: u32[]) { for i in 0..out.len { t = 3
+ for j in 0..n { if a[j] > u32(9) { t = t - 1 } else { t = t + 1 } }
+ out[i] = a[t] } }
+fn grown(w: u64[], s: i64, n: u64, mut big: u64[]) { for i in 0..w.len { t = i64(0)
+ for j in 0..n { t = t + i64(w[i]) * s }
+ big[i] = u64(t) } }
+fn twice(w: u64[], s: i64, mut big: u64[]) { for i in 0..w.len { t = i64(w[i])
+ for j in 0..40 { t = t + t }
+ big[i] = u64(t) + u64(s) } }
+fn forward(w: u64[], mut big: u64[]) { for i in 0..w.len { big[i] = w[i] + 1
+ big[i] = big[i] * 3 } }
+fn skips(w: u64[], k: u64, mut big: u64[]) { for i in 0..w.len { t = 0
+ for j in 0..w[i] % 9 { if j * 3 == k { continue }
+  if t > 40 { break }
+  t = t + j * k }
+ big[i] = t } }
+fn main() {}
+"""
 
 
 @undefined_test.NEEDED
@@ -258,6 +327,13 @@ class Kernels(order_test.Generated):
             self.assertTrue(any(line[3] != "0" for line in lines))
             self.seen["kernels that never completed"] += sum(line[3] == "0" for line in lines)
         return len(kernels)
+
+    def test_failed_operations_and_known_ranges(self):
+        path = self.work / "ranges.vel"
+        path.write_text(RANGES)
+        source = self.source(path)
+        self.assertEqual(self.read("ranges", source), RANGES.count("for i in"))
+        self.assertEqual(undefined.problems(source), [])
 
     def test_a_missing_check_is_noticed(self):
         path = self.work / "guarded.vel"

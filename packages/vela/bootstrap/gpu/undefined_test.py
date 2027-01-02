@@ -104,6 +104,42 @@ class Reader(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(what, found[0])
 
+    def test_limits_from_the_start(self):
+        """What the quick version may calculate with signed numbers."""
+        def read(*lines, name="quick_k0"):
+            head = f"static bool {name}(constant ulong *args, device ulong *v_a, uint at)\n{{\n"
+            near = "static int vela_near(ulong n, thread uint &low) { return 0; }\n"
+            return undefined.read(near + head + "".join(f"    {line}\n" for line in (*lines, "return true;")) + "}\n")
+
+        small, size = "if (args[4] + 1048576ul > 2097152ul) return false;", "if (end_i > 1073741824ul) return false;"
+        s, end, low = "const int v_s = int(args[4]);", "const ulong end_i = args[2];", "uint low = 1u;"
+        positive = "if (end_i < 1ul) return false;"
+        for lines in ((small, s, "v_a[at] = ulong(long(-v_s));"), (small, s, "v_a[at] = ulong(v_s * 2047);"), (small, s, "v_a[at] = ulong(long(v_s) * long(v_s));"),
+                      (small, s, low, "v_a[at] = ulong(long(vela_near(v_a[at], low)) * long(v_s));"), (small, s, "const int v_t = v_s - 5;", "v_a[at] = ulong(v_t * 2);"),
+                      (end, size, "v_a[at] = 7ul / (end_i + 1ul);"), (end, size, "const uint v_n = uint(end_i) + 1u;", "v_a[at] = 7ul % v_n;"),
+                      (end, size, positive, "v_a[at] = 7ul / end_i;"), (end, positive, size, "v_a[at] = 7ul % uint(end_i);")):
+            with self.subTest(lines):
+                found = read(*lines)
+                self.assertEqual((found.problems, found.proofs), ([], []))
+                self.assertNotEqual(read(*lines, name="other").problems, [])
+        for line in ("int(long(v_a[at]) >> 63)", "int(long(v_a[at]) >> 32)", "int(long(v_a[at]) % 2147483648l)", "int(long(v_a[at]) / 4294967296l)", "-int(v_a[at] >> 33)"):
+            with self.subTest(line):
+                self.assertEqual(read(f"v_a[at] = ulong({line});").problems, [])
+        for lines in ((end, size, positive.replace("1ul", "0ul"), "v_a[at] = 7ul / end_i;"), (end, positive, "v_a[at] = 7ul / uint(end_i);"), ("v_a[at] = ulong(int(long(v_a[at]) >> 31));",), ("v_a[at] = ulong(int(long(v_a[at]) / 4294967295l));",), ("v_a[at] = ulong(int(v_a[at] >> 32));",), (s,), (s, small), (small, "v_a[at] = ulong(-long(args[3]));"), (small, s, "v_a[at] = ulong(v_s * 2048);"), (small, s, "v_a[at] = ulong(v_s * v_s);"), (small.replace("1048576", "2147483648"), s, "v_a[at] = ulong(-v_s);"),
+                      (small, s, "v_a[at] = ulong(7 / v_s);"), (small, s, "v_a[at] = 7ul / ulong(v_s + 1048577 - 1);"), (end, "v_a[at] = 7ul / (end_i + 1ul);"),
+                      (end, size, "v_a[at] = 7ul / (end_i - 1ul);"), (end, size, "if (at > 3u) {", "const ulong end_i = v_a[at];", "v_a[at] = 7ul / (end_i + 1ul);", "}"),
+                      (end, "if (at > 3u) {", size, "}", "v_a[at] = 7ul / (end_i + 1ul);")):
+            with self.subTest(lines):
+                self.assertEqual(len(read(*lines).problems), 1)
+        # The reader does not follow what changes.
+        for lines in ((small, s, "int v_t = 0;", "for (uint v_j = 0u; v_j < 3u; v_j++) {", "v_t = v_t + v_s;", "}"),
+                      ("ulong v_x = args[2];", size.replace("end_i", "v_x"), "v_x = v_a[at];", "v_a[at] = 7ul / (v_x + 1ul);"),
+                      ("uint v_t = 9u;", "while (v_t != 0u) {", "v_t = 7u % v_t;", "}")):
+            with self.subTest(lines):
+                found = read(*lines)
+                self.assertEqual((found.problems, len(found.proofs)), ([], 1))
+                self.assertNotEqual(read(*lines, name="other").problems, [])
+
     def test_results(self):
         for body, whole in {"return v_x;": True, "if (v_x == 0ul) { return 1ul; } else { v_x = 3ul; return v_x; }": True,
                             "while (trap == 0) { return 1ul; }": False, "if (v_x == 0ul) { return 1ul; }": False,
@@ -164,7 +200,9 @@ class Operations(unittest.TestCase):
         functions = [f"fn work{i}({PARAMETERS}) {{\nfor i in 0..w.len {{\n    {line}\n}}\n}}\n" for i, (line, _) in enumerate(cls.operations)]
         cls.source = written(cls.work, "".join(functions) + "fn main() {}\n")
         kernels = re.findall(r"^// work(\d+)\n(kernel void (\w+)\(.*?^}\n)", cls.source, re.M | re.S)
-        cls.kernels = {int(i): (name, text) for i, text, name in kernels}
+        # A kernel without the call of its quick version, which stands for itself.
+        cls.kernels = {int(i): (name, re.sub(r"\n    if \(quick_k.*", "", text)) for i, text, name in kernels}
+        cls.quick = {name.replace("quick_", "vela_"): text for text, name in re.findall(r"^(static bool (quick_k\w+)\(.*?^}\n)", cls.source, re.M | re.S)}
         cls.helpers = cls.source[:cls.source.index("\n// work")] + "\n"
 
     def test_guarded(self):
@@ -181,27 +219,36 @@ class Operations(unittest.TestCase):
             self.assertIn(line, self.source[:self.source.index("static ")])
 
     def test_the_reader_misses_no_guard_that_is_taken_out(self):
-        taken = 0
+        taken = {"vela": 0, "quick": 0}
         for i, (line, wanted) in enumerate(self.operations):
-            _, text = self.kernels[i]
-            if wanted.endswith("count"):
-                without = [re.sub(r" & (31|63)ul\)", ")", text), re.sub(r" & (31|63)ul\)", lambda m: f" & {2 * int(m[1]) + 1}ul)", text)]
-            elif wanted.startswith("vela_divide"):
-                without = [swapped(text, "vela_divide", "/")]
-            elif wanted.startswith("vela_remainder"):
-                without = [swapped(text, "vela_remainder", "%")]
-            elif wanted.startswith(("vela_ulong", "vela_long")):
-                without = [re.sub(r"vela_(ulong|long)\(", r"\1(1.0f * ", text)]
-            elif wanted in ("ulong +", "ulong -", "ulong *") and "v_s" in text:
-                without = [re.sub(r"ulong\((v_s|v_t)\)", r"\1", text).replace("ul", "l")]
-            else:
-                continue
-            for changed in without:
-                taken += 1
-                with self.subTest(line, changed=changed):
-                    self.assertNotEqual(changed, text)
-                    self.assertNotEqual(undefined.problems(self.helpers + changed), [])
-        self.assertGreater(taken, 150)
+            name, checked = self.kernels[i]
+            for version, text in (("vela", checked), ("quick", self.quick.get(name, ""))):
+                # What keeps signed numbers small in the quick version is a test at its start.
+                signed = version == "quick" and wanted in ("ulong +", "ulong -", "ulong *")
+                start = [re.sub(r"\n    if \(args\[\d+\] \+ .*", "", text)] if signed else self.without(wanted, text)
+                for changed in start:
+                    if version == "quick" and changed == text:
+                        continue  # It needed no guard.
+                    taken[version] += 1
+                    with self.subTest(line, changed=changed):
+                        self.assertNotEqual(changed, text)
+                        self.assertNotEqual(undefined.problems(self.helpers + changed), [])
+        self.assertGreater(taken["vela"], 150)
+        self.assertGreater(taken["quick"], 60)
+
+    def without(self, wanted, text):
+        """The text without the guard of an operation."""
+        if wanted.endswith("count"):
+            return [re.sub(r" & (31|63)ul\)", ")", text), re.sub(r" & (31|63)ul\)", lambda m: f" & {2 * int(m[1]) + 1}ul)", text)]
+        if wanted.startswith("vela_divide"):
+            return [swapped(text, "vela_divide", "/")]
+        if wanted.startswith("vela_remainder"):
+            return [swapped(text, "vela_remainder", "%")]
+        if wanted.startswith(("vela_ulong", "vela_long")):
+            return [re.sub(r"vela_(ulong|long)\(", r"\1(1.0f * ", text)]
+        if wanted in ("ulong +", "ulong -", "ulong *") and "v_s" in text:
+            return [re.sub(r"\bulong\b", "long", re.sub(r"(\d)ul\b", r"\1l", re.sub(r"ulong\((v_s|v_t)\)", r"\1", text)))]
+        return []
 
 
 # Enough of Metal's library for the helpers. as_type copies bits, clz and ctz
@@ -257,6 +304,9 @@ int main() {
         const float a = vela_float(x), b = vela_float(long(x));
         const ulong loaded = vela_load(words, x, 3, other);
         printf("word %lu %u %u %u %u %lu %u %lu %ld\\n", x, small, trap, as_type<uint>(a), as_type<uint>(b), loaded, other, vela_apart(x), vela_apart(long(x)));
+        uint low = 5;
+        const int near = vela_near(x, low);
+        printf("near %lu %d %u\\n", x, near, low);
     }
     for (uint x : floats) {
         uint trap = 0;
@@ -295,8 +345,14 @@ for i in 0..w.len {{
     big[i] = big[i] + t
 }}
 }}
+fn near({PARAMETERS}) {{ for i in 0..w.len {{ big[i] = u64(i64(w[i]) * s) }} }}
 fn main() {{}}
 """.replace("f: f32[]", "mut f: f32[]")
+
+# Only the quick version of a kernel with f32 needs these, and there is none
+# yet. With the first one they appear in the text, and this test fails until
+# CALLS runs them.
+WAITING = {"vela_rank", "vela_kept", "vela_bits", "vela_quotient"}
 
 
 def float_bits(x):
@@ -342,7 +398,7 @@ class Helpers(unittest.TestCase):
     def test_every_helper_runs(self):
         named = set(re.findall(r"^(?:template <typename T> )?static \w+ (vela_\w+)\(", self.text, re.M))
         known = set(re.findall(r"static \w+ (vela_\w+)\(|static T \" \+ name", (HERE / "prelude.vel").read_text())) - {""}
-        self.assertEqual(named, known | set(re.findall(r'return "(vela_\w+)"', (HERE / "prelude.vel").read_text())))
+        self.assertEqual(named, (known | set(re.findall(r'return "(vela_\w+)"', (HERE / "prelude.vel").read_text()))) - WAITING)
         for name in named:
             self.assertIn(name + "(", CALLS)
 
@@ -351,7 +407,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(done.stderr, "")
         self.assertEqual(done.returncode, 0)
         lines = [line.split() for line in done.stdout.splitlines()]
-        self.assertEqual(len(lines), (3 + 5 * 7) * len(self.factors)**2 + 5 * 7 + len(self.words) + len(self.floats) + 16)
+        self.assertEqual(len(lines), (3 + 5 * 7) * len(self.factors)**2 + 5 * 7 + 2 * len(self.words) + len(self.floats) + 16)
 
         def signed(x):
             return x - 2**64 if x >> 63 else x
@@ -371,6 +427,10 @@ class Helpers(unittest.TestCase):
                 x, *got = numbers
                 fits = x < 2**32
                 want = [x % 2**32, 0 if fits else 4, float_bits(x), float_bits(signed(x)), self.words[x] if x < 3 else 0, 0 if x < 3 else 1, x, signed(x)]
+            elif kind == "near":
+                x, *got = numbers
+                low, high = undefined.LIMITS["vela_near"]
+                want = [signed(x), 5] if low <= signed(x) <= high else [0, 0]
             elif kind == "float":
                 x, *got = numbers
                 size = x & 0x7FFFFFFF
