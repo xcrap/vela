@@ -155,6 +155,31 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-9168eea" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/9168eeae00df148fde2a61f249c1c0de931dc060">9168eea ↗</a></div>
+     <h4><a href="#change-9168eea">Limit the work of every regular expression</a></h4>
+     <p>Some short patterns, such as <code>(((^){1000}){1000}){1000}a</code>, kept the first version of <code>regex.compile</code> busy for many seconds or ended the program. It now limits its work whatever the nesting. Update if your program accepts patterns from other people. Counting matches and searching lines also read less text.</p><a href="../docs/files.html#match-a-pattern" class="under">Match a pattern <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-866e9fe" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/866e9fe5f77dd74e3b4cce93e4c83a697324bca7">866e9fe ↗</a></div>
+     <h4><a href="#change-866e9fe">Compress and decompress short messages faster</a></h4>
+     <p>On Apple Silicon, short messages, stored blocks and small checksums take less time, and so do compression levels 1 and 9. The guide now says which bytes of a reused output buffer the decoder may change.</p><a href="../docs/files.html#compress-and-decompress" class="under">Compress and decompress <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-5a75faf" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/5a75faf78122b360a5c0924aec820a2d54c98761">5a75faf ↗</a></div>
+     <h4><a href="#change-5a75faf">Return large batch results without copying them</a></h4>
+     <p>On a Mac, <code>batch.map</code> passes results of 1 MiB and more to the caller as snapshots of whole memory pages. They take less time and memory, and a worker cannot change a result after it was delivered.</p><a href="../docs/files.html#use-several-processes" class="under">Use several processes <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-69cb14b" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/69cb14bad71d9c81be436982794dc9101beed141">69cb14b ↗</a></div>
+     <h4><a href="#change-69cb14b">Print with fewer system calls</a></h4>
+     <p>On a Mac, <code>print</code> sends a line and its line feed together. On every system it now waits when a nonblocking pipe or terminal is full, where it used to lose the rest of the output.</p><a href="../docs/files.html" class="under">Files and compression <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-c4aa6bf" data-area="language">
+     <div class="sub mono"><span>Standard library</span><a class="hash" href="https://github.com/xcrap/vela/commit/c4aa6bfe76fb1cfb9d04451a121996f7f6715f75">c4aa6bf ↗</a></div>
+     <h4><a href="#change-c4aa6bf">Sum bytes and sort strings faster</a></h4>
+     <p>Loops that add up the bytes of a buffer use vector instructions on Apple Silicon. Sorting a list of strings takes less time too, above all for short lists and words.</p><a href="../docs/bytes.html" class="under">Bytes <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-4fa9f73" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/4fa9f73a6f66c06fc8530657b6c0761adaa82992">4fa9f73 ↗</a></div>
      <h4><a href="#change-4fa9f73">Reading full JSON streams on Linux</a></h4>
