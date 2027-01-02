@@ -65,6 +65,28 @@ fn main() {
 """
 
 
+TREE = """
+import json
+
+fn probe(doc: string, start: u64, n: u64) {
+    stats = array(n)
+    for i in 0..n { stats[i] = ~i }
+    print(json.portableSubtree(doc, start, n+17, ~n, mut stats))
+    for value in stats { print(value) }
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    probe(doc, 0, 13)
+    probe(doc, ~0, 13)
+    probe(doc, doc.len, 13)
+    probe(doc, 0, 0)
+    probe(doc, 0, 12)
+    probe(doc, 2, 15)
+}
+"""
+
+
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class FlatRows(NativeCase):
     def build_pair(self, source, marker):
@@ -116,6 +138,56 @@ class FlatRows(NativeCase):
         bits = sum(struct.unpack("=Q", struct.pack("=d", x))[0] for x in (0, 999999999999999999, 5))
         self.assertEqual(result[:8],
                          [2, len(batch.encode()), hashes & MASK, lengths, bits & MASK, 3, 1, 1])
+
+    def test_subtree(self):
+        self.build_pair(TREE, "04 02 88 44 2c 70")
+        first = r'{"a":[-1,2.1e+15,true,null,{"more":"\ud83c\udf0a"}],"x":false}'
+        docs = [first[:i] for i in range(len(first) + 1)]
+        docs += ["", '""', " [2]", " [0]", "{}", "[ ]", "true", "1.5 ,", "0e1", "1e300", "1e309",
+                 '{"x":1,}', '{"x":0]]', '[,]', '[1,]', '[1 2]', '{"": [true, "\\q"]}', "00",
+                 '["abc",false,,0]', '{"x":{"y": {"z": [false, null, 2e-323]}}}', "9" * 60]
+        for depth in (1, 63, 64, 65, 127, 128, 129):
+            docs.extend(["[" * depth + "0" + "]" * depth, '{"a":' * depth + "[]" + "}" * depth])
+        for gap in (" ", "\t", "\n\r", "\x0b", "\x0c", "\n" + " " * 34):
+            docs.append(gap.join(("{", '"key"', ":", "[", first, ",", "3", "]", "}")))
+        docs.extend(["xx" + first + " more", 'xx"escaped\\n"', "[1,2,3]" + first])
+        docs += ['[1,2,-0,3.5,"x",{},null,[],true,false,1e2]', '{"a":1,2}',
+                 '{"a":[],"a":0,"a":{},"a":{"b":1,"b":true}}', '[1,2,"a":3]',
+                 '[0,1.00000000000000011102230246251565404236316680908203125,9]',
+                 '[1,2,-3,]', '[1,2,.]', '[1,2, -]', '[1,2, 0.e]', '[1,2,00]']
+        # The numeric shortcut requires the same answer on baseline x86-64.
+        dispatch = bytes.fromhex("41 0f b6 87 18 02 00 00")
+        image = (self.base / "fast").read_bytes()
+        self.assertIn(dispatch, image)
+        sse = self.base / "sse"
+        sse.write_bytes(image.replace(dispatch, bytes.fromhex("b8 01 00 00 00 90 90 90")))
+        sse.chmod(0o700)
+        path = self.base / "input"
+        for doc in docs:
+            path.write_text(doc)
+            want = self.run_cmd(self.base / "slow", path).stdout
+            self.assertEqual(self.run_cmd(self.base / "fast", path).stdout, want, doc)
+            self.assertEqual(self.run_cmd(sse, path).stdout, want, doc)
+
+        # A failed value must not commit even a prefix of its totals.
+        before = [~i & MASK for i in range(13)]
+        path.write_text(first[:-1])
+        values = list(map(int, self.run_cmd(self.base / "fast", path).stdout.split()))
+        self.assertEqual(values[:14], [0, *before])
+
+        # Verify the exact stop, wrapping addition, duplicate keys,
+        # escaped bytes and signed zero independently of the fallback.
+        def folded(raw):
+            h = 30
+            for byte in raw:
+                h = ((h ^ byte) * ~13) & MASK
+            return h
+
+        body = r'{"k":[-0,true,null,{"k":"\u4eac"}],"k":false}'
+        path.write_text(body + " \n,more")
+        values = list(map(int, self.run_cmd(self.base / "fast", path).stdout.split()))
+        add = [2, 1, 3, 1, 1, 1, 1, 1, 3, 3, 3 * folded(b"k"), folded("京".encode()), 1 << 63]
+        self.assertEqual(values[:14], [len(body), *((a + b) & MASK for a, b in zip(before, add))])
 
     def test_member_prefix(self):
         self.build_pair(MEMBERS, "49 ff 41 10 49 01 69 40 4d 01 71 50")

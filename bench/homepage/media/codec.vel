@@ -3,7 +3,9 @@ import scan
 
 extern fn sizeOfFile(path: string) -> u64
 extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64
+extern fn consumeFile(path: string, mut data: u8[]) -> u64
 extern fn preferHugePages(mut data: u8[])
+extern fn preferCodecPages()
 extern fn beginCodec(mode: u64, mut out: u8[])
 extern fn transform(input: u8[], mut out: u8[]) -> u64
 extern fn transformPart(input: u8[], start: u64, stop: u64, mut out: u8[]) -> u64
@@ -70,13 +72,13 @@ fn streams(mode: u64, rounds: u64, dir: string, mut out: u8[]) {
     for i in 0..n {
         path = arg(i + 4)
         if mode == 0 {
-            // Only the lengths of the originals are needed after loading.
-            // Read each in full before beginCodec fills the output buffer.
-            if loadPart(path, mut out, 0) != raw[i+1] - raw[i] { fail("short input") }
+            // Read every original through a window of out before filling it.
+            if consumeFile(path, mut out) != raw[i+1] - raw[i] { fail("short input") }
             path = packed(dir, i)
         }
         if loadPart(path, mut files, offsets[i]) != offsets[i+1] - offsets[i] { fail("short stream") }
     }
+    if mode != 0 { preferCodecPages() }
     beginCodec(mode, mut out)
     digest = 14695981039346656037
     total = 0

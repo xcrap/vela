@@ -199,6 +199,16 @@ class Comparisons(unittest.TestCase):
             for token, valid in ((b"\0", False), (b"\x80", False),
                                  (b"\xf0\x9f\x8c\x8a", True), (b"\xe2", False)):
                 cases.append((b"x" * i + token + b"Y" * 34, valid))
+        # Large borrowed ranges. Check NULs in the first, interior and
+        # overlapping last blocks separately from invalid UTF-8. Leave a
+        # complete scalar at the end for each of the four possible widths.
+        for n in (4095, 4096, 4097, 4159, 4160, 4161):
+            for token in (b"x", "ñ".encode(), "海".encode(), "🌊".encode()):
+                cases.append((b"t" * (n - len(token)) + token, True))
+        for at in (0, 31, 63, 128, 4095, 4118):
+            for token in (b"\0", b"\xed\xa0\x80", b"\xc0\x80", b"\x80", b"\xf4\x90\x80\x80"):
+                cases.append((b"a" * at + token + b"b" * (4118 - at), False))
+        cases += [(b"a" * 4128 + b"\xf0\x9f", False), ("雪".encode() * 2048, True)]
         code = [".Lmanaged_pair_scans:", "    stp x29, x30, [sp, #-16]!"]
         data = []
         for i, (raw, valid) in enumerate(cases):
@@ -215,6 +225,8 @@ class Comparisons(unittest.TestCase):
                      "    .section .rodata", *data, "    .text"])
         image = self.execute("\n".join(code))
         self.assertTrue(bytes.fromhex("66 0f 64 c1 66 0f d7 c0") in image)
+
+        self.assertIn(bytes.fromhex("c5 d5 da 2f"), image)  # packed NUL check
 
     def test_float_pairs_keep_bits_and_flags(self):
         for op, value in (("fadd", 0x401c), ("fsub", 0x4008), ("fmul", 0x4024), ("fdiv", 0x4004)):

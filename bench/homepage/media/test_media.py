@@ -41,11 +41,55 @@ int main(int argc, char **argv) {
 }
 """)
             exe = Path(directory) / "check"
-            subprocess.run(["cc", "-O3", main, WORK / "driver/span.c", "-o", exe], check=True)
+            subprocess.run(["cc", "-O3", main, WORK / "driver/span.c",
+                            "-I", WORK / "headers/usr/include",
+                            WORK / "headers/usr/lib/x86_64-linux-gnu/libdeflate.a",
+                            "-o", exe], check=True)
             for start, stop, status in ((0, 5, 0), (1, 4, 0), (5, 5, 0), (4, 3, 2),
                                         (0, 6, 2), (6, 6, 2), (1, 2**64 - 1, 2)):
                 proc = subprocess.run([exe, str(start), str(stop)])
                 self.assertEqual(proc.returncode, status, (start, stop))
+
+    def test_codec_pages(self):
+        # Exercise the workspace through the actual library with both
+        # outcomes of the hint, independent of the host's huge-page policy.
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            main = Path(directory) / "pages.c"
+            main.write_text("""
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <libdeflate.h>
+
+void vx_ext_preferCodecPages(void);
+static int requests;
+static int denied;
+static const size_t page = 2 * 1024 * 1024;
+
+int __wrap_madvise(void *address, size_t length, int advice) {
+    if ((uintptr_t)address % page || length != page || advice != MADV_HUGEPAGE) exit(2);
+    ++requests;
+    return denied ? -1 : 0;
+}
+
+int main(void) {
+    vx_ext_preferCodecPages();
+    for (denied = 0; denied <= 1; ++denied) {
+        struct libdeflate_compressor *encoder = libdeflate_alloc_compressor(6);
+        if (!encoder || requests != denied + 1) return 1;
+        unsigned char raw[2048] = {0}, out[4096];
+        if (!libdeflate_zlib_compress(encoder, raw, sizeof raw, out, sizeof out)) return 3;
+        libdeflate_free_compressor(encoder);
+    }
+    return 0;
+}
+""")
+            exe = Path(directory) / "pages"
+            subprocess.run(["cc", "-O3", "-ffunction-sections", main, WORK / "driver/span.c",
+                            "-I", WORK / "headers/usr/include",
+                            WORK / "headers/usr/lib/x86_64-linux-gnu/libdeflate.a",
+                            "-Wl,--wrap=madvise,--gc-sections", "-o", exe], check=True)
+            subprocess.run([exe], check=True)
 
     def test_bad_stream(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -105,6 +149,54 @@ int main(int argc, char **argv) {
                 proc = subprocess.run(["bin/vcodec", "1", "1", "-", bad], cwd=WORK,
                                       capture_output=True, timeout=30)
                 self.assertEqual(proc.returncode, 2, bad)
+
+    def test_inflate_input_window(self):
+        # The originals are read completely, even when only their sizes survive.
+        # Force short reads and an interruption. Detect early EOF and growth.
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            main = Path(directory) / "read.c"
+            main.write_text("""
+#include <stdint.h>
+#include <errno.h>
+#include <unistd.h>
+#include <stdlib.h>
+
+uint64_t vx_ext_consumeFile(const char *, uint8_t *, uint64_t);
+static size_t done;
+static int mode, calls;
+static uint8_t data[2 * 1024 * 1024 + 19];
+
+ssize_t __wrap_read(int fd, void *to, size_t count) {
+    (void)fd;
+    if (done < sizeof data && (to != data || !count || count > 512 * 1024 ||
+                               count > sizeof data - done)) exit(3);
+    if (++calls == 1) { errno = EINTR; return -1; }
+    if (done == sizeof data) {
+        if (count != 1) exit(4);
+        return mode == 2 ? 1 : 0;
+    }
+    if (mode == 1 && done) return 0;
+    if (count > 301397) count = 301397;
+    done += count;
+    return (ssize_t) count;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) return 1;
+    mode = atoi(argv[1]);
+    size_t n = vx_ext_consumeFile(argv[2], data, sizeof data);
+    return n != sizeof data || done != n;
+}
+""")
+            exe = Path(directory) / "read"
+            subprocess.run(["cc", "-O3", main, WORK / "driver/files.c", "-Wl,--wrap=read",
+                            "-o", exe], check=True)
+            file = Path(directory) / "raw"
+            with file.open("wb") as f:
+                f.truncate(2 * 1024 * 1024 + 19)
+            for mode, expected in (("0", 0), ("1", 2), ("2", 2)):
+                proc = subprocess.run([exe, mode, file], timeout=10)
+                self.assertEqual(proc.returncode, expected, mode)
 
     def test_preload_before_dump(self):
         # The first dump replaces a later input. It must already be in memory.

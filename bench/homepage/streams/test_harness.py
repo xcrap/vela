@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -740,7 +741,9 @@ class Broken(unittest.TestCase):
 
     def test_outcomes(self):
         ends = {"exit 0": ("accepted", 0), "exit 3": ("refused", 3), "echo 7; exit 1": ("refused after output", 1),
-                "kill -ABRT $$": ("aborted", -6), "kill -SEGV $$": ("crashed with SIGSEGV", -11), "kill -BUS $$": ("crashed with SIGBUS", -10)}
+                "kill -ABRT $$": ("aborted", -signal.SIGABRT),
+                "kill -SEGV $$": ("crashed with SIGSEGV", -signal.SIGSEGV),
+                "kill -BUS $$": ("crashed with SIGBUS", -signal.SIGBUS)}
         for script, want in ends.items():
             self.assertEqual(broken.execute(["/bin/sh", "-c", script])[:2], want, script)
         with mock.patch.object(broken, "SECONDS", 0.2):
@@ -1137,7 +1140,14 @@ class Rerun(unittest.TestCase):
             if path.name == stop:
                 raise KeyboardInterrupt
 
-        with mock.patch.multiple(rerun, python=python, revision=lambda: "r", hashes=lambda _: {}, rivals=lambda _: 0), \
+        # Keep the real condition log, but don't depend on a running
+        # macOS file system daemon for these offline scheduling tests.
+        def inspect(command, **kwargs):
+            outputs = {("pgrep", "-x", "fseventsd"): "123\n", ("ps", "-o", "time=", "-p", "123"): "0:01.00\n"}
+            return subprocess.CompletedProcess(command, 0, stdout=outputs[tuple(command)])
+
+        with mock.patch.multiple(rerun, python=python, revision=lambda: "r", hashes=lambda _: {}, rivals=lambda _: 0,
+                                 subprocess=mock.Mock(run=inspect)), \
                 mock.patch.object(run.lock, "refuse_held_back"), \
                 mock.patch.object(rerun.time, "monotonic", lambda: clock[0]), contextlib.redirect_stdout(io.StringIO()) as said:
             rerun.measure(out, folder, minutes)

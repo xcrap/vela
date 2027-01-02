@@ -43,7 +43,9 @@ The generator shuffles the raw records of fifteen documents into one array, in a
 
 ## Linux x86-64 reader
 
-The self-hosted compiler folds decoded UTF-8 bytes directly into each string hash, including surrogate pairs. It can work on two adjacent plain strings at once, with a separate running hash for each. The object reader batches consecutive members with scalar values, empty objects or flat arrays of strings or numbers. The outer traversal checks the nesting limit and the separator after every batch. If a batch stops partway through an object, the ordinary reader resumes at the first uncommitted key.
+The [portable reader](../../../packages/vela-json/src/portable.vel) folds a complete JSON value into 13 totals. The [x86-64 implementation](../../../packages/vela/native/x86members.vel) keeps one closing delimiter for each of up to 128 open containers. It can move directly from one number to the next in a compact array. It hashes each string as it decodes UTF-8 and Unicode escapes, including surrogate pairs. The totals stay private until the value is complete. If a number needs the exact parser, the portable reader starts again at the original offset. The driver also checks for trailing data before printing any results.
+
+For text of at least 4 KiB, the [file reader](../../../packages/vela/native/x86scan.vel) can check for NUL bytes and validate UTF-8 together with AVX2 or AVX-512. Older x86-64 processors keep the SSE2 path. The [number scanner](../../../packages/vela/native/x86json.vel) can check a four-byte prefix and a 16-byte tail in parallel for short decimals on AVX2. It requires the full window to be readable.
 
 The [decimal reader](../../../packages/vela/native/x86parsefloat.vel) estimates the result from up to 19 significant digits and a table of powers of ten. For longer fractions, it tests whether the remaining digits could affect rounding. When they can, it compares them with the midpoint between adjacent binary64 values. The portable reader handles cases outside the fast path. Tests compare individual bit patterns, including signed zero and subnormal numbers, as well as all 13 totals per document.
 

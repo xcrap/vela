@@ -394,7 +394,8 @@ fn main() {
             exe = self.base / label
             self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
             exe.chmod(0o700)
-            for marker in ("49 ff 00 48 83 c6 02", "f2 43 0f 5e 04 c3", "48 09 eb 4b 89 1c cc"):
+            for marker in ("49 ff 00 48 83 c6 02", "f2 43 0f 5e 04 c3", "48 09 eb 4b 89 1c cc",
+                           "c4 82 71 00 4c 83 f0"):  # shuffle out the decimal point
                 self.assertEqual(bytes.fromhex(marker) in exe.read_bytes(), label == "fast", marker)
             if label == "fast":
                 baseline = self.base / "sse2"
@@ -407,6 +408,16 @@ fn main() {
                  "9007199254740993", "9223372036854775807", "9223372036854775808", "99999999999999999999")]
         docs += [("q" * k + r'\n\r\t\b\f\"\/\\' + "京🌊" + suffix)
                  for k in (0, 1, 15, 16, 17, 63, 64) for suffix in ('"', "\\", r"\q", r"\u00e9", "\x1f")]
+        # Probe each offset with the same inputs on AVX2, forced SSE2
+        # and the portable body. Cover the three point positions, every
+        # tail width, the last whole vector, and uncommitted prefixes.
+        docs.append(",".join(prefix + "3141592653589793"[:n]
+                             for prefix in ("1.23", "12.3", "123.") for n in range(17)))
+        docs.append(" ".join(["00.1234", ".12345", "1.2.34", "0.1234", "1.123e9",
+                              "23.15E-6", "345.9.9", "2.京3", "42.9/", "4!2.3",
+                              "2.2250738585072014E-308", "99.9999999999999999,"]))
+        docs += ["[1,-12.345678901234567,123.456789012345678,9]",
+                 "21.3456789012345678,", "21.3456789012345678"]
         path = self.base / "input"
         for doc in docs:
             path.write_text(doc)

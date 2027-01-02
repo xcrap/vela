@@ -81,6 +81,24 @@ class Checks(unittest.TestCase):
                     self.assertGreater(proc.returncode, 0)
 
     @unittest.skipUnless(OUT, "build the stream programs first")
+    def test_large_unfinished_values(self):
+        # Exercise the portable reader without requiring the Apple-only
+        # measurement controls. Completed and cut-off values use the same
+        # two sizes and both regular and varied object layouts.
+        import broken
+        reader = OUT / ("vela-stream" if "vela-stream" in VELA else DRIVERS["vela"][0])
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "records.json"
+            for label, good in broken.valid():
+                path.write_bytes(good)
+                self.assertEqual(subprocess.check_output([reader, path, "1"], timeout=20),
+                                 expected(good, 1), label)
+            for label, bad in broken.documents():
+                path.write_bytes(bad)
+                result = subprocess.run([reader, path, "1"], capture_output=True, timeout=20)
+                self.assertEqual((result.returncode, result.stdout), (1, b""), label)
+
+    @unittest.skipUnless(OUT, "build the stream programs first")
     def test_parsers(self):
         with tempfile.TemporaryDirectory() as d:
             data = Path(d) / "fixture"
