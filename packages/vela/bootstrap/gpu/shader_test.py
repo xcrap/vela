@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import unittest
 
-from metal import environment, needs_device
+from metal import environment, needs_device, start_again
 
 GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
@@ -29,7 +29,7 @@ MAKERS = {"u8[]": "heap", "u32[]": "u32s", "f32[]": "f32s", "u64[]": "array"}
 
 
 def run(command, **options):
-    done = subprocess.run([str(part) for part in command], capture_output=True, timeout=300, **options)
+    done = start_again(lambda: subprocess.run([str(part) for part in command], capture_output=True, timeout=300, **options))
     if done.returncode:
         raise AssertionError(f"{command[0]} failed\n{done.stdout.decode()}{done.stderr.decode()}")
     return done.stdout

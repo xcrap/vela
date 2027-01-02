@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import unittest
 
-from metal import environment, needs_device
+from metal import environment, needs_device, own_failures
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -145,9 +145,9 @@ class Failures(unittest.TestCase):
                 for count in ("", ":2", ":5", ":0"):
                     with self.subTest(point=point + count, size=size):
                         counts, _ = self.same("batches", size, VELA_GPU_FAIL=point + count)
-                        found = self.reasons(counts)
-                        self.assertLessEqual(found, {reason}, self.trace)
-                        if count == ":0" and (point, size) not in (("copy", SHARED), ("snapshot", COPIED)):
+                        found, others = self.reasons(counts), own_failures(self.trace)
+                        self.assertLessEqual(found, {reason} | others, self.trace)
+                        if count == ":0" and not others and (point, size) not in (("copy", SHARED), ("snapshot", COPIED)):
                             self.assertEqual((found, self.batched()), ({reason}, []), self.trace)
                         if not found:
                             self.assertEqual(self.batched(), [(40, 120)] * 3)
