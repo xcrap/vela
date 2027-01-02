@@ -6,14 +6,15 @@ the same fields in the same order. The other documents hold these records in
 different layouts, because Vela is fastest when all records look alike.
 `mixed` is the irregular fixture of the public correctness check.
 
-Rust and Blood run twice, with the public flags and with full link-time
-optimization. Vela has to win against both builds.
+Rust and Blood run twice, as the public comparison builds them and with full
+link-time optimization. Vela has to win against both builds. Blood also gets
+the name of the chip that was fastest in the search of variants.py.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,12 @@ COMMANDS = {
     "blood": ["blood-filter", "-r", QUERY, "{file}"],
     "blood-lto": ["blood-filter-lto", "-r", QUERY, "{file}"],
 }
+RUST = {"rust": [], "rust-lto": ["-C", "lto=fat", "-C", "codegen-units=1"]}
+BLOOD = {"blood": ["--release", "--opt", "3"], "blood-lto": ["--release", "--opt", "3", "--lto", "full"]}
+# bjq, the one package it needs and the list of packages, all from the archive
+# that ../build_blood.sh pins.
+BLOOD_SOURCES = ("bjq", "regex", "workspace.blood")
+BLOOD_PIN = "8aa4e564849764cba360be95e59bda7fe5c60f50bced27c486669629bf11440c"
 # The first hash is the one in bench/homepage/full.py.
 PINS = {
     "filter-array.json": "5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc",
@@ -127,13 +134,48 @@ def documents(out):
     return names
 
 
+def tree(root, names):
+    """Return one hash for all files below some paths, with their names."""
+    files = [p for name in names for p in sorted((root / name).rglob("*") if (root / name).is_dir() else [root / name]) if p.is_file()]
+    return hashlib.sha256("".join(f"{p.relative_to(root)} {build.digest(p)}\n" for p in files).encode()).hexdigest()
+
+
 def build_all(out, blood):
+    """Build every program from source and record how in filter-build.json.
+
+    blood is a directory made by ../build_blood.sh. The programs come from its
+    src folder and use its separate store.
+    """
     flags = homepage().RUST_FLAGS
+    builds = {}
+
+    def note(program, compiler, settings, source):
+        exe = COMMANDS[program][0]
+        builds[program] = {"compiler": compiler, "settings": settings, "source_sha256": source, "binary_sha256": build.digest(out / exe)}
+
     build.run(["./vela", "build", HOMEPAGE / "cli.vel", "-o", out / "vela-filter"], build.ROOT, VELA_DRIVER="self-hosted")
-    build.run(["rustc", *flags, HOMEPAGE / "cli.rs", "-o", out / "rust-filter"], out)
-    build.run(["rustc", *flags, "-C", "lto=fat", "-C", "codegen-units=1", HOMEPAGE / "cli.rs", "-o", out / "rust-filter-lto"], out)
-    for source, name in (("bjq", "blood-filter"), ("bjq-lto", "blood-filter-lto")):
-        shutil.copy(blood / source, out / name)
+    note("vela", run.version("./vela", "--version"), "", build.digest(HOMEPAGE / "cli.vel"))
+    for program, extra in RUST.items():
+        build.run(["rustc", *flags, *extra, HOMEPAGE / "cli.rs", "-o", out / COMMANDS[program][0]], out)
+        note(program, run.version("rustc", "-V"), " ".join([*flags, *extra]), build.digest(HOMEPAGE / "cli.rs"))
+    source = tree(blood / "src", BLOOD_SOURCES)
+    if source != BLOOD_PIN:
+        raise ValueError("these are not the pinned sources of bjq")
+    home, cpu = blood / "home", build.FLAGS["blood_cpu"]
+    for program, extra in BLOOD.items():
+        build.run(["blood", "build", "bjq.main", *extra, "-o", out / COMMANDS[program][0]], blood / "src",
+                  HOME=str(home), BLOOD_DB=str(home / "store"), XDG_CACHE_HOME=str(home / "cache"), BLOOD_CPU=cpu, BLOOD_JOBS="3")
+        note(program, run.version("blood", "--version"), " ".join([f"BLOOD_CPU={cpu}", *extra]), source)
+    (out / "filter-build.json").write_text(json.dumps(builds, indent=1) + "\n")
+
+
+def recorded(out):
+    """Return the record of the build, and refuse any program that it does not describe."""
+    builds = json.loads((out / "filter-build.json").read_text())
+    for program, (exe, *_) in COMMANDS.items():
+        if builds[program]["binary_sha256"] != build.digest(out / exe):
+            raise ValueError(f"{exe} is not the program in filter-build.json")
+    return builds
 
 
 def cells(out, names):
@@ -150,7 +192,7 @@ def cells(out, names):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out", type=Path, help="a finished build.py directory")
-    ap.add_argument("--blood-bin", type=Path, help="build the programs, with bjq and bjq-lto from this directory")
+    ap.add_argument("--blood", type=Path, metavar="DIR", help="build the programs, with bjq from this build_blood.sh directory")
     ap.add_argument("--json", type=Path, help="measure and write a report")
     ap.add_argument("--repeat", type=int, default=24)
     args = ap.parse_args()
@@ -161,8 +203,9 @@ if __name__ == "__main__":
     if args.json:
         lock.refuse_held_back()
     directory = args.out.resolve()
-    if args.blood_bin:
-        build_all(directory, args.blood_bin.resolve())
+    if args.blood:
+        build_all(directory, args.blood.resolve())
+    builds = recorded(directory)
     files = documents(directory)
     work = cells(directory, files)
     for file, programs in work.items():
@@ -173,7 +216,7 @@ if __name__ == "__main__":
         print(program, "accepts", len(names), "of", len(malformed()), "malformed documents", flush=True)
     if args.json:
         report = run.describe(directory, COMMANDS, args.repeat, files)
-        report["rust_flags"] = {"rust": homepage().RUST_FLAGS, "rust-lto": [*homepage().RUST_FLAGS, "-C", "lto=fat", "-C", "codegen-units=1"]}
+        report["builds"] = builds
         report["malformed"] = {"documents": list(malformed()), "accepted": accepted(directory)}
         report["rows"] = {file: {"passes": 1, "bytes": (directory / file).stat().st_size} for file in files}
         run.sweep(report, work, args.repeat, args.json)

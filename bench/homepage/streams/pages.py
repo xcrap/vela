@@ -50,8 +50,22 @@ def checks(found):
     return "\n".join(lines)
 
 
+def programs(report):
+    """Say how each program was built. The report holds the full hashes."""
+    rows = []
+    for name, title in (("vela", "Vela"), *FILTERS.items()):
+        built = report["builds"][name]
+        if built["binary_sha256"] != report["binaries_sha256"][name]:
+            raise ValueError(f"the build record does not describe {name}")
+        rows.append([title, built["compiler"].split(" (")[0], f"`{built['settings']}`" if built["settings"] else "none",
+                     *(f"`{built[key][:12]}`" for key in ("source_sha256", "binary_sha256"))])
+    return grid(["Program", "Compiler", "Settings", "Source SHA-256", "Program SHA-256"], rows)
+
+
 def filter_values(reports):
     first = reports[0]
+    if first["builds"] != reports[1]["builds"]:
+        raise ValueError("the runs differ in how the programs were built")
     if first["malformed"] != reports[1]["malformed"]:
         raise ValueError("the runs differ in the malformed documents that were accepted")
     values = {**report.conditions(reports, TURNS["filter"]), **report.machine(first)}
@@ -63,7 +77,7 @@ def filter_values(reports):
                   cycles=grid(["Document", "Vela", *FILTERS.values()],
                               [[title, *(pair(medians(reports, file, n, "cycles")) for n in ("vela", *FILTERS))]
                                for file, title in files.items()]),
-                  checks=checks(first["malformed"]))
+                  checks=checks(first["malformed"]), programs=programs(first))
     return values
 
 

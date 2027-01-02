@@ -511,6 +511,31 @@ class Filters(unittest.TestCase):
             self.assertEqual(row["blood"][0][1:], ["-r", ".[] | select(.status >= 500) | .id", f"{d}/a.json"])
 
 
+    def test_build_record(self):
+        """A program without a matching record is refused, and so are other sources of bjq."""
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            builds = {}
+            for name, (exe, *_) in filters.COMMANDS.items():
+                (out / exe).write_text(name)
+                builds[name] = {"binary_sha256": build.digest(out / exe)}
+            (out / "filter-build.json").write_text(json.dumps(builds))
+            self.assertEqual(filters.recorded(out), builds)
+            (out / "blood-filter").write_text("another build")
+            with self.assertRaisesRegex(ValueError, "blood-filter is not the program"):
+                filters.recorded(out)
+            for name in ("bjq/a", "regex/b", "workspace.blood", "other/c"):
+                (out / name).parent.mkdir(exist_ok=True)
+                (out / name).write_text(name)
+            first = filters.tree(out, filters.BLOOD_SOURCES)
+            (out / "other/c").write_text("changed")
+            self.assertEqual(filters.tree(out, filters.BLOOD_SOURCES), first)
+            (out / "regex/b").rename(out / "regex/c")
+            self.assertNotEqual(filters.tree(out, filters.BLOOD_SOURCES), first)
+            with mock.patch.object(build, "run"), mock.patch.object(run, "version", lambda *a: "1"), \
+                    self.assertRaisesRegex(ValueError, "pinned sources"):
+                filters.build_all(out, out)
+
     def test_malformed(self):
         """Python rejects each document, and the record around it is fine."""
         self.assertEqual(len(filters.malformed()), 10)
@@ -529,8 +554,10 @@ class Pages(unittest.TestCase):
         row = {"bytes": 9, **run.summary(samples, [4.0] * turns, [f"2027-01-02T{hour}:{n:02}:00Z" for n in range(turns)])}
         taken = {"vela": [], **dict.fromkeys(("rust", "rust-lto"), ["x", "y"]), **dict.fromkeys(("blood", "blood-lto"), ["y"])}
         return {"rounds": turns, "priority": {"nice": 0}, "revision": "abcdef123", "simdjson": "v1", "commands": dict.fromkeys(cpu, []), "inputs_sha256": {},
-                "binaries_sha256": {}, "machine": {"cpu": "CPU", "macos": "1"}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
-                "malformed": {"documents": ["x", "y", "z"], "accepted": taken}, "rows": {"filter-array.json": row}}
+                "binaries_sha256": {name: name * 9 for name in cpu}, "machine": {"cpu": "CPU", "macos": "1"}, "tools": {"blood": "blood 1", "rust": "rustc 1 (x)"},
+                "malformed": {"documents": ["x", "y", "z"], "accepted": taken}, "rows": {"filter-array.json": row},
+                "builds": {name: {"compiler": "compiler 1 (x)", "settings": f"--{name}", "source_sha256": "a" * 64,
+                                  "binary_sha256": name * 9} for name in cpu}}
 
     def test_filter(self):
         one, two = self.filter(10), self.filter(11)
@@ -542,6 +569,15 @@ class Pages(unittest.TestCase):
         # One of the two builds is enough to lose.
         page = pages.filter_values([self.filter(10, rust_lto=40), self.filter(11, rust_lto=40)])["headline"]
         self.assertIn("loses to Rust with LTO (1.25× / 1.25× the CPU time)", page)
+        self.assertIn(f"| Blood with LTO | compiler 1 | `--blood-lto` | `{'a' * 12}` | `blood-ltoblo` |", pages.filter_values([one, two])["programs"])
+        two["builds"]["blood"]["settings"] = "other"
+        with self.assertRaisesRegex(ValueError, "how the programs were built"):
+            pages.filter_values([one, two])
+        two = self.filter(11)
+        one["binaries_sha256"]["rust"] = two["binaries_sha256"]["rust"] = "other"
+        with self.assertRaisesRegex(ValueError, "does not describe rust"):
+            pages.filter_values([one, two])
+        one, two = self.filter(10), self.filter(11)
         two["malformed"] = {"documents": [], "accepted": {}}
         with self.assertRaisesRegex(ValueError, "malformed"):
             pages.filter_values([one, two])

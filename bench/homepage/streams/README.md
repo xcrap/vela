@@ -55,10 +55,10 @@ On Linux x86-64, the runtime requests transparent huge pages for private anonymo
 
 The report also lists which of ten malformed documents each program accepts. The Rust port only finds where values end and never checks UTF-8.
 
-Blood's `bjq` comes from [build_blood.sh](../build_blood.sh). Build `bjq-lto` in the same workspace with `--release --opt 3 --lto full` and put both in one directory.
+Blood's `bjq` comes from the archive that [build_blood.sh](../build_blood.sh) pins. `--blood DIR` takes the directory that this script made, checks the sources against a pinned hash and builds both programs of each rival. `filter-build.json` records the compiler, settings, source hash and program hash of each one, and the runner refuses a program that does not match it.
 
 ```sh
-python3 -B "$b/filters.py" "$d" --blood-bin .build/homepage-blood/bin
+python3 -B "$b/filters.py" "$d" --blood .build/homepage-blood
 python3 -B "$b/filters.py" "$d" --repeat 24 --json "$d/filter-one.json"
 ```
 
@@ -106,7 +106,7 @@ j=bench/homepage/json
 public=vela,blood,rust,simdjson
 mkdir -p "$s" "$f" "$w"
 python3 -B "$b/controls.py" "$d"
-python3 -B "$b/filters.py" "$d" --blood-bin .build/homepage-blood/bin
+python3 -B "$b/filters.py" "$d" --blood .build/homepage-blood
 python3 -B "$b/small.py" "$d" --build
 python3 -B "$j/build.py" .build/transforms "$d"
 for n in one two; do

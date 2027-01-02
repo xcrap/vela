@@ -33,8 +33,12 @@ Losses to a program that checks less still count as losses.
 ## Programs
 
 - Vela runs the [homepage program](../../homepage/cli.vel).
-- Rust runs the [port with the standard library](../../homepage/cli.rs), with the public flags and with `lto=fat` and one codegen unit.
-- Blood runs its own `bjq`, with the public flags and with `--lto full`.
+- Rust runs the [port with the standard library](../../homepage/cli.rs), with the flags of the public comparison and again with fat LTO and one codegen unit.
+- Blood runs its own `bjq` from the [pinned archive](../../homepage/build_blood.sh), with the flags of the public comparison and again with full LTO. Both builds name the chip for `BLOOD_CPU`. That setting came first in the [build search](../v0.9-mac-json-streams/README.md) on the stream files, where the public comparison uses `native`.
+
+{{programs}}
+
+All five programs were built from source before the first turn. The source hash of Blood covers every file of `bjq` and of the one package it uses.
 
 ## Limits
 
