@@ -301,6 +301,19 @@ class FlatRows(NativeCase):
             doc = b"[1234567890123456789," + value + b",null,true,{},[],false]"
             cases.extend((doc[:cut], 0, 13) for cut in range(20, len(doc) + 1))
             cases.extend((doc + b" " * pad, 0, 13) for pad in range(21))
+        # A compact run is provisional until the closer. Exercise a
+        # restart at every byte, sign preservation, and an untouched
+        # suffix (the caller owns any separator after the subtree).
+        for raw in (b"[]", b"{}", b"[ 1]", b"[-1,0,-0,12.5e-2,5e-324]", b"-12.5e-17",
+                    b"[0.5,-11,2e+3,true]", b"[1,0,{]", b"[2,3,1e309]", b"[1,2,-]",
+                    b"[7,8,1.00000000000000011102230246251565404236316680908203125]"):
+            cases.extend((raw[:i], 0, 13) for i in range(len(raw) + 1))
+            cases.extend((b"xx" + raw[:i], 2, 15) for i in range(len(raw) + 1))
+            cases.extend((raw + b",next", 0, n) for n in (12, 13, 14))
+        for width in (4095, 4096, 4097):
+            for ending in (b"0]", b"12]", b"null]", b'"end"]', b"1,]", b""):
+                raw = b"[" + b"0," * ((width - 1 - len(ending)) // 2) + ending
+                cases.append((b"xx" + raw.ljust(width), 2, 15))
         cases = list(dict.fromkeys(cases))
 
         # The numeric shortcut requires the same answer on baseline x86-64.
@@ -333,9 +346,16 @@ class FlatRows(NativeCase):
             self.assertEqual(actual, wrong)
 
         # Substitute the string hash for the number sum at commit.
-        missing = subtree_expected(b"[1]", 0, 13)
+        missing = subtree_expected(b"[ 1]", 0, 13)
         missing[-1] = MASK - 12
-        detect("49 8b 41 60 49 01 46 60", 3, 0x58, b"[1]", missing)
+        detect("49 8b 41 60 49 01 46 60", 3, 0x58, b"[ 1]", missing)
+        # Direct compact commits must reach the same slots as the full walk.
+        wrong = subtree_expected(b"[1]", 0, 13)
+        wrong[-1] = MASK - 12
+        wrong[-2] = (wrong[-2] + 0x3ff0000000000000) & MASK
+        detect("4d 01 48 20 49 01 68 60", 7, 0x58, b"[1]", wrong)
+        # Count an empty array as an object, with all other fields intact.
+        detect("49 ff 40 08 48 89 cb", 3, 0, b"[]", subtree_expected(b"{}", 0, 13))
         # Increment the caller's key count before the value has validated.
         leaked = subtree_expected(b'{"a":', 0, 13)
         leaked[2 + 2] += 1
