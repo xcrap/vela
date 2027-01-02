@@ -48,6 +48,8 @@ LEVEL = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, ">"
 # What the functions of Metal itself return. None stands for the type of the argument.
 # What a helper returns at most and at least. undefined_test.py checks it.
 LIMITS = {"vela_near": (-2**16, 2**16)}
+# These divide a signed number by a power of two.
+SHIFTS = {"vela_shift_divide": "/", "vela_shift_remainder": "%"}
 # The tests at the start of a quick version. Behind them a word is at most b,
 # or x + a is, which leaves a signed number between -a and b - a. Others say
 # what a word is at least.
@@ -587,6 +589,12 @@ class Reader:
                 changes = not name.startswith("vela_") or any(x.changes for x in inputs)
                 if name == "vela_load" or name.startswith("vela_change_"):
                     self.address(inputs[1])
+                if name in SHIFTS:
+                    if not 1 <= (inputs[1].literal or 0) <= 62:
+                        self.complain("shifts by a count that does not divide")
+                    else:
+                        by = 1 << inputs[1].literal
+                        return self.divide(SHIFTS[name], "long", inputs[0], Value("long", by, (by, by)))
                 return Value(kinds[0].rstrip("*") if function.result == "T" else function.result, range=LIMITS.get(name), changes=changes)
         raise Unknown(f"{self.name}: unknown call of {name} with {', '.join(kinds)}: {self.line()}")
 

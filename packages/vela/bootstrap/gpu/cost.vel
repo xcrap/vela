@@ -37,6 +37,7 @@
 // range ever gets an estimate of its own, it must be the longest.
 import indices
 import program
+import spelling
 import tree
 import typing
 import updates
@@ -338,8 +339,7 @@ fn expression(
         // A comparison has the type of its operands here, not of its result.
         t = kinds[nodes[at+2]] & 255
         if op == '/' || op == '%' {
-            by = indices.literalOf(words, nodes, links, indices.resolved(nodes, links, b, c, nodes[at+3]))
-            if by == ~0 { by = 0 }
+            by = spelling.divisor(words, nodes, n)
             spend(mut c, weights.division(t, by, false), weights.division(t, by, true))
         } else if op == '*' { spend(mut c, weights.product(t, false), weights.product(t, true)) }
         else if op == typing.shiftLeft() || op == typing.shiftRight() { spend(mut c, weights.shift(t), weights.shift(t)) }

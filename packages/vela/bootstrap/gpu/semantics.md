@@ -257,9 +257,21 @@ It does not help to put `vela_apart` around the index or to give it a name. Writ
 
 [undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fifteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
 
-## Two measured ideas that nobody has built
+## Signed divisions by a power of two
 
-**Signed divisions by a power of two as shifts.** Metal's compiler leaves `t / 256l` as a real division. In chains of 4,096 threads on an M4 Pro, one took about 2,970 ns with large numbers and 1,230 with small ones, and one by 2 took 3,300 and 2,010. The same quotient written as `(t + ((t >> 63) & 255)) >> 8` took 53 in both cases, each with an addition. An unsigned division by 256 took 13. So [expressions.vel](expressions.vel) could write the shift itself. [weights.vel](weights.vel) would then need a time for it, and the remainder a form of its own.
+Metal's compiler leaves `t / 256l` as a real division, while it makes a shift of `t / 256ul`. So the shader writes shifts itself for `/` and `%` of `i64` by the literals from 2 to 2^62. `vela_shift_divide` adds the divisor less one to a negative number and shifts, which rounds towards zero like the CPU. `vela_shift_remainder` takes the low bits of the same sum and subtracts what was added. The sum cannot overflow, because only negative numbers get one.
+
+Each row is one operation and an addition on an M4 Pro, in nanoseconds, in chains of 4,096 threads with numbers of 64 bits:
+
+| Operation | Real division | Shifts |
+| --- | --- | --- |
+| `t / 2` | 3,300 | 43 |
+| `t / 256` | 2,970 | 54 |
+| `t % 256` | 2,930 | 32 |
+
+A division by 1 or -1 costs nothing. Negative powers stay real divisions, and so does a divisor with a name, as in `m = 4096`, because the helpers hide it. File constants are literals here. In the quick version, a dividend and a divisor that fit in 32 bits are divided as `int`. [divide_test.py](divide_test.py) compares every power of both signs with the CPU in both versions. It does the same for dividends of which the compiler knows a range, a sign or some bits, for constants on the left, and for results that go into an index, a branch or another division.
+
+## A measured idea that nobody has built
 
 **Several Metal libraries instead of one.** The bridge compiles the whole source at once and only then the kernels side by side. Metal also compiles libraries side by side. A small program of its own, not the bridge, compiled the sources of the three benchmark programs twelve times each with an empty shader cache, and these are the medians of the whole process in milliseconds:
 

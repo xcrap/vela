@@ -28,7 +28,12 @@ fn near() -> u64 { return 21 }
 fn apart() -> u64 { return 22 }
 fn turn() -> u64 { return 23 }
 fn span() -> u64 { return 24 }
-fn count() -> u64 { return 25 }
+fn shiftDivide() -> u64 { return 25 }
+fn shiftRemainder() -> u64 { return 26 }
+fn count() -> u64 { return 27 }
+
+// What follows the number in a division by this power of two, see shiftDivide.
+fn places(by: u64) -> string { return ", " + text(popcount(by - 1)) + "u)" }
 
 // Metal fuses a product and a sum even in its safe mode unless contraction
 // is off. Vela rounds each operation.
@@ -44,6 +49,8 @@ fn called(id: u64) -> string {
     if id == over() { return "vela_div" }
     if id == root() { return "vela_sqrt" }
     if id == divide() { return "vela_divide" }
+    if id == shiftDivide() { return "vela_shift_divide" }
+    if id == shiftRemainder() { return "vela_shift_remainder" }
     return "vela_remainder"
 }
 
@@ -183,6 +190,18 @@ fn code(id: u64) -> string {
             "    if (from >= to) return to;\n    const ulong steps = to - from;\n" +
             "    if (steps > left || ulong(uint(steps)) * each > left) { left = 0; return 0; }\n" +
             "    left -= uint(steps) * each;\n    return to;\n}\n"
+    }
+    // Metal's compiler leaves a signed division of 64 bits by a power of two as
+    // it is, which takes 60 times as long. A quotient is rounded towards zero, so
+    // a negative number first gets the divisor less one. That cannot overflow. n
+    // is from 1 to 62.
+    if id == shiftDivide() {
+        return "\nstatic long vela_shift_divide(long a, uint n) {\n" +
+            "    return (a + long(ulong(a >> 63) >> (64u - n))) >> n;\n}\n"
+    }
+    if id == shiftRemainder() {
+        return "\nstatic long vela_shift_remainder(long a, uint n) {\n    const long up = long(ulong(a >> 63) >> (64u - n));\n" +
+            "    return ((a + up) & long((1ul << n) - 1ul)) - up;\n}\n"
     }
     if id == near() {
         return "\n// Most weights and offsets in an array of 64-bit words are small signed numbers.\n" +

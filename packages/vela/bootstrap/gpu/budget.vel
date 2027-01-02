@@ -40,13 +40,6 @@ struct Scale {
     load: u64
 }
 
-// The literal divisor of a node, or zero.
-fn divisor(words: stringVector, nodes: u64[], n: u64) -> u64 {
-    by = spelling.literal(words, nodes, nodes[5*n+3])
-    if spelling.isNumber(nodes, by) { return nodes[5*by+2] }
-    return 0
-}
-
 // The time of one operation without its operands. cost.vel reads a tree in the
 // same way.
 fn operation(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], s: Scale, n: u64) -> u64 {
@@ -74,7 +67,7 @@ fn operation(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], s: Sc
     op = nodes[5*n] >> 8 & 65535
     // A comparison has the type of its operands here.
     of = kinds[nodes[5*n+2]] & 255
-    if op == '/' || op == '%' { return weights.division(of, divisor(words, nodes, n), s.large) }
+    if op == '/' || op == '%' { return weights.division(of, spelling.divisor(words, nodes, n), s.large) }
     if op == '*' { return weights.product(of, s.large) }
     if op == typing.shiftLeft() || op == typing.shiftRight() { return weights.shift(of) }
     return weights.simple(of, s.large)

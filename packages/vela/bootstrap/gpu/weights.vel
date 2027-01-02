@@ -54,15 +54,21 @@ fn shift(t: u64) -> u64 {
 // fixed number. The time depends on the operands. The slowest found took 3,920,
 // with a divisor of 3 or 7. A fixed divisor of 32 bits becomes a product, and a
 // power of two a shift. But Metal's compiler leaves a signed division by a power
-// of two as it is: by 2 it took 3,300, by 256 2,970, and a remainder as long.
-// Zero stands for a divisor that is not known.
+// of two as it is: by 2 it took 3,300, by 256 2,970, and a remainder as long. So
+// the shader writes those as shifts, which took up to 54 with an addition. Zero
+// stands for a divisor that is not known.
 fn division(t: u64, by: u64, large: bool) -> u64 {
     if real(t) { return either(large, 160, 280) }
+    if t == 2 && byShift(by) { return 50 }
     if t != 2 && by != 0 && by & (by - 1) == 0 { return shift(t) }
     if wide(t) { return 4000 }
     if by != 0 { return either(large, 10, 30) }
     return either(large, 60, 85)
 }
+
+// The shader divides a signed number of 64 bits by these with a shift, see
+// prelude.vel. One needs no work, and a negative power takes the slow way.
+fn byShift(by: u64) -> bool { return by > 1 && by >> 63 == 0 && by & (by - 1) == 0 }
 
 fn root() -> u64 { return 50 }
 
