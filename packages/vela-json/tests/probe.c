@@ -22,6 +22,7 @@
 
 typedef uint64_t u64;
 typedef uint8_t u8;
+typedef uint16_t u16;
 typedef struct { const char *name, *layout; int results, hooked; } Entry;
 #include "table.h" // ENTRIES, generated from the table in differential.py
 
@@ -85,7 +86,9 @@ static Region region(size_t size) {
     }
     return (Region){p + guard, p + guard + size};
 }
-enum { AT_END, AT_START, INSIDE };
+// AT_ADDRESS takes the last 16 bits of the address from the top of salt, for
+// code that would read a pointer as text.
+enum { AT_END, AT_START, INSIDE, AT_ADDRESS };
 // One Vela value: a length word followed by its payload. Up to 256 bytes on
 // either side hold text that would extend most tokens, so an overread that
 // stays in the page still changes the answer, and a stray write shows.
@@ -99,6 +102,7 @@ static void make_tails(void) {
 static Placed place_behind(size_t head, Region r, size_t bytes, u64 length, int mode, u64 salt) {
     Placed v = {.bytes = bytes, .head = head, .tail = tails[salt % 8]};
     v.p = mode == AT_END ? r.end - bytes : mode == AT_START ? r.base + head : r.base + 4096 + salt / 8 % 64;
+    if (mode == AT_ADDRESS) v.p = r.base + 4096 + (u16)((salt >> 48) - (u64)r.base - 4096);
     v.after = (size_t)(r.end - v.p) - bytes;
     v.before = (size_t)(v.p - r.base) - head;
     if (v.after > 256) v.after = 256;

@@ -36,7 +36,7 @@ Text is checked before JSON sees it. `readFile` and `scan.asText` accept only UT
 | A character that a window cuts is judged with the next window, and fails if there is none | `test_one_cut_at_every_offset` |
 | Every result, position, state word and column is the same as over the whole text | `test_documents_of_the_other_suites`, `test_blocks` |
 
-`readFile` and `scan.asText` refuse the same text, but they report no position. Each byte is checked in the window that first completes its character. `state[16]` carries this over full columns and into the next window. The Vela code then copies the text in blocks with `scan.asText`, which checks it again.
+`readFile` and `scan.asText` refuse the same text, but they report no position. Each byte is checked in the window that first completes its character. `state[16]` carries this over full columns and into the next window. On Apple Silicon the kernel then reads the window in place. The Vela code, which reads the end of each window there and everything on other targets, copies the text in blocks with `scan.asText`, which checks it again.
 
 ### State of json.stream
 
@@ -54,6 +54,7 @@ A caller owns the state array and can write anything into it, so each call check
 | The used words of a column do not exceed its length | `test_state_used_words` |
 | The window flag is 0 or 1, and a new window brings more text than the last one left | `test_windows` |
 | A window that ends inside a token asks for more, and never excuses text that is already wrong | `test_windows` |
+| All rules hold at every place where the kernel reads on, and nothing is left over from an earlier call | `test_refills`, `test_resumed_calls` |
 
 To confirm that the tests notice a missing rule, single checks were removed one at a time: 42 from the Vela source of `json.stream` and the functions it shares, 44 from its kernel and 11 from the readers of whole documents. A named test failed for all but two. Those two are the check of the cursor in each form, which is redundant: no later step accepts a cursor behind the text.
 

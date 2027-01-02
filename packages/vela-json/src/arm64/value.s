@@ -14,11 +14,13 @@
 // first window is one block, and each window is twice as long as the last,
 // up to 2 KB. Most of the offsets beyond the value are never computed.
 //
-// Strings and numbers go straight to their own functions. Literals, flat
-// values of at most 16 bytes, texts below 64 bytes and texts above 4 GB go to
-// the body. All else is decided here. In particular a malformed value is
-// rejected once, not again for each container around it. Every load stays
-// inside the text.
+// Strings and numbers go straight to their own functions. An array or object
+// whose brackets close within 64 bytes is walked directly, without an index.
+// That needs 256 bytes of text behind its start. Closer to the end, flat
+// values of at most 16 bytes go to the body, as do literals, texts below 64
+// bytes and texts above 4 GB. All else is decided here. In particular a
+// malformed value is rejected once, not again for each container around it.
+// Every load stays inside the text.
 //
 // Registers of the walker:
 //   x0  text                 x19 next token offset
@@ -263,6 +265,149 @@
     value_string_rest \name
 .endm
 
+// Move x4 past its byte and one space after that. Load the byte there.
+.macro near_step
+    ldrb w11, [x4, #1]!
+    cmp w11, #32
+    b.ne 1f
+    ldrb w11, [x4, #1]!
+1:
+.endm
+
+// The depth after each of 16 bytes, as far as these bytes tell. Brackets in
+// strings count as well.
+.macro near_depth sums, t
+    orr \sums\().16b, \sums\().16b, v6.16b
+    cmeq \t\().16b, \sums\().16b, v5.16b
+    cmeq \sums\().16b, \sums\().16b, v4.16b
+    sub \sums\().16b, \t\().16b, \sums\().16b
+.irp from, 15, 14, 12, 8
+    ext \t\().16b, v7.16b, \sums\().16b, #\from
+    add \sums\().16b, \sums\().16b, \t\().16b
+.endr
+.endm
+
+// Open a container whose bracket is at x4.
+.macro near_open kind
+    cmp x8, x6
+    b.hs .Njson_value_index
+    add x8, x8, #1
+    lsl x7, x7, #1
+    .if \kind
+    orr x7, x7, #1
+    .endif
+    ldrb w11, [x4, #1]!
+    cmp x4, x5
+    b.hs .Njson_value_index
+.endm
+
+// Step over a comma.
+.macro near_comma position
+    near_step
+    cmp x4, x5
+    b.lo .Njson_value_near_\position
+    b .Njson_value_index
+.endm
+
+// Move x4 from an opening quote to after the closing one. 16 bytes at a time,
+// as long as they start before x5. Change x9, x12 and v0 to v2.
+.macro near_string
+8:  ldur q0, [x4, #1]
+    eor v1.16b, v0.16b, v4.16b
+    cmeq v2.16b, v0.16b, v6.16b
+    cmhi v1.16b, v5.16b, v1.16b
+    orr v1.16b, v1.16b, v2.16b
+    shrn v1.8b, v1.8h, #4
+    fmov x9, d1
+    rbit x9, x9
+    clz x9, x9
+    add x4, x4, x9, lsr #2
+    ldrb w12, [x4, #1]
+    cmp w12, #34
+    b.eq 9f
+    cmp x9, #64
+    ccmp x4, x5, #2, eq
+    b.lo 8b
+    b .Njson_value_index
+9:  add x4, x4, #2
+.endm
+
+// Move x4 over its digits, at most eight, and load the byte after them.
+// x10 = their number. With zero, one digit only if w12 is 0. Change x9.
+.macro near_digits zero=0
+    ldr x9, [x4]
+    eor x9, x9, #0x3030303030303030
+    add x10, x9, x17
+    orr x9, x9, x10
+    and x9, x9, #0x8080808080808080
+    rbit x9, x9
+    clz x10, x9
+    lsr x10, x10, #3
+    .if \zero
+    cmp w12, #0
+    csinc x10, x10, xzr, ne
+    .endif
+    add x4, x4, x10
+    ldrb w11, [x4]
+.endm
+
+// Any value at x4. Fall through with a comma at x4 and go elsewhere with
+// anything else. A number with more digits than this reads, or an exponent,
+// leaves a byte that separates nothing.
+.macro near_any name, close
+    cmp w11, #34
+    b.ne 2f
+    near_string
+    ldrb w11, [x4]
+    b .Njson_value_near_after_\name
+2:  cmp w11, #45
+    b.ne 3f
+    ldrb w11, [x4, #1]!
+3:  sub w12, w11, #48
+    cmp w12, #9
+    b.hi 5f
+    near_digits 1
+    tbnz x10, #3, 7f
+4:  cmp w11, #46
+    b.ne .Njson_value_near_after_\name
+    add x4, x4, #1
+    near_digits
+    cbz x10, .Njson_value_index
+    tbz x10, #3, .Njson_value_near_after_\name
+    near_digits
+    b .Njson_value_near_after_\name
+7:  near_digits
+    b 4b
+5:  ldurb w9, [x4, #-1]
+    cmp w9, #45                 // a sign without a digit
+    b.eq .Njson_value_index
+    cmp w11, #91
+    b.eq .Njson_value_near_array
+    cmp w11, #123
+    b.eq .Njson_value_near_object
+    ldr w12, [x4]
+    ldrb w13, [x4, #4]
+    ldr w14, .Njson_value_null
+    ldr w15, .Njson_value_true
+    ldr w16, .Njson_value_fals
+    sub w13, w13, #101
+    cmp w12, w16
+    ccmp w13, #0, #0, eq
+    cset x9, eq
+    ccmp w12, w14, #4, ne
+    ccmp w12, w15, #4, ne
+    b.ne .Njson_value_index
+    add x4, x4, x9
+    ldrb w11, [x4, #4]!
+.Njson_value_near_after_\name:
+    cmp w11, #44
+    b.eq 6f
+    cmp w11, #\close
+    b.eq .Njson_value_near_close
+    b .Njson_value_index
+6:
+.endm
+
 .Njson_portableScan:
     ldur x3, [x0, #-8]
     cmp x1, x3
@@ -286,6 +431,10 @@
     b.lo .Njson_value_far
     lsr x5, x3, #32
     cbnz x5, .Njson_value_far
+    add x6, x1, #256
+    cmp x6, x3
+    b.ls .Njson_value_near
+.Njson_value_index:
     // A value that closes within 16 bytes and has nothing nested before that
     // is over before the first block is classified. This is only a guess, as
     // brackets in strings count as well.
@@ -295,6 +444,7 @@
     // Both closing brackets follow two places after their opening ones.
     add x6, x0, x1
     ldr q0, [x6]
+    ldrb w11, [x6]
     ldrb w6, [x6, #1]
     sub w6, w6, w11
     cmp w6, #2
@@ -314,6 +464,7 @@
     rbit x7, x7
     cmp x6, x7
     b.hi .Njson_value_far
+.Njson_value_indexed:
     stp x29, x30, [sp, #-96]!
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
@@ -360,6 +511,93 @@
     .word 0x65757274
 .Njson_value_fals:
     .word 0x736c6166
+
+// ---- Values that end early ----
+// An index pays off only after a few dozen bytes, and most values end before
+// that. So look at the brackets of the first 64 bytes. If they close the
+// value, walk it directly, in scratch registers and without a frame. Brackets
+// in strings can make this guess wrong, but not the result: only plain text
+// is accepted here. Everything else, valid or not, and everything that goes
+// on after 64 bytes starts over in the index. Nothing is rejected.
+//
+// x4 = address of the cursor, x5 = where to give up, x6 = how many containers
+// may be open, x7 = their kinds, innermost in bit 0, x8 = their number,
+// w11 = byte at x4, x17 = 0x76 in each byte, v4 to v6 = constants for
+// strings. The 256 bytes of text cover these 64, one member, 64 closing
+// brackets and the widest load.
+.p2align 4
+.Njson_value_near:
+    add x4, x0, x1
+    ldrb w6, [x4, #1]
+    sub w6, w6, w11
+    cmp w6, #2                  // both closing brackets, two after the opening
+    b.eq .Njson_value_empty
+    ldp q0, q1, [x4]
+    ldp q2, q3, [x4, #32]
+    movi v4.16b, #123           // '{' for both opening brackets
+    movi v5.16b, #125           // '}' for both closing ones
+    movi v6.16b, #32
+    movi v7.16b, #0
+    near_depth v0, v16
+    near_depth v1, v17
+    near_depth v2, v18
+    near_depth v3, v19
+    dup v16.16b, v0.b[15]
+    add v1.16b, v1.16b, v16.16b
+    dup v17.16b, v1.b[15]
+    add v2.16b, v2.16b, v17.16b
+    dup v18.16b, v2.b[15]
+    add v3.16b, v3.16b, v18.16b
+    smin v0.16b, v0.16b, v1.16b
+    smin v2.16b, v2.16b, v3.16b
+    smin v0.16b, v0.16b, v2.16b
+    sminv b0, v0.16b
+    smov w6, v0.b[0]
+    cmp w6, #0
+    b.gt .Njson_value_indexed
+    add x5, x4, #64
+    mov x6, #128
+    sub x6, x6, x2
+    mov x7, #0
+    mov x8, #0
+    njson_k76 17
+    movi v4.16b, #2
+    movi v5.16b, #33
+    movi v6.16b, #92
+    tbnz w11, #5, .Njson_value_near_object
+.Njson_value_near_array:
+    near_open 0
+    cmp w11, #93
+    b.eq .Njson_value_near_close
+.Njson_value_near_item:
+    near_any item, 93
+    near_comma item
+
+.Njson_value_near_object:
+    near_open 1
+    cmp w11, #125
+    b.eq .Njson_value_near_close
+.Njson_value_near_key:
+    cmp w11, #34
+    b.ne .Njson_value_index
+    near_string
+    ldrb w11, [x4]
+    cmp w11, #58
+    b.ne .Njson_value_index
+    near_step
+    near_any field, 125
+    near_comma key
+
+.Njson_value_near_close:
+    ldrb w11, [x4, #1]!
+    subs x8, x8, #1
+    b.eq .Njson_value_near_done
+    lsr x7, x7, #1
+    tbz x7, #0, .Njson_value_near_after_item
+    b .Njson_value_near_after_field
+.Njson_value_near_done:
+    sub x0, x4, x0
+    ret
 
 // ---- Arrays ----
 .Njson_value_open_array:
@@ -637,14 +875,14 @@
 // The same without a branch on the content, for the rest of this window.
 .p2align 4
 .Njson_value_classify_escapes:
-    njson_block_classify x2, x9, x10, x11, x12, x13
-    eor x13, x13, x6
+    mov x5, #0xaaaaaaaaaaaaaaaa
+1:  njson_block_classify x2, x9, x10, x11, x12
     njson_sparse_escapes
     njson_sparse_tokens
     add x2, x2, #64
     str x10, [x3], #8
     cmp x3, x4
-    b.ne .Njson_value_classify_escapes
+    b.ne 1b
 .Njson_value_classified:
 
 // Write the offsets of the set bits. Each byte of a mask takes its places
@@ -691,7 +929,7 @@
     sub x17, x17, x5
     add x2, x0, x24
     sub x2, x2, #64
-    njson_block_classify x2, x9, x10, x11, x12, x13
+    njson_block_classify x2, x9, x10, x11, x12
     lsr x9, x9, x17
     lsr x10, x10, x17
     lsr x11, x11, x17
@@ -699,11 +937,8 @@
     mov x14, #-1
     lsr x14, x14, x17
     orn x10, x10, x14
-    fmov d17, x9
-    pmull v17.1q, v17.1d, v29.1d
-    fmov x13, d17
-    eor x13, x13, x6
-    njson_sparse_escapes x17
+    mov x5, #0xaaaaaaaaaaaaaaaa
+    njson_sparse_escapes
     njson_sparse_tokens
     str x10, [x3]
     add x4, x3, #8

@@ -5,8 +5,8 @@ directly against inaccessible pages. Python's float() and exact fractions
 supply the expected bits. A Vela program then compares the linked kernels
 with a copy of their portable bodies, including calls out of contract.
 
-Set VELA_NUMBER_VALUES and VELA_EXPONENT_VALUES to change how many random
-values the batches read.
+Set VELA_NUMBER_VALUES, VELA_EXPONENT_VALUES and VELA_LONG_VALUES to change how
+many random values the batches read.
 """
 from array import array
 import ctypes
@@ -34,6 +34,7 @@ PORTABLE = ROOT / "packages/vela-json/src/portable.vel"
 NATIVE = platform.system() == "Darwin" and platform.machine() == "arm64"
 VALUES = int(os.environ.get("VELA_NUMBER_VALUES", 4_000_000))
 EXPONENT_VALUES = int(os.environ.get("VELA_EXPONENT_VALUES", 2_500_000))
+LONG_VALUES = int(os.environ.get("VELA_LONG_VALUES", 1_200_000))
 MASK = (1 << 64) - 1
 DELEGATED = (MASK, MASK - 1)
 
@@ -43,6 +44,7 @@ ENTRIES = """
 .p2align 2
 .Njson_portableBinary_body:
 .Njson_portableNumberRows_body:
+.Njson_portableNumber_body:
     mov x0, #-1
     mov x1, #-2
     ret
@@ -52,6 +54,9 @@ _binary:
 .globl _rows
 _rows:
     b .Njson_portableNumberRows
+.globl _number
+_number:
+    b .Njson_portableNumber
 .globl _pairs
 _pairs:
     adrp x0, .Njson_number_pairs_table
@@ -154,7 +159,8 @@ _scales:
     ret
 """ + guarded("pair", 4, ["    njson_float_pair x0, x1, x2, x3, x10, x8, .Njson_pair_refused"], ["    str q0, [x11]"])
 SHELLS += guarded("any", 1, ["    njson_float_any x0, x9, x8, x28, .Njson_any_careful, .Njson_any_refused", ".Njson_any_finish:",
-                             "    njson_float_any_finish .Njson_any_refused", "    b .Njson_any_done", ".Njson_any_careful:",
+                             "    njson_float_any_finish .Njson_any_edge", "    b .Njson_any_done", ".Njson_any_edge:",
+                             "    njson_float_any_edge .Njson_any_refused", "    b .Njson_any_done", ".Njson_any_careful:",
                              "    njson_float_any_careful x28, .Njson_any_refused", "    b .Njson_any_finish", ".Njson_any_done:"],
                   ["    str d0, [x11]", "    str x12, [x11, #8]"])
 
@@ -169,6 +175,7 @@ DRIVER = r"""
 typedef struct { uint64_t value, end; } Scanned;
 extern Scanned binary(const char *s, uint64_t start);
 extern Scanned rows(const char *s, uint64_t start, uint64_t *values);
+extern Scanned number(const char *s, uint64_t start);
 extern const void *table(void);
 extern const void *pairs(void);
 extern const void *scales(void);
@@ -251,6 +258,38 @@ int anyRecords(const char *text, const uint64_t *offsets, long n, int walled, co
         memcpy(out + 2 * i, got, 16);
     }
     return bad;
+}
+
+// Tokens with one byte between them, in a text with its length in front. With
+// `walled` each gets a text of its own that ends before the wall, 80 bytes
+// from the token on or as many as it needs, after `lead` other bytes.
+int numberRecords(const char *text, const uint64_t *offsets, long n, int walled, uint64_t lead, Scanned *out) {
+    char *end = wall(1 << 16);
+    int bad = 0;
+    for (long i = 0; i < n; i++) {
+        uint64_t args[3] = {(uint64_t)text, offsets[i], 0};
+        if (walled) {
+            uint64_t size = offsets[i + 1] - offsets[i], whole = lead + (size < 80 ? 80 : size);
+            char *at = end - whole;
+            for (uint64_t j = 0; j < whole; j++) at[j] = "7,.e0"[j % 5];
+            memcpy(at + lead, text + offsets[i], size);
+            memcpy(at - 8, &whole, 8);
+            args[0] = (uint64_t)at;
+            args[1] = lead;
+        }
+        bad |= checked(number, args, out + i) != 0;
+        if (walled && out[i].end != (uint64_t)-2) out[i].end += offsets[i] - lead;
+    }
+    return bad;
+}
+
+// One call on a text of its own right before the wall.
+int numberAt(const char *text, uint64_t size, uint64_t start, Scanned *out) {
+    char *at = (char *)wall(1 << 16) - size;
+    memcpy(at, text, size);
+    memcpy(at - 8, &size, 8);
+    uint64_t args[3] = {(uint64_t)at, start, 0};
+    return checked(number, args, out) != 0;
 }
 
 // The slots end at a wall too, and a canary guards the word before the
@@ -374,9 +413,41 @@ def rows_model(text, start, room):
     return done
 
 
+def nearest(value, up):
+    """Round a positive fraction to a double without a largest exponent. An
+    exact middle goes up or down as asked."""
+    e = value.numerator.bit_length() - value.denominator.bit_length()
+    e -= Fraction(2) ** e > value
+    step = Fraction(2) ** max(e - 52, -1074)
+    return step * (math.floor(value / step + Fraction(1, 2)) if up else math.ceil(value / step - Fraction(1, 2)))
+
+
 def plain(n, places):
     text = str(n).rjust(places + 1, "0")
     return (text[:-places] + "." + text[-places:] if places else text).encode()
+
+
+def closest_to_middles(bits):
+    """Yield n, q and the gap for each n < 10^19 whose n * 10^q is not a middle
+    m * 2^e of 54 bits, but less than 2^-bits of it away. By Legendre's theorem
+    m / n then is a convergent of the continued fraction of 10^q / 2^e."""
+    for q in range(-345, 310):
+        over, under = (10 ** q, 1) if q > 0 else (1, 10 ** -q)
+        size = over.bit_length() - under.bit_length()
+        for e in range(size - 56, size + 13):
+            a, b = (over, under << e) if e > 0 else (over << -e, under)
+            m, before_m, n, before_n, rest, by = 1, 0, 0, 1, a, b
+            while by:
+                whole, (rest, by) = rest // by, (by, rest % by)
+                m, before_m = whole * m + before_m, m
+                n, before_n = whole * n + before_n, n
+                if n >= 10 ** 19:
+                    break
+                # The next remainder is the distance of a * n from b * m.
+                if by and m and by << bits < b * m:
+                    for times in range(-(-(1 << 53) // m), min(((1 << 54) - 1) // m, (10 ** 19 - 1) // n) + 1):
+                        if times * m & 1:
+                            yield times * n, q, Fraction(by, b * m)
 
 
 @unittest.skipUnless(NATIVE, "the number kernels need Apple Silicon")
@@ -490,6 +561,53 @@ class Kernels(unittest.TestCase):
             self.assertTrue(text, token)
             self.assertEqual((value, size), (bits(float(text[0])), len(text[0])), token)
         return refused
+
+    def check_number(self, tokens, walled=True, lead=0, after=b","):
+        """Compare portableNumber with Python. Return the tokens that it left
+        to the Vela function."""
+        text, offsets = after.join(tokens) + after, [0]
+        for token in tokens:
+            offsets.append(offsets[-1] + len(token) + len(after))
+        buffer = ctypes.create_string_buffer(struct.pack("<Q", len(text) + 80) + text + b"7" * 80)
+        n = len(tokens)
+        out = (ctypes.c_uint64 * (2 * n))()
+        bad = self.lib.numberRecords(ctypes.byref(buffer, 8), (ctypes.c_uint64 * (n + 1))(*offsets), ctypes.c_long(n), int(walled),
+                                     ctypes.c_uint64(lead), out)
+        self.assertEqual(bad, 0, "a preserved register changed")
+        left = []
+        for token, at, value, end in zip(tokens, offsets, out[::2], out[1::2]):
+            if (value, end) == DELEGATED:
+                left.append(token)
+            elif (value, end) != (bits(float(token)), at + len(token)):
+                self.fail((token, hex(value), hex(bits(float(token))), end - at))
+        return left
+
+    def undecidable(self, token):
+        """Whether the documented limits allow portableNumber to give up."""
+        whole, point, fraction, _, exponent = re.fullmatch(rb"(\d+)(\.?)(\d*)([eE]([-+]?\d+))?", token).groups()
+        digits = whole + fraction
+        lead = len(digits) - len(digits.lstrip(b"0"))
+        size = len(whole + point + fraction)
+        if lead == len(digits) or size > 63 or lead + (lead >= len(whole)) > 40 or len((exponent or b"").lstrip(b"+-")) > 4:
+            return True
+        w = int(digits[lead:lead + 19].ljust(19, b"0"))
+        more = digits[lead + 19:].strip(b"0") != b""
+        q = int(exponent or 0) + len(whole) - lead - 19
+        if not -352 <= q < 320:
+            return True
+        # Otherwise a middle has to lie between w and the bound on w + 1, which
+        # is less than twice as far away.
+        low = Fraction(w) * Fraction(10) ** q
+        high = low * (1 + (Fraction(2, w) if more else 0) + Fraction(1, 1 << 120))
+        # Without more digits a middle that close is the value itself. With
+        # them a division tells whether w or w + 1 is the middle.
+        following = Fraction(w + 1) * Fraction(10) ** q
+        if (abs(q) <= 23 if not more else -15 <= q < 0) and any(nearest(x, False) != nearest(x, True) for x in ((low, following) if more else (low,))):
+            return False
+        return nearest(low, False) != nearest(high, True)
+
+    def whole(self, n):
+        return b"%d" % self.random.randrange(10 ** (n - 1), 10 ** n)
 
     def digits(self, n):
         return "".join(self.random.choice("0123456789") for _ in range(n)).encode()
@@ -619,7 +737,7 @@ class Kernels(unittest.TestCase):
 
     def must_accept(self, token):
         """What njson_float_any has to decide itself: everything in its
-        comment except ties with a negative power of ten."""
+        comment."""
         whole, _, power = token.lower().partition(b"e")
         digits = whole.replace(b".", b"")
         if not TOKEN.fullmatch(token) or len(digits) > 30 or len(digits.lstrip(b"0")) > 19 or len(power.lstrip(b"+-")) > 4:
@@ -629,12 +747,11 @@ class Kernels(unittest.TestCase):
         if int(digits) == 0:
             return abs(power) < 290
         if not 2.3e-308 < value < 8.98e307:
-            return False
-        return power >= 0 or not self.tie(token, value)
-
-    def tie(self, token, value):
-        gap = abs(Fraction(token.decode()) - Fraction(value)) * 2
-        return gap in (Fraction(math.ulp(value)), Fraction(math.ulp(math.nextafter(value, 0))))
+            # One rounding with 64 bits. Zero and infinity are left out.
+            exact = Fraction(token.decode())
+            return (exact >= Fraction(1, 1 << 1075) and nearest(exact, True) < 1 << 1024
+                    and nearest(exact * (1 - Fraction(1, 1 << 59)), False) == nearest(exact * (1 + Fraction(1, 1 << 59)), True))
+        return True
 
     def test_any_of_every_shape(self):
         tokens = []
@@ -688,12 +805,25 @@ class Kernels(unittest.TestCase):
                   b"2.2250738585072014e-308", b"2.2250738585072015e-308", b"1e307", b"1e-307", b"0.000000000000000000000012345e23", b"1e22", b"1e23", b"8.41e21",
                   b"9007199254740993e1", b"9007199254740993e22", b"9007199254740993e23", b"5e-20", b"6.0221e23", b"18446744073709551615e9"]
         self.assertEqual(self.check_any([t for t in tokens if len(t.split(b"e")[0]) <= 20 and t != b"18446744073709551615e9"]), [])
-        # The last binade, infinity, subnormals, zero by underflow and halves
-        # of negative powers go to the exact reader, and so do long exponents.
-        other = [b"1.7976931348623157e308", b"1.7976931348623158e308", b"1e308", b"1.7976931348623159e308", b"1e309", b"2e308", b"1e9999", b"%de291" % (middle // 10 ** 291 + 1), b"2.225073858507201e-308",
-                 b"2.2250738585072009e-308", b"4.9406564584124654e-324", b"5e-324", b"2.4703282292062327e-324", b"2.4703282292062328e-324",
-                 b"1e-310", b"1e-400", b"1e-9999", b"9007199254740995.0e0", b"1e00005", b"0e500"]
+        # The last binade up to the largest double and the subnormal numbers
+        # down to half of the smallest. The middle of the largest subnormal
+        # and the smallest normal number lies between the last two of them.
+        edge = [b"1.7976931348623157e308", b"1.7976931348623158e308", b"1e308", b"8.98846567431158e307", b"1.797693134862315806e308", b"1.797693134862315807e308",
+                b"2.225073858507201e-308", b"2.2250738585072009e-308", b"2.225073858507201130e-308", b"2.225073858507201145e-308",
+                b"4.9406564584124654e-324", b"5e-324", b"2.4703282292062328e-324", b"7.4109846876186981e-324", b"7.4109846876186982e-324", b"1e-310"]
+        self.assertEqual(self.check_any(edge), [])
+        # 64 bits do not decide next to that middle. Infinity, zero by
+        # underflow and long exponents are out too.
+        other = [b"2.225073858507201136e-308", b"1.797693134862315808e308", b"1.7976931348623159e308", b"1e309", b"2e308", b"1e9999", b"%de291" % (middle // 10 ** 291 + 1),
+                 b"2.4703282292062327e-324", b"1e-324", b"1e-400", b"1e-9999", b"1e00005", b"0e500"]
         self.assertEqual(self.check_any(other), other)
+        # Zero with every power, and values below half of the smallest double.
+        for token in b"0", b"0.0", b"0.000000000":
+            self.check_any([b"%se%d" % (token, q) for q in range(-370, 340)])
+        tiny = [b"%de%d" % (w, q - len(b"%d" % w)) for q in range(-360, -323) for w in (1, 24, 7777, 2470328229206232, 9999999999999999999)]
+        tiny = [t for t in tiny if float(t) == 0]
+        self.assertGreater(len(tiny), 150)
+        self.assertEqual(self.check_any(tiny), tiny)
 
     def test_any_next_to_halves(self):
         # The hardest coefficients for a power of ten come closest to the
@@ -732,9 +862,177 @@ class Kernels(unittest.TestCase):
             w = r.randrange(low, 2 * low) | 1
             shift = r.randrange(0, 1 + max(0, 63 - w.bit_length()))
             high += [b"%de%d" % ((w << shift) + d, k) for d in (-1, 0, 1) if (w << shift) + d < 10 ** 19]
-        self.assertEqual(self.check_any(ties, walled=False), ties)
+        self.assertEqual(self.check_any(ties, walled=False), [])
         self.assertEqual(self.check_any(near, walled=False), [])
         self.assertEqual(self.check_any(high + [b"1e23", b"8.41e21"], walled=False), [])
+
+    def test_numbers_of_every_shape(self):
+        """portableNumber with every count of digits on both sides of the
+        point, zeros in front, zeros behind and every place of the page."""
+        r, tokens = self.random, []
+        powers = [b"", b"e0", b"E5", b"e-7", b"e+30", b"E-290", b"e-310", b"e290", b"e0012"]
+        for whole in range(1, 50):
+            for fraction in range(0, 50):
+                text = self.whole(whole) + (b"." + b"%0*d" % (fraction, r.randrange(10 ** fraction)) if fraction else b"")
+                tokens.append(text + r.choice(powers))
+        for zeros in range(0, 45):
+            for rest in range(1, 40):
+                tokens.append(b"0." + b"0" * zeros + self.whole(rest) + r.choice(powers))
+                tokens.append(self.whole(rest) + b"0" * zeros + r.choice(powers))
+                tokens.append(self.whole(rest) + b"0" * zeros + b"." + b"0" * (rest % 5 + 1) + b"1" + r.choice(powers))
+        # Exponents at every place around the last of the 64 bytes.
+        for size in range(20, 70):
+            for head in (b"0." + b"0" * 21, b"7", b"12345.", b"9" * 19 + b"."):
+                digits = head + self.whole(max(1, size - len(head)))
+                tokens += [digits + e for e in (b"e3", b"e30", b"E+30", b"e-12", b"e-120", b"e+0012", b"e+00123")]
+        for lead in 0, 1, 7:
+            self.assertEqual([t for t in self.check_number(tokens, lead=lead) if not self.undecidable(t)], [])
+        for after in b"]", b"}", b" ", b"\n", b"-", b"x", b"/", b":":
+            self.assertEqual([t for t in self.check_number(tokens[:3000], False, after=after) if not self.undecidable(t)], [])
+
+    def test_numbers_refuse_malformed_text(self):
+        """Every error is left to the Vela function, as is a short rest."""
+        r, tokens = self.random, [b"", b".", b".5", b"-1", b"+1", b"e5", b"1.", b"1.e5", b"1e", b"1e+", b"1e-", b"1ex", b"1e+-5", b"1e.5", b"00", b"01", b"00.5",
+                                  b"01.5", b"007", b"1.5e", b"1.5e-", b"x1", b"/1", b":1", b"1e+,", b"1.,5", b"0", b"0.0", b"0e5", b"0" * 30]
+        for token in list(tokens):
+            tokens += [b"%d" % r.randrange(1, 9) + token for _ in range(3) if token[:1] in b".e" and not TOKEN.fullmatch(b"1" + token)]
+        long = [self.whole(25) + t for t in (b".", b".x", b"e", b"e+", b"e-x", b".5e", b".5e+", b"e00001", b"e99999")] + [b"0" + self.whole(25), b"0" + self.whole(25) + b".5"]
+        for lead in 0, 3:
+            self.assertEqual(self.check_number(tokens + long, lead=lead), tokens + long)
+        # Less than 80 bytes, a start at or past the end, and 64 digits.
+        for size in range(0, 81):
+            text = (self.whole(30) + b",").ljust(size, b" ")[:size]
+            out = (ctypes.c_uint64 * 2)()
+            self.assertEqual(self.lib.numberAt(text, ctypes.c_uint64(size), ctypes.c_uint64(0), out), 0)
+            self.assertEqual(tuple(out) == DELEGATED, size < 80, size)
+        for start in 100, 101, 21, 1 << 32, (1 << 63) + 5, MASK, MASK - 79:
+            self.assertEqual(self.lib.numberAt(b"1" * 20 + b"," * 80, ctypes.c_uint64(100), ctypes.c_uint64(start), out), 0)
+            self.assertEqual(tuple(out), DELEGATED, start)
+        for size in range(58, 75):
+            token = self.whole(size)
+            self.assertEqual(self.check_number([token]), [] if size < 64 else [token])
+            token = self.whole(4) + b"." + self.whole(size - 5)
+            self.assertEqual(self.check_number([token]), [] if size < 64 else [token])
+
+    def test_numbers_at_the_limits(self):
+        """Underflow, the border of the subnormal numbers and the largest
+        double, with 17 to 60 digits."""
+        edges = [Fraction(1, 1 << 1075), Fraction(3, 1 << 1075), Fraction(5, 1 << 1075), Fraction(1, 1 << 1074), Fraction(1, 1 << 1022),
+                 Fraction(1, 1 << 1022) - Fraction(1, 1 << 1075), Fraction(1, 1 << 1022) - Fraction(1, 1 << 1074), Fraction(1, 1 << 1022) - Fraction(3, 1 << 1075),
+                 Fraction(1, 1 << 1022) + Fraction(1, 1 << 1075), Fraction((1 << 1024) - (1 << 970)), Fraction((1 << 1024) - (1 << 971)),
+                 Fraction((1 << 1024) - 3 * (1 << 970)), Fraction(1 << 1023), Fraction((1 << 1023) - (1 << 969)), Fraction((1 << 1023) + (1 << 970))]
+        tokens = [b"1e-400", b"1e-345", b"9999999999999999999e-352", b"1e-324", b"2e-324", b"3e-324", b"1e309", b"1e999", b"9" * 40 + b"e280", b"1e308", b"17976931348623157" + b"0" * 30 + b"e262"]
+        for edge in edges:
+            e = math.floor(math.log10(edge.numerator) - math.log10(edge.denominator))
+            for size in range(17, 61):
+                n = math.floor(edge * Fraction(10) ** (size - 1 - e))
+                for d in range(-3, 4):
+                    text = b"%d" % (n + d)
+                    tokens += [b"%se%d" % (text, e - size + 1), b"%s.%se%d" % (text[:1], text[1:], e + len(text) - size)]
+        left = self.check_number(tokens)
+        self.assertEqual([t for t in left if not self.undecidable(t)], [])
+        # 19 digits always suffice here.
+        self.assertEqual([t for t in left if len(t) < 24 and b"." not in t and int(t.split(b"e")[1]) > -334 and float(t) < math.inf], [])
+
+    def test_numbers_next_to_halves(self):
+        """Middles of two doubles cut after 19 to 60 digits and one unit to
+        either side, in every binade, and the closest 19-digit coefficients
+        with digits behind them."""
+        r, tokens = self.random, []
+        for field in range(0, 2047):
+            for size in (19, 20, 21, r.randrange(22, 40), r.randrange(40, 61)):
+                value = struct.unpack("<d", struct.pack("<Q", field << 52 | r.choice([0, 1, (1 << 52) - 1, r.randrange(1 << 52), r.randrange(1 << 52)])))[0]
+                middle = (Fraction(value) + nearest(Fraction(value) * (1 + Fraction(1, 1 << 52)) + Fraction(1, 1 << 1074), False)) / 2
+                e = math.floor(math.log10(middle.numerator) - math.log10(middle.denominator))
+                n = math.floor(middle * Fraction(10) ** (size - 1 - e))
+                tokens += [b"%de%d" % (n + d, e - size + 1) for d in (-1, 0, 1)]
+        for q in (*range(-340, -27), *range(28, 290)):
+            low = 10 ** 18 * r.randrange(1, 9)
+            value = Fraction(low) * Fraction(10) ** q
+            step = Fraction(10) ** q / (nearest(value * (1 + Fraction(1, 1 << 52)) + Fraction(1, 1 << 1074), True) - nearest(value, True))
+            a, m = step.numerator, step.denominator
+            for k in 50, 56, 60, 62:
+                shift, near = a * low % m, m >> k
+                x = first_hit(a % m, m, (m // 2 - near - shift) % m, (m // 2 + near - shift) % m)
+                if x is not None and low + x < 10 ** 19 - 1:
+                    for w in low + x - 1, low + x, low + x + 1:
+                        tokens += [b"%de%d" % (w, q), b"%d%se%d" % (w, self.whole(7), q - 7), b"%d%de%d" % (w, 10 ** 20 - 1, q - 20), b"%d%021de%d" % (w, 1, q - 21)]
+        left = self.check_number(tokens)
+        self.assertEqual([t for t in left if not self.undecidable(t)], [])
+        self.assertGreater(len(left), 100)
+
+    def test_numbers_that_are_middles(self):
+        """Exact middles of 54 bits and their neighbours, with any power of
+        ten that spells them in 19 digits, zeros behind and digits after."""
+        r, tokens = self.random, []
+        for _ in range(6000):
+            n = 2 * r.randrange(1 << 52, 1 << 53) + 1
+            p = r.randrange(0, 5)
+            text = b"%d" % (n * 5 ** p)
+            if len(text) > 19:
+                continue
+            place = len(text) - p
+            plain = text[:place] + b"." + (text[place:] or b"0")
+            for d in -1, 0, 1:
+                tokens.append(b"%de-%d" % (n * 5 ** p + d, p))
+                tokens.append(b"%d%se-%d" % (n * 5 ** p + d, b"0" * r.randrange(1, 20), p))
+            zeros = b"0" * r.randrange(20 - len(text), 42)
+            tokens += [plain + zeros, plain + zeros + b"1", plain + zeros + b"%d" % r.randrange(1, 10 ** 9), plain + zeros + b"1e-3"]
+            whole = b"%d" % (int(text + b"0" * (19 - len(text))) - 1)
+            tokens.append(whole[:place] + b"." + whole[place:] + b"9" * r.randrange(1, 30))
+            # n * 10^q with 54 significant bits in n * 5^q.
+            q = r.randrange(1, 23)
+            m = r.randrange((1 << 53) // 5 ** q + 1, (1 << 54) // 5 ** q + 2) | 1
+            for d in -1, 0, 1:
+                tokens += [b"%de%d" % (m + d, q), b"%d%s" % (m + d, b"0" * q), b"%d%s.%s" % (m + d, b"0" * q, b"0" * r.randrange(1, 20)),
+                           b"%d%s.%s1" % (m + d, b"0" * q, b"0" * r.randrange(1, 20))]
+        # 19 digits with up to 10^22: a small number times a power of two.
+        for q in range(0, 23):
+            for m in range((1 << 53) // 5 ** q + 1, min((1 << 54) // 5 ** q + 1, (1 << 53) // 5 ** q + 400)):
+                n = (m | 1) << max(0, 60 - m.bit_length())
+                if (1 << 53) < (m | 1) * 5 ** q < (1 << 54) and n < 10 ** 19:
+                    tokens += [b"%d%s" % (n, b"0" * q), b"%d%s.00" % (n, b"0" * q), b"%d%s.01" % (n, b"0" * q), b"%de%d" % (n, q)]
+        left = self.check_number(tokens)
+        self.assertEqual([t for t in left if not self.undecidable(t)], [])
+        self.assertLess(len(left), len(tokens) / 50)
+        self.assertEqual([t for t in self.check_any([t for t in tokens if self.must_accept(t)])], [])
+
+    def test_numbers_closest_to_middles(self):
+        """Every coefficient below 10^19 that comes within 2^-116 of a middle
+        without being it, for all powers of ten. The kernels must not take
+        one for the middle, and may only give back those within 2^-122."""
+        near = [x for x in closest_to_middles(116) if 1e-307 < float("%de%d" % x[:2]) < math.inf]
+        self.assertGreater(sum(gap < Fraction(1, 1 << 122) for _, _, gap in near), 10)
+        tokens, open_ones = [], set()
+        for n, q, gap in near:
+            zeros = b"0" * (19 - len(b"%d" % n))
+            for token in b"%de%d" % (n, q), b"%d%se%d" % (n, zeros, q - len(zeros)), b"%d%s000e%d" % (n, zeros, q - len(zeros) - 3):
+                tokens.append(token)
+                if gap < Fraction(1, 1 << 122):
+                    open_ones.add(token)
+        short = [token for token in tokens if len(token.split(b"e")[0]) <= 19]
+        self.assertLessEqual(set(self.check_any(short)), open_ones)
+        self.assertLessEqual(set(self.check_number(tokens)), open_ones)
+
+    def test_number_batches(self):
+        """Random numbers that leave njson_float_any: long ones, subnormals
+        and the last binade."""
+        r, done, left = self.random, 0, 0
+        while done < LONG_VALUES:
+            n = min(400000, LONG_VALUES - done)
+            doubles = lambda low, high: [repr(v).encode() for v in struct.unpack(f"<{n // 8}d", struct.pack(f"<{n // 8}Q", *(r.randrange(low, high) for _ in range(n // 8))))]
+            tokens = doubles(1, 1 << 52) + doubles(2046 << 52, 2047 << 52) + doubles(1, 1 << 20)
+            while len(tokens) < n:
+                w = b"%d" % r.getrandbits(r.randrange(64, 190))
+                kind = r.randrange(4)
+                cut = r.randrange(1, len(w))
+                tokens.append(w if kind == 0 else w[:cut] + b"." + w[cut:] if kind == 1 else b"%s.%se%d" % (w[:1], w[1:], r.randrange(-330, 309)) if kind == 2
+                              else b"0." + b"0" * r.randrange(6) + w)
+            refused = self.check_number(tokens, walled=False)
+            self.assertEqual([t for t in refused if not self.undecidable(t)], [])
+            left += len(refused)
+            done += n
+        self.assertLess(left, done / 200)
 
     def test_any_batches(self):
         """Random values in five spellings."""

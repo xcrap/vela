@@ -1695,15 +1695,14 @@ fn portableStreamReady(doc: string, state: u64[], keys: u64[], strings: u64[], n
 fn portableStreamCut(doc: string, start: u64) -> bool {
     c = doc[start]
     if c == '"' {
-        i = start + 1
-        while i < doc.len && doc[i] != '"' {
-            if doc[i] < 32 { return false }
-            if doc[i] == '\\' {
-                end = escapedEnd(doc, i + 1)
-                // The longest escape is a surrogate pair of twelve bytes.
-                if end == 0 { return doc.len - i < 12 }
-                i = end
-            } else { i = i + 1 }
+        data = scan.asBytes(doc)
+        if !data.ok { return false }
+        i = portableStringStop(data.value, start + 1)
+        while i < doc.len && doc[i] == '\\' {
+            end = escapedEnd(doc, i + 1)
+            // The longest escape is a surrogate pair of twelve bytes.
+            if end == 0 { return doc.len - i < 12 }
+            i = portableStringStop(data.value, end)
         }
         return i >= doc.len
     }
@@ -1936,7 +1935,7 @@ fn portableTail(data: u8[], start: u64, stop: u64) -> u64 {
 
 // The first block that portableStreamBytes copies, and the size up to which
 // it doubles while the text goes on.
-const streamBlock = 256
+const streamBlock = 4096
 const streamBlocks = 65536
 
 // The body of json.streamBytes. Copy the text in blocks and read each one

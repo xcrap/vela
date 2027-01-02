@@ -10,6 +10,7 @@
 // hook user_9600_json_portableFixed .Njson_portableFixed
 // hook user_9600_json_portableBinary .Njson_portableBinary
 // hook user_9600_json_portableNumberRows .Njson_portableNumberRows
+// hook user_9600_json_portableNumber .Njson_portableNumber
 .p2align 4
 .Njson_numberEnd:
     ldur x2, [x0, #-8]
@@ -302,6 +303,8 @@
 .p2align 4
 .Njson_number_pairs_table:
     njson_float_pair_table
+.Njson_number_scales:
+    njson_float_scale_table
 // 2^53, the binary64 value 2^35 and 2^12.
 .Njson_number_pairs_limits:
     .quad 0x20000000000000, 0x20000000000000
@@ -309,6 +312,19 @@
     .quad 4096, 4096
 .text
 .p2align 4
+
+// One bit for each byte of four vectors of all ones or zeros.
+.macro number_mask out, a, b, c, d
+    and v\a\().16b, v\a\().16b, v18.16b
+    and v\b\().16b, v\b\().16b, v18.16b
+    and v\c\().16b, v\c\().16b, v18.16b
+    and v\d\().16b, v\d\().16b, v18.16b
+    addp v\a\().16b, v\a\().16b, v\b\().16b
+    addp v\c\().16b, v\c\().16b, v\d\().16b
+    addp v\a\().16b, v\a\().16b, v\c\().16b
+    addp v\a\().16b, v\a\().16b, v\a\().16b
+    fmov \out, d\a
+.endm
 
 // The Vela functions leave a few quotients above 2^53 to the exact reader:
 // those whose significand is the first or second of its binade and those
@@ -529,6 +545,251 @@
     ccmp x14, #19, #2, ls
     cinc x17, x17, hi
 .endm
+
+// fn portableNumber(s: string, start: u64) -> Scanned
+// An unsigned number of any length and exponent, or zeros. This reads up to
+// 63 bytes of digits with 80 bytes of text from the start, and goes to the Vela
+// function with everything else. That is also where malformed text is refused,
+// so nothing here decides on an error.
+//
+// w = the first 19 digits from the first nonzero one, as if zeros followed.
+// If a later digit is not zero, the value lies strictly between w and w + 1
+// times the same power of ten. 128 bits of both products have to round to the
+// same double, so the digits left out cannot matter.
+.Njson_portableNumber:
+    ldur x3, [x0, #-8]
+    cmp x1, x3
+    b.hs .Njson_number_full
+    sub x3, x3, x1
+    cmp x3, #80
+    b.lo .Njson_number_full
+    mov x2, x1
+    add x10, x0, x1
+    adrp x9, .Njson_number_table
+    add x9, x9, :lo12:.Njson_number_table
+    njson_float_constants x9, x8
+    ldp q0, q1, [x10]
+    ldp q2, q3, [x10, #32]
+    sub v0.16b, v0.16b, v16.16b
+    sub v1.16b, v1.16b, v16.16b
+    sub v2.16b, v2.16b, v16.16b
+    sub v3.16b, v3.16b, v16.16b
+    cmhi v4.16b, v0.16b, v17.16b
+    cmhi v5.16b, v1.16b, v17.16b
+    cmhi v6.16b, v2.16b, v17.16b
+    cmhi v7.16b, v3.16b, v17.16b
+    number_mask x12, 4, 5, 6, 7
+    cmtst v4.16b, v0.16b, v0.16b
+    cmtst v5.16b, v1.16b, v1.16b
+    cmtst v6.16b, v2.16b, v2.16b
+    cmtst v7.16b, v3.16b, v3.16b
+    number_mask x13, 4, 5, 6, 7
+    // x14 = digits before the first other byte, x12 = end of the digits.
+    rbit x14, x12
+    clz x14, x14
+    sub x15, x12, #1
+    and x12, x12, x15
+    rbit x12, x12
+    clz x12, x12
+    ldrb w16, [x10, x14]
+    cmp w16, #46
+    csel x12, x12, x14, eq
+    cmp x12, #63
+    b.hi .Njson_number_full
+    // One digit before the point, one after it, and none after a first zero.
+    cbz x14, .Njson_number_full
+    sub x15, x12, x14
+    cmp x15, #1
+    b.eq .Njson_number_full
+    ldrb w16, [x10]
+    cmp w16, #48
+    ccmp x14, #1, #4, eq
+    b.ne .Njson_number_full
+    // x13 = the nonzero digits, x4 = place of the first one.
+    mov x15, #1
+    lsl x16, x15, x12
+    sub x16, x16, #1
+    lsl x15, x15, x14
+    bic x16, x16, x15
+    ands x13, x13, x16
+    b.eq .Njson_number_full
+    rbit x4, x13
+    clz x4, x4
+    cmp x4, #40
+    b.hi .Njson_number_full
+    // From there, w5 = digits before the point, 127 if it stands in front, and
+    // w16 = all bytes. x6 = power of ten that turns w into the value.
+    sub x6, x14, x4
+    mov w15, #127
+    cmp x4, x14
+    csel w5, w6, w15, lo
+    cinc x6, x6, hi
+    sub x6, x6, #19
+    sub w16, w12, w4
+    // x7 = 1 if a digit after those of w is not zero.
+    add x15, x4, #19
+    cmp w5, #19
+    cinc x15, x15, lo
+    lsr x13, x13, x15
+    cmp x13, #0
+    cset x7, ne
+    // Move the first three digits to the end of v5 and the others to v6.
+    add x17, x10, x4
+    ldp q0, q1, [x17]
+    sub v0.16b, v0.16b, v16.16b
+    sub v1.16b, v1.16b, v16.16b
+    dup v2.16b, w5
+    dup v3.16b, w16
+    add x15, x9, #256
+    ldur q5, [x15, #19]
+    ldur q6, [x15, #35]
+    cmge v4.16b, v5.16b, v2.16b
+    cmge v7.16b, v6.16b, v2.16b
+    sub v5.16b, v5.16b, v4.16b
+    sub v6.16b, v6.16b, v7.16b
+    cmgt v4.16b, v3.16b, v5.16b
+    cmgt v7.16b, v3.16b, v6.16b
+    tbl v5.16b, {v0.16b, v1.16b}, v5.16b
+    tbl v6.16b, {v0.16b, v1.16b}, v6.16b
+    and v5.16b, v5.16b, v4.16b
+    and v6.16b, v6.16b, v7.16b
+    njson_float_group v5
+    njson_float_group v6
+    uzp1 v7.4s, v5.4s, v6.4s
+    uzp2 v5.4s, v5.4s, v6.4s
+    mla v5.4s, v7.4s, v21.4s
+    umov w11, v5.s[1]
+    umov x17, v5.d[1]
+    mov w15, w17
+    lsr x17, x17, #32
+    madd x11, x11, x8, x15
+    madd x11, x11, x8, x17
+    njson_float_exponent x10, .Njson_number_full
+    add x13, x14, x6
+    add x15, x13, #352
+    cmp x15, #672
+    b.hs .Njson_number_full
+    add x1, x1, x12
+    // The product, with its top bit in place.
+    clz x5, x11
+    lsl x11, x11, x5
+    adrp x9, .Njson_number_scales
+    add x9, x9, :lo12:.Njson_number_scales
+    mov x6, x13
+    njson_float_product x9
+    clz x17, x16
+    lsl x16, x16, x17
+    lsr x14, x15, #1
+    eor x17, x17, #63
+    lsr x14, x14, x17
+    orr x16, x16, x14
+    eor x17, x17, #63
+    lsl x15, x15, x17
+    // w13 = exponent field less one, as in njson_float_any_finish.
+    sub x14, x11, #16
+    cmp x16, x14
+    mov w14, #0x9353
+    movk w14, #0x1a, lsl #16
+    add w13, w6, #848
+    mul w13, w13, w14
+    lsr w13, w13, #19
+    cinc w13, w13, lo
+    sub w13, w13, w5
+    sub w13, w13, #1732
+    cmp w13, #2045
+    b.gt .Njson_number_infinite
+    // A negative field stands for more binary places below the smallest normal
+    // value.
+    neg w14, w13
+    bic w14, w14, w14, asr #31
+    bic w13, w13, w13, asr #31
+    add w14, w14, #10
+    // The value is at least x16:x15, and more if digits were left out. So only
+    // then x16:x15 itself may be a middle. The product for w is less than 16
+    // units above it, and the one for w + 1 less than x16:x15 >> (63 - x5)
+    // more. Two units make up for the bits that the shift drops.
+    cmp x7, #0
+    csel x3, x16, xzr, ne
+    eor x17, x5, #63
+    lsr x4, x3, x17
+    lsl x3, x3, x5
+    lsl x3, x3, #1
+    adds x3, x3, x15
+    adcs x4, x4, x16
+    cset x17, hs
+    adds x3, x3, #18
+    adcs x4, x4, xzr
+    cinc x17, x17, hs
+    // Half of the smallest value has 63 in w14. Anything below it is zero.
+    // From a bound past the next power of two, take all ones, which round to
+    // that power as well.
+    cmp w14, #63
+    b.hi .Njson_number_tiny
+    cmp x17, #0
+    csinv x4, x4, xzr, eq
+    eor x7, x7, #1
+    subs x15, x15, x7
+    sbc x16, x16, xzr
+    lsr x16, x16, x14
+    lsr x4, x4, x14
+    add x16, x16, #1
+    add x4, x4, #1
+    lsr x16, x16, #1
+    cmp x16, x4, lsr #1
+    b.ne .Njson_number_middle
+    add x0, x16, x13, lsl #52
+    ret
+.Njson_number_tiny:
+    cbnz x17, .Njson_number_again
+    mov x0, xzr
+    ret
+.Njson_number_infinite:
+    mov x0, #0x7ff0000000000000
+    ret
+// A middle lies within the bounds. x16 = the double below it, x13 = its field,
+// x7 = 0 if digits were left out. Without them the value is that middle, from
+// 10^-23 to 10^23: the coefficient is below 10^19 and a middle has 54 bits, so
+// with 5^23 on either side they are equal or more than 2^-117 apart, and the
+// bounds are closer than 2^-122. Take the even neighbour. With more digits and
+// 10^-p, w or w + 1 is the middle if 5^p divides it, and the value lies above
+// or below. Any other middle around them would need more than 54 bits.
+.Njson_number_middle:
+    add x17, x6, #23
+    cmp x17, #46
+    b.hi .Njson_number_again
+    cbnz x7, .Njson_number_exact
+    tbnz x6, #63, .Njson_number_divide
+    b .Njson_number_again
+.Njson_number_exact:
+    eor x7, x7, #1
+    and x17, x16, #1
+    orr x17, x17, x7
+    add x16, x16, x17
+    add x0, x16, x13, lsl #52
+    ret
+.Njson_number_divide:
+    neg x6, x6
+    cmp x6, #15
+    b.hi .Njson_number_again
+    add x17, x9, x6, lsl #3
+    ldr x17, [x17, #672]
+    rbit x15, x17
+    clz x15, x15
+    lsr x17, x17, x15
+    lsr x11, x11, x5
+    udiv x15, x11, x17
+    msub x11, x15, x17, x11
+    cbz x11, .Njson_number_exact
+    // With a remainder of 5^p - 1 the middle is w + 1, and the value is below.
+    add x11, x11, #1
+    cmp x11, x17
+    b.ne .Njson_number_again
+    add x0, x16, x13, lsl #52
+    ret
+.Njson_number_again:
+    mov x1, x2
+.Njson_number_full:
+    b .Njson_portableNumber_body
 
 // fn portableNumberRows(s: string, start: u64, mut values: u64[]) -> Scanned
 // x0 = text, x1 = start, x2 = values with their length at [x2, #-8].

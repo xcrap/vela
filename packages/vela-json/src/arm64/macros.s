@@ -242,6 +242,63 @@
     .quad 0xe8d4a51000000000, 0x9184e72a00000000, 0xb5e620f480000000, 0xe35fa931a0000000
 .endm
 
+// Read an optional exponent at the offset x12 from `at`, of up to four
+// digits. 11 bytes have to be readable there. Return it in x14 and move x12
+// past it. Change x15 to x17.
+.macro njson_float_exponent at, other
+    // Read an exponent of 0 where none is written. x14 = eight bytes after
+    // the 'e', x16 = 8 for a sign, x17 = bytes of 'e' and sign.
+    add x16, \at, x12
+    ldrb w15, [x16]
+    ldur x14, [x16, #1]
+    orr w15, w15, #32
+    mov w17, #48
+    cmp w15, #101
+    csel x14, x14, x17, eq
+    cset x17, eq
+    and w15, w14, #0xff
+    sub w15, w15, #43
+    cmp w15, #0
+    ccmp w15, #2, #4, ne
+    cset x16, eq
+    add x12, x12, x17
+    add x12, x12, x16
+    lsl x16, x16, #3
+    lsr x14, x14, x16
+    // x16 = 8 * digits. One to four are accepted.
+    eor x14, x14, #0x3030303030303030
+    mov x16, #0x0606060606060606
+    add x16, x14, x16
+    orr x16, x16, x14
+    and x16, x16, #0xf0f0f0f0f0f0f0f0
+    rbit x16, x16
+    clz x16, x16
+    and x16, x16, #0x38
+    neg x15, x16
+    lsl x14, x14, x15
+    sub x15, x16, #8
+    cmp x15, #24
+    b.hi \other
+    // Without an 'e' the digit read was not in the text.
+    cmp x17, #0
+    lsr x16, x16, #3
+    csel x16, x16, xzr, ne
+    lsr x14, x14, #32
+    mov w15, #2561
+    mul w14, w14, w15
+    // Bytes 1 and 3 hold the first and the last two digits.
+    ubfx w15, w14, #8, #8
+    mov w17, #100
+    lsr w14, w14, #24
+    madd w14, w15, w17, w14
+    // The sign is the byte in front of the digits.
+    add x15, \at, x12
+    ldurb w15, [x15, #-1]
+    add x12, x12, x16
+    cmp w15, #45
+    cneg x14, x14, eq
+.endm
+
 // Read an unsigned JSON number at a cursor.
 //
 // at      = address of the first digit, after any sign. 40 bytes have to be
@@ -252,17 +309,20 @@
 // careful = label for a result close to the middle of two values.
 // other   = label for what this cannot decide: malformed numbers, more than
 //           19 significant or 30 written digits, more than four digits in
-//           the exponent, results below 2^-1022 or from 2^1023, and ties with
-//           a negative power of ten.
+//           the exponent, zero by underflow and infinity.
 //
 // The caller supplies the labels and this frame:
 //     njson_float_any at, table, scale8, scales, careful, other
 // finish:
-//     njson_float_any_finish other
+//     njson_float_any_finish edge
+// done:
 //     ...
 // careful:
 //     njson_float_any_careful scales, other
 //     b finish
+// edge:
+//     njson_float_any_edge other
+//     b done
 //
 // Result after the finish: d0 = correctly rounded magnitude, x12 = bytes
 // consumed. The byte after the number is not checked. Change x11 to x17, v0
@@ -320,57 +380,7 @@
     lsr x15, x15, #32
     madd x11, x11, \scale8, x14
     madd x11, x11, \scale8, x15
-    // Read an exponent of 0 where none is written. x14 = eight bytes after
-    // the 'e', x16 = 8 for a sign, x17 = bytes of 'e' and sign.
-    add x16, \at, x12
-    ldrb w15, [x16]
-    ldur x14, [x16, #1]
-    orr w15, w15, #32
-    mov w17, #48
-    cmp w15, #101
-    csel x14, x14, x17, eq
-    cset x17, eq
-    and w15, w14, #0xff
-    sub w15, w15, #43
-    cmp w15, #0
-    ccmp w15, #2, #4, ne
-    cset x16, eq
-    add x12, x12, x17
-    add x12, x12, x16
-    lsl x16, x16, #3
-    lsr x14, x14, x16
-    // x16 = 8 * digits. One to four are accepted.
-    eor x14, x14, #0x3030303030303030
-    mov x16, #0x0606060606060606
-    add x16, x14, x16
-    orr x16, x16, x14
-    and x16, x16, #0xf0f0f0f0f0f0f0f0
-    rbit x16, x16
-    clz x16, x16
-    and x16, x16, #0x38
-    neg x15, x16
-    lsl x14, x14, x15
-    sub x15, x16, #8
-    cmp x15, #24
-    b.hi \other
-    // Without an 'e' the digit read was not in the text.
-    cmp x17, #0
-    lsr x16, x16, #3
-    csel x16, x16, xzr, ne
-    lsr x14, x14, #32
-    mov w15, #2561
-    mul w14, w14, w15
-    // Bytes 1 and 3 hold the first and the last two digits.
-    ubfx w15, w14, #8, #8
-    mov w17, #100
-    lsr w14, w14, #24
-    madd w14, w15, w17, w14
-    // The sign is the byte in front of the digits.
-    add x15, \at, x12
-    ldurb w15, [x15, #-1]
-    add x12, x12, x16
-    cmp w15, #45
-    cneg x14, x14, eq
+    njson_float_exponent \at, \other
     sub x13, x14, x13
     // The coefficient is x11, the power of ten x13. Without a power d3 is
     // the result. Otherwise scale.
@@ -399,14 +409,12 @@
 // Round x15 and add the exponent. 1741651 / 2^19 is close enough to the
 // binary logarithm of ten for every power in the table. The result has one
 // more binary digit than both factors if it starts lower than the coefficient.
-// The last binade below infinity is left out, as rounding could leave it.
-.macro njson_float_any_finish other
+// edge = label for results below the smallest normal double and for the last
+// binade below infinity, as rounding could leave it.
+.macro njson_float_any_finish edge
     mov x17, x13
     sub x16, x11, #16
     cmp x15, x16
-    lsr x15, x15, #10
-    add x15, x15, #1
-    lsr x15, x15, #1
     mov w16, #0x9353
     movk w16, #0x1a, lsl #16
     add w13, w13, #848
@@ -415,25 +423,59 @@
     cinc w13, w13, lo
     sub w13, w13, w14
     sub w13, w13, #1732
+    lsr x14, x15, #10
+    add x14, x14, #1
+    lsr x14, x14, #1
     cmp w13, #2045
-    b.hs \other
-    add x15, x15, x13, lsl #52
+    b.hs \edge
+    add x14, x14, x13, lsl #52
     cmp x11, #0
-    csel x15, x15, xzr, ne
-    fmov d0, x15
+    csel x14, x14, xzr, ne
+    fmov d0, x14
     cmp x17, #0
     fcsel d0, d3, d0, eq
 .endm
 
-// Repeat the product with 128-bit factors. The exact value is less than four
-// units above the sum, 16 once it is normalized. Any dropped bit sets the
-// lowest one, so a sum right on the middle is exact as long as the power is,
-// from 10^0 to 10^31. That tie goes to the even neighbour. Give up if the
-// middle lies in the range otherwise. Change x11 to x17, v0 to v2.
-.macro njson_float_any_careful scales, other
-    fmov d0, x12
-    fmov d1, x13
-    fmov d2, x14
+// Continue from the edge label with x11 and x13 to x15 intact. w13 = exponent
+// field less one. In the last binade x14 is rounded already, and only infinity
+// is left out. Below zero w13 tells how many more places to drop, up to half of
+// the smallest double, and the field stays empty. A carry out of the largest
+// subnormal number gives the smallest normal one. The value lies less than 12
+// units above x15, so both ends have to round alike. It is no exact middle,
+// as that would take a power of five beyond 19 digits. Change x13 to x16, v0
+// and the flags.
+.macro njson_float_any_edge other
+    cbz x11, \other
+    cmp w13, #2045
+    b.gt \other
+    b.ne .Njson_any_below\@
+    add x15, x14, x13, lsl #52
+    lsr x16, x15, #52
+    cmp x16, #2047
+    b.eq \other
+    fmov d0, x15
+    b .Njson_any_rounded\@
+.Njson_any_below\@:
+    neg w14, w13
+    cmp w14, #53
+    b.hi \other
+    add w14, w14, #10
+    add x16, x15, #12
+    lsr x15, x15, x14
+    lsr x16, x16, x14
+    add x15, x15, #1
+    add x16, x16, #1
+    lsr x15, x15, #1
+    cmp x15, x16, lsr #1
+    b.ne \other
+    fmov d0, x15
+.Njson_any_rounded\@:
+.endm
+
+// x11 * 5^x13 in x16 and x15, up to a power of two, with all 64 bits of x11 in
+// use. The exact value is less than four units above it, and the top bit is
+// among the first three. x17 holds bits below it. Change x12 to x14.
+.macro njson_float_product scales
     add x15, x13, #352
     ubfiz x16, x15, #3, #4
     and x15, x15, #0x3f0
@@ -452,6 +494,19 @@
     cinc x16, x16, hs
     adds x15, x15, x13
     cinc x16, x16, hs
+.endm
+
+// Repeat the product with 128-bit factors. The exact value is less than four
+// units above the sum, 16 once it is normalized. Any dropped bit sets the
+// lowest one, so a sum right on the middle is exact as long as the power is,
+// from 10^0 to 10^31. That tie goes to the even neighbour. If the middle lies
+// in the range otherwise, give up except for small negative powers. Change x11
+// to x17, v0 to v2.
+.macro njson_float_any_careful scales, other
+    fmov d0, x12
+    fmov d1, x13
+    fmov d2, x14
+    njson_float_product \scales
     cmp x17, #0
     cset x12, ne
     orr x15, x15, x12
@@ -480,7 +535,20 @@
     lsr x15, x15, #4
     cmp x14, #0x400
     ccmp x15, #0, #0, eq
-    b.eq \other
+    b.ne .Njson_any_sure\@
+    // From 10^-27 to 10^-1 the product is cut off, but the value is that
+    // middle all the same. In whole numbers it compares the coefficient, below
+    // 2^64, or a power of two times it, with up to 54 bits times 5^27. Unless
+    // equal they differ by one, which is more than 2^-117 of the value. Less
+    // than 2^-122 is open here. Take the even neighbour.
+    add x14, x13, #27
+    cmp x14, #27
+    b.hs \other
+    orr x16, x16, #0x7ff
+    sub x16, x16, #0x400
+    ubfx x14, x16, #11, #1
+    add x16, x16, x14
+.Njson_any_sure\@:
     mov x15, x16
     fmov x12, d0
     fmov x14, d2
@@ -1136,11 +1204,12 @@
 
 // ==== Sparse tokens ====
 //
-// The masks of value.s, which reads the byte after a string, number or
-// literal itself. Such a byte gets no offset, so compact text needs far fewer
+// The masks of stream.s and value.s, which read the byte after a string,
+// number or literal themselves. Such a byte gets no offset, so compact text needs far fewer
 // of them. Each macro continues from njson_block_classify with its results
 // in x9 quotes, x10 spaces, x11 special bytes, x12 scalar bytes and
 // x13 string bytes, the last already corrected by the carry in x6.
+// njson_sparse_escapes sets x13 itself.
 // x6, x7 and x8 carry state from block to block: all ones inside a string,
 // 1 if the first byte is escaped, and the bytes that end a value.
 
@@ -1157,33 +1226,30 @@
     orn x10, x9, x10
 .endm
 
-// Needed if x11 & x13 or x7 is not zero, and harmless otherwise. Take
-// escaped quotes out of x9 and x13. Add the start of each escape and the
-// control bytes inside strings to x9. shift drops the lowest lanes of v0 to
-// v3, as the caller did with the masks. Change x11, x14 to x16, v0 to v3
-// and v17.
-.macro njson_sparse_escapes shift
-    cmeq v0.16b, v0.16b, v30.16b
-    cmeq v1.16b, v1.16b, v30.16b
-    cmeq v2.16b, v2.16b, v30.16b
-    cmeq v3.16b, v3.16b, v30.16b
-    sri v1.16b, v0.16b, #1
-    sri v3.16b, v2.16b, #1
-    sri v3.16b, v1.16b, #2
-    sri v3.16b, v3.16b, #4
-    shrn v3.8b, v3.8h, #4
-    fmov x14, d3                // backslashes
-    .ifnb \shift
-    lsr x14, x14, \shift
+// Correct x9 and set x13 for a block that may hold backslashes or whose first
+// byte is escaped (x7). Harmless for any other block. A subtraction carries
+// through each run of backslashes. Every other byte of a run starts an escape,
+// and so the byte after an odd run is escaped. Take escaped quotes out of x9
+// and add the starts of escapes and the control bytes inside strings. x5 holds
+// 0xaaaa... Collect in any, if given, whether there was a backslash or control
+// byte. Change x11, x14 to x16 and v17.
+//
+// The class table has one bit for backslashes and control bytes. Those that
+// are space are known, and the others count as backslashes here. No text with
+// one of them is valid, and it is the first thing that a walker finds wrong:
+// either it has an offset, or the walker reads it after the backslash or the
+// value in front of it. What it hides comes later. So a walker has to check
+// each byte that it takes for a backslash and the byte behind it.
+.macro njson_sparse_escapes any
+    bic x14, x11, x10           // backslashes, and control bytes but space
+    and x11, x11, x10           // control bytes that are space
+    .ifnb \any
+    orr \any, \any, x14
     .endif
-    // A subtraction carries through each run of backslashes. Every other
-    // byte of a run starts an escape.
-    bic x11, x11, x14           // control bytes
     bic x13, x14, x7
-    mov x15, #0xaaaaaaaaaaaaaaaa
-    orr x16, x15, x13, lsl #1
+    orr x16, x5, x13, lsl #1
     sub x16, x16, x13
-    eor x16, x16, x15
+    eor x16, x16, x5
     orr x15, x14, x7
     eor x15, x15, x16           // escaped bytes
     and x14, x14, x16           // starts of escapes

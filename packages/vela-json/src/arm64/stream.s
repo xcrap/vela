@@ -13,6 +13,14 @@
 // walker always reads that byte itself, so it is still checked, and compact
 // text needs far fewer offsets.
 //
+// Most blocks inside long strings have no token at all. After a window full of
+// them, the next one is first searched for quotes, backslashes and control
+// bytes, and only the blocks that hold one are classified.
+//
+// After a window with many \uXXXX, masks check most of those in the next one.
+// An escape that is proven valid has no offset unless it is the first of its
+// string, where the walker needs one to see that the string has escapes.
+//
 // The portable body handles everything unusual: corrupt state, columns too
 // small for one item, malformed input, a scalar document and the last bytes
 // of the text. The state words have the same meaning on both sides, so the
@@ -47,8 +55,10 @@
 //   8736  nonzero while the numbers of an array have exponents, 8744 place of
 //         the number after the last one that had one
 //   8752  the first argument as it came, 8760 nonzero for portableStreamBytes
+//   8768  nonzero while windows hold long stretches of plain text
+//   8784  offsets of the blocks behind the bitmaps of a filtered window
+//   8912  \uXXXX in the last windows, without surrogates
 //
-// hook user_9600_json_portableNumber .Njson_portableNumber
 // hook user_9600_json_portableStream .Njson_portableStream
 // hook user_9600_json_portableStreamBytes .Njson_portableStreamBytes
 
@@ -62,6 +72,21 @@
     njson_float_scale_table
 .Njson_stream_classes:
     njson_block_table
+// For byte >> 3 and byte & 15, as in njson_block_table. The sum has these
+// fields:
+//   bit 8  u, p, 0 and 5: rows 6 and 14, columns 0 and 5
+//   bit 6  hex digits: row 6 adds 2, rows 7, 8 and 12 and columns 1 to 6, 8
+//          and 9 add 1
+//   bit 4  d, D and control bytes: rows 0 to 3 add 2, rows 8 and 12 and
+//          column 4 add 1
+//   bit 2  hex digits from 8 on and q to v: rows 7, 8, 12 and 14, columns 1
+//          to 6, 8 and 9
+.Njson_stream_unicode_classes:
+    .byte 16, 16, 16, 16, 0, 0, 192, 34, 42, 0, 0, 0, 42, 0, 130, 0
+    .byte 128, 34, 34, 34, 42, 162, 34, 0, 34, 34, 0, 0, 0, 0, 0, 0
+// One bit for each of four blocks.
+.Njson_stream_filter_bits:
+    .byte 1, 2, 4, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 // 1 for the byte after a backslash in a two-byte escape, 2 for 'u'.
 .Njson_stream_escape_kinds:
     .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -329,35 +354,92 @@
     b .Njson_stream_\name\()_exact
 .endm
 
-// The bitmap of needed offsets for the block at x2, from its quotes x9,
-// spaces x10, scalar bytes x12 and string bytes x13. Carry x6 and x8.
-.macro stream_block_tokens
-    asr x6, x13, #63
-    bic x12, x12, x13           // bytes of numbers and literals
-    bic x14, x9, x13            // closing quotes
-    orr x14, x14, x12
-    extr x15, x14, x8, #63      // directly after a value
-    mov x8, x14
-    orr x10, x10, x13
-    orr x10, x10, x15
-    orn x10, x9, x10
-    add x2, x2, #64
-    str x10, [x3], #8
+// Write the offsets of the set bits of the next bitmap, always eight, and
+// count them in x7. x26 is the offset of its block and x6 holds 1 << 63.
+// stream_list_rest writes the others if there are more.
+.macro stream_list_bits
+    ldr x2, [x3], #8
+    fmov d0, x2
+    cnt v0.8b, v0.8b
+    addv b0, v0.8b
+    fmov w7, s0
+    rbit x2, x2
+.irpc pair, 0123
+    clz x9, x2
+    lsr x10, x6, x9
+    add w9, w9, w26
+    bic x2, x2, x10
+    clz x11, x2
+    lsr x12, x6, x11
+    add w11, w11, w26
+    bic x2, x2, x12
+    stp w9, w11, [x28, #8 * \pair]
+.endr
 .endm
 
-// Correct x9 and set x13 for a block that may hold backslashes or whose first
-// byte is escaped (x7). A subtraction carries through each run of
-// backslashes. Every other byte of a run starts an escape, and so the byte
-// after an odd run is escaped. Take escaped quotes out of x9 and add the
-// starts of escapes and the control bytes inside strings. Collect in x1
-// whether there were any. x5 holds 0xaaaa...
-//
-// The class table has one bit for backslashes and control bytes. Those that
-// are space are known, and the others count as backslashes here. No document
-// with one of them is valid, and it is the first thing that the walker finds
-// wrong: either it has an offset, or the walker reads it after the backslash
-// or the value in front of it. What it hides comes later.
-.macro stream_block_escapes
+.macro stream_list_rest
+    add x13, x28, #32
+1:  clz x9, x2
+    lsr x10, x6, x9
+    add w9, w9, w26
+    bic x2, x2, x10
+    clz x11, x2
+    lsr x12, x6, x11
+    add w11, w11, w26
+    bic x2, x2, x12
+    stp w9, w11, [x13], #8
+    cbnz x2, 1b
+.endm
+
+// Like njson_block_classify, from the bytes that it left in v0 to v3, with
+// the table .Njson_stream_unicode_classes in v20 and v21. The fields from
+// bit 8 down go to x15, x16, x17 and x19. Change v0 to v7 and v16 to v19.
+.macro stream_unicode_classify
+    ushr v4.16b, v0.16b, #3
+    ushr v5.16b, v1.16b, #3
+    ushr v6.16b, v2.16b, #3
+    ushr v7.16b, v3.16b, #3
+    and v16.16b, v0.16b, v26.16b
+    and v17.16b, v1.16b, v26.16b
+    and v18.16b, v2.16b, v26.16b
+    and v19.16b, v3.16b, v26.16b
+    tbl v4.16b, {v20.16b}, v4.16b
+    tbl v5.16b, {v20.16b}, v5.16b
+    tbl v6.16b, {v20.16b}, v6.16b
+    tbl v7.16b, {v20.16b}, v7.16b
+    tbl v16.16b, {v21.16b}, v16.16b
+    tbl v17.16b, {v21.16b}, v17.16b
+    tbl v18.16b, {v21.16b}, v18.16b
+    tbl v19.16b, {v21.16b}, v19.16b
+    uhadd v4.16b, v4.16b, v16.16b
+    uhadd v5.16b, v5.16b, v17.16b
+    uhadd v6.16b, v6.16b, v18.16b
+    uhadd v7.16b, v7.16b, v19.16b
+    ushr v4.16b, v4.16b, #1
+    ushr v6.16b, v6.16b, #1
+    bit v4.16b, v5.16b, v27.16b
+    bit v6.16b, v7.16b, v27.16b
+    ushr v5.16b, v4.16b, #2
+    shl v7.16b, v6.16b, #2
+    bit v5.16b, v6.16b, v28.16b
+    bit v4.16b, v7.16b, v28.16b
+    uzp1 v6.16b, v5.16b, v4.16b
+    uzp2 v7.16b, v5.16b, v4.16b
+    mov v16.16b, v7.16b
+    sri v16.16b, v6.16b, #4
+    sli v6.16b, v7.16b, #4
+    fmov x15, d16
+    mov x16, v16.d[1]
+    fmov x17, d6
+    mov x19, v6.d[1]
+.endm
+
+// Like njson_sparse_escapes, but leave out every \uXXXX that is known to be
+// valid: it lies in this block, has four digits and is neither a surrogate
+// nor zero. The first escape of a string stays, and all of them if any digit
+// is wrong. Count in v22 how many are left out. Change x11, x14 to x17, x19,
+// x20, x30, v0 to v7 and v16 to v19.
+.macro stream_unicode_escapes
     bic x14, x11, x10           // backslashes, and control bytes but space
     and x11, x11, x10           // control bytes that are space
     orr x1, x1, x14
@@ -367,22 +449,80 @@
     eor x16, x16, x5
     orr x15, x14, x7
     eor x15, x15, x16           // escaped bytes
-    and x14, x14, x16           // starts of escapes
+    and x14, x14, x16
     lsr x7, x14, #63
     bic x9, x9, x15
     fmov d17, x9
     pmull v17.1q, v17.1d, v29.1d
     fmov x13, d17
     eor x13, x13, x6
+    and x14, x14, x13           // starts of escapes in strings
+    stream_unicode_classify
+    and x20, x15, x19
+    and x20, x20, x14, lsl #1   // the u of each code
+    lsl x30, x20, #5
+    sub x30, x30, x20, lsl #1   // the places of its digits
+    bics xzr, x30, x16
+    lsr x30, x20, #1
+    csel x30, x30, xzr, eq      // its backslash, if all digits are right
+    // Control bytes that were taken for backslashes.
+    and x16, x14, x17
+    // Surrogates: a d and then a digit from 8 on.
+    and x17, x17, x20, lsl #1
+    and x17, x19, x17, lsl #1
+    orr x16, x16, x17, lsr #3
+    // Zero, and the few codes with only 0 and 5.
+    and x15, x15, x15, lsr #1
+    and x15, x15, x15, lsr #2
+    and x15, x20, x15, lsr #1
+    orr x16, x16, x15, lsr #1
+    // Those with a digit in the next block.
+    orr x16, x16, #0xf800000000000000
+    // The first escape or closing quote behind each opening quote, and the
+    // first of the block if that starts inside a string: taking away the
+    // opening quotes clears just these bits.
+    bic x15, x9, x13
+    orr x15, x15, x14
+    and x17, x9, x13
+    orr x17, x17, x6, lsr #63
+    sub x17, x15, x17
+    bic x17, x15, x17
+    orr x16, x16, x17
+    bic x30, x30, x16
+    fmov d0, x30
+    cnt v0.8b, v0.8b
+    add v22.8b, v22.8b, v0.8b
+    bic x14, x14, x30
+    and x11, x11, x13
     orr x14, x14, x11
-    and x14, x14, x13
     // These bits lie inside strings, where x9 has no closing quote.
     orr x9, x9, x14
 .endm
 
-// A portable function in its own right. The stream kernel calls its body.
-.Njson_portableNumber:
-    b .Njson_portableNumber_body
+// Set some byte of out to 255 if the 64 bytes at x2 hold a quote, a backslash
+// or a control byte, and all of them to 0 otherwise. Flipping bit 1 puts the
+// quote directly behind the control bytes and a space out of the way. Step
+// x2. Change v0 to v7.
+.macro stream_filter_block out
+    ldp q0, q1, [x2], #32
+    ldp q2, q3, [x2], #32
+    eor v4.16b, v0.16b, v20.16b
+    eor v5.16b, v1.16b, v20.16b
+    eor v6.16b, v2.16b, v20.16b
+    eor v7.16b, v3.16b, v20.16b
+    cmeq v0.16b, v0.16b, v22.16b
+    cmeq v1.16b, v1.16b, v22.16b
+    cmeq v2.16b, v2.16b, v22.16b
+    cmeq v3.16b, v3.16b, v22.16b
+    umin v4.16b, v4.16b, v5.16b
+    umin v6.16b, v6.16b, v7.16b
+    orr v0.16b, v0.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    umin v4.16b, v4.16b, v6.16b
+    orr v0.16b, v0.16b, v2.16b
+    cmhs v4.16b, v21.16b, v4.16b
+    orr \out\().16b, v0.16b, v4.16b
+.endm
 
 // The same reader for bytes, which the caller has checked to be UTF-8. A zero
 // byte is a control byte like any other. An array has its length in front of
@@ -484,7 +624,7 @@
     stp x25, x26, [sp, #64]
     stp x27, x28, [sp, #80]
     sub sp, sp, #8192
-    sub sp, sp, #576
+    sub sp, sp, #768
     mov x29, sp
     str q0, [x29, #8752]
     stp x0, x1, [x29]
@@ -522,6 +662,8 @@
     str x1, [x29, #8728]
     str xzr, [x29, #8736]
     str xzr, [x29, #8744]
+    str xzr, [x29, #8768]
+    str xzr, [x29, #8912]
     add x19, x29, #416
     sub x20, x19, #32
     stream_constants
@@ -963,8 +1105,13 @@
     cmp w15, #55
     b.eq 5f
     cmp w15, #54
-    b.ne 2b
-    // A high surrogate. Its low half is the next escape.
+    b.eq 8f
+    // Many of these in a window start the loop that checks them with masks.
+    ldr x11, [x29, #8912]
+    add x11, x11, #1
+    str x11, [x29, #8912]
+    b 2b
+8:  // A high surrogate. Its low half is the next escape.
     ldrh w14, [x13, #6]
     mov w15, #0x755c
     cmp w14, w15
@@ -1026,7 +1173,8 @@
     add x27, x27, :lo12:.Njson_stream_scales
     njson_float_any x26, x9, x8, x27, .Njson_stream_careful, .Njson_stream_decimal
 .Njson_stream_any:
-    njson_float_any_finish .Njson_stream_decimal
+    njson_float_any_finish .Njson_stream_edge
+.Njson_stream_decided:
     ldp x30, x16, [x29, #144]
     // A second exponent would come back here forever.
     ldrb w13, [x26, x12]
@@ -1037,6 +1185,9 @@
 .Njson_stream_careful:
     njson_float_any_careful x27, .Njson_stream_decimal
     b .Njson_stream_any
+.Njson_stream_edge:
+    njson_float_any_edge .Njson_stream_decimal
+    b .Njson_stream_decided
 
 // Everything else goes to the exact reader in the body. It wants a string,
 // so bytes leave for their own body in front of this number.
@@ -1049,7 +1200,7 @@
     stp x6, x7, [x29, #96]
     str x10, [x29, #112]
     add x1, x10, x16
-    bl .Njson_portableNumber_body
+    bl .Njson_portableNumber
     fmov d0, x0
     mov x12, x1
     mov x11, x0
@@ -1126,7 +1277,7 @@
     mov x3, x15
     mov x4, x16
     ldr q0, [x29, #8752]
-    add sp, sp, #576
+    add sp, sp, #768
     add sp, sp, #8192
     ldp x19, x20, [sp, #16]
     ldp x21, x22, [sp, #32]
@@ -1183,6 +1334,16 @@
     add x4, x3, x4, lsl #3
     ldp x6, x7, [x29, #40]
     ldr x8, [x29, #56]
+    // So does long plain text. Another loop passes over it faster.
+    ldr x1, [x29, #8768]
+    cbnz x1, .Njson_stream_filter
+.Njson_stream_ordinary:
+    // And so does text in which most characters are \uXXXX. With fewer than
+    // four to a block the masks cost about as much as they save.
+    ldr x1, [x29, #8912]
+    str xzr, [x29, #8912]
+    cmp x1, #128
+    b.hs .Njson_stream_classify_unicode
     // Text with escapes tends to come in stretches. Start with the loop that
     // the last window ended in.
     ldr x1, [x29, #8704]
@@ -1194,7 +1355,9 @@
     and x14, x11, x13
     orr x14, x14, x7
     cbnz x14, .Njson_stream_classify_escapes
-    stream_block_tokens
+    njson_sparse_tokens
+    add x2, x2, #64
+    str x10, [x3], #8
     cmp x3, x4
     b.ne .Njson_stream_classify
     b .Njson_stream_classified
@@ -1205,10 +1368,33 @@
     mov x1, #0
     mov x5, #0xaaaaaaaaaaaaaaaa
 1:  njson_block_classify x2, x9, x10, x11, x12
-    stream_block_escapes
-    stream_block_tokens
+    njson_sparse_escapes x1
+    njson_sparse_tokens
+    add x2, x2, #64
+    str x10, [x3], #8
     cmp x3, x4
     b.ne 1b
+    b .Njson_stream_classified
+// The same for text with many \uXXXX. All of it is local to a block: an
+// escape that may end in the next one keeps its offset.
+.p2align 4
+.Njson_stream_classify_unicode:
+    mov x1, #0
+    mov x5, #0xaaaaaaaaaaaaaaaa
+    adrp x15, .Njson_stream_unicode_classes
+    add x15, x15, :lo12:.Njson_stream_unicode_classes
+    ldp q20, q21, [x15]
+    movi v22.2d, #0
+1:  njson_block_classify x2, x9, x10, x11, x12
+    stream_unicode_escapes
+    njson_sparse_tokens
+    add x2, x2, #64
+    str x10, [x3], #8
+    cmp x3, x4
+    b.ne 1b
+    uaddlv h0, v22.8b
+    fmov w14, s0
+    str x14, [x29, #8912]
 .Njson_stream_classified:
     str x1, [x29, #8704]
     stp x6, x7, [x29, #40]
@@ -1220,23 +1406,7 @@
     mov x6, #0x8000000000000000
 .p2align 4
 .Njson_stream_list:
-    ldr x2, [x3], #8
-    fmov d0, x2
-    cnt v0.8b, v0.8b
-    addv b0, v0.8b
-    fmov w7, s0
-    rbit x2, x2
-.irpc pair, 0123
-    clz x9, x2
-    lsr x10, x6, x9
-    add w9, w9, w26
-    bic x2, x2, x10
-    clz x11, x2
-    lsr x12, x6, x11
-    add w11, w11, w26
-    bic x2, x2, x12
-    stp w9, w11, [x28, #8 * \pair]
-.endr
+    stream_list_bits
     cmp w7, #8
     b.hi .Njson_stream_list_more
 .Njson_stream_listed:
@@ -1244,6 +1414,10 @@
     add x26, x26, #64
     cmp x3, x4
     b.ne .Njson_stream_list
+    // Long strings are likely to go on behind the window.
+    ldr x14, [x29, #40]
+    cbnz x14, .Njson_stream_count
+.Njson_stream_window_end:
     add x19, x29, #416
     sub x20, x28, #32
     cmp x19, x20
@@ -1260,15 +1434,130 @@
     stream_constants
     ret
 .Njson_stream_list_more:
-    add x13, x28, #32
-1:  clz x9, x2
-    lsr x10, x6, x9
-    add w9, w9, w26
-    bic x2, x2, x10
-    clz x11, x2
-    lsr x12, x6, x11
-    add w11, w11, w26
-    bic x2, x2, x12
-    stp w9, w11, [x13], #8
-    cbnz x2, 1b
+    stream_list_rest
     b .Njson_stream_listed
+
+// Filter the next window if ten blocks or more of this one have no offset,
+// which is about where it starts to pay. Only the last window is shorter.
+.Njson_stream_count:
+    movi v0.2d, #0
+.irp at, 160, 192, 224, 256, 288, 320, 352, 384
+    ldp q1, q2, [x29, #\at]
+    cmeq v1.2d, v1.2d, #0
+    cmeq v2.2d, v2.2d, #0
+    add v0.2d, v0.2d, v1.2d
+    add v0.2d, v0.2d, v2.2d
+.endr
+    addp d0, v0.2d
+    fmov x14, d0
+    cmn x14, #10
+    cset x14, le
+    str x14, [x29, #8768]
+    b .Njson_stream_window_end
+
+// The same for a window with long strings. A block without quotes, backslashes
+// and control bytes that starts inside a string has no tokens, and no state
+// changes in it: x6 stays all ones and bit 63 of x8 zero. Only x7 ends there.
+// One loop flags the other blocks without a branch on the content, and the
+// next one classifies only those. So nothing has to predict where such a
+// stretch begins or ends, as a branch for each block would.
+//
+// x17 = one bit for each flagged block that is left, x30 = the first block,
+// x2 = the next block in the text, x20 = place for its offset.
+.p2align 4
+.Njson_stream_filter:
+    // The last window is a short one.
+    sub x14, x4, x3
+    cmp x14, #256
+    b.ne .Njson_stream_ordinary
+    movi v20.16b, #2
+    movi v21.16b, #32
+    movi v22.16b, #92
+    adrp x14, .Njson_stream_filter_bits
+    ldr q23, [x14, :lo12:.Njson_stream_filter_bits]
+    mov x30, x2
+    add x13, x2, #2048
+    mov w17, #0
+.Njson_stream_filter_group:
+    stream_filter_block v16
+    stream_filter_block v17
+    stream_filter_block v18
+    stream_filter_block v19
+    umaxp v16.16b, v16.16b, v17.16b
+    umaxp v18.16b, v18.16b, v19.16b
+    umaxp v16.16b, v16.16b, v18.16b
+    umaxp v16.16b, v16.16b, v16.16b
+    umaxp v16.8b, v16.8b, v16.8b    // a byte for each block
+    and v16.8b, v16.8b, v23.8b
+    addv b16, v16.8b
+    fmov w14, s16
+    extr w17, w14, w17, #4
+    cmp x2, x13
+    b.ne .Njson_stream_filter_group
+    mov x2, x30
+    add x20, x29, #8192
+    add x20, x20, #592
+    mov x1, #0
+    mov x5, #0xaaaaaaaaaaaaaaaa
+    cbz w17, .Njson_stream_filter_end
+.p2align 4
+.Njson_stream_filter_next:
+    rbit w13, w17
+    clz w13, w13
+    sub w14, w17, #1
+    and w15, w17, w14
+    add x13, x30, x13, lsl #6
+    // Blocks in between are skipped inside a string. Anywhere else, as in a
+    // long row of numbers, take the first of them instead.
+    cmp x13, x2
+    csinv x14, xzr, x6, eq
+    cbnz x14, .Njson_stream_filter_classify
+    csel x7, x7, xzr, eq
+    mov w17, w15
+    mov x2, x13
+.Njson_stream_filter_classify:
+    sub x14, x2, x0
+    str w14, [x20], #4
+    njson_block_classify x2, x9, x10, x11, x12
+    njson_sparse_escapes x1
+    njson_sparse_tokens
+    add x2, x2, #64
+    str x10, [x3], #8
+    cbnz w17, .Njson_stream_filter_next
+.Njson_stream_filter_end:
+    add x13, x30, #2048
+    cmp x13, x2
+    csinv x14, xzr, x6, eq
+    cbnz x14, .Njson_stream_filter_classify
+    csel x7, x7, xzr, eq
+    str x1, [x29, #8704]
+    stp x6, x7, [x29, #40]
+    str x8, [x29, #56]
+    sub x30, x13, x0
+    add x17, x29, #8192
+    add x17, x17, #592
+    mov x4, x3
+    add x3, x29, #160
+    sub x14, x4, x3
+    cmp x14, #176               // 22 bitmaps, 10 blocks without one
+    cset x14, ls
+    str x14, [x29, #8768]
+    mov x6, #0x8000000000000000
+    cmp x3, x4
+    b.eq .Njson_stream_filter_done
+.p2align 4
+.Njson_stream_filter_list:
+    ldr w26, [x17], #4
+    stream_list_bits
+    cmp w7, #8
+    b.hi .Njson_stream_filter_more
+.Njson_stream_filter_listed:
+    add x28, x28, x7, lsl #2
+    cmp x3, x4
+    b.ne .Njson_stream_filter_list
+.Njson_stream_filter_done:
+    mov x26, x30
+    b .Njson_stream_window_end
+.Njson_stream_filter_more:
+    stream_list_rest
+    b .Njson_stream_filter_listed

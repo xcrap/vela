@@ -5,6 +5,8 @@ start, depth and text, also with unrelated bytes around the value. The rules
 are those of stream_rules.py. The reader in differential.py, written from
 RFC 8259, decides which values are valid and so where they have to end.
 """
+import itertools
+import random
 import unittest
 
 from differential import Invalid, read
@@ -14,6 +16,9 @@ from stream_rules import TAIL, StreamRules, quoted
 SPACE = b" \t\n\r"
 # Bytes that would change the meaning of a value if the kernel let them.
 AFTER = (b"", b'"', b"\\", b",]}", b'\x00\xff"[{', b"]" * 70, b'"' * 129, b"x" * 700)
+# With this much text behind its start, the kernel first looks for an early end.
+# These brackets close every value as far as it can tell before it reads one.
+CLOSING = b"]}" * 128
 BEFORE = (b"", b"[", b'"\\', b"\\" * 63, b'{"a":"' + b"y" * 130)
 
 
@@ -47,6 +52,7 @@ class ValueRules(StreamRules):
             # A number can go on in the bytes after it, a container cannot.
             sure = end if value[:1] in (b"[", b"{") else None
             found.append((before + value + after, at, 0, sure and at + sure))
+            found.append((before + value + CLOSING, at, 0, sure and at + sure))
         self.scan(found)
 
     def test_depth_argument(self):
@@ -77,10 +83,93 @@ class ValueRules(StreamRules):
         """The reader of exponents must not take a number back twice."""
         self.rule([b"1e5e3", b"1.5e5e5", b"-1E1E1", b"0e0e0", b"7" * 40 + b"e1e1", b"true" + b"e1", b'"s"e1', b"[]e1", b"1e5 e3"], [b"1e5", b"7" * 40 + b"e1"])
 
+    def test_every_digit(self):
+        """Each digit beside each other one, before and after the point.
+
+        The constants of the number reader stay in registers while the kernel
+        lists more tokens. With a wrong one, zeros and other digits can differ."""
+        cases = []
+        for a, b in itertools.product(range(10), repeat=2):
+            numbers = [f"{a}.{b}{a}", f"-{a}.0{b}", f"{a}.{b}", f"1{a}{b}", f"-1{a}{b}.{b}{a}0{b}", f"{a}.{'0' * 20}{b}", f"1{a}e{b}{a}", f"{a}.{b}{a}E-0{b}"]
+            for value in numbers:
+                # Alone with more text behind it, and far into a long value.
+                for whole in (f"[{value}]", f'{{"k":{value}}}', "[" + f"{value}," * 40 + f"{value}]", '["' + "s" * 300 + f'",{value} , {value}]'):
+                    whole = whole.encode()
+                    cases += [(whole + b" " * 80, 0, 0, len(whole)), (whole + CLOSING, 0, 0, len(whole))]
+            for other in (".", "/", ":", ";", "-"):
+                cases.append((f'["{"s" * 300}",1{a}{other}{b}]'.encode() + b" " * 80, 0, 0, None if other == "." else 0))
+        self.scan(cases)
+
     def test_escape_above_ascii(self):
         """Lead bytes that look like a valid escape letter in their low bits."""
         self.rule(quoted(*(f"{pad}\\{c}z".encode() for c in "\u0722\u2014\u65e5\ue000\U00080000\U00100000éé" for pad in ("", "x" * 14))),
                   quoted("\u0722\u2014\u65e5\ue000\U00080000\U00100000".encode()))
+
+    def test_early_end(self):
+        """Every short sequence of tokens, and longer ones at random."""
+        tokens = (b"[", b"]", b"{", b"}", b",", b":", b'"k"', b"1", b"0", b"-", b".5", b"e1", b"null", b" ")
+        cases = [(opening + b"".join(body) + CLOSING, 0, 0, None) for opening in (b"[", b"{")
+                 for n in range(4) for body in itertools.product(tokens, repeat=n)]
+        cases += [(b'{"k":' + b"".join(body) + CLOSING, 0, 0, None) for body in itertools.product(tokens, repeat=3)]
+        choose = random.Random(8)
+
+        def value(depth):
+            kind = choose.randrange(8 if depth < 5 else 5)
+            if kind == 0:
+                return b'"' + choose.choice((b"", b"a", b"][", b"\xc3\xa9", b"\x7f", b"s" * 15, b"s" * 16, b"s" * 17, b"s" * 33)) + b'"'
+            if kind < 4:
+                number = str(choose.randrange(10 ** choose.randrange(1, 19))).encode()
+                return choose.choice((b"", b"-")) + number + choose.choice((b"", b"", b".0", b"." + number, b"e5", b".25E-3"))
+            if kind == 4:
+                return choose.choice((b"true", b"false", b"null"))
+            comma = choose.choice((b",", b",", b", ", b" ,"))
+            items = [value(depth + 1) for _ in range(choose.randrange(4))]
+            if kind < 7:
+                return b"[" + comma.join(items) + b"]"
+            return b"{" + comma.join(b'"%d"%s%s' % (i, choose.choice((b":", b": ", b" :")), item) for i, item in enumerate(items)) + b"}"
+
+        for _ in range(4000):
+            whole = value(0)
+            if whole[:1] not in (b"[", b"{"):
+                continue
+            cases.append((whole + CLOSING, 0, 0, len(whole)))
+            at = choose.randrange(1, len(whole))
+            other = bytes([choose.choice(b'[]{},:"\\-.0e \x00\x1f\x80\xff')])
+            cases += [(whole[:at] + change + CLOSING, 0, 0, None)
+                      for change in (other + whole[at:], other + whole[at + 1:], whole[at + 1:])]
+        self.scan(cases)
+
+    def test_early_end_limits(self):
+        """Lengths around each load, every byte, and the last text that may be read."""
+        cases = []
+        for n in range(90):
+            for value in (b'["' + b"s" * n + b'"]', b'{"' + b"k" * n + b'":"' + b"s" * n + b'"}', b"[" + b"7" * (n + 1) + b"]",
+                          b"[-0." + b"7" * (n + 1) + b"]", b"[" + b"7" * 9 + b"." + b"0" * (n + 1) + b"]", b"[" * (n + 1) + b"]" * (n + 1),
+                          b"[" + b"1," * n + b"{}]", b"[" * (n // 2) + b'{"' + b"k" * 40 + b'":-' + b"7" * 16 + b"." + b"7" * 15 + b"}" + b"]" * (n // 2)):
+                # The direct way is taken from 256 bytes on, here next to a guard page.
+                cases += [(value + CLOSING, 0, 0, len(value))]
+                cases += [(value + (CLOSING * 2)[:total - len(value)], 0, 0, len(value)) for total in (255, 256, 257) if total >= len(value)]
+            cases += [(b"[" + b"7" * n + other + CLOSING, 0, 0, 0) for other in (b".]", b"-]", b'"]', b"5.5.5]", b"/]", b"\xb1]")]
+        for byte in range(256):
+            for at in (0, 1, 7, 15, 16, 17, 31, 32):
+                text = bytearray(b"s" * 34)
+                text[at] = byte
+                for value in (b'["' + text + b'"]', b'{"' + text + b'":1}'):
+                    cases.append((value + CLOSING, 0, 0, None if byte in b'"\\' else 0 if byte < 32 else len(value)))
+                # Directly before something that may follow a string.
+                for value in (b'["' + text[:at + 1] + b"]", b'{"' + text[:at + 1] + b":1}"):
+                    cases.append((value + CLOSING, 0, 0, len(value) if byte == 34 else None))
+            for word in (b"true", b"false", b"null", b"-1.5"):
+                for at in range(len(word) + 1):
+                    cases.append((b"[" + word[:at] + bytes([byte]) + word[at + 1:] + b"]" + CLOSING, 0, 0, None))
+        # A bracket in a string looks like the end. The value goes on, up to a guard page.
+        for n in range(200):
+            for value in (b'["]"' + b',"s"' * n + b"]", b'{"}":0' + b',"s":1.5' * n + b"}", b'["]"' + b",7" * n + b"]"):
+                cases += [(value, 0, 0, len(value)), (value[:-1], 0, 0, 0)]
+        for depth in (1, 60, 100, 126, 127, 128):
+            for nested in range(1, 64):
+                cases.append((b"[" * nested + b"]" * nested + CLOSING, 0, depth, 2 * nested if depth + nested <= 128 else 0))
+        self.scan(cases)
 
     def test_start(self):
         text = b"[1,[2,3],{}] " * 8

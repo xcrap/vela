@@ -6,17 +6,28 @@ windows of any size. The documents are those of stream_rules.py and
 stream_test.py, whose own readers confirm each verdict, and texts with every
 kind of invalid UTF-8. For those, json.stream reads a copy with a control
 byte in place of the first bad one, and has to refuse it at the same place.
+
+The documents are read in parts, by at most four programs at a time. Each part
+has to report all of its documents and windows, and each test a known number.
 """
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, localcontext
 import math
+import os
 from pathlib import Path
+import platform
 import random
+import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[2] / "tools"))
+ROOT = HERE.parents[2]
+KERNELS = platform.system() == "Darwin" and platform.machine() == "arm64"
+sys.path.insert(0, str(ROOT / "tools"))
 from native_case import NativeCase
 import stream_rules
 import stream_test
@@ -174,6 +185,9 @@ fn main() {
 }
 """
 WIDTHS, CUTS, WHOLE = range(3)
+# How often PROGRAM reads a document of n bytes in windows, for each mode.
+WINDOWS = {WIDTHS: lambda n: 69, CUTS: lambda n: 2 * n, WHOLE: lambda n: 0}
+PROGRAMS = 4
 BAD = (b"\xff", b"\x80", b"\xbf", b"\xc0\x80", b"\xc1\xbf", b"\xc3", b"\xc3(", b"\xe0\x9f\xbf", b"\xe2\x82", b"\xe2(\xa1", b"\xe2\x82(", b"\xed\xa0\x80",
        b"\xed\xbf\xbf", b"\xf0\x8f\xbf\xbf", b"\xf0\x9f\x98", b"\xf0\x9f", b"\xf0(\x8c\xbc", b"\xf0\x9f(\xbc", b"\xf0\x9f\x98(", b"\xf4\x90\x80\x80", b"\xf5\x80\x80\x80", b"\0")
 GOOD = ("\u0080", "\u07ff", "\u0800", "\ud7ff", "\ue000", "\uffff", "\U00010000", "\U0010ffff")
@@ -217,28 +231,98 @@ def collected():
     return list(docs)
 
 
+def split(docs, mode):
+    """Yield parts of similar work, small enough to keep every program busy
+    until the end. Some targets read no file above 16 MiB."""
+    part, work = [], 0
+    for doc in docs:
+        cost = len(doc) * (WINDOWS[mode](len(doc)) + 4)
+        if part and (len(part) == 1000 or work + cost > 20_000_000):
+            yield part
+            part, work = [], 0
+        part.append(doc)
+        work += cost
+    if part:
+        yield part
+
+
 class StreamBytes(NativeCase):
+    @classmethod
+    def setUpClass(cls):
+        """Build the program, on Apple Silicon also from a tree without the
+        kernels. There the kernel leaves little to the Vela body, which reads
+        everything on other targets."""
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        base = Path(work.name)
+        source = base / "windows.vel"
+        source.write_text(PROGRAM)
+        roots = {"default": ROOT}
+        if KERNELS:
+            # The driver follows links to find its root, so copy its files.
+            twin = base / "twin"
+            (twin / "packages").mkdir(parents=True)
+            shutil.copy2(ROOT / "vela", twin)
+            for name, skip in (("tools", "__pycache__"), ("packages/vela", "tests"), ("packages/vela-json", "arm64")):
+                shutil.copytree(ROOT / name, twin / name, ignore=shutil.ignore_patterns(skip))
+            roots["portable"] = twin
+        with ThreadPoolExecutor(PROGRAMS) as pool:
+            cls.exes = dict(zip(roots, pool.map(cls.compile, roots, roots.values(), [source] * len(roots))))
+
+    @staticmethod
+    def compile(name, root, source):
+        exe = source.parent / name
+        subprocess.run([root / "vela", "build", source, "-o", exe], cwd=source.parent, check=True, capture_output=True,
+                       env=dict(os.environ, VELA_DRIVER="self-hosted") if KERNELS else None)
+        if KERNELS:
+            symbols = subprocess.check_output(["/usr/bin/nm", exe], text=True)
+            if (".Njson_portableStreamBytes" in symbols) != (name == "default"):
+                raise AssertionError("unexpected kernels in the " + name + " build")
+        return exe
+
+    def setUp(self):
+        super().setUp()
+        self.read = {name: [0, 0] for name in self.exes}
+
     def run_all(self, docs, mode):
-        """Return the words of each document after checking every way to read it."""
-        if not hasattr(self, "exe"):
-            self.exe = self.build(PROGRAM)
-        lines, runs = [], 0
-        for start in range(0, len(docs), 4000):
-            batch = docs[start:start + 4000]
-            path = self.base / "input"
-            path.write_bytes(b"".join(len(doc).to_bytes(4, "little") + bytes([mode]) + doc for doc in batch))
-            run = subprocess.run([self.exe, path], capture_output=True, text=True, timeout=300)
-            self.assertEqual((run.returncode, run.stderr), (0, ""), run.stdout[-300:])
-            output = run.stdout.splitlines()
-            problems = [(line, batch[int(line.split()[1])][:400]) for line in output if line.startswith("DIFF")]
-            self.assertFalse(problems, problems[:3])
-            part = [tuple(map(int, line[2:].split())) for line in output if line.startswith("=")]
-            self.assertEqual(len(part), len(batch))
-            lines += part
-            runs += int(output[-1].split()[1])
-        if mode != WHOLE:
-            self.assertGreater(runs, 2 * len(docs))
+        """Return the words of each document after checking every way to read
+        it, with the kernels and without."""
+        with ThreadPoolExecutor(PROGRAMS) as pool:
+            parts = {name: [pool.submit(self.run_part, name, at, part, mode) for at, part in enumerate(split(docs, mode))]
+                     for name in self.exes}
+            try:
+                lines = {name: [line for part in started for line in part.result()] for name, started in parts.items()}
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+        for name in self.exes:
+            # A part that is missing leaves documents without an answer.
+            self.assertEqual(len(lines[name]), len(docs), name)
+            self.assertEqual(lines[name], lines["default"])
+            self.read[name][0] += len(docs)
+            self.read[name][1] += sum(WINDOWS[mode](len(doc)) for doc in docs)
+        return lines["default"]
+
+    def run_part(self, name, at, docs, mode):
+        path = self.base / f"{name}-{at}"
+        path.write_bytes(b"".join(len(doc).to_bytes(4, "little") + bytes([mode]) + doc for doc in docs))
+        run = subprocess.run([self.exes[name], path], capture_output=True, text=True, timeout=120)
+        self.assertEqual((run.returncode, run.stderr), (0, ""), run.stdout[-300:])
+        output = run.stdout.splitlines()
+        problems = [(line, docs[int(line.split()[1])][:400]) for line in output if line.startswith("DIFF")]
+        self.assertFalse(problems, problems[:3])
+        lines = [tuple(map(int, line[2:].split())) for line in output if line.startswith("=")]
+        self.assertEqual(len(lines), len(docs))
+        self.assertEqual(output[-1], f"runs {sum(WINDOWS[mode](len(doc)) for doc in docs)} wrong 0")
         return lines
+
+    def finish(self, documents, windows):
+        """Every program has read at least this much in a test. On Apple
+        Silicon there are two."""
+        self.assertEqual(len(self.read), 1 + KERNELS)
+        for name, read in self.read.items():
+            self.assertGreaterEqual(read[0], documents, name)
+            self.assertGreaterEqual(read[1], windows, name)
 
     def refused(self, docs, mode):
         """Invalid text fails where a control byte in its place does."""
@@ -258,6 +342,7 @@ class StreamBytes(NativeCase):
         self.assertGreater(sum(line[0] == 1 for line in lines), 2000)
         self.assertGreater(sum(line[0] == 0 for line in lines), 20000)
         self.refused([doc for doc in docs if first_bad(doc) is not None], WIDTHS)
+        self.finish(41973, 2581842)
 
     def test_one_cut_at_every_offset(self):
         rng = random.Random(3)
@@ -274,6 +359,7 @@ class StreamBytes(NativeCase):
         lines = self.run_all(text, CUTS)
         self.assertEqual([line[0] for line in lines[:len(TEXTS)]], [1] * len(TEXTS))
         self.refused([doc for doc in docs if first_bad(doc) is not None], CUTS)
+        self.finish(1218, 112010)
 
     def test_invalid_text(self):
         docs, valid = [], []
@@ -286,6 +372,32 @@ class StreamBytes(NativeCase):
         self.refused(docs, WIDTHS)
         lines = self.run_all(valid, WIDTHS)
         self.assertTrue(any(line[0] == 1 for line in lines))
+        self.finish(13832, 550620)
+
+    def test_characters_behind_a_backslash(self):
+        """A character above ASCII is never an escape, whatever letter its
+        first byte resembles in the low bits. The euro sign begins like a b.
+        Windows end behind the backslash and inside the character."""
+        low = {0xe0: 0xa0, 0xf0: 0x90}
+        chars = [bytes([lead, low.get(lead, 0x80)]) + b"\x80" * ((lead >= 0xe0) + (lead >= 0xf0)) for lead in range(0xc2, 0xf5)]
+        chars.append("€".encode())
+        tail = b"," + stream_rules.TAIL + b"]"
+        odd = (b"\\", b"ab\\", b"\\\\\\", b"\\n\\", b"\\u", b"\\u00e", b"\\ud83d\\", b"\\ud83d\\ude0")
+        even = (b"\\\\", b"\\n", b"\\u00e9", b"\\ud83d\\ude00")
+        euro = [b"x" * pad + b"\\" + "€".encode() for pad in range(70)]
+        # The kernel reads only texts with a tail.
+        for strings, end, mode, result in (([run + char for char in chars for run in odd], b"]", CUTS, 0),
+                                           ([run + char for char in chars for run in odd], tail, WIDTHS, 0),
+                                           ([run + char for char in chars for run in even], b"]", CUTS, 1),
+                                           ([run + char for char in chars for run in even], tail, WIDTHS, 1),
+                                           (euro, tail, WIDTHS, 0), (euro[::9], tail, CUTS, 0)):
+            for head, close in ((b'["', b'z"'), (b'[{"', b'z":1}')):
+                docs = [head + text + close + end for text in strings]
+                for doc, line in zip(docs, self.run_all(docs, mode)):
+                    self.assertEqual(line[0], result, doc)
+                    if not result:
+                        self.assertEqual(line[1], len(head) - 1, doc)
+        self.finish(2652, 146572)
 
     def test_exact_numbers(self):
         """Halfway between two floats, and a little to both sides."""
@@ -298,31 +410,40 @@ class StreamBytes(NativeCase):
                 half = (Decimal(low) + Decimal(math.nextafter(low, math.inf))) / 2
                 step = Decimal(1).scaleb(half.as_tuple().exponent - 3)
                 numbers += [format(n, "f") for n in (half, half - step, half + step)]
+            # Subnormal numbers, the last binade and the others, cut after 16 to
+            # 59 digits.
+            for first, last in ((1, 1 << 52), (2046 << 52, (2047 << 52) - 1), (900 << 52, 1100 << 52)):
+                for _ in range(60):
+                    low = struct.unpack("<d", struct.pack("<Q", rng.randrange(first, last)))[0]
+                    half = (Decimal(low) + Decimal(math.nextafter(low, math.inf))) / 2
+                    numbers += [format(half, f".{places}e") for places in (15, 17, 18, 19, 25, 40, 58)]
         tail = b"," + stream_rules.TAIL + b"]"
         docs = [b"[" + number.encode() + tail for number in numbers]
         docs += [b'[{"k":' + number.encode() + b"}" + tail for number in numbers]
         lines = self.run_all(docs, WHOLE)
         self.assertEqual({line[0] for line in lines}, {1})
+        self.finish(4320, 0)
 
     def test_blocks(self):
-        """The Vela body reads blocks of 256 bytes, then 512 and so on."""
+        """The Vela body reads blocks of 4,096 bytes, then 8,192 and so on."""
         docs, bad = [], []
         tail = b"," + stream_rules.TAIL + b"]"
         for text in TEXTS[:3]:
-            for end in (256, 768):
+            for end in (256, 4096, 12288):
                 for at in range(len(text) + 1):
                     # A character may begin up to three bytes before the end.
                     head = b'["' + b"x" * (end - at - 4) + b'",'
                     docs += [head + text + tail, head + text + b"]", head + text[:at], head + b'{"k":' + text + b"}" + tail]
                     if at < len(text):
                         bad += [head + text[:at] + b"\xff" + text[at:] + tail, head + text[:at] + b"\0" + text[at:] + tail]
-        for size in (255, 256, 257, 300, 511, 512, 1000, 5000, 70000, 200000):
+        for size in (255, 256, 300, 1000, 4095, 4096, 4097, 5000, 8191, 8192, 70000, 200000):
             docs += [b'["' + body * (size // len(body)) + b'",1]' for body in (b"x", "é".encode(), "京".encode(), "🌊".encode(), b"\\n", b"\\ud83d\\ude00")]
             docs += [b"[" + b" " * size + b"1" * (size % 300) + b" " * size + b"]", b"[" + b"7" * size + b"]"]
             bad += [b'["' + b"x" * size + mark + b'"]' for mark in (b"\xe2\x82", b"\0")]
         text = [doc for doc in docs if first_bad(doc) is None]
         self.run_all(text, WHOLE)
         self.refused(bad + [doc for doc in docs if first_bad(doc) is not None], WHOLE)
+        self.finish(6426, 0)
 
     def test_state(self):
         """Refuse arrays that are too short and words that cannot be right."""

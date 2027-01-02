@@ -8,6 +8,7 @@ supplies the two programs and the reference reader that confirms each verdict.
 
 VALIDATION.md lists the rules with the names of these tests.
 """
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import sys
@@ -319,6 +320,155 @@ class StreamRules(unittest.TestCase):
         bad += [(16, columns) for columns in ((0, 16, 8), (1, 16, 8), (16, 0, 8), (16, 1, 8), (16, 16, 0), (0, 0, 0))]
         docs = (self.ARRAY, b"[" + TAIL + b"]", b"[]")
         self.run_all([(doc, *case, True) for doc in docs for case in [good]] + [(doc, *case, False) for doc in docs for case in bad])
+
+
+# ---- Where the kernel reads on. It classifies 2048 bytes at a time, counted
+# from its start, and asks for the next ones with eight tokens left. What it
+# still needs then has to survive. A register that does not often holds
+# something harmless, and the document only shows it if the wrong value fits.
+WINDOW = 2048
+ESCAPES, PAIR = rb'\n\t\"\\\/\b', rb"\ud83d\ude00"
+# Numbers of up to 20 digits, since each length uses other constants. No digit
+# is zero: one of the wrong values subtracts one from each.
+GOOD = [
+    b"1,22,3.5,-4.25,1.5,2.75,123456.25,4.5,123456789.125,6.5,7.25", b"1.5, 2.5, 3.5, 4123.5, 5.5, 6.5, 12345678912.5, 8.5",
+    b"1e5,2.5e3,1.5e-7,4E2,5e1,6.25e1,3,4,1e1,2.5,3.5",
+    b"12345678912345678912.25,1.5,2.5,0.1234567891234567891234567,2,3,1e-310,4,0.1234567891234567891234567,7.5,8123.5",
+    b"[1.5,2.5],[3.5,4123.5],[5.5,6.5],[123456789.5,8.5],[9.5,1.5]", b"[1.5,2.5,3],[3.5,4123.5,-6],[5.5,6.5,9],[7.5,123456789.5,1],[9.5,1.5,2]",
+    b"[[1.5, 2.5], [3.5, 4.5]], [[5.5, 6.5], [7.5, 8.5]]", b'[1.5,2.5],{"a":1},[3.5,4.5],[],[5.5,6.5]',
+    b'["' + PAIR * 4 + b'"],[1.5,2.5],["' + PAIR * 2 + b'\\n"],[3.5,4.5],[5.5,6.5]',
+    b'"a","bb","","ccc"', b'"a' + ESCAPES + b'b","' + ESCAPES * 2 + b'",1', b'"' + PAIR * 6 + b'","\\u0041' + PAIR * 3 + b'\\n\\u00e9"',
+    b'{"a' + ESCAPES + b'":"' + ESCAPES + b'","' + PAIR * 2 + b'":"' + PAIR * 2 + b'","' + PAIR * 2 + b'\\n":"\\n"}',
+    b'{"a":1,"bb":-2.5,"c":"x","d":{"e":{},"f":[]},"g":null}', b'{ "a" : 1 , "b" : [ 1 , "x" ] , "c" : { } }',
+    b"[],{},[ ],{ },[[]],[{}],[[[[[[]]]]]],[[[[[[1]]]]]]", b'{"a":{"a":{"a":{"a":{"a":{}}}}}},{"a":[{"a":[{"a":1}]}]}',
+    b'true,false,null,{"a":true,"b":null},[false,null]', b"1" + b" " * 70 + b",2" + b"\n" * 70 + b",[3" + b" " * 70 + b"]",
+]
+BAD = [b"1 2", b"[1}", b'{"a":1]', b'{"a" 1}', b'{"a\\n" 1}', b'"\\n\\q"', b'"\\n\\u12g4"', b'"\\ud83d\\n"', b'"a\x01"', b"01", b"1.", b'{"a":1,}', b"[1,]",
+       b"[1,2] 3", b'"\\n"0', b"1.5,2.5,,3.5", b"[1.5,2.5] [3.5,4.5]", b'{"a\\n"}', b"{1:2}"]
+# One container, or more than one word of the state can describe.
+AROUND = (b"[", b"]"), (b'[{"k":' * 35 + b"[", b"]" + b"}]" * 35)
+# Some of everything: full columns, long numbers and rows.
+MIX = b',1234.25,[1.5,123456789.5],{"a":"b"},{"a":"b"},{"a":"b"},12,123456789,[1.25,2.5],"s\\n"' * 4
+# Plenty of room, and columns that fill up soon after the refill.
+COLUMNS = (400, 400, 400), (4, 4, 2), (4, 4, 400)
+
+
+def before(kind, size):
+    """A few items in exactly size bytes, with a comma at the end."""
+    if kind < 3:  # plain text or many escapes, which have loops of their own
+        unit = (b"x", b"\\n", b"\\u0431")[kind]
+        return (b'"' + unit * ((size - 3) // len(unit))).ljust(size - 2, b"x") + b'",'
+    last = (b"", b"1," * 190, b"{}," * 190)[kind - 3]
+    return b" " * (size - 2 - len(last)) + b"1," + last
+
+
+def behind(kind, place, end, turn):
+    """What follows at this place of a text, up to its end."""
+    if kind == 0:
+        return MIX + end
+    if kind == 1:  # few tokens in several windows
+        return b',"' + b"z" * 2500 + b'"' + end
+    if kind == 2:  # eight tokens or fewer, and then none
+        return b",1" * (turn % 9) + end + b" " * 2500
+    if kind == 3:  # escapes at every other byte, and then numbers
+        return b',"' + b"x" * (turn % 2) + b"\\n" * 200 + b'"' + MIX + end
+    # A string up to the last block of the next window. Its spaces, as one bit
+    # for each byte, are the digit 1 eight times.
+    size = -place % WINDOW + WINDOW - 2 - turn % 64
+    return b',"' + (b" abc  de" * 600)[turn % 8:][:size] + b'"' + MIX + end
+
+
+def refills():
+    """Every kind of token at each place before the end of a window. Yield each
+    document with its columns and whether it is valid."""
+    ways = [(around, kind, last, room, window) for around in AROUND for kind in range(6) for last in range(5) for room in COLUMNS for window in (1, 2)]
+    turn = 0
+    for good, group in ((True, GOOD), (False, BAD)):
+        for text in group:
+            for at in range(len(text) + 24):
+                for _ in range(7):
+                    # 59 is prime to the number of ways, so each place gets others.
+                    (start, end), kind, last, room, window = ways[turn * 59 % len(ways)]
+                    head = start + before(kind, WINDOW * window - at - len(start)) + text
+                    yield head + behind(last, len(head), end, turn // 7), room, good
+                    turn += 1
+
+
+def resumed():
+    """Calls that start inside a container. Yield pairs of calls, each one as a
+    text, its state and the result. The first call of a pair leaves words in
+    the frame that the second one must not use."""
+    items = b",1234.25,[1.5,123456789.5],[2.5,12345.75],12345678,-4321.5" * 6
+    members = b',"k":1234.25,"l":{"a":123456789.5},"m\\n":"s\\n","n":[1.5,2.5]' * 6
+    plain = b"[" + items[1:] + b"]", [], 1
+    for size in (0, 50, 300, 2000, 2047, 2100, 4096, 4200, 7000):
+        for mark in (b"x", b"\\n", b" abc  de"):
+            text = mark * (size // len(mark))
+            for gap in (b"", b" "):
+                string, key = gap + b'"' + text + b'"', gap + b'"k' + text + b'":1'
+                for start, state in ((b"," + string, [0, 4, 1]), (string, [0, 0, 1]), (string, [0, 1, 1]), (b",1" + b" " * size, [0, 4, 1])):
+                    yield plain, (gap + start + items + b"]", state, 1)
+                for start, state in ((b"," + key, [0, 4, 1, 1]), (key, [0, 2, 1, 1]), (key, [0, 3, 1, 1]), (string, [0, 0, 1, 1])):
+                    yield plain, (gap + start + members + b"}", state, 1)
+                # Brackets and a row before byte 32, and few tokens behind them.
+                yield plain, (b"[[1],[2,3],[4,5]" + b" " * size + gap + items + b"]", [], 1)
+    # The first token of the newest container stands where the next call has a
+    # second key. Its window ends inside that key.
+    cut = b'"a' + b"\\n" * 120
+    for at in range(60, 90):
+        opened = (b"[" + b"1," * 24).ljust(at - 1) + b"[" + b"1," * 100 + b"1]]"
+        yield (opened, [], 1), (b'"k":' + b"1,".rjust(at - 4) + cut, [0, 3, 1, 1] + [0] * 10 + [1], 3)
+        yield plain, (b'[1,{"k":1},' + b" " * at + b"{" + cut, [0] * 14 + [1], 3)
+    # A comma far in front of a number, and then a row near the start.
+    for far in (100, 1000, 9000, 30000):
+        for near in (30, 40, 200):
+            yield ((b"[" + b"1," * 30 + b" " * far + b"2" + b',"x"' * 100 + b"]", [], 1),
+                   (b"[" + b" " * near + b"[1],[1.5,2.5],[3.5,4.5],[5.5,6.5]" + b",7" * 100 + b"]", [], 1))
+
+
+class StreamRefills(unittest.TestCase):
+    """Apart from the rules, since the tests of other readers inherit those."""
+    setUpClass = classmethod(StreamRules.setUpClass.__func__)
+
+    def compare(self, calls):
+        requests = (self.probe.request(name, doc, state + [0] * ((16, 17)[name != "stream"] - len(state)), *columns,
+                                       mode=mode, salt=salt, counts={1: 0, 2: 0, 3: 0})
+                    for name, doc, state, columns, _, mode, salt in calls)
+        problems = []
+        for (name, doc, state, columns, want, mode, salt), (kernel, _, reason) in zip(calls, self.probe.call(requests)):
+            if reason or kernel[:2] != ("returned", want):
+                problems.append(f"{name} {state} {columns} mode {mode} salt {salt}: {reason} {kernel[:2]}, expected {want}: {doc!r}")
+        return problems
+
+    def run_calls(self, calls):
+        """Compare both forms in parts that run at the same time. Each call is
+        an entry, a text, its state, the columns, the result, mode and salt."""
+        with ThreadPoolExecutor(4) as pool:
+            parts = pool.map(self.compare, [calls[at:at + 1000] for at in range(0, len(calls), 1000)])
+            problems = [problem for part in parts for problem in part]
+        self.assertFalse(problems, f"{len(problems)} problems, first ones:\n" + "\n".join(p[:1500] for p in problems[:3]))
+
+    def test_refills(self):
+        calls = []
+        for at, (doc, columns, good) in enumerate(refills()):
+            if at % 37 == 0:
+                self.assertEqual(valid(doc), good, doc)
+            # The columns and the two words of a view, behind and before a guard page.
+            salt = at // 2 % 2 * (31 << 20) | at % 2 << 40
+            calls += [(name, doc, [], columns, int(good), at % 3, salt) for name in ("stream", "portableStreamBytes")]
+        self.assertGreater(len(calls), 25000)
+        self.run_calls(calls)
+
+    def test_resumed_calls(self):
+        calls = []
+        for at, pair in enumerate(resumed()):
+            for name in ("stream", "portableStreamBytes"):
+                for mode in (0, 1):
+                    calls += [(name, doc, state, COLUMNS[at % 2], result, mode, mode << 40) for doc, state, result in pair]
+        # The address of this text reads as a comma and a 5 in the view.
+        text = b",1234.25,[1.5,2.5],12345678,-4321.5" * 9 + b"]"
+        calls += [("portableStreamBytes", text, [0, 4, 1], COLUMNS[0], 1, 3, 0x352c << 48 | end << 40) for end in (0, 1)]
+        self.run_calls(calls)
 
 
 if __name__ == "__main__":

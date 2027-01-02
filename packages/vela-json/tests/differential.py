@@ -207,9 +207,7 @@ fn x_mixed(doc: string, start: u64, count: u64, most: u64) -> string {
 }
 
 fn x_walk(doc: string, mut stats: u64[]) -> u64 {
-    data = scan.asBytes(doc)
-    if !data.ok { return 2 }
-    walk(doc, data.value, mut stats)
+    walk(doc, mut stats)
     return 1
 }
 """
