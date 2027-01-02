@@ -185,7 +185,7 @@ fn element(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector,
 fn turn(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
     facts.helper(mut p, prelude.turn())
     p[12] = 1
-    spelling.add(mut out, "vela_turn(" + text(budget.copies(words, nodes, kinds, info, n) * budget.each(words, nodes, kinds, info, n)) + ", left) && ")
+    spelling.add(mut out, "vela_turn(" + text(budget.price(words, nodes, kinds, info, n, budget.copies(words, nodes, kinds, info, n))) + ", left) && ")
 }
 
 // Finish the call that lets a range pay for all its steps. If that is too
@@ -193,7 +193,7 @@ fn turn(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p: u64
 fn share(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
     facts.helper(mut p, prelude.span())
     p[12] = 1
-    spelling.add(mut out, ", " + text(budget.each(words, nodes, kinds, info, n)) + ", left)")
+    spelling.add(mut out, ", " + text(budget.price(words, nodes, kinds, info, n, 1)) + ", left)")
 }
 
 // Start the condition of a loop that a trap has to end.

@@ -51,7 +51,7 @@ fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut i
     info[f] = 1
     if traps || facts.loops(nodes, root) { info[f] = 3 }
     if facts.pays(words, nodes, kinds, info, p, root) { info[f] = 19 }
-    info[f+1] = budget.work(words, nodes, kinds, info, root)
+    info[f+1] = budget.called(words, nodes, kinds, info, root)
     result = d[f+7]
     if result == 25 && !returnsRaw(words, nodes, kinds, info, mut p, root) {
         info[f] = info[f] | 8

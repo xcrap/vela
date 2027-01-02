@@ -118,14 +118,9 @@ The only way out is `t == 5`, so the compiler removes the loop and stores 5. `xc
 
 With a budget each loop has an end: it runs out. The compiler cannot remove that, because the thread then reports a fault and stores nothing. The original loop on the CPU decides what happens, which here means that it never ends. Where the compiler can prove that the budget will run out, it reports the fault at once.
 
-The budget also limits how long one thread can hold up the screen, because the device cannot interrupt it. These are the times of a full budget on an M4 Pro with 4,096 threads, which take as long as one. The first run came after a rest of the GPU, when its clock starts at 338 MHz and rises while the loop runs.
+The budget also limits how long one thread can hold up the screen, because the device cannot interrupt it. It is 160 milliseconds of one thread, for all its inner loops together. [budget.vel](budget.vel) adds up what each turn takes from the longest times in [weights.vel](weights.vel), which were measured on an M4 Pro at its full clock of 1578 MHz with 4,096 threads at once.
 
-| A budget spent on | At 1578 MHz | First run |
-| --- | --- | --- |
-| Additions | 17 to 21 ms | 39 ms |
-| Roots and quotients of `f32` | 40 to 46 ms | 54 ms |
-| Loads from 32 MB, each of which waits for the one before | 124 to 127 ms | 128 ms |
-| 64-bit divisions | 114 to 143 ms | 158 ms |
+Every load and store pays as one that jumps through a large array and misses all caches, and every division of 64 bits as the slowest that was found. So a loop over neighboring elements runs out of its budget long before that time. After a rest of the GPU, its clock starts at 338 MHz and rises while the loop runs, so the first loop can take longer.
 
 ## Sums over loop counters in 64 bits
 

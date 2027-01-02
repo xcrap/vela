@@ -17,11 +17,13 @@ import unittest
 
 import order_test
 from metal import environment, needs_device
+from plan_test import TIME
 
 ROOT = Path(__file__).resolve().parents[4]
 TOO_LONG = "reason=fault code=5 detail=an_iteration_ran_too_long"
-LEFT = re.search(r"fn whole\(\) -> u64 \{ return 1 << (\d+) \}", (Path(__file__).parent / "budget.vel").read_text())
-BUDGET = 1 << int(LEFT[1])
+BUDGET = int(re.search(r"fn budget\(\) -> u64 \{ return (\d+) \}", (Path(__file__).parent / "weights.vel").read_text())[1])
+# Turns of a few additions that take longer than the budget, and far less.
+LONG_TURNS, SHORT_TURNS = BUDGET // 40, BUDGET // 1000
 
 HELPERS = """fn halfway(x: u64) -> u64 {
     t = x
@@ -71,6 +73,61 @@ LONG = {
     "time steps": "t = last[i]\n for j in 0..a[i] + k { t = t * 3 + j }\n out[i] = t",
     "two calls": "out[i] = twice(a[i] + k / 2 + 9)",
 }
+
+def slowly(small, large, turns=1):
+    """What some turns pay together, from the sums of both columns of weights.vel."""
+    limit = TIME["small()"]
+    return turns * (small if turns * small <= limit else large)
+
+
+FUNCTIONS = """fn tripled(x: u64) -> u64 { return x * 3 }
+fn powers(x: u64) -> u64 {
+    t = x
+    for j in 0..9 { t = t * 3 }
+    return t
+}
+fn twice(x: u64) -> u64 { return powers(x) + powers(x) }
+"""
+
+
+def prices():
+    """What each loop has to pay for a turn, or for the four copies of a short one."""
+    far, turn = TIME["far()"], TIME["turn()"]
+    word, real = ([TIME[f"simple({t}, {large})"] for large in ("false", "true")] for t in (1, 25))
+    quotient = [TIME[f"division(25, 0, {large})"] for large in ("false", "true")]
+    narrow = [TIME[f"division(24, 0, {large})"] for large in ("false", "true")]
+    times = [TIME[f"product(1, {large})"] for large in ("false", "true")]
+    call = [TIME[f"call({large})"] for large in ("false", "true")]
+    # The test and the step of each loop.
+    frame = [turn + 2 * w for w in word]
+    divide = lambda count: "while n < k { " + "x = f32(3.0) / (x + f32(1.5))\n" * count + " n = n + 1 }"
+    divided = lambda count: [f + count * (q + r) for f, q, r in zip(frame, quotient, real)]
+    return {
+        "additions": ("while n < k { n = n + 1 }", slowly(*frame, 4)),
+        "one quotient": (divide(1), slowly(*divided(1), 4)),
+        "eight quotients": (divide(8), slowly(*divided(8))),
+        "forty quotients": (divide(40), slowly(*divided(40))),
+        "64-bit division": ("while n < k { n = n + 1 + k / (n + 1) }", slowly(*(f + 2 * w + TIME["division(1, 0, true)"] for f, w in zip(frame, word)))),
+        "64-bit shift": ("while n < k { n = n / 4 + 1 }", slowly(*(f + TIME["shift(1)"] for f in frame), 4)),
+        "32-bit division": ("while n < k { y = y / d\n n = n + 1 }", slowly(*(f + q for f, q in zip(frame, narrow)), 4)),
+        # A load always pays as one that misses every cache.
+        "load": ("while n < k { t = t + a[n]\n n = n + 1 }", slowly(*(f + w + far for f, w in zip(frame, word)), 4)),
+        "range": ("for j in 0..a[i] { t = t * 3 }", slowly(*(turn + m for m in times))),
+        "elements": ("for e in few { for j in 0..a[i] { t = t + e } }", None),
+        # Ranges too short to pay themselves are part of what the loop around them
+        # pays, also several in a row, nested ones and those in a function.
+        "short ranges": ("while n < k { for j in 0..9 { t = t * 3 }\n for j in 0..9 { t = t * 5 }\n n = n + 1 }",
+                         slowly(*(f + 2 * (turn + 9 * (turn + m)) for f, m in zip(frame, times)))),
+        "nested short ranges": ("while n < k { for j in 0..9 { for l in 0..9 { t = t * 3 } }\n n = n + 1 }",
+                                slowly(*(f + turn + 9 * (turn + turn + 9 * (turn + m)) for f, m in zip(frame, times)))),
+        "calls with a short range": ("while n < k { t = powers(t) + powers(n)\n n = n + 1 }",
+                                     slowly(*(f + w + 2 * (c + turn + 9 * (turn + m)) for f, w, c, m in zip(frame, word, call, times)))),
+        "call of a call": ("while n < k { t = twice(t)\n n = n + 1 }",
+                           slowly(*(f + c + w + 2 * (c + turn + 9 * (turn + m)) for f, w, c, m in zip(frame, word, call, times)))),
+        "call": ("while n < k { n = tripled(n) + 1 }", slowly(*(f + c + m for f, c, m in zip(frame, call, times)), 4)),
+    }
+
+
 PROGRAM = """fn number(s: string) -> u64 {{
     n = 0
     for c in s {{ n = n * 10 + c - '0' }}
@@ -135,6 +192,49 @@ class Budget(unittest.TestCase):
                 child.wait()
         return log.read_text()
 
+    def test_each_kind_of_operation_pays_its_time(self):
+        loops = prices()
+        functions = "".join(f"fn price{at}(a: u64[], few: u64[], k: u64, d: u32, mut out: u64[]) {{\n    for i in 0..out.len {{\n"
+                            f"        n = 0\n t = i\n x = f32(1.0)\n y = u32(i)\n {loop}\n out[i] = n + t + u64(f32Bits(x)) + u64(y)\n    }}\n}}\n"
+                            for at, (loop, _) in enumerate(loops.values()))
+        program = self.work / "prices.vel"
+        program.write_text(FUNCTIONS + functions + "fn main() {\n    a = array(9)\n    few = array(9)\n    out = array(9)\n"
+                           + "".join(f"    price{at}(a, few, 9, u32(9), mut out)\n" for at in range(len(loops))) + "}\n")
+        text = order_test.metal(self.assembly(program))
+        self.assertEqual({int(n) for n in re.findall(r"uint left = (\d+)u;", text)}, {BUDGET})
+        for at, (name, (_, want)) in enumerate(loops.items()):
+            kernel = re.search(rf"^// price{at}\n(.*?)^}}", text, re.M | re.S)[1]
+            paid = [int(n) for n in re.findall(r"vela_(?:turn\(|span\([^\n]*?, )(\d+), left\)", kernel)]
+            with self.subTest(name):
+                if want is not None:
+                    self.assertEqual(paid, [want])
+                    continue
+                # Entering the inner loop is part of a turn of the outer one,
+                # which also loads an element next to the one before and a limit.
+                turn, far = TIME["turn()"], TIME["far()"]
+                self.assertEqual(paid, [TIME["near(8, true)"] + 2 * turn + far, turn + TIME["simple(1, false)"]])
+
+    def test_ranges_that_pay_nothing_are_part_of_the_iteration(self):
+        """Outside of a paying loop, the bridge gets their time in fixed_ns and
+        adds the whole budget to it, so many of them cannot hide."""
+        step = 9 * (TIME["turn()"] + TIME["product(1, false)"])
+        found = []
+        for count, line in ((0, ""), (1, "for j in 0..9 { t = t * 3 }"), (40, "for j in 0..9 { t = t * 3 }"), (40, "t = powers(t)")):
+            program = self.work / "ranges.vel"
+            program.write_text(FUNCTIONS + "fn spare(k: u64, mut out: u64[]) {\n    for i in 0..out.len {\n        t = i\n        n = 0\n"
+                               + f"        {line}\n" * count + "        while n < k { n = n + 1 }\n        out[i] = t + n\n    }\n}\n"
+                               "fn main() {\n    out = array(9)\n    spare(9, mut out)\n}\n")
+            assembly = self.assembly(program)
+            flags, fixed = map(int, re.search(r"\.quad \d+, 1, (\d+)\n\s*\.quad (\d+), \d+\n", assembly.decode()).groups())
+            self.assertEqual(flags & 16, 0)
+            paid = re.findall(r"vela_(?:turn|span)\([^\n]*?\d+, left\)", order_test.metal(assembly).split("// spare\n")[1])
+            self.assertEqual(len(paid), 1)
+            found.append(fixed)
+        none, single, many, called = found
+        self.assertGreaterEqual(single - none, step)
+        self.assertGreaterEqual(many - none, 40 * step)
+        self.assertGreaterEqual(called - none, 40 * step)
+
     @needs_device()
     def test_loops_that_never_end(self):
         program = build(self.work / "endless", source(ENDLESS.values()), "--with-gpu")
@@ -154,7 +254,7 @@ class Budget(unittest.TestCase):
         flagged, plain = build(self.work / "long", text, "--with-gpu"), build(self.work / "plain", text)
         for i, name in enumerate(LONG):
             # Too long by far, and short enough whatever a turn costs here.
-            for turns, want in ((BUDGET // 2, TOO_LONG), (BUDGET // 64, " batch " if name == "time steps" else " dispatch ")):
+            for turns, want in ((LONG_TURNS, TOO_LONG), (SHORT_TURNS, " batch " if name == "time steps" else " dispatch ")):
                 with self.subTest(name, turns=turns):
                     got, trace = self.both(flagged, plain, i, turns)
                     self.assertIn(want, trace)
@@ -194,6 +294,9 @@ class Budget(unittest.TestCase):
 
     def assembly(self, program):
         outputs = [self.work / f"text.{end}" for end in ("flat", "out", "s", "report")]
+        # The tool does not write over a file.
+        for old in outputs:
+            old.unlink(missing_ok=True)
         tools = ROOT / ".build/darwin-arm64"
         outputs[0].write_bytes(subprocess.run([tools / "vela-bundle", "--hosted", ROOT, program], check=True, capture_output=True).stdout)
         subprocess.run([tools / "vela-gpu", *outputs], check=True, capture_output=True)
