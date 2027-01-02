@@ -7,5 +7,9 @@
   "sobel": {"about": "both Sobel gradients of a SIZE by SIZE plane of bytes", "sizes": [64, 128, 256, 512, 1024, 2048, 4095], "reps": 20},
   "convolve": {"about": "5 by 5 convolution with signed 64-bit sums over a SIZE by SIZE image", "sizes": [32, 64, 128, 256, 512, 1024, 2048], "reps": 12},
   "mandelbrot": {"about": "up to 256 binary32 iterations per pixel of a SIZE by SIZE image", "sizes": [16, 32, 64, 128, 256, 512, 1000], "large": [2048, 4095], "reps": 12},
+  "histogram": {"about": "count the levels of three colors in a mixed SIZE by SIZE image, 768 counters", "sizes": [64, 128, 256, 512, 1024, 2048, 4095], "reps": 20, "cpu_reference": {"rust": "histogramSplit"}},
+  "histogram:14": {"about": "the same counters for random pixels of 14 different values, which makes many threads meet", "sizes": [256, 1024, 4095], "reps": 20, "cpu_reference": {"rust": "histogramSplit:14"}},
+  "histogram:1": {"about": "the same counters for an image in one color", "sizes": [256, 1024, 4095], "reps": 20, "cpu_reference": {"rust": "histogramSplit:1"}},
+  "stretch": {"about": "count the levels, derive a contrast curve on the CPU and apply it to a SIZE by SIZE image", "sizes": [64, 128, 256, 512, 1024, 2048, 4095], "reps": 20, "cpu_reference": {"rust": "stretchSplit"}},
   "pipeline:24": {"about": "24 frames of adjust, blur, premultiply and over at SIZE by SIZE pixels, each needed on the CPU", "sizes": [256, 1024], "large": [2048], "reps": 3}
 }

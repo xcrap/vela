@@ -67,19 +67,23 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
 static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
-    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
-    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
-    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT },
-    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0 },
-    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN },
-    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END },
-    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0 },
-    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
-    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED },
+    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
+    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120 },
+    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
+    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0, 0, 120 },
+    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN, 0, 120 },
+    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END, 0, 120 },
+    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0, 0, 120 },
+    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0, 0, 120 },
+    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED, 0, 120 },
+    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE, 0, 120 },
+    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120 },
+    { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60 },
+    { "spin", "later", spin_roles, sizeof spin_roles, 1, 0, 90000000, 0 },
 };
-const uint64_t vela_gpu_kernel_count = 9;
+const uint64_t vela_gpu_kernel_count = 13;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -125,15 +129,17 @@ static uint32_t noise(void) {
     return seed;
 }
 
-static void run_scale(uint64_t n, uint64_t start, uint64_t work) {
+static void run_scaled(uint64_t kernel, uint64_t n, uint64_t start, uint64_t work) {
     uint32_t *in = array(n, 4), *out = array(n, 4), *want = array(n, 4);
     for (uint64_t i = 0; i < n; i++) { in[i] = noise(); out[i] = want[i] = 77; }
     for (uint64_t i = start; i < n; i++) want[i] = in[i] * 3 + (uint32_t)i;
-    if (!OFFER(SCALE, work, start, n, 3, ADDRESS(in), ADDRESS(out)))
+    if (!OFFER(kernel, work, start, n, 3, ADDRESS(in), ADDRESS(out)))
         for (uint64_t i = start; i < n; i++) out[i] = in[i] * 3 + (uint32_t)i;
     check("scale", n, out, want, n * 4);
     release(in, 4); release(out, 4); release(want, 4);
 }
+
+static void run_scale(uint64_t n, uint64_t start, uint64_t work) { run_scaled(SCALE, n, start, work); }
 
 static void run_fuse(uint64_t n) {
 #pragma clang fp contract(off)
@@ -160,7 +166,7 @@ static void run_trap(uint64_t n, uint64_t at, uint64_t code) {
 }
 
 // Views begin in the middle of an array, and only part of it is written.
-static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
+static void run_grid(uint64_t kernel, uint64_t work, uint64_t rows, uint64_t width, uint64_t skip) {
     uint64_t n = rows * width;
     uint8_t *in = array(n + skip, 1);
     uint32_t *out = array(n + skip, 4), *want = array(n + skip, 4);
@@ -169,7 +175,7 @@ static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
     bool cut = rows > 2 && width > 2;
     for (int pass = 0; pass < 2; pass++) {
         uint32_t *to = pass ? out : want;
-        if (pass && OFFER(PLANE, HUGE_WORK, cut, rows - cut, cut, width - cut, width,
+        if (pass && OFFER(kernel, work, cut, rows - cut, cut, width - cut, width,
                           ADDRESS(&views[1]) | tag, ADDRESS(&views[3]) | tag)) break;
         for (uint64_t y = cut; y < rows - cut; y++)
             for (uint64_t x = cut; x < width - cut; x++)
@@ -178,6 +184,8 @@ static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) {
     check("plane", n, out, want, (n + skip) * 4);
     release(in, 1); release(out, 4); release(want, 4);
 }
+
+static void run_plane(uint64_t rows, uint64_t width, uint64_t skip) { run_grid(PLANE, HUGE_WORK, rows, width, skip); }
 
 // Work that the estimate does not show, as in a loop without a known end.
 static void run_spin(uint64_t kernel, uint64_t n, uint64_t most, uint64_t work) {
@@ -319,6 +327,13 @@ int main(int argc, char **argv) {
         // The same loop and estimate, first without a promise and then with one.
         run_spin(SPIN, 200000, 100, value);
         run_spin(BOUNDED, 200000, 100, value);
+    } else if (!strcmp(what, "twice")) { run_spin(TWICE, 200000, 100, value);
+    } else if (!strcmp(what, "again")) {
+        // Both sides of each limit if a thread may start over. The last loop
+        // gains enough, because that compares the plain estimate.
+        static const uint64_t sides[][2] = { { 200000, 100000 }, { 300, 2080000 }, { 300, 2085000 },
+            { 101, 415000 }, { 101, 420000 }, { 201, 420000 } };
+        for (int i = 0; i < 6; i++) run_spin(TWICE, sides[i][0], 1, sides[i][0] * sides[i][1]);
     } else if (!strcmp(what, "threads")) {
         // The same work for the loop, shared by few or many threads.
         run_scale(1 << 20, 0, HUGE_WORK);
@@ -340,6 +355,26 @@ int main(int argc, char **argv) {
     } else if (!strcmp(what, "long")) {
         // Nothing is known about the kernel yet, except for its estimate.
         run_scale(value, 0, value * 30000000);
+    } else if (!strcmp(what, "crowd")) {
+        // Nothing vouches for the estimate of this kernel.
+        run_spin(SPIN, value, 1, value * 100);
+    } else if (!strcmp(what, "later")) {
+        // Its loop of unknown length starts after 90 ms of other work.
+        run_spin(LATER, value, 1, value * 100);
+    } else if (!strcmp(what, "masked")) {
+        // Every iteration might take 60 ms by its estimate, but none does.
+        for (int i = 0; i < 2; i++) run_spin(BOUNDED, value, 1, value * 500000);
+    } else if (!strcmp(what, "rows")) {
+        run_plane(102, 13002, 0);
+        run_grid(GRID, 1300000 * UINT64_C(1300000), 102, 13002, 0);
+    } else if (!strcmp(what, "harmless")) {
+        // So might the loops of this batch, although only one after the other.
+        uint32_t *a = array(300, 4), *b = array(300, 4);
+        uint64_t *c = array(300, 8), ok = OFFER(BEGIN, HUGE_WORK, 0, 2000, ADDRESS(a), ADDRESS(b), ADDRESS(c));
+        for (int i = 0; ok && i < 2000; i++) ok = OFFER(BOUNDED, 300 * UINT64_C(800000), 0, 300, 1, ADDRESS(a));
+        OFFER(END, 0, 0, ok);
+        release(a, 4); release(b, 4); release(c, 8);
+    } else if (!strcmp(what, "few")) { run_batch(1000, 4, 0, FINE);
     } else if (!strcmp(what, "holds")) {
         // Both sides of each limit, first as single loops and then in batches
         // of one step: iterations, operations for each, taken or not.
@@ -348,6 +383,10 @@ int main(int argc, char **argv) {
             { 300, 4160000, 1 }, { 299, 4170000, 0 } };
         run_scale(1 << 20, 0, HUGE_WORK);
         for (int i = 0; i < 6; i++) run_scale(sides[i][0], 0, sides[i][0] * sides[i][1]);
+        // This kernel needs 50 ms before its first operation and then half as
+        // long for each.
+        static const uint64_t late[][2] = { { 100, 830000 }, { 101, 840000 }, { 300, 7490000 }, { 299, 7510000 } };
+        for (int i = 0; i < 4; i++) run_scaled(BEGUN, late[i][0], 0, late[i][0] * late[i][1]);
         uint32_t *a = array(300, 4), *b = array(300, 4);
         uint64_t *c = array(300, 8);
         for (int i = 0; i < 6; i++) {

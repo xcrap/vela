@@ -323,6 +323,85 @@ fn testCard(mut out: u32[], width: u64, height: u64, seed: u32) {
     }
 }
 
+// Counts how often each level occurs in the colors of an image. Counters 0 to
+// 255 belong to red, the next 256 to green and the last to blue.
+fn histogram(pixels: u32[]) -> u32[] {
+    bins = u32s(768)
+    for p in pixels {
+        r = u64(p & u32(255))
+        g = u64((p >> 8) & u32(255)) + 256
+        b = u64((p >> 16) & u32(255)) + 512
+        bins[r] = bins[r] + u32(1)
+        bins[g] = bins[g] + u32(1)
+        bins[b] = bins[b] + u32(1)
+    }
+    return move bins
+}
+
+struct Levels {
+    low: u64
+    high: u64
+}
+
+// The darkest and the brightest level of one color, leaving out the 200th part
+// of the pixels at either end. Without pixels both are 255.
+fn levels(bins: u32[], color: u64) -> Levels {
+    first = color * 256
+    count = 0
+    for v in 0..256 { count = count + u64(bins[first + v]) }
+    skip = count / 200
+    low = 0
+    seen = u64(bins[first])
+    while low < 255 && seen <= skip {
+        low = low + 1
+        seen = seen + u64(bins[first + low])
+    }
+    high = 255
+    seen = u64(bins[first + 255])
+    while high > low && seen <= skip {
+        high = high - 1
+        seen = seen + u64(bins[first + high])
+    }
+    return Levels(low, high)
+}
+
+// A new level for each level of each color, so that the used range fills 0 to
+// 255. A color with a single level stays as it is.
+fn stretchCurve(bins: u32[]) -> u32[] {
+    curve = u32s(768)
+    for color in 0..3 {
+        used = levels(bins, color)
+        span = used.high - used.low
+        for v in 0..256 {
+            level = v
+            if span > 0 {
+                if v <= used.low {
+                    level = 0
+                } else if v >= used.high {
+                    level = 255
+                } else {
+                    level = ((v - used.low) * 255 + span / 2) / span
+                }
+            }
+            curve[color * 256 + v] = u32(level)
+        }
+    }
+    return move curve
+}
+
+// Replaces every color level by its entry in the curve and keeps alpha.
+fn recolor(pixels: u32[], curve: u32[], mut out: u32[]) {
+    if pixels.len != out.len { fail("pixel count mismatch") }
+    if curve.len != 768 { fail("a color curve needs 768 levels") }
+    for i in 0..pixels.len {
+        p = pixels[i]
+        r = curve[u64(p & u32(255))]
+        g = curve[u64((p >> 8) & u32(255)) + 256]
+        b = curve[u64((p >> 16) & u32(255)) + 512]
+        out[i] = r | (g << 8) | (b << 16) | (p & u32(opaque))
+    }
+}
+
 // An order-dependent checksum of every element. This loop stays on the CPU.
 fn checksum(pixels: u32[]) -> u64 {
     h = 14695981039346656037

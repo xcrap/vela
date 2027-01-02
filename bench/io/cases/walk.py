@@ -3,7 +3,9 @@
 compiler is the Blood 0.0.24 compiler, 2,315 files and 98 MB. Set
 VELA_SOURCE_TREE to use another tree. folder is the 10,000-file corpus of
 bench/homepage/full.py. Python computes every answer. Tools may print files in
-any order, so lines are sorted before comparison. Only vela and rust_* sort."""
+any order, so lines are sorted before comparison. Only vela and rust_* sort.
+bgrep and ripgrep get the flags that turn off ignore files and the search for NUL
+bytes in every file, because the other programs do neither."""
 import importlib.util
 import os
 from pathlib import Path
@@ -39,13 +41,8 @@ def build(ctx):
         partial.rename(folder)
     ctx.vela(PROGRAMS / "walk.vel", "walk")
     ctx.vela(PROGRAMS / "grep.vel", "grep")
-    if not ctx.only_vela:
-        target = ROOT / ".build/cargo"
-        ctx.run("cargo", "build", "--release", "--offline", "--locked", cwd=PROGRAMS / "grep_rust",
-                env=dict(ctx.env, CARGO_TARGET_DIR=str(target), RUSTFLAGS="-C target-cpu=native"))
-        shutil.copy2(target / "release/grep_rust", ctx.bin / "grep_rust")
-        ctx.run("rustc", "--edition=2021", "-C", "opt-level=3", "-C", "target-cpu=native", "-C", "panic=abort",
-                ROOT / "bench/homepage/cli.rs", "-o", ctx.bin / "cli_rust")
+    ctx.cargo(PROGRAMS / "grep_rust", "grep_rust", "grep_rust")
+    ctx.rust(ROOT / "bench/homepage/cli.rs", "cli_rust")
 
 
 def regular(root):
@@ -93,7 +90,7 @@ def cases(ctx):
                     "rust_readdir": [b / "grep_rust", "--files", root], "ripgrep_1": [*rg, "-j1", "--files", root],
                     "bsd_find": ["/usr/bin/find", root, "-type", "f"]}
         if bgrep:
-            commands["bgrep_files"] = [bgrep, "-j1", "--files", root]
+            commands["bgrep_files"] = [bgrep, "-j1", "-uu", "--files", root]
         found.append(Case("walk " + name, commands, same(listing), stdout_only=True,
                           native=("vela_files", "vela_walk", "rust_readdir", "bgrep_files")))
         for label, needle, counts in (("search", "pub fn", False), ("absent", "zzqqz", False), ("count", "NEEDLE_A", True)):
@@ -103,10 +100,10 @@ def cases(ctx):
             flag, mode = ("-c", "count") if counts else ("-n", "words")
             commands = {"vela": [b / "grep", flag, needle, root], "rust_memchr": [b / "grep_rust", flag, needle, root],
                         "rust_repository": [b / "cli_rust", mode, root, needle],
-                        "ripgrep_1": [*rg, "-j1", flag, "-F", needle, root], "ripgrep": [*rg, flag, "-F", needle, root],
+                        "ripgrep_1": [*rg, "-j1", "-a", flag, "-F", needle, root], "ripgrep": [*rg, "-a", flag, "-F", needle, root],
                         "bsd_grep": ["/usr/bin/grep", "-rF", flag, needle, root]}
             if bgrep:
-                commands["blood_bgrep_1"] = [bgrep, "-j1", flag, needle, root]
+                commands["blood_bgrep_1"] = [bgrep, "-j1", "-uu", "-a", flag, needle, root]
             expect = same(counted if counts else numbered)
             if counts:  # BSD grep also prints files without a match.
                 expect = (lambda check: lambda out: check(b"\n".join(x for x in out.split(b"\n") if not x.endswith(b":0"))))(expect)

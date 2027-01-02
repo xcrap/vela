@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 NEEDED = unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "requires Apple Silicon")
 LOWEST = -2**63
 # The budget of a thread, see budget.vel.
-WHOLE = 1 << int(re.search(r"fn whole\(\) -> u64 \{ return 1 << (\d+) \}", (HERE / "budget.vel").read_text())[1])
+WHOLE = int(re.search(r"fn budget\(\) -> u64 \{ return (\d+) \}", (HERE / "weights.vel").read_text())[1])
 TYPES = {"u64": ("ulong", 64, "w[i]", "k", "big[i] = {}"),
          "i64": ("long", 64, "i64(w[i])", "s", "big[i] = u64({})"),
          "u32": ("uint", 32, "a[i]", "q", "out[i] = {}")}

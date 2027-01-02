@@ -186,6 +186,15 @@ class Bridge(unittest.TestCase):
                 self.assertGreater(int(plain.get("pieces", 1)), 2)
                 self.assertEqual("pieces" not in bounded, whole)
 
+    def test_a_thread_that_may_start_over_counts_twice(self):
+        for work, whole in ((212_000_000, True), (213_000_000, False)):
+            self.run_case("twice", work, mode="require")
+            self.assertEqual("pieces" not in self.of("dispatch")[0], whole)
+        self.run_case("again")
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [200000, 300, 101, 201])
+        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")], [("cost", "long_iterations")])
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "2")
+
     def test_a_failure_in_a_later_piece_restores_everything(self):
         few = {"mode": "force", "program": "failing", "VELA_GPU_PIECE_NS": "1000"}
         self.run_case("late", **few)
@@ -228,9 +237,9 @@ class Bridge(unittest.TestCase):
     def test_how_long_an_iteration_may_take(self):
         # Up to 100 ms any loop may, and up to 500 ms one that gains ten times.
         self.run_case("holds")
-        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 100, 201, 300])
-        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")][:2],
-                         [("cost", "long_iterations"), ("cost", "long_iterations_in_a_batch")])
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 100, 201, 300, 100, 300])
+        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")][:3],
+                         [("cost", "long_iterations")] * 2 + [("cost", "long_iterations_in_a_batch")])
         self.assertEqual(len(self.of("batch")), 3)
 
     def test_long_iterations_run_in_waves(self):
@@ -242,6 +251,42 @@ class Bridge(unittest.TestCase):
         # limit is so low that no piece grows.
         self.run_case("long", 1 << 20, mode="require", program="failing", VELA_GPU_PIECE_NS="1")
         self.assertEqual(self.of("dispatch")[0]["pieces"], "256")
+
+    def test_a_loop_of_unknown_length_keeps_its_pieces_small(self):
+        # Each iteration might use up its budget. So no more than 12,288 run
+        # at once before a piece was measured, and then 126,976.
+        for n, pieces in ((12288, None), (12289, "2")):
+            self.run_case("crowd", n, mode="require")
+            self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
+        # What comes before the long loop is not part of that budget.
+        for n, pieces in ((8192, None), (8193, "2")):
+            self.run_case("later", n, mode="require")
+            self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
+        self.run_case("crowd", 1 << 22, mode="require")
+        # One second, as for known lengths, would make 170 pieces and more.
+        self.assertIn(int(self.of("dispatch")[0]["pieces"]), range(34, 120))
+        # Small loops of a batch do not share a command before one was measured.
+        self.run_case("few", mode="force", program="failing", VELA_GPU_FAIL="command:3")
+        self.one_fallback("command")
+
+    def test_iterations_that_turn_out_short_do_not_lift_the_limit(self):
+        # The next ones may take as long as the estimate says, here 60 ms. So
+        # no more than 65,536 run at once, in the first run and in the next.
+        self.run_case("masked", 1 << 22, mode="force")
+        self.assertEqual(len(self.of("dispatch")), 2)
+        for line in self.of("dispatch"):
+            self.assertGreaterEqual(int(line.get("pieces", 1)), 64)
+        # Nor does more than one second of them share the command of a batch.
+        self.run_case("harmless", mode="force")
+        self.assertEqual(len(self.of("batch")), 1)
+        self.run_case("harmless", mode="force", program="failing", VELA_GPU_FAIL="command:190")
+        self.one_fallback("command")
+
+    def test_long_rows_are_cut(self):
+        # One row of 13,000 columns could take too long. So the 100 rows are
+        # cut into pieces of 40 columns, with and without a known length.
+        self.run_case("rows", mode="require", program="failing", VELA_GPU_PIECE_NS="1")
+        self.assertEqual([f["pieces"] for f in self.of("dispatch")], ["325", "325"])
 
     def test_a_long_iteration_breaks_a_batch(self):
         self.run_case("heavy", 1000)

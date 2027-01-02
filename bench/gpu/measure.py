@@ -1,4 +1,5 @@
 """Run workers under the benchmark lock and keep every raw result."""
+import contextlib
 import fcntl
 import os
 from pathlib import Path
@@ -15,7 +16,16 @@ SEED = 27
 
 
 class Busy(RuntimeError):
-    """Another benchmark kept the lock for too long."""
+    """Another benchmark kept the lock for too long, or the time is over."""
+
+
+def moment(text, now=None):
+    """The next time at which a clock shows HH:MM, in seconds."""
+    now = time.time() if now is None else now
+    hour, minute = map(int, text.split(":"))
+    day = time.localtime(now)
+    found = [time.mktime((day.tm_year, day.tm_mon, day.tm_mday + more, hour, minute, 0, 0, 0, -1)) for more in (0, 1)]
+    return found[0] if found[0] > now else found[1]
 
 
 class Turn:
@@ -29,10 +39,14 @@ class Turn:
     The clock of the GPU falls back to its lowest state within 0.4 seconds
     after the last work. Every device program starts after a rest, so that
     its clock depends on its own work and not on the program before it.
+
+    Nothing starts after UNTIL, if it is set. Others may have been promised a
+    quiet machine from then on.
     """
 
     BUDGET = 20
     REST = 0.5
+    UNTIL = None
 
     def __init__(self, path=LOCK, timeout=1800, held=None, readings=None):
         self.path, self.timeout, self.held = path, timeout, held
@@ -49,14 +63,21 @@ class Turn:
             else:
                 result["mine"] = True
 
+    @classmethod
+    def left(cls):
+        return float("inf") if cls.UNTIL is None else cls.UNTIL - time.time()
+
     def __enter__(self):
+        if self.left() <= 0:
+            self.close()
+            raise Busy("the time for measurements is over")
         if self.lock:
             return self
         lock = open(self.path, "a")
         result = {"guard": threading.Lock(), "abandoned": False, "mine": False}
         waiter = threading.Thread(target=self.wait, args=(lock, result), daemon=True)
         waiter.start()
-        waiter.join(self.timeout)
+        waiter.join(min(self.timeout, self.left()))
         with result["guard"]:
             if not result["mine"]:
                 result["abandoned"] = True
@@ -87,8 +108,8 @@ class Agreement:
     def __init__(self):
         self.first = None
 
-    def run(self, program, workload, size, reps, readings=None):
-        result = launch(program, workload, size, reps, readings=readings)
+    def run(self, program, workload, size, reps, readings=None, timeout=300):
+        result = launch(program, workload, size, reps, timeout, readings)
         found = result["checksum"]
         if self.first is None:
             self.first = program.name, found
@@ -108,15 +129,22 @@ def order(programs, key, number):
     return found[::-1] if number % 2 else found
 
 
+# The longest time for one process under the lock. The slowest in the plan for
+# a free machine needs about 10 seconds.
+LONGEST = 60
+
+
 def timed(turn, agreement, program, workload, size, reps, **facts):
     """One process with the load average just before it and, for a device
     program, the clock of the GPU in every repetition."""
     if program.evidence:
         turn.rest()
-    facts = {"program": program.name, **facts, "load": os.getloadavg()[0]}
+    # The start in seconds since 1970. If something else used the machine, its
+    # time decides which rounds to drop, and not their values.
+    facts = {"program": program.name, **facts, "load": os.getloadavg()[0], "started": round(time.time(), 1)}
     if not program.evidence:
-        return {**facts, **agreement.run(program, workload, size, reps)}
-    result = agreement.run(program, workload, size, reps, turn.readings)
+        return {**facts, **agreement.run(program, workload, size, reps, timeout=LONGEST)}
+    result = agreement.run(program, workload, size, reps, turn.readings, LONGEST)
     turn.used = time.monotonic()
     return {**facts, **result}
 
@@ -131,13 +159,33 @@ def rounds(programs, workload, size, reps, numbers, agreement, turn):
     return runs
 
 
+@contextlib.contextmanager
+def device(program):
+    """Keep a program that may use the GPU out of the measurements of others.
+
+    Close an open turn first, since this waits for the lock like any other
+    benchmark.
+    """
+    if not program.evidence:
+        yield
+        return
+    turn = Turn(LOCK)
+    with turn:
+        try:
+            yield
+        finally:
+            turn.close()
+
+
 def prime(program):
     """Let the system inspect a new executable before its first timed launch.
 
-    An unknown workload has to fail before any work or dispatch.
+    An unknown workload has to fail. Some workers prepare their inputs on the
+    device before they notice.
     """
     try:
-        launch(program, "no-such-workload", 8, 1)
+        with device(program):
+            launch(program, "no-such-workload", 8, 1)
     except Rejected:
         return
     raise Rejected(f"{program.name} accepted an unknown workload")
@@ -203,13 +251,15 @@ def measure(programs, workload, size, plan, options, turn, work, wanted=None):
 
 
 def check(programs, workload, size, plan):
-    """Run every program once to compare checksums, without the lock."""
+    """Run every program once to compare checksums. Nothing is timed, so only
+    those that may use the GPU take the lock."""
     agreement = Agreement()
     programs, left = chosen(programs, plan.get("omit", {}).get(str(size), {}))
     runs = []
     try:
         for program in programs:
-            runs.append({"program": program.name, "round": 0, **agreement.run(program, workload, size, 1)})
+            with device(program):
+                runs.append({"program": program.name, "round": 0, **agreement.run(program, workload, size, 1)})
     except Rejected as error:
         return {"size": size, "rejected": str(error)}
     return {"size": size, "omitted": left, "complete": runs, "checksum": agreement.first[1]}

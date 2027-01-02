@@ -10,6 +10,7 @@ import budget
 import combine
 import facts
 import prelude
+import scatter
 import spelling
 import statements
 import tree
@@ -50,7 +51,7 @@ fn function(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], mut i
     info[f] = 1
     if traps || facts.loops(nodes, root) { info[f] = 3 }
     if facts.pays(words, nodes, kinds, info, p, root) { info[f] = 19 }
-    info[f+1] = budget.work(words, nodes, kinds, info, root)
+    info[f+1] = budget.called(words, nodes, kinds, info, root)
     result = d[f+7]
     if result == 25 && !returnsRaw(words, nodes, kinds, info, mut p, root) {
         info[f] = info[f] | 8
@@ -162,18 +163,17 @@ fn kernel(
     if plans[r+4] == 2 { spelling.add(mut out, margin + "uint2 at [[thread_position_in_grid]])\n{") }
     else { spelling.add(mut out, margin + "uint at [[thread_position_in_grid]])\n{") }
     // A kernel of a batch may find arrays that an earlier one left unfinished.
-    // Only if they decide how long its loops run could it then be busy for
-    // long, so only such a kernel looks for a fault first, and only if a batch
-    // uses it.
+    // If they decide how long its loops run, it looks for a fault first. So
+    // does a kernel with a budget, see below. Others are done soon anyway.
     //
-    // Keep this a plain read. In a kernel with little work, 16.8 million
-    // threads took 1.13 ms without a read, 1.20 ms with this one and 6.91 ms
-    // with an atomic one. The plain read is enough. The kernels of a batch run
-    // one after the other and see each other's stores, and the bridge clears
-    // the word before a batch and before a kernel that runs alone. A thread of
-    // the same kernel may set the word during the read. Either value is fine
-    // then, because after a fault the program discards all of it, and a fault
-    // missed here only wastes time.
+    // A plain read is enough. The kernels of a batch run one after the other
+    // and see each other's stores, and the bridge clears the word before a
+    // batch and before a kernel that runs alone. A thread of the same kernel
+    // may set the word during the read. Either value is fine then, because
+    // after a fault the program discards all of it, and a fault missed here
+    // only wastes time. The read takes no time that can be measured: kernels
+    // that store or copy one u32 in 16.8 million threads took 0.45 and 0.75 ms
+    // with and without it.
     inside = bodyOf(nodes, outer)
     steps = array(1)
     steered = facts.loops(nodes, inside) && facts.steered(nodes, links, b, inside, nodes[5*outer+1], mut steps)
@@ -259,5 +259,6 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
         if p[7] >> id & 1 == 1 { spelling.add(mut out, prelude.code(id)) }
     }
     combine.helpers(plans, mut out)
+    scatter.helpers(p[13], mut out)
     spelling.append(mut out, body)
 }

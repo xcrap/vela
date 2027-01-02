@@ -73,6 +73,10 @@ def parse(output, reps, evidence):
             kind = rest.partition(" ")[0]
             if kind == "summary":
                 summary = rest.partition(" ")[2]
+            # After a fault the CPU repeats what the device has begun. No time
+            # of such a program means anything, in any mode.
+            if kind == "fallback" and fields(line).get("reason") == "fault":
+                raise Rejected(f"a loop failed on the device and ran again on the CPU: {line}")
             # Input preparation may use the device too. Only work between
             # `begin` and `sample` belongs to a repetition.
             if current is None or kind not in ("dispatch", "batch", "fallback"):
@@ -136,7 +140,8 @@ def launch(program, workload, size, reps, timeout=300, readings=None):
     start = time.monotonic_ns()
     child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
-    guard = threading.Timer(timeout, child.kill)
+    late = threading.Event()
+    guard = threading.Timer(timeout, lambda: (late.set(), child.kill()))
     guard.start()
     try:
         with child.stdout:
@@ -152,6 +157,8 @@ def launch(program, workload, size, reps, timeout=300, readings=None):
         guard.cancel()
     clocks = readings.between(marks) if readings else []
     text = b"".join(lines).decode("utf-8", "replace")
+    if late.is_set():
+        raise Rejected(f"{program.name} took longer than {timeout} s")
     if child.returncode:
         tail = " / ".join(text.splitlines()[-3:])
         raise Rejected(f"{program.name} exited with {child.returncode}: {tail}")

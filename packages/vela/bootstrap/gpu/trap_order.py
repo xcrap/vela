@@ -30,8 +30,9 @@ SPENT = "if (left == 0) trap |= 16u;"
 FUNCTION = re.compile(r"^(kernel void|static \w+) (vela_k\d+|quick_k\d+|q?\d*f?_\w+)\(([^{]*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 DECLARED = re.compile(r"(const )?(ulong|long|uint|int|float|bool|uchar) \w+ = .*;")
 ASSIGNED = re.compile(r"\w+ (\|)?= .*;")
-# The value of a reduction goes into its slot, see combine.vel. That is a store.
-STORED = re.compile(r"v_\w+\[.*\] = .*;|vela_join_(add|or|xor|and|min|max)\(v_\w+ \+ \d+, (v_\w+|ulong\(v_\w+\))\);")
+# The value of a reduction goes into its slot, see combine.vel, and an update
+# to an element that threads may share, see scatter.vel. Both are stores.
+STORED = re.compile(r"v_\w+\[.*\] = .*;|vela_join_(add|or|xor|and|min|max)\(v_\w+ \+ \d+, (v_\w+|ulong\(v_\w+\))\);|vela_change_(add|or|xor|and)\(v_\w+, at\d+, value\d+\);")
 
 
 class Unknown(Exception):

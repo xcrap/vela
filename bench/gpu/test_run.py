@@ -19,6 +19,7 @@ from unittest import mock
 import build
 import clock
 import compare
+import first_change
 import first_run
 import measure
 import protocol
@@ -131,8 +132,9 @@ class Workers(unittest.TestCase):
         self.lock = str(self.tmp / "lock")
         self.log = self.tmp / "log"
         (self.tmp / "fake.py").write_text(FAKE)
-        # The workers use no GPU. Nothing has to rest and there is no clock.
-        for patch in (mock.patch.object(measure.Turn, "REST", 0),
+        # The workers use no GPU. Nothing has to rest, there is no clock, and no
+        # test may wait for the lock of the machine.
+        for patch in (mock.patch.object(measure.Turn, "REST", 0), mock.patch.object(measure, "LOCK", self.lock),
                       mock.patch.object(clock, "shared", lambda: Readings([]))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -199,7 +201,16 @@ class Protocol(unittest.TestCase):
 
     def test_false_evidence(self):
         fallback = "vela-gpu: fallback kernel=vela_k0 place=fill reason=fault code=4"
-        self.reject("fell back to the CPU: fault", ["begin", DISPATCH, fallback, "sample 200", "checksum 1"])
+        self.reject("ran again on the CPU: .*code=4", ["begin", DISPATCH, fallback, "sample 200", "checksum 1"])
+        # The default mode may choose the CPU, but not after a failed attempt.
+        # That also counts while the inputs are prepared.
+        long = "vela-gpu: fallback kernel=vela_k0 place=fill reason=fault code=5 detail=an_iteration_ran_too_long"
+        for lines in (["begin", long, "sample 200"], [long, "begin", DISPATCH, "sample 200"]):
+            self.reject("ran again on the CPU: .*detail=an_iteration_ran_too_long", [*lines, "checksum 1"], evidence="auto")
+        cost = "vela-gpu: fallback kernel=vela_k0 place=fill reason=cost code=0 detail=long_iterations"
+        found = parse("\n".join(["begin", cost, "sample 200", "checksum 1"]), 1, "auto")
+        self.assertEqual(found["samples"][0]["fallbacks"], ["cost"])
+        self.reject("fell back to the CPU: cost", ["begin", DISPATCH, cost, "sample 200", "checksum 1"])
         self.reject("without device time",
                     ["begin", DISPATCH.replace("gpu_ns=40", "gpu_ns=0"), "sample 200", "checksum 1"])
         self.reject("without a whole gpu_ns",
@@ -294,9 +305,9 @@ class Tables(Workers):
 
     def test_every_rival_has_a_ratio_and_a_verdict(self):
         text = report.render(self.report(*self.rows))
-        self.assertIn("| matrix/fill |    8 |          20 |  0.5 L |       0.5 L |", text)
-        self.assertIn("| matrix/fill |   32 |          20 |    3 W |       0.5 L | not run |", text)
-        self.assertIn("- rust-1 best in matrix/fill is by", text)
+        self.assertIn("| matrix/fill |    8 |          20 |  0.5 L |      0.5 L |", text)
+        self.assertIn("| matrix/fill |   32 |          20 |    3 W |      0.5 L | not run |", text)
+        self.assertIn("- rust-1 alt in matrix/fill is by", text)
         self.assertIn("- blood in matrix/fill at 32 was not run: takes an hour", text)
         self.assertIn(report.RULE, text)
         self.assertRegex(text, r"\| matrix/fill \|\s+never \|\s+16 \|\s+never \|\n")
@@ -489,7 +500,7 @@ class Revisions(Workers):
         super().setUp()
         self.kept = self.tmp / "kept"
         self.both = threading.Barrier(2, timeout=30)
-        for patch in (mock.patch.object(compare, "KEPT", self.kept), mock.patch.object(measure, "LOCK", self.lock),
+        for patch in (mock.patch.object(compare, "KEPT", self.kept),
                       mock.patch.object(compare, "compiler", lambda revision: (revision, revision)),
                       mock.patch.object(compare, "compile_worker", self.compile)):
             patch.start()
@@ -594,6 +605,63 @@ class FirstRuns(Workers):
         self.assertEqual(len(first_run.summary("deep 2000", found)), 4)
 
 
+class FirstChanges(Workers):
+    def runs(self, old, new, mhz=(400, 400)):
+        return [{"program": name, "round": n, "load": 2.0 + n, "samples": [
+                    {"loop_ns": ms * 1e6, "gpu_ns": ms * 9e5, "mhz": clock_, "pieces": pieces}]}
+                for n, pair in enumerate(zip(old, new))
+                for name, ms, clock_, pieces in (("old a", pair[0], mhz[0], 1), ("new b", pair[1], mhz[1], 7))]
+
+    def test_the_verdict_is_about_the_limit(self):
+        old = [20] * 10
+        for factor, verdict in ((1.0, "LESS"), (1.05, "LESS"), (1.15, "MORE"), (0.5, "LESS")):
+            with self.subTest(factor=factor):
+                self.assertEqual(first_change.judged(old, [20 * factor] * 10, 0.1)["verdict"], verdict)
+        # Seven of ten rounds over the limit could be chance.
+        found = first_change.judged(old, [24] * 7 + [20] * 3, 0.1)
+        self.assertEqual((found["verdict"], found["over"], found["rounds"]), ("UNDECIDED", 7, 10))
+
+    def test_summary(self):
+        found, lines = first_change.summary("card 8", self.runs([20] * 8, [30] * 8, (500, 400)), "old a", "new b", 0.1)
+        self.assertEqual((found["verdict"], lines[0]), ("MORE", "card 8: MORE than 10% longer"))
+        self.assertIn("elapsed 20 to 30 ms, 1.50 times as long, middle half of the rounds 1.50 to 1.50, over the limit "
+                      "in 8 of 8 (p = 0.0078)", lines[1])
+        self.assertEqual(lines[2], "  1 pieces before and 7 after, load average 2.0 to 9.0")
+        self.assertEqual(lines[3], "  clock 500 to 400 MHz, device time x clock 1.20 times as much")
+        runs = self.runs([20, 20] * 4, [24, 20] * 4)
+        del runs[0]["samples"][0]["mhz"]
+        _, lines = first_change.summary("card 8", runs, "old a", "new b", 0.1)
+        self.assertEqual(lines[0], "card 8: UNDECIDED")
+        self.assertIn("middle half of the rounds 1.00 to 1.20", lines[1])
+        self.assertIn("was not read", lines[3])
+
+    def test_an_interrupted_run_does_not_look_complete(self):
+        program = lambda side: self.fake(side, "device", 800, "vela-gpu")
+        for patch in (mock.patch.object(compare, "KEPT", self.tmp / "kept"),
+                      mock.patch.object(compare, "worker", lambda revision, worker, side, folder: program(side)),
+                      mock.patch.object(first_change, "CASES", [("image/first", "card", (8, 16))]),
+                      mock.patch.object(first_change, "summary", lambda *_: ({"verdict": "LESS"}, ["a case"])),
+                      mock.patch.object(build, "machine", lambda: {})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        def run_main(name, cases):
+            done = [[{"load": 1.0}]] * cases + [measure.Busy("the time is over")]
+            with mock.patch.object(first_change, "measured", side_effect=done), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = first_change.main(["a", "b", "--json", str(self.tmp / name)])
+            return code, sorted(p.name for p in self.tmp.glob("*.json"))
+        self.assertEqual(run_main("one.json", 1), (1, ["one.partial.json"]))
+        self.assertEqual(run_main("two.json", 2), (0, ["one.partial.json", "two.json"]))
+
+    def test_every_case_has_a_worker(self):
+        cases = first_change.CASES + list(first_change.ordinary())
+        self.assertEqual(len({(worker, name) for worker, name, _ in cases}), len(cases))
+        for worker, name, _ in cases:
+            domain, file = worker.split("/")
+            source = (Path(first_change.__file__).parent / domain / "vela" / f"{file}.vel").read_text()
+            self.assertIn('"' + name.split(":")[0], source, name)
+
+
 class Runs(Workers):
     def test_each_program_runs_once_per_round(self):
         row = self.measure([self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 10)])
@@ -601,7 +669,7 @@ class Runs(Workers):
             self.assertEqual({(r["round"], r["program"]) for r in row[kind]},
                              {(n, p) for n in range(6) for p in ("vela-gpu", "vela")})
             self.assertEqual([r["position"] for r in row[kind] if r["program"] == "vela"].count(0), 3)
-            self.assertTrue(all(len(r["samples"]) == reps and r["process_ns"] > 0 and "load" in r for r in row[kind]))
+            self.assertTrue(all(len(r["samples"]) == reps and r["process_ns"] > 0 and "load" in r and abs(time.time() - r["started"]) < 600 for r in row[kind]))
         self.assertEqual(report.verdicts(row, "warm", "vela-gpu")["versus"]["vela"]["verdict"], "loss")
         self.assertEqual(report.device_times(row["warm"]),
                          {"vela-gpu": {"median_ns": 40, "on_device": 12, "repetitions": 12}})
@@ -631,7 +699,7 @@ class Runs(Workers):
         self.assertRegex(self.measure([self.fake("vela"), self.fake("rust-1", "late")])["rejected"], "rust-1 12")
 
     def test_bad_evidence_rejects_the_size(self):
-        for fault, reason in (("silent", "no trace line"), ("fallback", "fell back"), ("zero", "without device time"),
+        for fault, reason in (("silent", "no trace line"), ("fallback", "ran again on the CPU"), ("zero", "without device time"),
                               ("foreign", "expected vela-gpu"), ("crash", "exited with 70")):
             with self.subTest(fault):
                 row = self.measure([self.fake("vela-gpu", fault, 100, "vela-gpu"), self.fake("vela")], rounds=1)
@@ -642,6 +710,20 @@ class Runs(Workers):
             fcntl.flock(other, fcntl.LOCK_EX)
             row = measure.check([self.fake("vela"), self.fake("blood")], "fill", 8, {})
         self.assertEqual((row["checksum"], [r["program"] for r in row["complete"]]), (11, ["vela", "blood"]))
+
+    def test_every_use_of_the_device_takes_the_lock(self):
+        program = self.fake("vela-gpu", "device", 800, "vela-gpu")
+        def launch(started, *_, **__):
+            self.assertIsNone(started.evidence, "started without the lock")
+            return {"checksum": 11, "samples": []}
+        for name, work in (("check", lambda: measure.check([self.fake("vela"), program], "fill", 8, {})),
+                           ("prime", lambda: measure.prime(program)),
+                           ("first run", lambda: first_run.measured([program], "fill", 8, 6, self.turn())),
+                           ("first change", lambda: first_change.measured([program], "fill", 8, 6, self.turn()))):
+            with self.subTest(name), mock.patch.object(measure, "launch", launch), \
+                    mock.patch.object(measure.Turn, "__enter__", side_effect=measure.Busy("waits")), \
+                    self.assertRaisesRegex(measure.Busy, "waits"):
+                work()
 
 
 class Commands(Workers):
@@ -657,7 +739,7 @@ class Commands(Workers):
         fakes = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 1)]
         built = {"missing": {"metal": "no source yet"}, "sha256": {"vela": "ab"}}
         self.build = mock.Mock(side_effect=lambda *_: dict(built))
-        for patch in (mock.patch.object(build, "HERE", self.tmp), mock.patch.object(measure, "LOCK", self.lock),
+        for patch in (mock.patch.object(build, "HERE", self.tmp),
                       mock.patch.object(build, "programs", lambda *_: fakes), mock.patch.object(build, "digest", lambda _: "ab"),
                       mock.patch.object(build, "build_domain", self.build)):
             patch.start()
@@ -695,6 +777,11 @@ class Commands(Workers):
                 covered.setdefault((size, kind), []).extend(range(first, first + count))
         self.assertEqual(covered, {(size, kind): list(range(6)) for size, kind in (
             (8, "complete"), (8, "warm"), (64, "complete"), (64, "warm"), (4096, "complete"))})
+        # A part that cannot end in time does not begin.
+        with mock.patch.object(measure.Turn, "left", lambda: 0):
+            code, out = self.run_main("--binaries", binaries, "--parts", plan, "--json", parts, "--until", "07:00")
+        self.assertEqual((code, list(parts.glob("*.json"))), (1, []))
+        self.assertIn("no time left for part 1. Repeat the command", out)
         self.run_main("--binaries", binaries, "--parts", plan, "--part", 1, "--json", parts)
         self.assertEqual([p.name for p in parts.glob("*.json")], ["part-01.json"])
         kept = (parts / "part-01.json").read_bytes()
@@ -774,6 +861,28 @@ class Locks(Workers):
         with turn:
             pass
         turn.close()
+
+    def test_nothing_starts_after_the_last_moment(self):
+        now = time.mktime((2027, 1, 1, 23, 50, 0, 0, 0, -1))
+        self.assertEqual([measure.moment(text, now) - now for text in ("23:55", "00:55", "23:50")], [300, 3900, 86400])
+        turn = measure.Turn(self.lock)
+        with mock.patch.object(measure.Turn, "UNTIL", time.time() + 60), turn:
+            pass
+        # Also in the middle of a series, and the lock is free afterwards.
+        with mock.patch.object(measure.Turn, "UNTIL", time.time() - 1), self.assertRaisesRegex(measure.Busy, "is over"):
+            with turn:
+                self.fail("entered")
+        with open(self.lock, "a") as other:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Waiting for the lock ends then too.
+            with mock.patch.object(measure.Turn, "UNTIL", time.time() + 0.2), self.assertRaises(measure.Busy):
+                with measure.Turn(self.lock):
+                    self.fail("entered")
+
+    def test_a_stuck_program_gives_the_lock_back(self):
+        with mock.patch.object(measure, "LONGEST", 0.3), mock.patch.dict(os.environ, {"FAKE_SLEEP": "20"}):
+            row = self.measure([self.fake("vela")], rounds=6)
+        self.assertIn("vela took longer than 0.3 s", row["rejected"])
 
     def test_a_turn_ends_after_its_budget(self):
         held = []

@@ -21,12 +21,17 @@
 //   access list holds it as an access to data.
 //
 // There are no globals, and no operation resizes an array.
+//
+// A string has the layout of u8[], with its length in the word before the
+// first byte. No statement can store into it, so a kernel reads its bytes as
+// a u8[] that nothing else changes.
 import forms
 import indices
 import program
 import reduce
 import tree
 import typing
+import updates
 
 fn readAccess() -> u64 { return 1 }
 fn writeAccess() -> u64 { return 2 }
@@ -54,6 +59,7 @@ fn argument(words: stringVector, b: u64[], mut c: u64[], g: u64, access: u64) ->
     at = indices.argumentStart() + 3 * c[7]
     c[at] = g
     c[at+1] = b[g+1] & 255
+    if c[at+1] == 5 { c[at+1] = 9 }
     c[at+2] = access
     c[7] = c[7] + 1
     return ""
@@ -71,16 +77,19 @@ fn access(
     return argument(words, b, mut c, g, mode)
 }
 
-// The array must come from outside the loop and have a device type.
+// The array or string must come from outside the loop and have a device type.
 fn usable(words: stringVector, d: u64[], b: u64[], c: u64[], g: u64, name: u64) -> string {
     if g == 0 { return "uses " + words[name] + ", which has no device form" }
     t = b[g+1]
-    if t != 8 && t != 9 && t != 26 && t != 27 {
+    if t != 5 && t != 8 && t != 9 && t != 26 && t != 27 {
         if t == 0 { return "uses " + nameOf(words, b, g) + ", whose type has no device form" }
         return "uses " + nameOf(words, b, g) + ", which is " + typing.typeName(t)
     }
     if c[0] == 0 { return "uses the array " + nameOf(words, b, g) }
-    if indices.inside(b, c, g) { return "creates the array " + nameOf(words, b, g) + " in each iteration" }
+    if indices.inside(b, c, g) {
+        if t == 5 { return "creates " + nameOf(words, b, g) + ", which is a string" }
+        return "creates the array " + nameOf(words, b, g) + " in each iteration"
+    }
     return ""
 }
 
@@ -263,12 +272,12 @@ fn operand(
 
 // A function can run on the device if it takes and returns scalars, touches
 // no array and only calls functions like itself. d[f+2] is one while the
-// question is open and two once the answer is yes.
+// question is open and two once the answer is yes. cost.vel uses the bits above.
 fn function(
     words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], f: u64
 ) -> string {
-    if d[f+2] == 1 { return "is recursive" }
-    if d[f+2] == 2 { return "" }
+    if d[f+2] & 3 == 1 { return "is recursive" }
+    if d[f+2] & 3 == 2 { return "" }
     if d[f+6] > 32 { return "has too many parameters" }
     for j in 0..d[f+6] {
         t = d[f+11+2*j]
@@ -317,6 +326,7 @@ fn statement(
         g = links[n]
         problem = usable(words, d, b, c, g, nodes[at+2])
         if problem != "" { return problem }
+        if b[g+1] == 5 { return "stores into " + nameOf(words, b, g) + ", which is a string" }
         problem = expression(words, mut d, nodes, mut kinds, links, b, mut c, first)
         if problem != "" { return problem }
         value = nodes[first*5+4]
@@ -423,6 +433,7 @@ fn assignment(
         loop = b[g+5]
         source = nodes[nodes[loop*5+3]*5+4]
         owner = links[source]
+        if b[owner+1] == 5 { return "stores into " + nameOf(words, b, owner) + ", which is a string" }
         if b[owner+1] != 9 || indices.top(words, nodes, kinds, links, b, c, value, 6) <= 255 {
             kinds[n] = kinds[n] | valueProved()
         }
@@ -459,9 +470,10 @@ fn choice(
 
 // Judge the stores once the whole body is known.
 fn stores(
-    h: indices.Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    h: indices.Helpers, words: stringVector, nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], mut c: u64[],
     mut guards: stringVector
 ) -> string {
+    updates.forget(nodes, mut kinds, c)
     written = 0
     owner = 0
     if indices.kindAt(nodes, c[3]) == tree.kindEach() {
@@ -483,30 +495,44 @@ fn stores(
             if c[entry+2] == writeAccess() && index == 0 { index = c[entry+1] }
         }
         if g == owner { continue }
-        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, 0, name, mut guards)
-        if problem != "" { return problem }
-        // Every access has to stay within a block that no other iteration
-        // touches. Measure it from the first store.
-        below = 0
-        above = 0
-        for i in 0..c[8] {
-            entry = indices.accessStart() + 3 * i
-            if c[entry] != g { continue }
-            if c[entry+1] == 0 { return "reads all of " + name + " while storing to it" }
-            apart = forms.distance(words, nodes, kinds, links, b, mut c, index, c[entry+1])
-            far = 1 << 32
-            if !apart.ok || (apart.value > far && 0 - apart.value > far) {
-                if c[entry+2] == writeAccess() {
-                    return "cannot prove that each iteration stores to its own elements of " + name
-                }
-                return "reads elements of " + name + " that other iterations may store"
-            }
-            if apart.value <= far && apart.value > above { above = apart.value }
-            if apart.value > far && 0 - apart.value > below { below = 0 - apart.value }
+        needed = stringVector()
+        problem = own(h, words, nodes, kinds, links, b, mut c, g, index, name, mut needed)
+        if problem == "" {
+            for i in 0..needed.len { indices.guard(mut guards, needed[i]) }
+            continue
         }
-        problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, below + above, name, mut guards)
+        problem = updates.shared(nodes, mut kinds, links, b, c, g, name, problem)
         if problem != "" { return problem }
+        if c[51] == 0 { c[51] = g }
     }
     if written == 0 && c[14] == 0 { return "stores nothing outside the loop" }
     return ""
+}
+
+// Every access has to stay within a block that no other iteration touches.
+// Measure it from the first store.
+fn own(
+    h: indices.Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    g: u64, index: u64, name: string, mut guards: stringVector
+) -> string {
+    problem = indices.distinct(h, words, nodes, kinds, links, b, mut c, index, 0, name, mut guards)
+    if problem != "" { return problem }
+    below = 0
+    above = 0
+    for i in 0..c[8] {
+        entry = indices.accessStart() + 3 * i
+        if c[entry] != g { continue }
+        if c[entry+1] == 0 { return "reads all of " + name + " while storing to it" }
+        apart = forms.distance(words, nodes, kinds, links, b, mut c, index, c[entry+1])
+        far = 1 << 32
+        if !apart.ok || (apart.value > far && 0 - apart.value > far) {
+            if c[entry+2] == writeAccess() {
+                return "cannot prove that each iteration stores to its own elements of " + name
+            }
+            return "reads elements of " + name + " that other iterations may store"
+        }
+        if apart.value <= far && apart.value > above { above = apart.value }
+        if apart.value > far && 0 - apart.value > below { below = 0 - apart.value }
+    }
+    return indices.distinct(h, words, nodes, kinds, links, b, mut c, index, below + above, name, mut guards)
 }

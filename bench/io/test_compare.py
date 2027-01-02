@@ -37,6 +37,7 @@ here = pathlib.Path(sys.argv[2])
 harness.HERE, harness.LOCK, compare.ROOT = here, str(here / "lock"), here
 harness.HERE.joinpath(".build").mkdir(exist_ok=True)
 harness.priority = lambda: {"nice": int(os.environ.get("TEST_NICE", 0))}
+harness.driver = lambda *_: {"setting": os.environ.get("TEST_DRIVER", "default"), "stage": "0", "help": "vela 1 · standalone compiler", "programs": {}}
 compare.OUT = here / "results"
 compare.SECTIONS = {"one": ("One", "tiny", lambda n: n < "case 4"), "two": ("Two", "tiny", lambda n: n >= "case 4")}
 compare.RIVALS = {"one": ("rust", "blood"), "two": ("rust", "blood")}
@@ -58,6 +59,9 @@ def row(ours, theirs, area="one", case="a", names=("vela", "rust"), turn=0, load
             "programs": {n: {"bytes": 1, "sha256": n} for n in names}, "inputs": {}}
 
 
+COMPILER = {"setting": "default", "stage": "0", "help": "vela 1 · standalone compiler", "programs": {"vela-core": {"bytes": 1, "sha256": "d0"}}}
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -66,8 +70,8 @@ class Base(unittest.TestCase):
 
     def write(self, first, second, **changes):
         """Raw files of two passes over one section, each a list of rows."""
-        top = {"schema": 6, "scale": "full", "rounds": 24, "rule": verdict.RULE, "section": "one",
-               "checkout": {"path": "VELA", "commit": "c0", "modified": [], "vela": "vela 1"},
+        top = {"schema": 7, "scale": "full", "rounds": 24, "rule": verdict.RULE, "section": "one",
+               "checkout": {"path": "VELA", "commit": "c0", "modified": [], "vela": "vela 1", "driver": COMPILER},
                "host": {"cores": 14, "fast_cores": 10, "cpu": "M", "macos": "1", "power": "AC", "priority": {"nice": 0}, "tools": {"rustc": "1"}}}
         for turn, rows in enumerate((first, second), 1):
             report = dict(json.loads(json.dumps(top)), complete=True, planned=[r["case"] for r in rows], failures=[], rows=rows, **{"pass": turn})
@@ -116,6 +120,8 @@ class Verdicts(Base):
         split = [entry("vela", "native", "win"), entry("vela", "native", "loss"),
                  entry("vela two", "native", "loss"), entry("vela two", "native", "win")]
         self.assertEqual(compare.swept(split, ["native"]), "0 of 1")
+        options = [entry("vela", "native", "loss"), *(entry(name, "native", "win") for name in sorted(compare.OPTIONS))]
+        self.assertEqual(compare.swept(options, ["native"]), "0 of 1")
         mixed = [entry("vela", "native", "win"), entry("vela", "tool", "tie"), entry("vela", "native", "undecided", "b")]
         self.assertEqual(compare.swept(mixed, ["native"]), "1 of 2")
         self.assertEqual(compare.swept(mixed, compare.KINDS), "0 of 2")
@@ -160,7 +166,7 @@ class Trust(Base):
         self.assertIn("pass 2 of one has 1 of 2 cases", self.problem([row(FAST, SLOW)], [row(FAST, SLOW)], complete=False, planned=["a", "b"]))
 
     def test_passes_from_different_commits_or_programs(self):
-        other = {"path": "VELA", "commit": "c1", "modified": [], "vela": "vela 1"}
+        other = {"path": "VELA", "commit": "c1", "modified": [], "vela": "vela 1", "driver": COMPILER}
         self.assertIn("checkout.commit", self.problem([row(FAST, SLOW)], [row(FAST, SLOW)], checkout=other))
         rebuilt = row(FAST, SLOW)
         rebuilt["programs"]["vela"] = {"bytes": 1, "sha256": "another"}
@@ -205,9 +211,9 @@ class Running(Base):
     def command(self, action, *rest):
         return [PY, "-B", "-c", DRIVER, str(Path(compare.__file__).parent), str(self.out), action, "--out", str(self.results), "--group", "2", *rest]
 
-    def run_it(self, action="dry", *rest, nice=0):
+    def run_it(self, action="dry", *rest, nice=0, driver="default"):
         done = subprocess.run(self.command(action, *rest), capture_output=True, text=True, timeout=120,
-                              env=dict(os.environ, TEST_NICE=str(nice)))
+                              env=dict(os.environ, TEST_NICE=str(nice), TEST_DRIVER=driver))
         return done.returncode, done.stdout + done.stderr
 
     def saved(self):
@@ -294,6 +300,12 @@ class Running(Base):
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual(len(self.saved()["pass-1", "one"]["rows"]), 4)
 
+    def test_refuses_another_compiler(self):
+        code, text = self.run_it(driver="legacy")
+        self.assertEqual(code, 3, text)
+        self.assertIn("does not use the standalone compiler", text)
+        self.assertEqual(self.saved(), {})
+
     def test_only_a_dry_run_goes_on_at_a_lowered_priority(self):
         code, text = self.run_it("run", nice=5)
         self.assertEqual(code, 3, text)
@@ -317,7 +329,10 @@ class Running(Base):
     def test_two_runs_do_not_share_a_folder(self):
         run = subprocess.Popen(self.command("dry"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
+            end = time.monotonic() + 60
             while not self.saved():
+                self.assertIsNone(run.poll())
+                self.assertLess(time.monotonic(), end)
                 time.sleep(.01)
             self.assertIn("another run", self.run_it()[1])
         finally:

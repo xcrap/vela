@@ -146,7 +146,7 @@ class Reader:
             self.take(",")
         self.functions.setdefault(self.name, []).append(Function(result, tuple(inputs)))
         self.expect("{")
-        if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_")):
+        if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_", "vela_change_")):
             depth = 1
             while depth:
                 depth += {"{": 1, "}": -1}.get(self.next(), 0)

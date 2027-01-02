@@ -1,10 +1,23 @@
 //! Print or count the matching lines or the matches of a pattern in a file,
 //! with the regex crate's byte API and the modes of regex_lines.vel. Reads
-//! 256 KiB at a time, which was as fast as 1 MiB or faster. Lines only ask for
-//! the earliest proof of a match.
+//! 256 KiB at a time but hands the crate at most 32 KiB, because some patterns
+//! take longer per byte the more text one search may see. bench/io/README.md
+//! has the numbers. Lines only ask for the earliest proof of a match.
 use regex::bytes::{Regex, RegexBuilder};
 use std::fs::File;
 use std::io::{Read, Write};
+
+const READ: usize = 256 << 10;
+const PIECE: usize = 32 << 10;
+
+/// The length of the whole lines in the first PIECE bytes, or of one longer line.
+fn whole_lines(data: &[u8]) -> usize {
+    if data.len() <= PIECE { return data.len() }
+    match memchr::memrchr(b'\n', &data[..PIECE]) {
+        Some(n) => n + 1,
+        None => memchr::memchr(b'\n', &data[PIECE..]).map_or(data.len(), |n| PIECE + n + 1),
+    }
+}
 
 fn block(re: &Regex, data: &[u8], mut out: Option<&mut Vec<u8>>) -> usize {
     let (mut at, mut count) = (0, 0);
@@ -37,7 +50,7 @@ fn main() {
     let mode = args.get(3).map_or("", |a| a.as_str());
     let re = RegexBuilder::new(&args[2]).unicode(false).multi_line(true).build().unwrap();
     let mut file = File::open(&args[1]).unwrap();
-    let mut data = vec![0; 262_144];
+    let mut data = vec![0; READ];
     let mut out = Vec::with_capacity(1 << 17);
     let (mut held, mut total) = (0, 0);
     loop {
@@ -45,13 +58,17 @@ fn main() {
         let n = file.read(&mut data[held..]).unwrap();
         let used = held + n;
         let cut = if n == 0 { used } else { memchr::memrchr(b'\n', &data[held..used]).map_or(0, |i| held + i + 1) };
-        let text = &data[..cut];
-        total += match mode {
-            "count" => block(&re, text, None),
-            "total" => re.find_iter(text).count(),
-            "matches" => re.find_iter(text).map(|m| put(&mut out, m.as_bytes())).count(),
-            _ => block(&re, text, Some(&mut out)),
-        };
+        let mut rest = &data[..cut];
+        while !rest.is_empty() {
+            let (text, later) = rest.split_at(whole_lines(rest));
+            total += match mode {
+                "count" => block(&re, text, None),
+                "total" => re.find_iter(text).count(),
+                "matches" => re.find_iter(text).map(|m| put(&mut out, m.as_bytes())).count(),
+                _ => block(&re, text, Some(&mut out)),
+            };
+            rest = later;
+        }
         if n == 0 { break }
         data.copy_within(cut..used, 0);
         held = used - cut;

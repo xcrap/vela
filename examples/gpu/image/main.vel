@@ -4,15 +4,8 @@
 //   ./vela run examples/gpu/image/main.vel -- 1280 720 card.ppm
 //
 // Width and height default to 640 and 480. The file name is optional.
-import scan
+import picture
 import pixels
-
-fn side(value: string, usual: u64) -> u64 {
-    if value == "" { return usual }
-    n = scan.integer(value, 0)
-    if n.end != value.len || n.value < 0 { fail("usage: main.vel [WIDTH HEIGHT [OUTPUT.ppm]]") }
-    return u64(n.value)
-}
 
 fn report(name: string, image: u32[]) {
     print(name + " " + text(pixels.checksum(image)))
@@ -29,26 +22,10 @@ fn sharpen() -> u64[] {
     return move weights
 }
 
-fn savePpm(path: string, image: u32[], width: u64, height: u64) -> Result {
-    header = "P6\n" + text(width) + " " + text(height) + "\n255\n"
-    data = heap(header.len + image.len * 3)
-    for i in 0..header.len { data[i] = header[i] }
-    for i in 0..image.len {
-        p = u64(image[i])
-        at = header.len + i * 3
-        data[at] = p & 255
-        data[at + 1] = (p >> 8) & 255
-        data[at + 2] = (p >> 16) & 255
-    }
-    return writeBlob(path, freeze(data))
-}
-
 fn main() {
-    width = side(arg(1), 640)
-    height = side(arg(2), 480)
-    if width > 16777215 || height > 16777215 || width * height > 16777215 {
-        fail("an image holds at most 16777215 pixels")
-    }
+    width = picture.side(arg(1), 640)
+    height = picture.side(arg(2), 480)
+    picture.checkPixels(width, height)
     count = width * height
 
     card = u32s(count)
@@ -93,7 +70,7 @@ fn main() {
     report("over", second)
 
     if arg(3) != "" {
-        savePpm(arg(3), second, width, height)?
+        picture.savePpm(arg(3), second, width, height)?
         print("wrote " + arg(3))
     }
 }

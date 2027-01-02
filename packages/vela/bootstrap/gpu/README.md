@@ -27,7 +27,9 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `forms.vel` | The constant distance between two index expressions |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
 | `reduce.vel`, `combine.vel` | Loops that combine values into outer integers: which ones qualify, and how the threads combine them |
-| `cost.vel` | The work estimate as a Vela expression |
+| `updates.vel`, `scatter.vel` | Loops that change elements which iterations may share: the proof, and the atomic operations for it |
+| `cost.vel` | The work estimate as a Vela expression, and the longest time of one iteration |
+| `weights.vel` | The time of each kind of operation on the device |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
 | `batch.vel` | Loops over time steps that wait for the device once |
@@ -46,17 +48,18 @@ If the planner ends with an error or a signal, writes an invalid program or need
 
 A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure. `fallback_test.py` checks the programs of `examples/gpu` without a device on every Mac.
 
-GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries it anyway. It describes the first device, checks what the kernels rely on with `device_report.m` and runs only the tests that use a device. For that it makes test builds, in which `VELA_GPU_ANY_DEVICE` accepts a device of any family. Ordinary builds do not contain this switch. Mark a test that also passes without a device, but then compares less, with `uses_device`, or the trial leaves it out. A test that fails only there is a reason to keep refusing such devices, not to relax the test.
+GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries it anyway. It describes the first device, checks what the kernels rely on with `device_report.m` and runs only the tests that use a device. For that it makes test builds, in which `VELA_GPU_ANY_DEVICE` accepts a device of any family. Ordinary builds do not contain this switch. Mark a test that also passes without a device, but then compares less, with `uses_device`, or the trial leaves it out. A test that fails only there is a reason to keep refusing such devices, not to relax the test. That device also hangs or refuses a pipeline now and then, each time in another test. `own_failures` and `start_again` in `metal.py` let a trial accept this where a test asks for it, and the end of the output lists each case. Values, output and exit status stay strict. `LEFT_OUT` in `suite.py` names the tests that are too slow for a trial.
 
 ## Shader calling convention
 
-- `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count.
+- `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count. A `string` is passed like a `u8[]`, because its length stands in the word before its first byte too. No kernel stores into one.
 - `buffer(1)` is `device atomic_uint *fault`.
 - `buffer(2 + k)` is the k-th array argument in call order.
 - With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.
 - The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
 - The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 512 arguments.
-- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. A 64-bit division or remainder by anything but a constant power of two rules it out too, because it is far slower than any other operation. Apart from that the flag says nothing about the time of an operation. The bridge assumes the slowest kind.
+- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. The flag says nothing about the time of an operation. The next two numbers do.
+- `fixed_ns` and `operation_ns` say how long one iteration can take, because the device cannot interrupt it and the screen stands still meanwhile: at most `fixed_ns + work / iterations * operation_ns`. With two dimensions, an iteration is one pair of indices. The unit is a nanosecond of one thread on an M4 Pro at its full clock, with 4,096 threads at once. The bridge accounts for other clocks and devices. `cost.vel` adds the numbers up from the times in [weights.vel](weights.vel). Without an inner loop whose steps are known only at run time, `operation_ns` is 0. Without `VELA_GPU_BOUNDED` both use a guess of 16 steps for a loop of unknown length, and the bridge adds the full budget of a thread. The times never decide between CPU and device, because a division costs the CPU hardly more than an addition. Only the work does.
 
 ## Reductions
 
@@ -81,6 +84,18 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 - After a fault the slots mean nothing. The program reads them only after a call that returned true, and the original loop starts from the untouched variables.
 - `f32` and `f64` are refused, because their sums depend on the order and their minimum on NaN and the sign of zero. So is a reduction within a batch, since the next step may need the value.
 
+## Updates of shared elements
+
+Several iterations may change the same element of an array, as in `bins[v] = bins[v] + 1`, if the loop does nothing else with that array. Both sides follow this form.
+
+- The statement is `a[j] = a[j] op x`, with the same index on both sides and any chain of operations that belong together: `+` with `-`, or one of `&`, `|` and `^`. `a[j]` may not stand on the right of a `-`. `a` is a `u32[]`, or a `u64[]` for the bitwise operations.
+- Inside the loop `a` may appear only in such statements and as `a.len`, and all of them use the same kind of operation. So no iteration can see what another one did, and the order of the updates cannot change the result.
+- This applies only where the planner cannot prove that each iteration has its own elements. With that proof a plain store is faster.
+- The store and the element inside its value carry the operation in bits 27 to 29 of `kinds`. In the shader the element stands for the identity, so the value that is left is the one to combine.
+- The index and every trap are checked before the update. A fault in one thread can still come after the updates of others. The bridge saves every array that a kernel reads and changes, and restores it then.
+- Flag 64 in `plans` marks such a kernel for `batch.vel`, which refuses it. It never reaches the bridge. The time of an update depends on how many threads meet, and `weights.vel` has the longest.
+- Atomic operations alone give the right result. To keep threads from waiting for each other, those of a SIMD group that want the same element combine their values first. That must not depend on which threads the device runs together, see `scatter.vel`.
+
 ## Rules that keep results exact
 
 1. A loop is eligible only if every store goes to an index that no other iteration can use, and no iteration loads an element that another one stores.
@@ -88,4 +103,4 @@ if gpuTotals[1] < least { least = gpuTotals[1] }
 3. `f32` results must match the CPU bit for bit. Apple GPUs flush subnormal numbers and replace NaN payloads, so a shader that meets either one reports a fault. `precise::sqrt` is required. The default `sqrt` is not correctly rounded.
 4. There is no `f64` on the device. A loop that needs it stays on the CPU.
 5. Never select a loop by a function name, a file name or an input size known from a benchmark.
-6. Every loop in a shader has an end that Metal's compiler can see. It may remove a loop without one and go on with an invented number, as [semantics.md](semantics.md#loops-that-never-end) shows. So every `while` pays for each turn from a budget of its thread. In a kernel without `VELA_GPU_BOUNDED`, ranges pay from the same budget, except short ones with fixed ends. All inner loops of a thread share one budget of 2^22 operations, also those in called functions. A thread without enough left reports `VELA_GPU_FAULT_LONG`, and the original loop runs on the CPU. `budget.vel` has the share of each operation and the measurements behind it, and `trap_order.py` refuses a `while` that does not pay.
+6. Every loop in a shader has an end that Metal's compiler can see. It may remove a loop without one and go on with an invented number, as [semantics.md](semantics.md#loops-that-never-end) shows. So every `while` pays for each turn from a budget of its thread. In a kernel without `VELA_GPU_BOUNDED`, ranges pay from the same budget, except short ones with fixed ends. All inner loops of a thread share one budget of 160 milliseconds, also those in called functions. A thread without enough left reports `VELA_GPU_FAULT_LONG`, and the original loop runs on the CPU. `budget.vel` adds up what a turn takes from the times in `weights.vel`, always with the slowest loads and divisions, so most loops end long before that time. And `trap_order.py` refuses a `while` that does not pay.

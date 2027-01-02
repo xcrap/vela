@@ -109,6 +109,35 @@ kernel void bench_mandelbrot(device uint *out [[buffer(1)]], constant Shape &s [
     uint4 c = n == s.limit ? uint4(0, 0, 0, 255) : uint4(uint3(n * 9, n * 5 + 40, n * 3 + 90) & 255, 255);
     out[at.y * s.width + at.x] = packed(c);
 }
+
+struct Count { uint count, each; };
+
+// Every thread group counts into its own table and adds it to the result.
+kernel void bench_histogram(device const uint *in [[buffer(0)]], device atomic_uint *bins [[buffer(1)]],
+                            constant Count &s [[buffer(2)]], threadgroup atomic_uint *table [[threadgroup(0)]],
+                            uint group [[threadgroup_position_in_grid]], uint own [[thread_index_in_threadgroup]],
+                            uint threads [[threads_per_threadgroup]]) {
+    for (uint k = own; k < 768; k += threads) atomic_store_explicit(&table[k], 0, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint at = group * threads * s.each + own;
+    for (uint n = 0; n < s.each && at < s.count; n++, at += threads) {
+        uint4 c = unpacked(in[at]);
+        atomic_fetch_add_explicit(&table[c.x], 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&table[c.y + 256], 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&table[c.z + 512], 1, memory_order_relaxed);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint k = own; k < 768; k += threads) {
+        uint seen = atomic_load_explicit(&table[k], memory_order_relaxed);
+        if (seen) atomic_fetch_add_explicit(&bins[k], seen, memory_order_relaxed);
+    }
+}
+
+kernel void bench_recolor(device const uint *in [[buffer(0)]], device uint *out [[buffer(1)]],
+                          constant uint *curve [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    uint4 c = unpacked(in[i]);
+    out[i] = packed(uint4(curve[c.x], curve[c.y + 256], curve[c.z + 512], c.w));
+}
 )metal";
 
 typedef struct { uint32_t width, height, count, limit; float left, top, scale; int32_t first, second; } Shape;
@@ -247,6 +276,106 @@ static void pipeline(long frames, long side, long reps) {
     printf("checksum %llu\n", h);
 }
 
+// An image of `colors` different pixels in random order.
+static void palette(uint32_t *out, uint32_t count, uint64_t colors) {
+    uint64_t state = 777;
+    for (uint32_t i = 0; i < count; i++) {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        out[i] = (uint32_t)(((state >> 33) % colors + 1) * 2654435761ull);
+    }
+}
+
+static void stretch_curve(const uint32_t *bins, uint32_t *curve) {
+    for (int color = 0; color < 3; color++, bins += 256, curve += 256) {
+        uint64_t count = 0, seen = bins[0];
+        for (int v = 0; v < 256; v++) count += bins[v];
+        uint32_t low = 0, high = 255;
+        while (low < 255 && seen <= count / 200) seen += bins[++low];
+        seen = bins[255];
+        while (high > low && seen <= count / 200) seen += bins[--high];
+        uint32_t span = high - low;
+        for (uint32_t v = 0; v < 256; v++)
+            curve[v] = !span ? v : v <= low ? 0 : v >= high ? 255 : ((v - low) * 255 + span / 2) / span;
+    }
+}
+
+static void finish(id<MTLCommandBuffer> command, const char *kernel, const char *place, uint32_t count, uint64_t start) {
+    [command commit];
+    [command waitUntilCompleted];
+    if (command.status != MTLCommandBufferStatusCompleted) stop("command buffer failed");
+    fprintf(stderr, "metal: dispatch kernel=%s place=%s n=%u gpu_ns=%llu wall_ns=%llu zero_copy=2 copied_bytes=0\n", kernel, place,
+            count, (unsigned long long)((command.GPUEndTime - command.GPUStartTime) * 1e9), nanos() - start);
+}
+
+// Counts the levels of each color. With `stretch` the CPU then derives a curve
+// from the counters and the device applies it.
+static void histogram(const char *name, uint64_t colors, BOOL stretch, long side, long reps) {
+    uint32_t count = (uint32_t)(side * side), curve[768];
+    size_t length = count * 4ul, page = 16384, mapped = (length + page - 1) / page * page;
+    void *in = NULL, *out = NULL, *bins = NULL;
+    if (posix_memalign(&in, page, mapped) || posix_memalign(&out, page, mapped) || posix_memalign(&bins, page, page))
+        stop("out of memory");
+    memset(out, 0, mapped);
+    if (colors) palette(in, count, colors);
+    else card(in, (uint32_t)side, 7);
+    uint32_t *pixels = in;
+    for (uint32_t i = 0; stretch && i < count; i++) {
+        uint32_t p = pixels[i], faded = p & 0xff000000;
+        for (int s = 0; s < 24; s += 8) faded |= (uint32_t)(((int)(p >> s & 255) - 128) * 96 / 256 + 158) << s;
+        pixels[i] = faded;
+    }
+    id<MTLBuffer> input, output, counters;
+    for (long r = 0; r < reps; r++) {
+        @autoreleasepool {
+            puts("begin");
+            uint64_t start = nanos();
+            if (!device) {
+                device = MTLCopyAllDevices().firstObject;
+                if (!device) stop("no Metal device");
+                setup(stretch ? @[@"bench_histogram", @"bench_recolor"] : @[@"bench_histogram"]);
+                MTLResourceOptions shared = MTLResourceStorageModeShared;
+                input = [device newBufferWithBytesNoCopy:in length:mapped options:shared deallocator:nil];
+                output = [device newBufferWithBytesNoCopy:out length:mapped options:shared deallocator:nil];
+                counters = [device newBufferWithBytesNoCopy:bins length:page options:shared deallocator:nil];
+            }
+            memset(bins, 0, 768 * 4);
+            id<MTLCommandBuffer> command = [queue commandBuffer];
+            id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+            uint32_t threads = (uint32_t)pipelines[0].maxTotalThreadsPerThreadgroup;
+            uint32_t shape[2] = {count, 16}; // 16 pixels for each thread
+            uint32_t share = threads * shape[1];
+            [encoder setComputePipelineState:pipelines[0]];
+            [encoder setBuffer:input offset:0 atIndex:0];
+            [encoder setBuffer:counters offset:0 atIndex:1];
+            [encoder setBytes:shape length:sizeof shape atIndex:2];
+            [encoder setThreadgroupMemoryLength:768 * 4 atIndex:0];
+            [encoder dispatchThreadgroups:MTLSizeMake((count + share - 1) / share, 1, 1)
+                    threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
+            [encoder endEncoding];
+            finish(command, "bench_histogram", name, count, start);
+            if (stretch) {
+                uint64_t second = nanos();
+                stretch_curve(bins, curve);
+                command = [queue commandBuffer];
+                encoder = [command computeCommandEncoder];
+                [encoder setComputePipelineState:pipelines[1]];
+                [encoder setBuffer:input offset:0 atIndex:0];
+                [encoder setBuffer:output offset:0 atIndex:1];
+                [encoder setBytes:curve length:sizeof curve atIndex:3];
+                [encoder dispatchThreads:MTLSizeMake(count, 1, 1)
+                   threadsPerThreadgroup:MTLSizeMake(pipelines[1].maxTotalThreadsPerThreadgroup, 1, 1)];
+                [encoder endEncoding];
+                finish(command, "bench_recolor", name, count, second);
+            }
+            printf("sample %llu\n", nanos() - start);
+        }
+    }
+    const uint32_t *result = stretch ? out : bins;
+    uint64_t h = 14695981039346656037ull;
+    for (uint32_t i = 0; i < (stretch ? count : 768); i++) h = (h ^ result[i]) * 1099511628211ull;
+    printf("checksum %llu\n", h);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
@@ -258,6 +387,13 @@ int main(int argc, char **argv) {
             long frames = atol(argv[1] + 9);
             if (frames < 1) stop("usage: WORKLOAD SIZE REPS");
             return pipeline(frames, side, reps), 0;
+        }
+        if ([name isEqualToString:@"histogram"] || [name isEqualToString:@"stretch"])
+            return histogram(argv[1], 0, [name isEqualToString:@"stretch"], side, reps), 0;
+        if ([name hasPrefix:@"histogram:"]) {
+            long colors = atol(name.UTF8String + 10);
+            if (colors < 1) stop("usage: WORKLOAD SIZE REPS");
+            return histogram(argv[1], (uint64_t)colors, NO, side, reps), 0;
         }
         NSDictionary<NSString *, NSArray<NSString *> *> *kernels = @{
             @"premultiply": @[@"bench_premultiply"], @"grayscale": @[@"bench_grayscale"],

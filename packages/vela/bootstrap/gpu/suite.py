@@ -10,7 +10,8 @@ run all files except the four that test the planner and the launcher.
 
 --trial describes the first Metal device and then runs only the tests that use
 it, even if it lacks Apple7. Ordinary builds refuse such a device, so these
-are test builds. What has not ended after SECONDS is stopped and counted.
+are test builds. The slowest tests are left out. What has not ended after
+SECONDS is stopped and counted.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -18,6 +19,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -33,8 +35,18 @@ LAUNCHER = {"flag_test.py", "plan_test.py", "library_test.py", "worker_test.py"}
 # These take longest and start first, so that none of them is left to run alone.
 SLOW = ["failure_test.py", "batch_test.py", "differential_test.py", "numeric_test.py", "shader_test.py", "particles_test.py"]
 # These say most about a device and start first in a trial.
-TELLING = ["bridge_test.py", "numeric_test.py", "memory_test.py", "shader_test.py", "matrix_test.py", "failure_test.py",
-           "differential_test.py", "batch_test.py"]
+TELLING = ["combine_test.py", "budget_test.py", "updates_test.py", "numeric_test.py", "shader_test.py", "differential_test.py",
+           "batch_test.py", "operand_test.py", "legality_test.py", "trap_test.py", "failure_test.py", "matrix_test.py",
+           "worker_test.py", "plan_test.py", "bridge_test.py", "memory_test.py"]
+# A trial has no time for these. They mostly keep the CPU busy, wait for the
+# default mode or repeat what a shorter test shows.
+LEFT_OUT = {
+    "batch_test.py": {"test_default_mode"},
+    "budget_test.py": {"test_long_loops_end_on_the_cpu"},
+    "differential_test.py": {"test_fixed_programs"},
+    "failure_test.py": {"test_batches_without_a_failure", "test_lost_copies_in_batches"},
+    "legality_test.py": {"test_lost_trap_in_the_default_mode"},
+}
 LIMIT = 600  # seconds for one file, so that the Mac job still prints the summary within its 20 minutes
 
 
@@ -45,16 +57,25 @@ def every_file():
     first = TELLING if metal.trial() else SLOW
     rank = {name: at for at, name in enumerate(first)}
     return [str(path.relative_to(ROOT)) for path in sorted(found, key=lambda path: (rank.get(path.name, len(first)), path))
-            if metal.trial() or path.name not in LAUNCHER]
+            if (re.search("needs_device|uses_device", path.read_text()) if metal.trial() else path.name not in LAUNCHER)]
+
+
+EMPTY = {"all": 0, "ran": 0, "skipped": 0, "passed": 0, "failed": [], "seconds": {}, "running": None}
 
 
 class Result(unittest.TextTestResult):
     """Keep the counts on disk, because a device that hangs ends the process."""
-    report, count, ended = None, 0, set()
+    report, count, seconds, running = None, 0, {}, None
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.running = test.id(), time.time()
+        self.write()
 
     def stopTest(self, test):
         super().stopTest(test)
-        self.ended.add(test.id())
+        self.seconds[test.id()] = round(time.time() - self.running[1], 1)
+        self.running = None
         self.write()
 
     def write(self):
@@ -62,9 +83,10 @@ class Result(unittest.TextTestResult):
         names = lambda found: {getattr(test, "test_case", test).id() for test in found}
         skipped = names(test for test, _ in self.skipped)
         failed = names([test for test, _ in self.failures + self.errors] + self.unexpectedSuccesses)
-        ran = self.ended - skipped
+        ran = self.seconds.keys() - skipped
         Path(self.report).write_text(json.dumps({"all": self.count, "ran": len(ran), "skipped": len(skipped),
-                                                 "passed": len(ran - failed), "failed": sorted(failed)}))
+                                                 "passed": len(ran - failed), "failed": sorted(failed),
+                                                 "seconds": self.seconds, "running": self.running}))
 
 
 def marked(tests):
@@ -101,11 +123,14 @@ def run_one(file, report):
     sys.modules[path.stem] = module
     spec.loader.exec_module(module)
     tests = unittest.defaultTestLoader.loadTestsFromModule(module)
+    device, left_out = list(marked(tests)), LEFT_OUT.get(path.name, set())
+    if not left_out <= {test._testMethodName for test in device}:
+        raise AssertionError(f"LEFT_OUT names a test that {file} does not have: {left_out}")
     if metal.trial():
-        tests = unittest.TestSuite(marked(tests))
+        tests = unittest.TestSuite(test for test in device if test._testMethodName not in left_out)
     Result.report, Result.count = report, tests.countTestCases()
     if not Result.count:
-        Path(report).write_text(json.dumps({"all": 0, "ran": 0, "skipped": 0, "passed": 0, "failed": []}))
+        Path(report).write_text(json.dumps(EMPTY))
         return 0 if metal.trial() else 1
     runner = unittest.TextTestRunner(verbosity=2, resultclass=Result)
     # Also write before the first and after the last test. A class that takes
@@ -141,6 +166,16 @@ def launch(file, work, deadline):
     return status, log.read_text(errors="replace") if log.exists() else "", counts, time.monotonic() - began
 
 
+def print_times(counts):
+    """Tell a slow test from one that hangs."""
+    slowest = sorted(counts["seconds"].items(), key=lambda test: -test[1])[:5]
+    print("slowest:", ", ".join(f"{name.split('.')[-1]} {seconds:.0f} s" for name, seconds in slowest) or "no test ended")
+    if counts["running"]:
+        name, began = counts["running"]
+        print(f"stopped in {name.split('.')[-1]} after {time.time() - began:.0f} s")
+    print(flush=True)
+
+
 def describe():
     """Print what the device can do, apart from what the tests make of it."""
     with tempfile.TemporaryDirectory() as work:
@@ -173,7 +208,7 @@ def main():
             print(f"GPU trial: nothing to try, {mac.reason}.")
             return 0
         describe()
-    failed, stopped, bad, ran, skipped, passed, unfinished = [], [], [], 0, 0, 0, 0
+    failed, stopped, bad, itself, ran, skipped, passed, unfinished = [], [], [], [], 0, 0, 0, 0
     deadline = began + (options.trial or len(files) * LIMIT)
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(options.jobs) as pool:
         running = {pool.submit(launch, file, work, deadline): file for file in files}
@@ -184,7 +219,7 @@ def main():
                 stopped.append(file)
             elif status or not counts:
                 failed.append(file)
-            counts = counts or {"all": 0, "ran": 0, "skipped": 0, "passed": 0, "failed": []}
+            counts = counts or EMPTY
             if options.trial and not status and not counts["all"]:
                 continue
             ran += counts["ran"]
@@ -195,8 +230,12 @@ def main():
             verdict = f"FAILED, status {status}" if file in failed else status if file in stopped else "ok"
             print(f"===== {file}: {verdict}, "
                   f"{counts['ran']} tests ran, {counts['skipped']} skipped, {seconds:.0f} s\n{output}", flush=True)
-    for name in bad if options.trial else ():
-        print(f"failed {name}")
+            if options.trial:
+                print_times(counts)
+                itself += [f"{file}: {line}" for line in output.splitlines() if metal.ITSELF in line]
+    if options.trial:
+        print("left out:", *(name for file in files for name in sorted(LEFT_OUT.get(Path(file).name, ()))))
+        print(*itself, *(f"failed {name}" for name in bad), sep="\n")
     for file in failed:
         print(f"FAILED {file}")
     if options.trial:

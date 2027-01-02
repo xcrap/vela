@@ -1,4 +1,4 @@
-//! tree words|count FOLDER NEEDLE [parallel]. Output follows path order.
+//! tree words|count FOLDER NEEDLE [WORKERS]. Output follows path order.
 use io_rivals::{decimal, finish, read_into, walk};
 use memchr::{memchr, memchr_iter, memmem::Finder};
 use rayon::prelude::*;
@@ -43,7 +43,8 @@ fn main() -> std::io::Result<()> {
     let finder = Finder::new(args[3].as_bytes());
     let mut names = Vec::new();
     walk(Path::new(args[2].trim_end_matches('/')), &mut names)?;
-    if args.len() > 4 {
+    if let Some(workers) = args.get(4) {
+        rayon::ThreadPoolBuilder::new().num_threads(workers.parse().unwrap()).build_global().unwrap();
         // Each chunk keeps one buffer. Results are joined in path order.
         let parts = names.par_chunks(32).map(|chunk| {
             let (mut buffer, mut out) = (Vec::with_capacity(1 << 16), Vec::new());

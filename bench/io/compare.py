@@ -66,7 +66,11 @@ RIVALS = {
     "archive": ("rust", "gzip", "libdeflate-gzip"),
 }
 LIBRARIES = {"libdeflate", "apple-zlib", "C libc"}
-TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_find", "wc -l", "cat", "gzip", "libdeflate-gzip"}
+TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_find", "wc -l", "cat", "gzip", "libdeflate-gzip",
+         "blood bawk2", "blood bjq"}
+# The same Vela program as "vela" with another number of workers. The tables show
+# these forms, but they win no case. Otherwise Vela would get one try per form.
+OPTIONS = {"vela one", "vela 6 workers"}
 KINDS = {"native": "Native programs", "library": "Libraries in another language", "tool": "Whole tools"}
 # What cannot be measured on this machine, and how to tell.
 MISSING = (
@@ -130,7 +134,7 @@ def header(ctx, work, scale, rounds):
     tree["modified"] = [line for line in tree["modified"] if ours not in line]
     if tree["modified"]:  # Two edits of one file have the same name.
         tree["diff"] = hashlib.sha256((harness.text_of("git", "-C", ROOT, "diff", "HEAD") or "").encode()).hexdigest()
-    return scrub({"schema": 6, "scale": scale, "rounds": rounds, "rule": verdict.RULE, "checkout": tree, "host": harness.host(ctx)}, work)
+    return scrub({"schema": 7, "scale": scale, "rounds": rounds, "rule": verdict.RULE, "checkout": tree, "host": harness.host(ctx)}, work)
 
 
 def differs(old, new):
@@ -183,6 +187,8 @@ def time_all(out, work, scale, rounds, sections, group, passes=PASSES):
     first = next(iter(plans.values()))[0]
     drop_leftovers(first)
     top = header(first, work, scale, rounds)
+    if not harness.standalone(top["checkout"]["driver"]):
+        raise Stop(f"./vela does not use the standalone compiler here, but {top['checkout']['driver']}")
     if top["checkout"]["modified"] and scale == "full":
         raise Stop("this checkout has uncommitted changes, so nobody could repeat the run: " + ", ".join(top["checkout"]["modified"][:5]))
     for turn in range(1, passes + 1):
@@ -281,11 +287,12 @@ def tally(entries, clock="cpu"):
 
 
 def swept(entries, kinds):
-    """In how many cases one Vela program beats every rival of these kinds. Some
-    cases have several Vela programs, so wins alone would count them twice."""
+    """In how many cases one Vela program beats every rival of these kinds, in
+    every form that the rival has. Some cases have several Vela programs, so wins
+    alone would count them twice."""
     cases = {}
     for e in entries:
-        if e["kind"] in kinds:
+        if e["kind"] in kinds and e["ours"] not in OPTIONS:
             cases.setdefault((e["section"], e["case"]), {}).setdefault(e["ours"], []).append(e["cpu"]["verdict"] == "win")
     return f"{sum(any(map(all, ours.values())) for ours in cases.values())} of {len(cases)}"
 
@@ -320,7 +327,8 @@ def summary(report, wrong, missing):
             "| Rivals | CPU time | Wall time |", "| --- | --- | --- |",
             *[f"| {KINDS[k]} | {tally(v)} | {tally(v, 'wall')} |" for k, v in by_kind.items() if v], "",
             f"In **{swept(entries, ['native'])} cases** one Vela program wins on CPU time against every native rival. Counting libraries and "
-            f"whole tools too, it is {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs.", "",
+            f"whole tools too, it is {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs. "
+            "Where a case has several numbers of workers, a rival counts with each of them and Vela only with its default.", "",
             f"A win needs a median CPU time at least {100 * verdict.MARGIN:.0f}% lower and a paired sign test that holds after dividing "
             f"{report['rule']['alpha']} by {report['family']} comparisons, in both passes. A loss is the reverse. A tie is a gap below "
             f"{100 * verdict.MARGIN:.0f}% in both. Passes that disagree leave a row undecided, and the rest is inconclusive.", "",
@@ -341,6 +349,7 @@ def summary(report, wrong, missing):
             "- Blood's rows for regular expressions, source search and the homepage tasks run its own command-line tools, such as bgrep, and not programs written for the task.",
             "- These results say nothing about Linux or other processors.", ""]
     out += ["## Machine and versions", "", f"- {tree['vela']}, commit {tree['commit']}",
+            f"- Compiler driver: {tree['driver']['setting']}, which is {'the standalone compiler, written in Vela' if harness.standalone(tree['driver']) else tree['driver']['help']}. The raw files have the hashes of its programs.",
             f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, on {host['power'].split(chr(39))[1] if chr(39) in host['power'] else host['power']}",
             "- Priority of the harness and every program: " + ", ".join(f"{k} {'yes' if v is True else 'no' if v is False else v}" for k, v in host["priority"].items()),
             *[f"- {name}: {version}" for name, version in host["tools"].items() if version],

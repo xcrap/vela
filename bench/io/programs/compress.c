@@ -34,7 +34,9 @@ int main(int argc, char **argv) {
     uint32_t crc = 0;
 #else
     z_stream z = {0};
-    if (deflateInit(&z, level) != Z_OK) return 1;
+    /* A window of 512 bytes is faster to set up and holds a short message. */
+    int small = piece <= 512;
+    if (deflateInit2(&z, level, Z_DEFLATED, small ? 9 : 15, small ? 3 : 8, Z_DEFAULT_STRATEGY) != Z_OK) return 1;
     size_t room = compressBound(piece);
     uLong crc = 0;
 #endif

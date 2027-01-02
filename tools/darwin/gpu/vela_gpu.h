@@ -22,6 +22,7 @@ enum {
     VELA_GPU_BEGIN = 2,     // opens a batch, has no shader
     VELA_GPU_END = 4,       // closes a batch, has no shader
     VELA_GPU_BOUNDED = 16,  // the work estimate is an upper bound for the loop
+    VELA_GPU_TWICE = 32,    // a thread may start over, so it can take twice its estimate
 };
 
 // A batch runs the offered loops of a whole step loop without waiting after
@@ -57,7 +58,16 @@ struct vela_gpu_kernel {
     uint64_t count;       // number of call arguments
     uint64_t dims;        // 1 or 2
     uint64_t flags;
+    // The longest time of one iteration on its thread, in nanoseconds: fixed_ns
+    // and operation_ns for each operation of its share of the work estimate. The
+    // numbers describe an M4 Pro at its full clock with 4,096 threads at once.
+    // The bridge allows for a lower clock and for other devices. Loops of
+    // unknown length count with the same few steps as in the estimate. Without
+    // BOUNDED an iteration can therefore take longer, by VELA_GPU_THREAD_NS at
+    // most, because then its thread has used up its budget.
+    uint64_t fixed_ns, operation_ns;
 };
+enum { VELA_GPU_THREAD_NS = 160000000 };
 
 extern const struct vela_gpu_kernel vela_gpu_kernels[];
 extern const uint64_t vela_gpu_kernel_count;

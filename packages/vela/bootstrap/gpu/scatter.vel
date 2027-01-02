@@ -1,0 +1,74 @@
+// Updates of elements that several threads may share, see updates.vel.
+//
+// Atomic operations alone give the right result, but threads that want the
+// same element wait for each other. So the threads of a SIMD group that want
+// the element of the first one combine their values, and only that one goes
+// to memory. This repeats a few times and then every thread left goes alone.
+// On an M4 Pro, 8 million updates of one element took 0.2 instead of 6 ms,
+// and 2 instead of 4 ms of two elements. Of 12 to 16 elements they took 2.3
+// instead of 1.9 ms, which was the worst case, and spread updates lost little.
+//
+// The functions of a SIMD group count the threads that reach them together.
+// After a branch nobody knows which ones that will be. The compiler moved a
+// sum inside `if (at == first) { ...; return; }` behind the loop, where
+// threads with other elements joined it, and added up their values too. So
+// first, the sum and lead stand in one piece without a branch and pick
+// the values that belong together themselves. Then any group is right.
+import spelling
+
+fn nameOf(op: u64) -> string {
+    if op == 1 { return "add" }
+    if op == 2 { return "or" }
+    if op == 3 { return "xor" }
+    return "and"
+}
+
+// What the element stands for in the value to combine.
+fn identity(op: u64, t: u64) -> string {
+    suffix = "ul"
+    if t == 24 { suffix = "u" }
+    if op == 4 { return "~0" + suffix }
+    return "0" + suffix
+}
+
+// The start of the statement that combines a value with an element.
+fn called(op: u64) -> string { return "vela_change_" + nameOf(op) + "(" }
+
+// The helpers for the operations in the nodes of all planned loops. used has
+// a bit for each operation on u32, and 8 bits above it for u64.
+fn helpers(used: u64, mut out: byteVector) {
+    for op in 1..5 {
+        if used >> op & 1 == 1 { spelling.add(mut out, helper(op, "uint")) }
+        if used >> (op + 8) & 1 == 1 { spelling.add(mut out, helper(op, "ulong")) }
+    }
+}
+
+fn helper(op: u64, t: string) -> string {
+    name = nameOf(op)
+    simd = "simd_" + name
+    if op == 1 { simd = "simd_sum" }
+    none = identity(op, 24)
+    atomic = "atomic_fetch_" + name + "_explicit("
+    s = "\nstatic void vela_change_" + name + "(device " + t + " *a, ulong at, " + t + " value) {\n" +
+        "    for (uint turn = 0; turn < 4; turn++) {\n" +
+        "        const uint low = simd_broadcast_first(uint(at)), high = simd_broadcast_first(uint(at >> 32));\n" +
+        "        const bool same = at == (ulong(low) | (ulong(high) << 32));\n"
+    if t == "uint" {
+        return s + "        const uint together = " + simd + "(same ? value : " + none + ");\n" +
+            "        const bool lead = simd_is_first();\n" +
+            "        if (lead) " + atomic + "(device atomic_uint *)(a + at), together, memory_order_relaxed);\n" +
+            "        if (same) return;\n    }\n" +
+            "    " + atomic + "(device atomic_uint *)(a + at), value, memory_order_relaxed);\n}\n"
+    }
+    // No bit depends on another one, so the halves are independent.
+    return s + "        const uint lower = " + simd + "(same ? uint(value) : " + none + ");\n" +
+        "        const uint upper = " + simd + "(same ? uint(value >> 32) : " + none + ");\n" +
+        "        const bool lead = simd_is_first();\n" +
+        "        device atomic_uint *halves = (device atomic_uint *)(a + at);\n" +
+        "        if (lead && lower != " + none + ") " + atomic + "halves, lower, memory_order_relaxed);\n" +
+        "        if (lead && upper != " + none + ") " + atomic + "halves + 1, upper, memory_order_relaxed);\n" +
+        "        if (same) return;\n    }\n" +
+        "    device atomic_uint *halves = (device atomic_uint *)(a + at);\n" +
+        "    if (uint(value) != " + none + ") " + atomic + "halves, uint(value), memory_order_relaxed);\n" +
+        "    if (uint(value >> 32) != " + none + ") " + atomic + "halves + 1, uint(value >> 32), memory_order_relaxed);\n}\n"
+}

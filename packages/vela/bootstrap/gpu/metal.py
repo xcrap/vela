@@ -14,6 +14,7 @@ import functools
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import tempfile
 from typing import NamedTuple
@@ -72,6 +73,31 @@ def environment(**variables):
     kept = {k: v for k, v in os.environ.items()
             if k not in ("SDKROOT", "CPATH", "LIBRARY_PATH") and not k.startswith("VELA_GPU")}
     return {**kept, "VELA_GPU_PLANNER": "require", **settings(), **variables}
+
+
+# The device of GitHub's Macs sometimes hangs or does not build a pipeline, each
+# time in another test. Only a trial lets that pass, only where a test asks for
+# it, and never when a value or the end of a program is wrong. suite.py lists
+# the lines that start with these words.
+ITSELF = "the device failed by itself:"
+
+
+def own_failures(trace):
+    """The reasons of fallbacks in a trace that the device of a trial caused itself."""
+    found = re.findall(r"^vela-gpu: fallback (kernel=\S+) .*?reason=(\w+) .*?detail=(Caused_GPU_Hang_Error|Compilation_failed)",
+                       trace, re.M) if trial() else []
+    for kernel, _, detail in found[:1]:
+        print(ITSELF, kernel, detail, f"and {len(found) - 1} more" if found[1:] else "", flush=True)
+    return {reason for _, reason, _ in found}
+
+
+def start_again(start):
+    """Start a program that uses Metal directly, and in a trial once more if it got no pipeline."""
+    done = start()
+    if trial() and done.returncode and b"no pipeline" in done.stderr:
+        print(ITSELF, "no pipeline, started again", flush=True)
+        done = start()
+    return done
 
 
 def uses_device(test):

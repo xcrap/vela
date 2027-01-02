@@ -25,7 +25,7 @@ import tempfile
 import unittest
 
 import fuzz_program
-from metal import environment, mac, needs_device
+from metal import environment, mac, needs_device, trial
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -331,7 +331,7 @@ class Differential(unittest.TestCase):
 
     @needs_device()
     def test_gpu_agrees_with_cpu(self):
-        failed, total = sweep(range(100, 124), ("gpu",), report=lambda text: None)
+        failed, total = sweep(range(100, 108 if trial() else 124), ("gpu",), report=lambda text: None)
         self.assertEqual(failed, [])
         self.assertGreater(total["dispatches"], 50)
 

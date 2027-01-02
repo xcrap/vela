@@ -24,6 +24,7 @@ import plan_test
 import shader_test
 import trap_order
 import undefined
+import updates_test
 from plan_test import ROOT, TOOLS, environment
 
 HERE = Path(__file__).resolve().parent
@@ -89,6 +90,7 @@ TEST = """if (trap != 0) {
 LOAD = "const ulong value1 = vela_load(v_a, v_i, len_a, trap);\n"
 STORE = "v_out[v_i] = value1;\n"
 JOIN = "vela_join_add(v_gpuTotals + 0, v_sum);\n"
+CHANGE = "vela_change_add(v_bins, at1, value1);\n"
 ONCE, DONE = "do {\n", "} while (false);\n"
 TURN = "while (vela_turn(5, left) && v_x < 3ul) {\n"
 SPAN = "for (ulong v_j = 0ul, end1 = vela_span(v_j, v_n, 4, left); v_j < end1; v_j++) {\n"
@@ -108,6 +110,7 @@ class Reader(unittest.TestCase):
                 "report at the end": "ulong v_x = vela_load(v_a, v_i, len_a, trap);\nvela_report(fault, trap);\n",
                 "test after a loop": "for (ulong v_j = 0ul; trap == 0 && v_j < 3ul; v_j++) {\nv_x = vela_load(v_a, v_j, len_a, trap);\n}\n" + TEST + "v_out[v_i] = v_x;\n",
                 "test before a slot": ONCE + LOAD + "v_sum = v_sum + value1;\n" + DONE + TEST + JOIN + "vela_join_min(v_gpuTotals + 1, ulong(v_k));\n",
+                "test before an update": LOAD + TEST + CHANGE + CHANGE + "vela_report(fault, trap);\n",
                 "test behind a break": ONCE + LOAD + "if (v_i < 3ul) {\nbreak;\n}\n" + TEST + STORE + DONE + TEST + JOIN,
                 "turn of a loop": TURN + "v_x = v_x + 1ul;\n" + SPENT + TEST + STORE,
                 "store in a loop that pays": TURN + "v_out[v_x] = 1ul;\nv_x = v_x + 1ul;\n" + SPENT + "vela_report(fault, trap);\n",
@@ -145,6 +148,8 @@ class Reader(unittest.TestCase):
                 "trap in a condition after the test": LOAD + TEST + "if (vela_load(v_a, v_j, len_a, trap) == 1ul) {\n" + STORE + "}\nvela_report(fault, trap);\n",
                 "trap in the place of a store": "v_out[vela_load(v_a, v_i, len_a, trap)] = 1ul;\nvela_report(fault, trap);\n",
                 "test joined with another condition": LOAD + TEST.replace("trap != 0", "trap != 0 && v_i == 0ul") + STORE,
+                "no test before an update": LOAD + CHANGE + "vela_report(fault, trap);\n",
+                "no test between two updates": LOAD + TEST + CHANGE + LOAD.replace("value1", "value2") + CHANGE + TEST,
                 "no test before a slot": ONCE + LOAD + DONE + JOIN + "vela_report(fault, trap);\n",
                 "test that a break skips": ONCE + LOAD + "if (v_i < 3ul) {\nbreak;\n}\n" + TEST + STORE + DONE + JOIN + "vela_report(fault, trap);\n",
                 "no report behind a slot": ONCE + "v_x = 1ul;\n" + DONE + JOIN + LOAD,
@@ -155,7 +160,8 @@ class Reader(unittest.TestCase):
     def test_unknown_text(self):
         for name, body in {"statement": "do_something(trap);\n", "second budget": "uint left = 9u;\n" + TURN + "uint left = 9u;\n}\n", "budget that grows": "left = 9u;\n",
                 "budget in a loop": TURN + "uint left = 9u;\n}\n", "missing brace": "if (v_i < 3ul) {\nv_x = 1ul;\n", "text after a jump": "return;\nv_x = 1ul;\n",
-                "do loop that repeats": ONCE + "v_x = 1ul;\n} while (v_x < 3ul);\n", "unknown way to combine": "vela_join_mean(v_gpuTotals + 0, v_sum);\n"}.items():
+                "do loop that repeats": ONCE + "v_x = 1ul;\n} while (v_x < 3ul);\n", "unknown way to change": CHANGE.replace("add", "swap"),
+                "unknown way to combine": "vela_join_mean(v_gpuTotals + 0, v_sum);\n"}.items():
             with self.subTest(name):
                 self.assertRaises(trap_order.Unknown, self.problems, body)
 
@@ -256,6 +262,26 @@ class Generated(unittest.TestCase):
         kernels = len(plan_test.Reduction.LOOPS) + len(combine_test.MORE) + len(combine_test.FAULTS) + len(combine_test.TRAPS)
         self.assertEqual(source.count("} while (false);"), kernels)
         self.read("combined values", source)
+
+    def test_bytes_of_strings(self):
+        loops = plan_test.Bytes.LOOPS
+        path = self.work / "strings.vel"
+        path.write_text("\n".join(f"fn work{at}({plan_test.Bytes.PARAMETERS}) {{\n{before}\n{loop}\nprint({result})\n}}"
+                                  for at, (before, loop, result) in enumerate(loops)) + "\nfn main() { print(1) }\n")
+        source = self.source(path)
+        self.assertEqual(source.count("kernel void "), len(loops))
+        self.read("bytes of strings", source)
+
+    def test_updates(self):
+        loops = [loop for _, loop in updates_test.FAULTS] + [loop for _, loop, _ in updates_test.TRAPS]
+        path = self.work / "updates.vel"
+        path.write_text(updates_test.program() + "\n".join(
+            updates_test.SPOILED.split("fn main()")[0].replace(combine_test.FILL, "").replace("LOOP", loop).replace("fn work(", f"fn spoiled{at}(")
+            for at, loop in enumerate(loops)))
+        source = self.source(path)
+        kernels = re.findall(r"^kernel void .*?^}\n", source, re.M | re.S)
+        self.assertEqual(sum("vela_change_" in kernel for kernel in kernels), len(updates_test.LOOPS) + len(loops))
+        self.read("updates", source)
 
     def test_random_programs(self):
         first, _, last = os.environ.get("ORDER_SEEDS", "1-60").partition("-")

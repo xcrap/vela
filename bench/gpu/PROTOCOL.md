@@ -22,7 +22,7 @@ Each domain folder (`matrix`, `image`, `particles`) holds one program per langua
 Optional keys:
 
 - `"large": [4096]` lists sizes at which the work takes seconds on a CPU. They are measured only as complete processes, to answer whether the device can outweigh its start-up.
-- `"cpu_reference": {"rust": "NAME", "vela": "NAME"}` also runs the workload `NAME` of those programs, which must give the same checksum. Use it when a CPU program can do the same work in a better order than the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too. The tables call it `rust-1 best`.
+- `"cpu_reference": {"rust": "NAME", "vela": "NAME"}` also runs the workload `NAME` of those programs, which must give the same checksum. Use it when a CPU program can do the same work faster in another way than with the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too. The tables show both and call the second one `rust-1 alt`, since it can also be the slower one, as for the counters of an image in one color. Any text about the results compares with the faster of the two.
 - `"metal_modes": ["batch"]` adds a second Metal run that passes the mode as a fourth argument, for a different way to submit the same work, such as all steps in one command buffer.
 - `"omit": {"2048": {"rust": "reason"}}` leaves a program out at one size. The tables say `not run` and print the reason. Use it only for a plain loop whose better order is measured at that size.
 
@@ -95,9 +95,9 @@ python3 -B bench/gpu/run.py --check
 python3 -B bench/gpu/run.py --domain matrix --workload product --json .build/product.json
 ```
 
-`--check` compares checksums and times nothing. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock.
+`--check` compares checksums and times nothing. Only its device programs take the lock, one at a time, because they would disturb the measurements of others. The second command measures one workload. The runner takes the lock on `/tmp/vela-benchmark.lock` itself and passes it on after about 20 seconds, so do not wrap it in another lock. A program that runs longer than 60 seconds under the lock is killed and its size rejected. `--until 07:00` starts nothing after that time, here and in the two tools for first runs below.
 
-The full comparison is split into parts of about 90 seconds under the lock that can run at different times. Planning runs every program once without the lock and estimates from CPU and device time, so it also compares every checksum. A size that takes longer is spread over several parts by rounds. All parts use the same binaries.
+The full comparison is split into parts of about 90 seconds under the lock that can run at different times. Planning runs every program once in the same way as `--check` and estimates from CPU and device time, so it also compares every checksum. A size that takes longer is spread over several parts by rounds. All parts use the same binaries.
 
 ```sh
 python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/gpu-plan.json
@@ -137,9 +137,21 @@ The first run of a loop in a process starts in small pieces if the planner could
 python3 -B bench/gpu/first_run.py --json .build/first.json
 ```
 
-It builds one Vela program with an uneven `while` loop and makes a copy in which only the flag `VELA_GPU_BOUNDED` of that loop is set, so that the copy sends it whole. Both alternate in fresh processes that start after half a second of rest. Two shapes of the loop each take about 20, 80, 150 and 300 ms. A case is refused if the trace does not show pieces on one side and a single piece on the other.
+It builds one Vela program with an uneven `while` loop and makes a copy in which only the flag `VELA_GPU_BOUNDED` of that loop is set, so that the copy sends it whole. Both alternate in fresh processes that start after half a second of rest. Two shapes of the loop each take about 20, 80, 150 and 300 ms. A case is refused if the trace does not show pieces on one side and a single piece on the other. The longest inner loop of `deep` uses about 80% of what one iteration may do on the device. If a loop ever needs more, the CPU repeats it, and every tool here stops with the trace line instead of counting that time.
 
 The output gives elapsed time, device time, the mean clock and device time times clock. Elapsed time is what a user pays, including a clock that differs because of the pieces. It comes from the trace line and leaves out opening the device. Device time times clock shows the part that is more work. The cost depends on the shape of the loop, so name the shape with every figure. Loops with many more elements are not covered, because their estimated work is above the limit at which even a bounded loop is cut.
+
+## First runs before and after a change
+
+[first_change.py](first_change.py) compares the first runs of two revisions. [compare.py](#compare-two-revisions) does not show them, because it looks at warm repetitions.
+
+```sh
+python3 -B bench/gpu/first_change.py hub/main . --all --json .build/change.json
+```
+
+Every process starts after half a second of rest, runs one loop once and ends. The shader is in the cache by then. The loops are a test card, a Mandelbrot and a convolution in three sizes each and the two shapes of `first_run.py`. `--all` adds every other workload at its largest usual size. Those workers may have used the device for their inputs before.
+
+The question is whether a first run got longer by more than 10%, so the sign test compares each round with that limit. The answer is `MORE`, `LESS` or `UNDECIDED`, always with the spread of the rounds, the number of pieces and the clock. On a busy machine 20 rounds may decide little.
 
 ## Compare two revisions
 

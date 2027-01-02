@@ -172,8 +172,9 @@ def verdicts(row, kind, ours):
 
 
 def column(name):
-    """productByRows and the like do the same work in a better order."""
-    return name.partition(":")[0] + " best" if ":" in name else name
+    """productByRows and the like do the same work in another way. It is not
+    always the faster one."""
+    return name.partition(":")[0] + " alt" if ":" in name else name
 
 
 def order(name):

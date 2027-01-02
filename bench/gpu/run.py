@@ -11,10 +11,10 @@ complete  a whole process with one repetition: start, inputs, copies, work and
           output, with the shader cache filled
 
 A full comparison takes long and other work shares the machine. --plan runs
-every program once without the lock, estimates the time and splits the work
-into parts. Each part is measured on its own with the same binaries and
-report.py joins them. Repeating the second command continues after the last
-finished part.
+every program once, device programs under the lock, estimates the time and
+splits the work into parts. Each part is measured on its own with the same
+binaries and report.py joins them. Repeating the second command continues
+after the last finished part.
 
     python3 -B bench/gpu/run.py --binaries .build/gpu --plan .build/plan.json
     python3 -B bench/gpu/run.py --binaries .build/gpu --parts .build/plan.json --json .build/parts
@@ -97,7 +97,7 @@ def failed(result):
 def unloaded(run):
     """Roughly the seconds this process takes on a free machine.
 
-    The dry run does not hold the lock, so its elapsed time means nothing.
+    The dry run shares the machine with others, so its elapsed time means nothing.
     CPU time and device time hardly depend on what else is running.
     """
     threads = int(re.match(r"(?:rust-)?(\d*)", run["program"])[1] or 1)
@@ -159,7 +159,9 @@ def options_from(arguments):
     parser.add_argument("--repeat-above", type=float, metavar="LOAD",
                         help="also repeat the parts in which the load average was higher")
     parser.add_argument("--json", type=Path, help="a new report file, or a folder with --parts")
+    parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
+    measure.Turn.UNTIL = options.until
     # Six wins in six rounds is the smallest run that can pass the sign test.
     # Nine rounds allow one exception.
     if min(options.rounds, options.large_rounds) < 6 or options.cold < 0 or \
@@ -249,6 +251,10 @@ def measured_parts(options, built, folder, work, parts):
             if options.repeat_above is None or load <= options.repeat_above:
                 continue
             print(f"{target}: repeated, its load average reached {load:.1f}. The old one is {set_aside(target)}")
+        # Waiting for the lock and a busy machine take time as well.
+        if 1.5 * part["seconds"] > measure.Turn.left():
+            print(f"no time left for part {number}. Repeat the command to continue there")
+            return 1
         turn = measure.Turn(measure.LOCK, held=[])
         found = collect(options, built, folder, grouped(part["pieces"]), work, turn)
         write(target, found)
@@ -272,7 +278,7 @@ def main(arguments=None):
                 return plan_parts(options, built, folder, work)
             turn = None if options.check else measure.Turn(measure.LOCK, held=[])
             found = collect(options, built, folder, [(*unit, None) for unit in units(options)], work, turn)
-        except Rejected as error:
+        except (Rejected, measure.Busy) as error:
             print(error, file=sys.stderr)
             return 1
     if options.json:

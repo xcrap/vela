@@ -183,9 +183,13 @@ fn statement(
         v[1] = v[1] + 1
         count = plans[r+7]
         spellings = r + 9 + 3 * count + plans[r+8]
+        if plans[r+6] & 64 != 0 { return "combines values with shared elements of an array" }
         if plans[spellings+count] != 0 { return "needs the value of " + words[plans[spellings+count+1]] + " in every step" }
         for i in 0..count {
             if !isArray(plans[r+10+3*i]) { continue }
+            if plans[spellings+i] & rewrite.stringMark() != 0 {
+                return "uses " + words[plans[spellings+i] & ~rewrite.stringMark()] + ", which is a string"
+            }
             problem = uses(words, d, b, mut v, mut free, f, plans[spellings+i], plans[r+11+3*i] & 3)
             if problem != "" { return problem }
         }
@@ -533,19 +537,23 @@ fn finish(mut plans: u64[], count: u64, mut sites: u64[]) {
     r = plans[1]
     at = r + 9 + 3 * count
     for i in 0..count { plans[at+i] = plans[r+9+3*i] }
-    plans[at+count] = 0
-    plans[r] = at + count + 1
+    // No reductions and no time of its own.
+    for i in 0..3 { plans[at+count+i] = 0 }
+    plans[r] = at + count + 3
     plans[1] = plans[r]
     sites[plans[0]*rewrite.siteWords()+8] = r
     plans[0] = plans[0] + 1
 }
 
-// Change the line of a loop that plan.vel has already reported.
+// Change the line of a loop that plan.vel has already reported. If only the
+// bound kept it from the device, that advice helps more than the later reason.
 fn report(mut lines: stringVector, pos: u64, decision: string, reason: string) {
     key = text(pos) + " "
+    advice = "Assign it to a local before the loop"
     for i in 0..lines.len {
         line = lines[i]
         if line.len < key.len || program.part(line, 0, key.len) != key { continue }
+        if decision == "refused -" && line.len > advice.len && program.part(line, line.len - advice.len, line.len) == advice { return }
         from = key.len
         for spaces in 0..2 {
             while line[from] != ' ' { from = from + 1 }

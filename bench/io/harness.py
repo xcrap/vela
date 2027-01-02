@@ -40,6 +40,8 @@ LOCK = "/tmp/vela-benchmark.lock"
 BUDGET = 7  # seconds that a hold of the lock plans for. Teams agreed on less than 8
 BACKLOG = 256 << 20  # bytes of output that may wait for the end of a hold to be checked
 HOLDS = itertools.count(1)
+SETTINGS = {"SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CPATH", "LIBRARY_PATH", "RUSTFLAGS", "RUSTC_WRAPPER",
+            "RIPGREP_CONFIG_PATH"}  # variables that would change a build or a tool
 sys.path.insert(0, str(HERE))
 import verdict  # noqa: E402
 
@@ -78,7 +80,10 @@ class Context:
         self.env = dict(os.environ)
         self.env["PATH"] += os.pathsep + os.pathsep.join(
             (str(Path.home() / "Library/Developer/Blood/bin"), "/opt/homebrew/opt/lld@22/bin"))
-        self.env.pop("RIPGREP_CONFIG_PATH", None)
+        # Build the same programs from every shell. SDKROOT and its like are part of the
+        # compiler's own stamp, so a change would also rebuild the compiler itself.
+        for name in [n for n in self.env if n in SETTINGS or n.startswith("VELA_")]:
+            del self.env[name]
 
     def run(self, *argv, **options):
         proc = subprocess.run([str(a) for a in argv], env=options.pop("env", self.env), capture_output=True, **options)
@@ -96,8 +101,9 @@ class Context:
 
     def rust(self, source, name, *flags):
         if not self.only_vela:
+            # The same settings as the release profile of every Cargo project here.
             self.run("rustc", "--edition=2021", "-C", "opt-level=3", "-C", "target-cpu=native", "-C", "panic=abort",
-                     *flags, source, "-o", self.bin / name)
+                     "-C", "lto=fat", "-C", "codegen-units=1", *flags, source, "-o", self.bin / name)
         return self.bin / name
 
     def clang(self, source, name, *flags):
@@ -114,6 +120,15 @@ class Context:
             for name in names:
                 shutil.copy2(target / "release" / name, self.bin / name)
         return [self.bin / n for n in names]
+
+    def cargo(self, folder, binary, name):
+        """Build a Cargo project of its own, offline and for this CPU."""
+        if not self.only_vela:
+            target = ROOT / ".build/io-cargo" / Path(folder).name
+            self.run("cargo", "build", "--release", "--offline", "--locked", cwd=folder,
+                     env=dict(self.env, CARGO_TARGET_DIR=str(target), RUSTFLAGS="-C target-cpu=native"))
+            shutil.copy2(target / "release" / binary, self.bin / name)
+        return self.bin / name
 
     def blood(self, folder, entry, name):
         """Build a Blood package for this CPU. Its store must sit outside any checkout."""
@@ -511,7 +526,28 @@ def text_of(*argv, cwd=None, env=None):
 def checkout(root, env=None):
     state = text_of("git", "-C", root, "status", "--porcelain") or ""
     return {"path": str(root), "commit": text_of("git", "-C", root, "rev-parse", "HEAD"),
-            "modified": state.splitlines()[:50], "vela": text_of(Path(root) / "vela", "--version", cwd=root, env=env)}
+            "modified": state.splitlines()[:50], "vela": text_of(Path(root) / "vela", "--version", cwd=root, env=env),
+            "driver": driver(root, env)}
+
+
+def driver(root, env=None):
+    """Which compiler ./vela uses in this environment. The standalone one, written
+    in Vela, names itself in the help and consists of the programs listed here."""
+    env = os.environ if env is None else env
+    text = text_of(Path(root) / "vela", "--help", cwd=root, env=env) or ""
+    programs = sorted((Path(root) / ".build/darwin-arm64").glob("vela-*"))
+    return {"setting": env.get("VELA_DRIVER", "default"), "stage": env.get("VELA_STAGE", "0"), "help": text.split("\n")[0],
+            "programs": {p.name: digest(p) for p in programs if p.is_file()}}
+
+
+def standalone(found):
+    return found["setting"] in ("default", "self-hosted") and found["stage"] == "0" and found["help"].endswith("standalone compiler")
+
+
+def performance_cores():
+    """Vela's default number of workers. With efficiency cores as well, all three
+    languages took more CPU time and more wall time on small files."""
+    return int(text_of("sysctl", "-n", "hw.perflevel0.physicalcpu") or os.cpu_count())
 
 
 def host(ctx):
@@ -519,7 +555,7 @@ def host(ctx):
         return (text_of(*argv, env=ctx.env) or "").split("\n")[0] or None
     return {"platform": platform.platform(), "macos": first("sw_vers", "-productVersion"),
             "cpu": first("sysctl", "-n", "machdep.cpu.brand_string"), "cores": os.cpu_count(),
-            "fast_cores": int(first("sysctl", "-n", "hw.perflevel0.physicalcpu") or 0),
+            "fast_cores": performance_cores(),
             "power": first("pmset", "-g", "batt"), "priority": priority(),
             "tools": {"rustc": first("rustc", "-V"), "cargo": first("cargo", "-V"), "blood": first("blood", "--version"),
                       "clang": first("/usr/bin/clang", "--version"), "ripgrep": first("rg", "--version"),

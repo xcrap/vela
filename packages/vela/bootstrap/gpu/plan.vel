@@ -23,6 +23,11 @@
 //          bit 37         f32(x op y) or f32(sqrt(x)) whose operands are f64(z)
 //                         of an f32 z or literals that are exact in f32. The
 //                         f32 operation gives the same bits.
+//          bits 27 to 29  a store that combines its value with an element that
+//                         other threads may change too, and that element in
+//                         the value. The number is the operation, see
+//                         updates.vel. There the element stands for the
+//                         identity.
 //          bits 40 to 63  offset in d of the called function, zero for a
 //                         builtin
 //          A clear bit 32, 33 or 34 means that the shader must check.
@@ -42,17 +47,22 @@
 //        sets 2 in a record that opens a batch and 4 in one that closes it.
 //        Those have no loop and no shader. Until shader.vel writes the flags
 //        of a loop, 8 says that a batch uses it. 16 says that the estimate
-//        of the work is an upper bound, and shader.vel keeps it.
+//        of the work is an upper bound, and shader.vel keeps it. 64 says
+//        that threads may change the same element, and shader.vel drops it.
 //   r+7  A, the number of arguments after the ranges
 //   r+8  F, the number of functions called, directly or not
 //   r+9  A times a name, a type and a role byte of vela_gpu.h. Types are
 //        scalars as above, 8 u64[], 9 u8[], 26 u32[] or 27 f32[].
 //   then F offsets in d, with every function after the ones it calls
 //   then A words with the spelling of each argument in the source, which
-//        only rewrite.vel and batch.vel read
+//        only rewrite.vel and batch.vel read. rewrite.stringMark() in one
+//        says that the u8[] is a string.
 //   then R, the number of reductions, and for each its name, its type and
 //        the operation, both described under Reductions in README.md. With
 //        any of them the last argument is the hidden array of slots.
+//   then, as the last two words before the next record, fixed_ns and
+//        operation_ns of vela_gpu.h, see cost.vel. Both are zero for a
+//        record without a loop.
 //
 // With two dimensions, assignments to scalars may precede the inner range.
 // Every thread repeats them. Nothing follows the inner range.
@@ -66,6 +76,7 @@ import rewrite
 import syntax
 import tree
 import typing
+import weights
 
 fn kernelLimit() -> u64 { return 512 }
 fn planRoom() -> u64 { return 8 + 512 * 400 }
@@ -192,14 +203,15 @@ fn attempt(
     if problem == "" { problem = reduce.alone(words, nodes, links, b, c, d[f+8], lastNode(d, f)) }
     if problem != "" { return problem }
     guards = stringVector()
-    problem = legal.stores(h, words, nodes, kinds, links, b, mut c, mut guards)
+    c[49] = d[f+8]
+    c[50] = lastNode(d, f)
+    problem = legal.stores(h, words, nodes, mut kinds, links, b, mut c, mut guards)
     if problem != "" { return problem }
     if plans[0] >= kernelLimit() { return "comes after the " + text(kernelLimit()) + " loops that fit into one program" }
 
     // Everything holds. Estimate the work and describe the kernel.
     c[12] = links[loop]
-    c[49] = d[f+8]
-    c[50] = lastNode(d, f)
+    c[55] = loop
     body = cost.block(h, words, mut d, nodes, kinds, links, b, mut c, bodyOf(nodes, loop))
     if c[10] == 0 && c[13] == 0 { return "only moves values, which the CPU does faster than a dispatch" }
     steps = cost.steps(h, words, nodes, kinds, links, b, mut c, loop)
@@ -232,6 +244,7 @@ fn attempt(
     plans[record+5] = d[f+1]
     plans[record+6] = 0
     if c[48] == 0 && body.fixed < cost.limit() { plans[record+6] = 16 }
+    if c[51] != 0 { plans[record+6] = plans[record+6] | 64 }
     plans[record+7] = c[7]
     totals = 0
     if c[14] != 0 {
@@ -256,7 +269,9 @@ fn attempt(
     used = calls(d, nodes, kinds, c[0], c[1], d[f+8], lastNode(d, f), mut plans, first, used)
     plans[record+8] = used - first
     for i in 0..c[7] {
-        plans[used] = b[c[indices.argumentStart()+3*i]+4]
+        g = c[indices.argumentStart()+3*i]
+        plans[used] = b[g+4]
+        if b[g+1] == 5 { plans[used] = b[g+4] | rewrite.stringMark() }
         used = used + 1
     }
     if totals != 0 {
@@ -272,6 +287,9 @@ fn attempt(
         plans[used+2] = c[at+1]
         used = used + 3
     }
+    plans[used] = weights.plus(cost.pass(body), c[14] * weights.combination())
+    plans[used+1] = body.rate
+    used = used + 2
     plans[record] = used
     plans[1] = used
 
@@ -364,6 +382,9 @@ fn consider(
     if plans[0] != count {
         shape = "one dimension"
         if c[2] == 2 { shape = "two dimensions" }
+        if c[51] != 0 {
+            shape = shape + ", first saves a copy of " + words[b[c[51]+4]] + " because iterations may share its elements"
+        }
         note(words, d, data, mut r, mut lines, pos, "accepted vela_k" + text(count), shape)
         r[3] = count + 1
     } else { note(words, d, data, mut r, mut lines, pos, "refused -", problem) }

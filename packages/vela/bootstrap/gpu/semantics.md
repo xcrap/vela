@@ -118,6 +118,10 @@ The only way out is `t == 5`, so the compiler removes the loop and stores 5. `xc
 
 With a budget each loop has an end: it runs out. The compiler cannot remove that, because the thread then reports a fault and stores nothing. The original loop on the CPU decides what happens, which here means that it never ends. Where the compiler can prove that the budget will run out, it reports the fault at once.
 
+The budget also limits how long one thread can hold up the screen, because the device cannot interrupt it. It is 160 milliseconds of one thread, for all its inner loops together. [budget.vel](budget.vel) adds up what each turn takes from the longest times in [weights.vel](weights.vel), which were measured on an M4 Pro at its full clock of 1578 MHz with 4,096 threads at once.
+
+Every load and store pays as one that jumps through a large array and misses all caches, and every division of 64 bits as the slowest that was found. So a loop over neighboring elements runs out of its budget long before that time. After a rest of the GPU, its clock starts at 338 MHz and rises while the loop runs, so the first loop can take longer.
+
 ## Sums over loop counters in 64 bits
 
 Metal's optimizer replaces a loop that adds up its counter by the formula `n * (n - 1) / 2`. The product needs one bit more than the type, so for 64-bit values the intermediate code contains a multiplication of 65 bits. `xcrun metal -O2 -S -emit-llvm` shows it as `mul i65`. The library still compiles. Creating the pipeline then ends the compiler service with a fatal error in LLVM's code generator, macOS saves a crash report, and the kernel cannot run. For 32-bit values the product has 33 bits, which works.

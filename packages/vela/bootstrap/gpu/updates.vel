@@ -1,0 +1,113 @@
+// Recognize stores that combine a value with the element they replace, as in
+// bins[v] = bins[v] + 1, where several iterations may mean the same element.
+//
+// As for the variables in reduce.vel, the order of such updates does not
+// matter, provided that nobody looks at the array in between. So inside the
+// loop every mention of the array except its length has to belong to one of
+// these statements, and all of them have to use the same kind of operation.
+// The index and the value cannot name the array then either, and a called
+// function has no arrays. The bridge never runs a loop on the device if
+// another of its arrays shares memory with one that it changes.
+//
+// The element on the right side stands for the identity of the operation in
+// the shader. What remains is exactly the value to combine, also for
+// a[j] = a[j] - x + y. shared marks both nodes in kinds, see plan.vel.
+//
+// An array that an iteration both reads and changes is saved before the loop
+// starts, so a fault leaves no trace of the updates that happened before it.
+import indices
+import reduce
+import tree
+import typing
+
+// The operation in the kinds of a store or an element, numbered as in
+// reduce.vel, or zero.
+fn mark(op: u64) -> u64 { return op << 27 }
+fn marked(kind: u64) -> u64 { return kind >> 27 & 7 }
+
+struct Update {
+    operation: u64
+    element: u64
+}
+
+fn element(nodes: u64[], links: u64[], n: u64, g: u64, index: u64) -> bool {
+    return indices.kindAt(nodes, n) == tree.kindIndex() && links[n] == g && reduce.alike(nodes, links, nodes[n*5+3], index)
+}
+
+// The element a[j] in a chain of operations that belong together, as the
+// value of a store to a[j]. It may not stand on the right of a subtraction.
+fn chain(nodes: u64[], links: u64[], n: u64, g: u64, index: u64) -> Update {
+    none = Update(0, 0)
+    if indices.kindAt(nodes, n) != tree.kindBinary() { return none }
+    op = indices.operatorAt(nodes, n)
+    own = reduce.operation(op)
+    if own == 0 { return none }
+    left = nodes[n*5+2]
+    right = nodes[n*5+3]
+    if element(nodes, links, left, g, index) { return Update(own, left) }
+    if op != '-' && element(nodes, links, right, g, index) { return Update(own, right) }
+    found = chain(nodes, links, left, g, index)
+    if found.operation == own { return found }
+    if op == '-' { return none }
+    found = chain(nodes, links, right, g, index)
+    if found.operation == own { return found }
+    return none
+}
+
+fn update(nodes: u64[], links: u64[], n: u64) -> Update {
+    index = nodes[n*5+3]
+    return chain(nodes, links, nodes[index*5+4], links[n], index)
+}
+
+fn mentions(nodes: u64[], links: u64[], c: u64[], n: u64, g: u64) -> bool {
+    kind = indices.kindAt(nodes, n)
+    // The link of a call is a function, which has other numbers.
+    return links[n] == g && kind != tree.kindCall() && kind != tree.kindLen() && nodes[n*5+1] >= c[0] && nodes[n*5+1] < c[1]
+}
+
+// Forget what an earlier attempt with other loops around it has marked.
+fn forget(nodes: u64[], mut kinds: u64[], c: u64[]) {
+    for n in c[49]..c[50] {
+        if nodes[n*5+1] >= c[0] && nodes[n*5+1] < c[1] { kinds[n] = kinds[n] & ~mark(7) }
+    }
+}
+
+// Whether the loop only updates the array g. Return an empty string and mark
+// the statements, or the reason. `otherwise` is the reason if the loop has no
+// update at all and only needed a proof for its stores.
+fn shared(
+    nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], c: u64[], g: u64, name: string, otherwise: string
+) -> string {
+    op = 0
+    places = 0
+    stores = 0
+    for n in c[49]..c[50] {
+        if !mentions(nodes, links, c, n, g) { continue }
+        places = places + 1
+        if indices.kindAt(nodes, n) != tree.kindSetIndex() { continue }
+        found = update(nodes, links, n)
+        // What comes before the inner loop of a kernel with two dimensions is
+        // repeated by every thread. So far plan.vel allows only locals there.
+        if found.operation == 0 || (c[2] == 2 && nodes[n*5+1] < c[11]) { return otherwise }
+        if op != 0 && op != found.operation { return "combines values with elements of " + name + " in two different ways" }
+        op = found.operation
+        stores = stores + 1
+    }
+    if stores == 0 { return otherwise }
+    if places != 2 * stores {
+        return "uses " + name + " while combining values with its elements, so an iteration can depend on the one before"
+    }
+    t = b[g+1]
+    if t == 27 { return "adds up f32 values in elements of " + name + ", and their sum depends on the order" }
+    if t == 9 { return "combines values with elements of " + name + " that iterations may share, which the device cannot do for u8[]. Use u32[]" }
+    if t == 8 && op == 1 {
+        return "adds up u64 values in elements of " + name + " that iterations may share, which the device can do only for u32[]"
+    }
+    for n in c[49]..c[50] {
+        if !mentions(nodes, links, c, n, g) || indices.kindAt(nodes, n) != tree.kindSetIndex() { continue }
+        found = update(nodes, links, n)
+        kinds[n] = kinds[n] | mark(op)
+        kinds[found.element] = kinds[found.element] | mark(op)
+    }
+    return ""
+}

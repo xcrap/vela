@@ -4,6 +4,7 @@
 //
 //   oracle check FILE CASE...     compares what image_probe.vel stored
 //   oracle pipeline WIDTH HEIGHT  prints the lines of main.vel
+//   oracle stretch WIDTH HEIGHT   prints the lines of histogram.vel
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@ static uint32_t pack(Color k) {
     return p;
 }
 
+static int ascending(const void *a, const void *b) { return *(const uint8_t *)a - *(const uint8_t *)b; }
 static double nearest(double x) { return floor(x + 0.5); }
 static double byte(double x) { return x < 0 ? 0 : x > 255 ? 255 : x; }
 static double gray(Color k) { return nearest((77 * k.c[0] + 150 * k.c[1] + 29 * k.c[2]) / 256); }
@@ -179,6 +181,46 @@ static void card(uint32_t *out, long w, long h, uint32_t seed) {
         }
 }
 
+// The levels of one color in ascending order. Counters and the used range are
+// then a matter of positions in this list.
+static uint8_t *sorted(const uint32_t *in, long n, int color) {
+    uint8_t *level = malloc((size_t)n + 1);
+    for (long i = 0; i < n; i++) level[i] = (uint8_t)unpack(in[i]).c[color];
+    heapsort(level, (size_t)n, 1, ascending);
+    return level;
+}
+
+static void counted(const uint32_t *in, long n, uint32_t *bins) {
+    memset(bins, 0, 768 * sizeof *bins);
+    for (int color = 0; color < 3; color++) {
+        uint8_t *level = sorted(in, n, color);
+        for (long from = 0, to; from < n; from = to) {
+            for (to = from; to < n && level[to] == level[from]; to++) {}
+            bins[color * 256 + level[from]] = (uint32_t)(to - from);
+        }
+        free(level);
+    }
+}
+
+// Leaves out n / 200 pixels at either end.
+static void used(const uint32_t *in, long n, int color, double *low, double *high) {
+    uint8_t *level = sorted(in, n, color);
+    *low = n ? level[n / 200] : 255;
+    *high = n ? level[n - 1 - n / 200] : 255;
+    free(level);
+}
+
+static void stretched(const uint32_t *in, uint32_t *out, long n) {
+    double low[3], high[3];
+    for (int color = 0; color < 3; color++) used(in, n, color, &low[color], &high[color]);
+    for (long i = 0; i < n; i++) {
+        Color k = unpack(in[i]);
+        for (int c = 0; c < 3; c++)
+            if (high[c] > low[c]) k.c[c] = byte(nearest((k.c[c] - low[c]) * 255 / (high[c] - low[c])));
+        out[i] = pack(k);
+    }
+}
+
 static void report(const char *name, const uint32_t *v, long n) {
     uint64_t h = 14695981039346656037ull;
     for (long i = 0; i < n; i++) h = (h ^ v[i]) * 1099511628211ull;
@@ -220,6 +262,24 @@ static int pipeline(long w, long h) {
     return 0;
 }
 
+static int stretch(long w, long h) {
+    static const char *const name[3] = {"red", "green", "blue"};
+    long n = w * h;
+    uint32_t *pale = words(n), *vivid = words(n), bins[768];
+    card(pale, w, h, 7);
+    for (long i = 0; i < n; i++) pale[i] = adjusted(pale[i], 30, 96);
+    for (int color = 0; color < 3; color++) {
+        double low, high;
+        used(pale, n, color, &low, &high);
+        printf("%s uses levels %.0f to %.0f\n", name[color], low, high);
+    }
+    counted(pale, n, bins);
+    report("histogram", bins, 768);
+    stretched(pale, vivid, n);
+    report("stretched", vivid, n);
+    return 0;
+}
+
 static int check(const char *path, int cases, char **spec) {
     FILE *file = fopen(path, "rb");
     if (!file) return 2;
@@ -229,12 +289,13 @@ static int check(const char *path, int cases, char **spec) {
         char *at = spec[s];
         for (int n = 0; n < 9; n++) v[n] = strtol(at, &at, 10), at++;
         long op = v[0], w = v[1], h = v[2], n = w * h, bad = 0;
-        uint32_t *in = words(n), *under = words(n), *got = words(n), *want = words(n);
+        long m = op == 11 ? 768 : n; // elements of the result
+        uint32_t *in = words(n), *under = words(n), *got = words(m), *want = words(m);
         int32_t weight[25];
-        if (op < 9) bad |= fread(in, 4, (size_t)n, file) != (size_t)n;
+        if (op < 9 || op > 10) bad |= fread(in, 4, (size_t)n, file) != (size_t)n;
         if (op == 4) bad |= fread(under, 4, (size_t)n, file) != (size_t)n;
         if (op == 8) bad |= fread(weight, 4, 25, file) != 25;
-        bad |= fread(got, 4, (size_t)n, file) != (size_t)n;
+        bad |= fread(got, 4, (size_t)m, file) != (size_t)m;
         if (bad) return fprintf(stderr, "short file at case %s\n", spec[s]), 1;
         for (long i = 0; i < n; i++) {
             if (op == 0) want[i] = premultiplied(in[i]);
@@ -248,11 +309,13 @@ static int check(const char *path, int cases, char **spec) {
         if (op == 8) convolved(in, want, w, h, weight, (double)v[7], (double)v[8]);
         if (op == 9) fractal(want, w, h, f(-0.6), f(0.1), f(3.0 / (double)(w + 1)), v[5]);
         if (op == 10) card(want, w, h, (uint32_t)v[4]);
-        for (long i = 0; i < n; i++)
+        if (op == 11) counted(in, n, want);
+        if (op == 12) stretched(in, want, n);
+        for (long i = 0; i < m; i++)
             if (got[i] != want[i])
                 return fprintf(stderr, "case %s element %ld: got %08x, expected %08x\n",
                                spec[s], i, got[i], want[i]), 1;
-        total += n;
+        total += m;
         free(in), free(under), free(got), free(want);
     }
     if (fgetc(file) != EOF) return fprintf(stderr, "trailing output\n"), 1;
@@ -263,6 +326,7 @@ static int check(const char *path, int cases, char **spec) {
 
 int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "pipeline")) return pipeline(atol(argv[2]), atol(argv[3]));
+    if (argc == 4 && !strcmp(argv[1], "stretch")) return stretch(atol(argv[2]), atol(argv[3]));
     if (argc >= 3 && !strcmp(argv[1], "check")) return check(argv[2], argc - 3, argv + 3);
     return 2;
 }

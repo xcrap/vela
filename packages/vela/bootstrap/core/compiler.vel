@@ -1066,7 +1066,7 @@ fn gpuKernel(key: string) -> u64 {
 
 // The bridge reads scalar words and numeric arrays, shared or mut.
 fn gpuKind(t: u64) -> bool {
-    return t == 1 || t == 3 || t == 7 || t == 39 || t == 40 || t == 4 || t == 8 || packedArray(t)
+    return t == 2 || t == 1 || t == 3 || t == 7 || t == 39 || t == 40 || t == 4 || t == 8 || packedArray(t)
 }
 
 // Every argument already has its own 16-byte slot. The bridge reads them

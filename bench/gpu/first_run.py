@@ -77,9 +77,10 @@ def programs(folder):
 
 def measured(made, shape, turns, rounds, turn):
     agreement = measure.Agreement()
-    for program in made:
-        # Fill the shader cache. The first run counts only with a cached shader.
-        agreement.run(program, shape, turns, 1)
+    with turn:
+        for program in made:
+            # Fill the shader cache. The first run counts only with a cached shader.
+            agreement.run(program, shape, turns, 1)
     runs = measure.rounds(made, shape, turns, 1, range(rounds), agreement, turn)
     for run in runs:
         pieces = run["samples"][0]["pieces"]
@@ -115,12 +116,14 @@ def main(arguments=None):
     parser.add_argument("--shape", action="append", choices=CASES)
     parser.add_argument("--turns", type=int, action="append", help="the longest inner loop, instead of the listed ones")
     parser.add_argument("--json", type=Path, help="a new file for every sample")
+    parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
+    measure.Turn.UNTIL = options.until
     if options.json and options.json.exists():
         parser.error(f"{options.json} exists, use a fresh path")
     if options.rounds < report.ROUNDS:
         parser.error(f"use at least {report.ROUNDS} rounds")
-    turn, found = measure.Turn(measure.LOCK, held=[]), {}
+    turn, found, late = measure.Turn(measure.LOCK, held=[]), {}, False
     try:
         compare.KEPT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="first-", dir=compare.KEPT) as folder:
@@ -131,16 +134,21 @@ def main(arguments=None):
                     found[title] = measured(made, shape, turns, options.rounds, turn)
                     turn.close()
                     print("\n".join(summary(title, found[title])), flush=True)
+    except measure.Busy as error:
+        # Keep the finished cases, but under a name that says so.
+        print(f"{error}, {len(found)} cases are done", file=sys.stderr)
+        late = True
     except (Rejected, FileNotFoundError) as error:
         print(error, file=sys.stderr)
         return 1
     finally:
         turn.close()
     if options.json:
-        options.json.write_text(json.dumps({"kind": "vela-gpu-first-runs", "machine": build.machine(),
+        target = options.json.with_suffix(".partial.json") if late else options.json
+        target.write_text(json.dumps({"kind": "vela-gpu-first-runs", "machine": build.machine(),
                                             "revision": build.revision(), "load_after": os.getloadavg(),
                                             "runs": found}, indent=1) + "\n")
-    return 0
+    return int(late)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@ uint64_t vela_gpu_batch_record(uint64_t index, const uint64_t *args, MTLSize gri
     // The estimate of the batch does not tell how many threads share the work
     // of each loop. One with long iterations can cost more than all the rest.
     double thread = vela_gpu_thread_ns(args[0], grid);
-    if (vela_gpu_mode == VELA_GPU_AUTO && (vela_gpu_holds_too_long(args[0], grid) || thread * batch.steps >= batch.cpu_ns))
+    if (vela_gpu_mode == VELA_GPU_AUTO && (vela_gpu_holds_too_long(index, args[0], grid) || thread * batch.steps >= batch.cpu_ns))
         return abandon((struct vela_gpu_refusal){ .reason = VELA_GPU_COST, .detail = "long iterations in a batch" });
     struct vela_gpu_refusal refusal;
     id<MTLComputePipelineState> pipeline = vela_gpu_pipeline(index, UINT64_MAX, &refusal);

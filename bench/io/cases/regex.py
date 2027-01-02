@@ -1,9 +1,10 @@
 """Search a 50 MB log for a regular expression. Print the lines that match,
 print each match, or count the matches.
 
-Vela reads 1 MiB at a time and Rust 256 KiB, each in one thread. Blood's bgrep
-comes from its own tools and uses its regex package. ripgrep and BSD grep are
-tools. BSD grep only prints lines here."""
+Vela reads 1 MiB at a time. Rust and Blood read 256 KiB, and Rust searches it in
+pieces of 32 KiB. Each size is the best for its program, as README.md explains.
+All run in one thread. Blood's bgrep comes from its own tools and uses its regex
+package. ripgrep and BSD grep are tools. BSD grep only prints lines here."""
 import re
 import shutil
 import sys
@@ -24,7 +25,7 @@ PATTERNS = {
 }
 LINES = {"small": 20_000, "full": 500_000}
 ENV = {"LC_ALL": "C", "BGREP_NO_CACHE": "1", "RIPGREP_CONFIG_PATH": ""}
-RUST = HERE / "programs/regex_rust"
+TEXT = ("-j1", "-a")  # -a leaves out a search for NUL bytes, which Vela and Rust do not make
 
 
 def build(ctx):
@@ -34,11 +35,7 @@ def build(ctx):
         full.log(partial, LINES[ctx.scale])
         partial.replace(log)
     ctx.vela(HERE / "programs/regex_lines.vel", "regex_vela")
-    if not getattr(ctx, "only_vela", False):
-        target = ROOT / ".build/regex-cargo"
-        ctx.run("cargo", "build", "--release", "--offline", "--quiet", cwd=RUST,
-                env=dict(ctx.env, CARGO_TARGET_DIR=str(target), RUSTFLAGS="-C target-cpu=native"))
-        shutil.copy2(target / "release/regex-lines", ctx.bin / "regex_rust")
+    ctx.cargo(HERE / "programs/regex_rust", "regex-lines", "regex_rust")
 
 
 def cases(ctx):
@@ -50,9 +47,9 @@ def cases(ctx):
         expect = b"".join(line + b"\n" for line in data.splitlines() if search(line))
         commands = {"vela": [ctx.bin / "regex_vela", log, pattern], "rust": [ctx.bin / "regex_rust", log, pattern]}
         if tools:
-            commands["blood"] = [tools / "bgrep", "-j1", pattern, log]
+            commands["blood"] = [tools / "bgrep", *TEXT, pattern, log]
         if shutil.which("rg"):
-            commands["ripgrep"] = [shutil.which("rg"), "-j1", "-N", "--no-unicode", pattern, log]
+            commands["ripgrep"] = [shutil.which("rg"), *TEXT, "-N", "--no-unicode", pattern, log]
         commands["BSD grep"] = ["/usr/bin/grep", "-E", pattern, log]
         yield Case("regex " + name, commands, expect, bytes=len(data), native=("vela", "rust", "blood"),
                    env=ENV)
@@ -63,8 +60,8 @@ def cases(ctx):
             commands = {"vela": [ctx.bin / "regex_vela", log, pattern, mode],
                         "rust": [ctx.bin / "regex_rust", log, pattern, mode]}
             if tools:
-                commands["blood"] = [tools / "bgrep", "-j1", flag, pattern, log]
+                commands["blood"] = [tools / "bgrep", *TEXT, flag, pattern, log]
             if shutil.which("rg"):
-                commands["ripgrep"] = [shutil.which("rg"), "-j1", "-N", "--no-unicode", flag, pattern, log]
+                commands["ripgrep"] = [shutil.which("rg"), *TEXT, "-N", "--no-unicode", flag, pattern, log]
             yield Case(f"regex {kind} {name}", commands, expect, bytes=len(data), native=("vela", "rust", "blood"),
                        env=ENV)

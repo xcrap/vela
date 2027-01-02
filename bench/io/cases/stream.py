@@ -25,7 +25,7 @@ def build(ctx):
     saved = ctx.env
     try:
         ctx.env = cargo
-        ctx.run("cargo", "build", "--release", "--offline", "--quiet", cwd=HERE / "stream_rust")
+        ctx.run("cargo", "build", "--release", "--offline", "--locked", "--quiet", cwd=HERE / "stream_rust")
         shutil.copy2(ctx.work / "cargo/release/stream", ctx.bin / "stream_rust")
         ctx.env = blood
         ctx.run("blood", "build", "iostream.main", "--release", "--opt", "3", "-o", ctx.bin / "stream_blood", cwd=home / "src")
