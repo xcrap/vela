@@ -185,7 +185,17 @@ fn direct(
     if op == typing.shiftRight() && literal && x.code != "" { return Bound("(" + x.code + " >> " + text(amount & 63) + ")", x.top >> (amount & 63)) }
     if op == typing.shiftLeft() && literal { return product(x, number(1 << (amount & 63))) }
     if op == '/' && literal && amount != 0 && x.code != "" { return Bound("(" + x.code + " / " + text(amount) + "ul)", x.top / amount) }
-    if op == '/' { return x }
+    if op == '/' {
+        // Rows of a flat image are often i / width. Metal's compiler gets some
+        // constants just below 2^32 divided by an unknown number wrong, see
+        // semantics.md, so no larger bound is divided.
+        low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, right)
+        if x.code == "" || x.top >= 1 << 31 || low == "0ul" || q[10] != 0 { return x }
+        // A divisor of zero traps in the checked version. This test also has to
+        // come before the division in the text.
+        if !digits(low) { require(mut needs, low + " < 1ul") }
+        return Bound("(" + x.code + " / " + low + ")", x.top)
+    }
     if op == '-' { return difference(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, n, x, later) }
     if op != '+' && op != '*' && op != '%' && op != '&' { return none() }
     y = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, right, later)

@@ -139,6 +139,20 @@ fn c_product(a: f32[], b: f32[], width: u64, n: u64, mut out: f32[]) {
     }
 }
 
+fn c_words(a: u32[], b: u32[], width: u64, n: u64, mut out: u32[]) {
+    for i in 0..n * n {
+        y = i / n
+        x = i % n
+        total = u32(0)
+        for k in 0..width { total = total + a[y * width + k] * b[k * n + x] }
+        out[i] = total
+    }
+}
+
+fn c_rows(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i / n] }
+}
+
 fn c_blur(pixels: u8[], width: u64, radius: u64, mut out: u8[]) {
     for x in 0..width {
         sum = 0
@@ -259,6 +273,21 @@ class Shapes(Comparison):
             self.check("c_weighted", [colors, weights, divisor, [0] * 480], 480)
         self.check("c_attract", [reals(300), reals(300, 1, 2), f32(0.05), [0] * 300], 300)
         self.check("c_fused", [reals(5000), reals(5000), [0] * 5000], 5000)
+
+    def test_rows_of_a_flat_loop(self):
+        """Its start divides the last index by n, so exact lengths are enough."""
+        words = [rng.getrandbits(32) for _ in range(600)]
+        for width, n in ((30, 20), (600, 1), (1, 20)):
+            self.check("c_words", [words[:n * width], words[:width * n], width, n, [0] * n * n], n * n)
+        for n in (1, 7, 499, 500, 2**30):
+            self.check("c_rows", [words[:499 // n + 1], n, [0] * 500], 500)
+        # Too large for the quick version, but right.
+        self.check("c_rows", [words, 2**63 + 5, [0] * 500], 500, quick=False)
+        # One element too few, and no rows at all.
+        faults, _ = self.program.on_device("c_rows", [words[:71], 7, [0] * 500], 500)
+        self.assertEqual(faults, [0] * 497 + [BOUNDS] * 3)
+        faults, _ = self.program.on_device("c_rows", [words, 0, [0] * 500], 500)
+        self.assertEqual(faults, [DIVIDE] * 500)
 
     def test_multiplication_and_addition_round_separately(self):
         x, y = [f32(rng.uniform(1, 2)) for _ in range(3000)], [f32(rng.uniform(1, 2)) for _ in range(3000)]

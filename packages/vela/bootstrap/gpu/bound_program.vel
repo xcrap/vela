@@ -279,6 +279,44 @@ fn halves(a: u32[], e: u32[], k: u64, mut out: u32[]) {
     for i in 0..out.len { out[i] = a[i / 3] + e[(i + 9) / k] }
 }
 
+// A flat image: the largest index is ((out.len - 1) / n) * w + n - 1.
+fn flatRows(a: u32[], w: u64, n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[(i / n) * w + i % n] }
+}
+
+fn flatProduct(a: u32[], e: u32[], w: u64, n: u64, mut out: u32[]) {
+    for i in 0..n * n {
+        y = i / n
+        x = i % n
+        total = u32(0)
+        for k in 0..w { total = total + a[y * w + k] * e[k * n + x] }
+        out[i] = total
+    }
+}
+
+fn row(i: u64, n: u64) -> u64 { return i / n }
+fn rowsByCall(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[row(i + 3, n)] + a[i / a.len] }
+}
+
+// The sum may wrap, so it says nothing about the smallest divisor.
+fn rowsOfSum(a: u32[], n: u64, k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i / (n + k)] }
+}
+
+// No row is read if n is zero, and then the loop must not trap.
+fn rowsInBranch(a: u32[], c: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        out[i] = u32(1)
+        if c[i] > u32(3) && n > 0 { out[i] = a[i / n] }
+    }
+}
+
+// The dividend may be just below 2^32.
+fn rowsOfNumber(a: u32[], c: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[(u64(c[i]) & 4294967291) / n] }
+}
+
 fn halvesShifted(a: u32[], mut out: u32[]) {
     for i in 0..out.len { out[i] = a[(i + 5) >> 1] }
 }

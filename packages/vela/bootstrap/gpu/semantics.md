@@ -158,7 +158,7 @@ Four things hold for all of them:
 | Name that is never assigned again | Bound of its value. No name in that value may change either | Yes | `remainder`, `changedEnd` |
 | `x + y`, `x * y`, `x << literal` | Sum or product of the bounds. Wrapping only makes the result smaller | `<<` | `stride`, `strideFixed`, `sumAsIndex`. The numbers in `productWithLargeNumber` and `shiftAsIndex` could wrap, so these keep their tests |
 | `x - y` | Bound of `x`, less a lower bound of `y`. A difference that wraps is large, so this needs `x >= y`. Either the ranges show it, or a test at the start compares a lower bound of `x` with the bound of `y`. Under a condition there is no such test and no bound | Yes | `away`, `fromEnd`, `beforeStart`. `window` and `lessThenSum` keep their tests |
-| `x / y` | Bound of `x`, divided by `y` if that is a literal | Variable `y` | `halves` |
+| `x / y` | Bound of `x`, divided by `y` if that is a literal, or else by a lower bound of `y`. A test at the start refuses a lower bound of zero before anything is divided by it. Under a condition there is no such test, and the bound is that of `x`. The same holds if the bound of `x` can reach 2^31, because Metal gets constants just below 2^32 divided by an unknown number wrong | Variable `y` | `halves`, `flatRows`, `flatProduct`, `rowsByCall`. `rowsOfSum`, `rowsInBranch` and `rowsOfNumber` are not divided |
 | `x % y` | Bound of `y`, less one. If `y` may be zero, `max(y, 1) - 1`, see below | Variable `y` | `rest`, `restOfLength`, `zeroDivisor` |
 | `x & y` | Bound of either side | No | `mask`, `maskOnTheLeft` |
 | `popcount(x)` | 64 | No | `ones` |
@@ -167,7 +167,7 @@ Four things hold for all of them:
 | `x` after `x < y` | Bound of `y`, less one. `x` is the same expression over names that do not change, so a wrapped sum has the same value in the comparison and in the index | Yes | `limits`, `changedName`. `sumThenParts` keeps its tests |
 | Call of a function | The highest bound of all values that it returns. A function with a loop has none | Yes | `edge`, `picked`, `sumInFunction` |
 
-**Lower bounds**, which only differences need
+**Lower bounds**, which differences and quotients need
 
 | Expression | Bound, and why a wrapped value cannot lie below it | New | Loops |
 | --- | --- | --- | --- |
