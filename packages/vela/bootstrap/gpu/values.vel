@@ -201,10 +201,17 @@ fn position(
         else { checked = 2 }
     }
     place = ""
-    if checked == 2 { place = bare(wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index)) }
-    else { place = bare(low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index)) }
+    if checked == 2 { place = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index) }
+    else { place = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index) }
     q[19] = checked
-    return place
+    if spelling.isNumber(nodes, index) { return bare(place) }
+    return hidden(mut q, place)
+}
+
+// An index whose calculation the address must not show, see semantics.md.
+fn hidden(mut q: u64[], place: string) -> string {
+    q[9] = q[9] | 8
+    return place + " ^ zero"
 }
 
 // Integers

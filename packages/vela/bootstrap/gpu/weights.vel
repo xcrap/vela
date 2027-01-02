@@ -66,7 +66,13 @@ fn division(t: u64, by: u64, large: bool) -> u64 {
 
 fn root() -> u64 { return 50 }
 
+// From 64 bits to f32 the device rounds in several steps, see vela_float in
+// prelude.vel. Whoever knows that a u64 is below 2^53 passes the type u32,
+// because one step is enough for it. A signed number takes the same steps and
+// its sign, and a whole budget of those took a tenth longer.
 fn conversion(from: u64, to: u64, large: bool) -> u64 {
+    if from == 1 && real(to) { return either(large, 200, 400) }
+    if from == 2 && real(to) { return either(large, 225, 450) }
     if real(from) != real(to) { return either(large, 75, 115) }
     return 10
 }

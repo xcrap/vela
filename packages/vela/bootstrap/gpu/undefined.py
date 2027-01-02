@@ -15,6 +15,9 @@ the type of every expression and looks for the guard itself:
   divided by -1 overflows.
 - No float becomes an integer directly, since it may be out of range.
 - A literal fits its type.
+- An address does not show how its index was calculated, because Metal's
+  compiler gets some of them wrong. The index ends in ^ zero, whether it has 32
+  or 64 bits. Only a literal, or a constant for one, may stand there by itself.
 - A variable has a value from the start, and a function returns one on every way
   through it. Metal's compiler takes both for granted.
 
@@ -68,6 +71,7 @@ class Value(NamedTuple):
     range: Optional[tuple] = None
     changes: bool = False  # whether it comes from a variable, a parameter or a function
     fixed: bool = False    # whether it is the value of a constant
+    hidden: bool = False   # whether it ends in ^ zero, or is a constant for a literal
 
 
 class Function(NamedTuple):
@@ -339,7 +343,7 @@ class Reader:
                 self.expect("=")
                 value = self.value()
                 self.becomes(kind, value)
-                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True) if fixed else Value(kind, changes=True)
+                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, hidden=value.hidden or value.literal is not None) if fixed else Value(kind, changes=True)
                 if fixed and len(self.names) == 3:
                     self.fixed.add(name)
                 if not self.take(","):
@@ -388,6 +392,8 @@ class Reader:
             return Value(a.type)
         if op in ("<<", ">>"):
             return self.shift(op, a, b)
+        if op == "^" and [token[1] for token in self.tokens[self.at - 2:self.at]] == ["^", "zero"]:
+            return Value(common(a.type, b.type), changes=a.changes, hidden=True)
         kind, changes = common(a.type, b.type), a.changes or b.changes
         if LEVEL[op] in (6, 7):
             return Value("bool")
@@ -528,6 +534,7 @@ class Reader:
                 self.expect("]")
                 if "*" not in a.type or place.type not in WIDTH:
                     raise Unknown(f"{self.name}: no element: {self.line()}")
+                self.address(place)
                 a = Value(a.type[:-1], range=(0, 255) if a.type == "uchar*" else None)
             elif self.take("."):
                 if a.type != "uint2" or self.next() not in "xy":
@@ -535,6 +542,10 @@ class Reader:
                 a = Value("uint")
             else:
                 return a
+
+    def address(self, place):
+        if not place.hidden and place.literal is None:
+            self.complain("shows an address how its index was calculated")
 
     def reinterpreted(self, kind, inputs):
         if len(inputs) != 1 or {kind, inputs[0].type} - {"uint", "float", "int"}:
@@ -574,6 +585,8 @@ class Reader:
                    for a, b, value in zip(filled, kinds, inputs)):
                 self.note(f"{name} {kinds[0]}" if kinds else name)
                 changes = not name.startswith("vela_") or any(x.changes for x in inputs)
+                if name == "vela_load" or name.startswith("vela_change_"):
+                    self.address(inputs[1])
                 return Value(kinds[0].rstrip("*") if function.result == "T" else function.result, range=LIMITS.get(name), changes=changes)
         raise Unknown(f"{self.name}: unknown call of {name} with {', '.join(kinds)}: {self.line()}")
 

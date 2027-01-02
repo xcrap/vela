@@ -356,6 +356,7 @@ fn expression(
     else if words[nodes[at+2]] == "sqrt" { spend(mut c, weights.root(), weights.root()) }
     else {
         from = kinds[nodes[at+3]] & 255
+        if from == 1 && indices.top(words, nodes, kinds, links, b, c, nodes[at+3], 6) >> 53 == 0 { from = 24 }
         spend(mut c, weights.conversion(from, kinds[n] & 255, false), weights.conversion(from, kinds[n] & 255, true))
     }
     item = nodes[at+3]

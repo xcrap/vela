@@ -60,6 +60,23 @@ fn helper(op: u64, t: string) -> string {
             "        if (same) return;\n    }\n" +
             "    " + atomic + "(device atomic_uint *)(a + at), value, memory_order_relaxed);\n}\n"
     }
+    if op == 1 {
+        // The device adds only 32 bits at once. A SIMD group has at most 64
+        // threads, so none of the three parts overflows. README.md proves that
+        // the carries arrive in any order.
+        return "\nstatic void vela_change_halves(device atomic_uint *halves, ulong value) {\n" +
+            "    const uint low = uint(value);\n" +
+            "    const uint before = low == 0u ? 0u : atomic_fetch_add_explicit(halves, low, memory_order_relaxed);\n" +
+            "    const uint high = uint(value >> 32) + (before + low < low ? 1u : 0u);\n" +
+            "    if (high != 0u) atomic_fetch_add_explicit(halves + 1, high, memory_order_relaxed);\n}\n" +
+            s + "        const ulong own = same ? value : 0ul;\n" +
+            "        const ulong together = ulong(simd_sum(uint(own) & 0xffffffu)) +\n" +
+            "            (ulong(simd_sum(uint(own >> 24) & 0xffffffu)) << 24) + (ulong(simd_sum(uint(own >> 48))) << 48);\n" +
+            "        const bool lead = simd_is_first();\n" +
+            "        if (lead) vela_change_halves((device atomic_uint *)(a + at), together);\n" +
+            "        if (same) return;\n    }\n" +
+            "    vela_change_halves((device atomic_uint *)(a + at), value);\n}\n"
+    }
     // No bit depends on another one, so the halves are independent.
     return s + "        const uint lower = " + simd + "(same ? uint(value) : " + none + ");\n" +
         "        const uint upper = " + simd + "(same ? uint(value >> 32) : " + none + ");\n" +

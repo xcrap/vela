@@ -29,8 +29,18 @@ LOOPS = {
     "branches": "for i in 0..n { j = w[i] % m\n if a[i] & u32(1) == u32(0) { bins[j] = bins[j] + u32(5) } else { bins[m - 1 - j] = bins[m - 1 - j] + a[i] } }",
     "continue": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] + u32(1)\n if a[i] & u32(3) == u32(0) { continue }\n bins[j] = bins[j] + a[i] }",
     "inner loop": "for i in 0..n { for k in 0..w[i] & 7 { j = (w[i] >> k) % m\n bins[j] = bins[j] + u32(k + 1) } }",
+    # Metal gets such an address wrong if it sees the subtraction, see semantics.md.
+    "backwards": "for i in 0..n { for k in 0..w[i] & 7 { j = (w[i] % m + m - 1 - k % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i] } }",
+    "backwards in 32 bits": "for i in 0..n { k = u32(0)\n while k < a[i] & u32(7) { j = (w[i] % m + m - 1 - u64(k) % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i]\n k = k + u32(1) } }",
     "grid": "for y in 0..n / 50 { for x in 0..50 { j = w[y * 50 + x] % m\n bins[j] = bins[j] + a[y * 50 + x] } }",
     "before an inner loop": "for y in 0..n / 50 { j = w[y] % m\n bins[j] = bins[j] + a[y]\n for x in 0..50 { bins[x % m] = bins[x % m] + a[y * 50 + x] } }",
+    "read before": "for i in 0..n { j = w[i] % m\n old = bins[j]\n bins[j] = old + a[i] }",
+    "read long before": "for i in 0..n { old = bins[w[i] % m]\n x = a[i] & u32(1023)\n out[i] = x\n y = x * u32(3) + u32(1)\n bins[w[i] % m] = y + old - x }",
+    "named result": "for i in 0..n { j = w[i] % m\n next = bins[j] + a[i]\n bins[j] = next }",
+    "both names": "for i in 0..n { j = w[i] % m\n old = bins[j]\n next = old ^ a[i]\n bins[j] = next }",
+    "one after the other": "for i in 0..n { p = a[i]\n r = u64(p & u32(255)) % m\n g = u64(p >> 8 & u32(255)) % m\n x = bins[r]\n bins[r] = x + u32(1)\n y = bins[g]\n bins[g] = y + p }",
+    "read in a branch": "for i in 0..n { j = w[i] % m\n if a[i] & u32(1) == u32(0) { old = bins[j]\n bins[j] = old + a[i] } }",
+    "read in an inner loop": "for i in 0..n { for k in 0..w[i] & 7 { old = bins[(w[i] >> k) % m]\n bins[(w[i] >> k) % m] = old - u32(k + 1) } }",
     "fixed element": "for i in 0..n { bins[m - 1] = bins[m - 1] + a[i] }",
     "neighbors": "for i in 0..n { bins[i / 3 % m] = bins[i / 3 % m] + a[i] }",
     "two arrays": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] + u32(1)\n more[m - 1 - j] = more[m - 1 - j] ^ a[i] }",
@@ -40,6 +50,14 @@ LOOPS = {
     "xor": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] ^ a[i] }",
     "and": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] & (a[i] | a[(i + 1) % n] | u32(65535)) }",
     "u64 or": "for i in 0..n { j = w[i] % m\n wide[j] = wide[j] | (w[i] & w[(i + 1) % n] & 72057594037923840) }",
+    "u64 count": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] + 1 }",
+    # About every second addition to a lower half carries.
+    "u64 sum": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] + w[i] }",
+    "u64 carries": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] + 4294967295 }",
+    "u64 upper half": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] + (w[i] << 32) }",
+    "u64 difference": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] - w[i] + 3 }",
+    "u64 both ways": "for i in 0..n { j = u64(a[i]) % m\n if w[i] & 1 == 0 { wide[j] = wide[j] - 1 } else { wide[j] = wide[j] + 1 } }",
+    "u64 bins": "for i in 0..n { p = u64(a[i])\n wide[(p & 255) % m] = wide[(p & 255) % m] + 1\n wide[(p >> 8 & 255) % m] = wide[(p >> 8 & 255) % m] + w[i] }",
     "u64 xor": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] ^ w[i] }",
     "u64 and": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] & (w[i] | w[(i + 1) % n] | 16777215) }",
     "set of bits": "for i in 0..n { x = w[i] % (m * 64)\n wide[x >> 6] = wide[x >> 6] | (1 << (x & 63)) }",
@@ -135,6 +153,7 @@ FAULTS = (
 )
 TRAPS = (
     ("bounds", "bins[far[i]] = bins[far[i]] + u32(1)", "far[at] = bins.len"),
+    ("bounds_before", "old = bins[far[i]]\n bins[far[i]] = old + u32(1)", "far[at] = bins.len"),
     ("bounds_far", "bins[far[i]] = bins[far[i]] + u32(1)", "far[at] = ~0"),
     # Index zero in the lower half only.
     ("bounds_wide", "wide[far[i]] = wide[far[i]] ^ 1", "far[at] = 4294967296"),

@@ -139,7 +139,7 @@ The last line is above the budget, because [weights.vel](weights.vel) gives thes
 
 ## Bounds in the quick version
 
-The quick version of a kernel leaves out the test of an index if it knows a bound for it. Numbers of 64 bits wrap in Vela, so a bound is only worth something if a wrapped value cannot lie above it. This is each place in [bounds.vel](bounds.vel) and [ranges.vel](ranges.vel) where a bound comes from arithmetic. *New* marks a rule that `top` in [indices.vel](indices.vel), which the checked version uses, does not have. The loops are in [bound_program.vel](bound_program.vel) and [wrap_program.vel](wrap_program.vel), and [sanitizer_test.py](sanitizer_test.py) runs them on the CPU with values at the ends of each type. Those named here read at least one element without a test of its own, unless the line says otherwise.
+The quick version of a kernel leaves out the test of an index if it knows a bound for it. Numbers of 64 bits wrap in Vela, so a bound is only worth something if a wrapped value cannot lie above it. This is each place in [bounds.vel](bounds.vel) and [ranges.vel](ranges.vel) where a bound comes from arithmetic. *New* marks a rule that `top` in [indices.vel](indices.vel), which the checked version uses, does not have. The loops are in [bound_program.vel](bound_program.vel) and [wrap_program.vel](wrap_program.vel), and [sanitizer_test.py](sanitizer_test.py) runs them on the CPU with values at the ends of each type. It also runs [width_program.vel](width_program.vel), whose numbers just fit into 32 bits or a byte, or are too large by one. Those named here read at least one element without a test of its own, unless the line says otherwise.
 
 Four things hold for all of them:
 
@@ -242,6 +242,20 @@ The same happens in these shapes, where `j` counts a loop and `k` does not chang
 `sums` in [facts.vel](facts.vel) finds them by their form. It treats loop variables as counters, and every name whose assignment reads a counter or the name itself. Inside a loop, each assignment to a 64-bit name and each store to a `u64[]` whose value reads a counter is marked. A counter inside an index does not count, because the loaded value follows no formula. The shader wraps a marked value in `vela_apart`, which takes the number apart into two halves of 32 bits and puts it together again. The optimizer does not see through that, so the sum stays a loop. The rule marks more than necessary, for example a plain copy of a counter. It does not cover sums that Metal's compiler could build without such an assignment, and none are known.
 
 A sum cannot be in a field of a record, because the planner refuses kernels that assign one. A field can be a factor. The class `Sums` in [shader_test.py](shader_test.py) runs every shape on the device and compares it with the CPU.
+
+## Subtractions in an address
+
+Metal's compiler gets some addresses wrong if the index subtracts something. In a loop, `w[(n - 1ul) - ulong(j)]` with `uint j` loads another element or zero. The value alone, without the access, is always right. On an M4 Pro with macOS 27.2, two thirds of 100,000 threads were wrong in one small kernel, and stores of bytes missed their place. No bounds check notices that, because the test sees the right index. In kernels from Vela programs, only elements of one byte went wrong so far. Misplaced bytes land exactly 4 GiB too far, possibly outside of the array. So the compiler probably adds `0u - j` as 32 bits without a sign. Nobody has looked at the machine code.
+
+The counter need not have 32 bits, and no loop is necessary. Of 292 small kernels with bytes, 63 were wrong. Among them were some with `ulong j`, and `w[(len - 1ul) - ulong(at)]` with the position of the thread, if an early `return` tested the length before. Negations, `~j + 1` and products with 2^64 - 1 failed as well. All 24 forward indices were right.
+
+It does not help to put `vela_apart` around the index or to give it a name. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
+
+- Both versions write `^ zero` behind every index except a literal, also in loops over arrays and for updates of shared elements.
+- This includes the indices that the quick version calculates in 32 bits. They went wrong in about one of 1,000 threads, for example in a loop over `x[u64(a[i] & u32(7)) + (u64(a[i] & u32(4095)) + 500 - (i % 9 ^ 1))]`, which never wraps. Only threads were wrong whose `a[i] & 4095` alone is smaller than what is subtracted. A kernel written by hand with a similar index lost 14 atomic additions of 32 bits.
+- Cutting an index to 32 bits after its check is not enough. In `w[i] % 5000 - (90 - i % 9) + 900` the compiler knows that the cut changes nothing, drops it, and loads from the wrong address again.
+
+[undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fifteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
 
 ## Two measured ideas that nobody has built
 
