@@ -50,6 +50,28 @@ fn signedAndOne(a: u64[], mut out: u64[]) {
     for i in 0..out.len { out[i] = u64(i64(a[i] & 1) * i64(2147483648) / i64(2)) }
 }
 
+// Only a signed number may become one shift that rounds towards zero.
+fn topBitByPowers(a: u64[], mut out: u64[]) {
+    for i in 0..out.len { out[i] = (a[i] | 9223372036854775808) / 256 ^ (a[i] | 9223372036854775808) % 65536 }
+}
+
+fn signedByPowers(a: u64[], mut out: u64[]) {
+    for i in 0..out.len { out[i] = u64(i64(a[i]) / 256) ^ u64(i64(a[i]) % 65536) }
+}
+
+fn signedByOthers(a: u64[], mut out: u64[]) {
+    for i in 0..out.len { out[i] = u64(i64(a[i]) / 255) ^ u64(i64(a[i]) % 65537) }
+}
+
+// A quotient of zero is a divisor that traps, although its own divisor is not zero.
+fn byQuotient(a: u64[], mut out: u64[]) {
+    for i in 0..out.len { out[i] = u64(i64(a[i]) / (i64(a[i]) / 256)) }
+}
+
+fn byRemainder(a: u64[], mut out: u64[]) {
+    for i in 0..out.len { out[i] = u64(i64(a[i]) % (i64(a[i]) % 256)) }
+}
+
 // The kernel calls halved with a small number, and only raised gives it one of
 // more than 32 bits. That shows after both functions were written once.
 fn halved(x: u64) -> u64 { return (x >> 1) + 1 }

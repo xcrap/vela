@@ -295,6 +295,25 @@ class Powers(Comparison):
             shifts = re.findall(rf"vela_shift_{name}\([^;]*?, (\d+)u\)", kernels)
             self.assertEqual(sorted(map(int, shifts)), sorted(3 * [*range(1, 63)]))
         self.assertEqual(re.findall(r" [/%] (\S+?)[);]", kernels), 6 * ["1l"])
+        # The quick version divides small numbers as an int. Any other division
+        # would take far longer than weights.vel says.
+        quick = "".join("".join(re.findall(r"^static bool quick_.*?^}", program.metal.read_text(), re.M | re.S)) for _, program in self.parts)
+        for name in "divide", "remainder":
+            shifts = re.findall(rf"vela_shift_{name}\([^;]*?, (\d+)u\)", quick)
+            self.assertEqual(set(map(int, shifts)), {*range(1, 63)})
+        self.assertLessEqual(set(re.findall(r" [/%] (\d+u?l)\b", quick)), {"1l"})
+
+    def test_no_other_divisor_shifts(self):
+        """Both versions would be wrong in the same way, so only the text shows it
+        without a device."""
+        others = sorted({d for power in range(1, 62) for d in ((2 << power) - 1, (2 << power) + 1, 3 << power)})
+        lines = "".join(f"        s = s + i64(x[i]) / {d} + i64(x[i]) % i64({d})\n" for d in others)
+        text = Program(f"fn k_others(x: u64[], mut out: u64[]) {{\n    for i in 0..x.len {{\n        s = i64(0)\n{lines}        out[i] = u64(s)\n    }}\n}}\n").metal.read_text()
+        self.assertNotIn("vela_shift_", text)
+        for version in "kernel void vela_k0", "static bool quick_k0":
+            kernel = re.search(rf"^{re.escape(version)}\(.*?^}}", text, re.M | re.S)[0]
+            for sign in "/%":
+                self.assertEqual(sorted(map(int, re.findall(rf" {sign} (\d+)l", kernel))), others)
 
     @needs_device()
     def test_every_power_of_two(self):

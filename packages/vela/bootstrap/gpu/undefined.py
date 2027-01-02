@@ -619,6 +619,8 @@ class Reader:
                 if name in SHIFTS:
                     if not 1 <= (inputs[1].literal or 0) <= 62:
                         self.complain("shifts by a count that does not divide")
+                    elif inputs[0].type not in SIGNED:
+                        self.complain("divides a number without a sign as a signed one")
                     else:
                         by = 1 << inputs[1].literal
                         return self.divide(SHIFTS[name], "long", inputs[0], Value("long", by, (by, by)))

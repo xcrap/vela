@@ -124,6 +124,16 @@ class Reader(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("shows an address how", found[0])
 
+    def test_shifts_that_divide(self):
+        helper = "static long vela_shift_divide(long a, uint n) { return a; }\n"
+        for line, what in {"v_t = ulong(vela_shift_divide(v_s, 1u));": None, "v_t = ulong(vela_shift_divide(long(v_n), 62u));": None,
+                           "v_t = ulong(vela_shift_divide(v_s, 0u));": "a count", "v_t = ulong(vela_shift_divide(v_s, 63u));": "a count", "v_t = ulong(vela_shift_divide(v_s, v_q));": "a count",
+                           "v_t = ulong(vela_shift_divide(v_n, 8u));": "without a sign", "v_t = ulong(vela_shift_divide(v_q, 8u));": "without a sign"}.items():
+            with self.subTest(line):
+                found = undefined.problems(HELPERS + helper + HEAD + NAMES + f"    {line}\n}}\n")
+                self.assertEqual(len(found), 0 if what is None else 1, found)
+                self.assertIn(what or "", "".join(found))
+
     def test_addresses_in_helpers(self):
         """Every call hides the index that it gives to these helpers."""
         change = "static void vela_change_add(device uint *a, ulong at, uint value) { BODY }\n"
