@@ -571,8 +571,9 @@
     b.lo .Njson_stream_body
     lsr x14, x9, #32
     cbnz x14, .Njson_stream_body
-    // No single steps. A window with more text to follow must be longer
-    // than the rest that the body saw last.
+    // No single steps. Only a window with more text to follow must be longer
+    // than the rest that the body saw last. The end of the text may come
+    // without another byte.
     ldp x14, x16, [x1, #104]
     ldr x17, [x1, #120]
     cmp x16, #1
@@ -580,7 +581,8 @@
     b.ne .Njson_stream_body
     ldp x5, x6, [x1]
     sub x14, x9, x5
-    cmp x17, x14
+    cmp x16, #1
+    ccmp x17, x14, #0, eq
     b.hi .Njson_stream_body
     ldp x7, x8, [x1, #16]
     ldr x15, [x1, #32]

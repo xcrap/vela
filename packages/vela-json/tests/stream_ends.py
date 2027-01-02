@@ -83,6 +83,18 @@ class StreamEnds(unittest.TestCase):
             seen |= set(self.compare(docs, more=1))
         self.assertEqual(seen, {0, 3})
 
+    def test_end_after_a_pause(self):
+        """A caller that was asked for more text may find the end instead. It
+        comes back with the same rest and the length that was asked for."""
+        docs = [s[:n] for s in SAMPLES for n in range(len(s) + 1)] + [b"[" + b"1.5," * 200 + s + b"]" for s in SAMPLES]
+        calls = [(doc, least) for doc in docs for least in (len(doc) + 1, 2 ** 32, 2 ** 64 - 1)]
+        for name, size in (("stream", 16), ("portableStreamBytes", 17)):
+            requests = [self.probe.request(name, doc, [0] * 15 + [least] + [0] * (size - 16), 64, 64, 300, mode=at % 3, counts={1: 0, 2: 0, 3: 0})
+                        for at, (doc, least) in enumerate(calls)]
+            for (doc, least), (kernel, _, reason) in zip(calls, self.probe.call(requests), strict=True):
+                self.assertFalse(reason, (name, doc, least, reason))
+                self.assertEqual(kernel[:2], ("returned", int(events(doc) != "0")), (name, doc, least))
+
     def test_every_length(self):
         """Every length up to a few blocks behind the longest copy, and each
         number of bytes that the copy may start with."""
