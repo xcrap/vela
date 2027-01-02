@@ -36,7 +36,8 @@ ASSIGNED = re.compile(r"\w+ (\|)?= .*;")
 STORED = re.compile(r"v_\w+\[.*\] = .*;|vela_join_(add|or|xor|and|min|max)\(v_\w+ \+ \d+, (v_\w+|ulong\(v_\w+\))\);|vela_change_(add|or|xor|and)\(v_\w+, at\d+, value\d+\);"
                     r"|vela_hold_(add|or|xor|and)(_wide)?\(t_\w+, held\.last\d+, held\.change\d+, uint\(at\d+\), value\d+\);")
 # A version with tables runs the body of its loop from a function, which the
-# reader takes for a kernel. Nothing around that may leave before a barrier.
+# reader takes for a kernel. Nothing around that may leave before a barrier,
+# and every index there ends in ^ zero, see semantics.md.
 TABLES = re.compile(r"^kernel void vela_(k\d+)_table\(\n(.*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 AROUND = re.compile(r"""(    const uint group = whole\.x \* whole\.y;
 )?    const uint zero = uint\(args\[\d+\]\);
@@ -48,9 +49,12 @@ AROUND = re.compile(r"""(    const uint group = whole\.x \* whole\.y;
 (    if \(held\.last\d+ != ~0u\) vela_table_.*\);
 )+    threadgroup_barrier\(mem_flags::mem_threadgroup\);
 (    for \(uint k = own; .*; k \+= group\) \{
-(        (const uint|if \(all != |vela_change_halves\().*;
-)+    \}
-)+""")
+(        const uint all = LOAD\(k \^ zero\), memory_order_relaxed\);
+        if \(all != \w+\) atomic_fetch_\w+_explicit\(\(device atomic_uint \*\)v_\w+ \+ \(k \^ zero\), all, memory_order_relaxed\);
+|        const uint low = LOAD\(2 \* k \^ zero\), memory_order_relaxed\), high = LOAD\(2 \* k \+ 1 \^ zero\), memory_order_relaxed\);
+        vela_change_halves\(\(device atomic_uint \*\)\(v_\w+ \+ \(k \^ zero\)\), ulong\(low\) \| \(ulong\(high\) << 32\)\);
+)    \}
+)+""".replace("LOAD", r"atomic_load_explicit\(t_\w+ \+ "))
 
 
 class Unknown(Exception):
