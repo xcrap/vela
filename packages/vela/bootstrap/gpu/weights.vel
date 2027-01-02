@@ -43,7 +43,9 @@ fn product(t: u64, large: bool) -> u64 {
     return either(large, 5, 10)
 }
 
+// To the right, a signed number of 64 bits took 36 together with an addition.
 fn shift(t: u64) -> u64 {
+    if t == 2 { return 30 }
     if wide(t) { return 12 }
     return 10
 }

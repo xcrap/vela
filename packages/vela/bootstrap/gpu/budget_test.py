@@ -110,6 +110,8 @@ def prices():
         "forty quotients": (divide(40), slowly(*divided(40))),
         "64-bit division": ("while n < k { n = n + 1 + k / (n + 1) }", slowly(*(f + 2 * w + TIME["division(1, 0, true)"] for f, w in zip(frame, word)))),
         "64-bit shift": ("while n < k { n = n / 4 + 1 }", slowly(*(f + TIME["shift(1)"] for f in frame), 4)),
+        "signed 64-bit shift": ("while n < k { t = u64(i64(t) >> 8) + n\n n = n + 1 }",
+                                slowly(*(f + w + TIME["shift(2)"] + TIME["conversion(1, 2, true)"] + TIME["conversion(2, 1, true)"] for f, w in zip(frame, word)), 4)),
         # Metal's compiler makes no shift of it, see weights.vel.
         "signed 64-bit division by a power of two": ("while n < k { t = u64(i64(t) / 256) + n\n n = n + 1 }", signed(256)),
         "signed 64-bit remainder by a power of two": ("while n < k { t = u64(i64(t) % i64(2)) + n\n n = n + 1 }", signed(2)),
