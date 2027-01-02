@@ -1413,6 +1413,14 @@ class Rounding(Case):
                 self.assertEqual(decision, "refused")
                 self.assertIn("calculates with f64", reason)
 
+    def test_integers_that_an_f64_does_not_hold(self):
+        # An ordinary build rounds them twice, first to f64. Up to 2^53 once is enough.
+        for limit, helper in ((1 << 53, 0), ((1 << 53) + 1, 1)):
+            with self.subTest(limit):
+                plan = self.body(f"for i in 0..n {{ r[i] = f32(f64(w[i] % {limit})) }}", parameters="n: u64, w: u64[], mut r: f32[]")
+                self.assertEqual(plan.loops[0][1], "accepted")
+                self.assertEqual(plan.assembly.count(b"(vela_float("), helper)
+
 
 class Updates(Case):
     """Stores that combine a value with an element that iterations may share."""

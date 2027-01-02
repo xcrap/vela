@@ -139,7 +139,7 @@ The last line is above the budget, because [weights.vel](weights.vel) gives thes
 
 ## Bounds in the quick version
 
-The quick version of a kernel leaves out the test of an index if it knows a bound for it. Numbers of 64 bits wrap in Vela, so a bound is only worth something if a wrapped value cannot lie above it. This is each place in [bounds.vel](bounds.vel) and [ranges.vel](ranges.vel) where a bound comes from arithmetic. *New* marks a rule that `top` in [indices.vel](indices.vel), which the checked version uses, does not have. The loops are in [bound_program.vel](bound_program.vel) and [wrap_program.vel](wrap_program.vel), and [sanitizer_test.py](sanitizer_test.py) runs them on the CPU with values at the ends of each type. Those named here read at least one element without a test of its own, unless the line says otherwise.
+The quick version of a kernel leaves out the test of an index if it knows a bound for it. Numbers of 64 bits wrap in Vela, so a bound is only worth something if a wrapped value cannot lie above it. This is each place in [bounds.vel](bounds.vel) and [ranges.vel](ranges.vel) where a bound comes from arithmetic. *New* marks a rule that `top` in [indices.vel](indices.vel), which the checked version uses, does not have. The loops are in [bound_program.vel](bound_program.vel) and [wrap_program.vel](wrap_program.vel), and [sanitizer_test.py](sanitizer_test.py) runs them on the CPU with values at the ends of each type. It also runs [width_program.vel](width_program.vel), whose numbers just fit into 32 bits or a byte, or are too large by one. Those named here read at least one element without a test of its own, unless the line says otherwise.
 
 Four things hold for all of them:
 
