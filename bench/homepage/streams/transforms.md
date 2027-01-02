@@ -16,13 +16,13 @@ Write lines of text as one JSON array of strings.
 
 ## Filter records
 
-Write `id`, `name` and `score` of every record with an `age` of 60 or more, after validating the whole document. The raw programs copy the spelling of a field. The typed ones decode the value and write it again. Vela copies.
+The task is to validate the whole document and to write `id`, `name` and `score` of every record with an `age` of 60 or more. The raw programs copy the spelling of a field. The typed ones decode the value and write it again. Vela copies.
 
 {{filter}}
 
 ## Remove whitespace
 
-Validate a document and write it without whitespace.
+The task is to validate a document and to write it without whitespace.
 
 {{minify}}
 
@@ -31,6 +31,14 @@ Validate a document and write it without whitespace.
 simdjson On-Demand skips the contents of fields it does not read, and `simdjson::minify` accepts invalid documents. We fixed before the runs that they do not decide whether Vela wins a row. The list at the top names their results all the same, and these are the numbers.
 
 {{partial}}
+
+## Malformed documents
+
+We gave the same programs ten short documents, one mistake in each, and a valid document of the same layout that every program reads correctly. This was a separate check without timing. Most mistakes are in a field that the filter does not need.
+
+{{malformed}}
+
+[malformed.json](malformed.json) holds every result. A program that refuses all ten can still miss other mistakes. The [stream results](../v0.9-mac-json-streams/README.md) show what the programs do with long malformed documents.
 
 ## Limits
 

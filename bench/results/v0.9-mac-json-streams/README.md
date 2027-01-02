@@ -186,7 +186,7 @@ A reader with a loop that does not stop at the end of its text can crash, and sh
 | Transform, filter | Blood, raw | 100 | 0 | 0 | 0 | 0 |
 | Transform, filter | Blood, typed | 100 | 0 | 0 | 0 | 0 |
 | Transform, filter | simdjson, dom | 100 | 0 | 0 | 0 | 0 |
-| Transform, filter | simdjson, on-demand | 100 | 0 | 0 | 0 | 0 |
+| Transform, filter | simdjson, on-demand | – | – | – | – | – |
 | Transform, minify | Vela | 100 | 0 | 0 | 0 | 0 |
 | Transform, minify | Rust | 100 | 0 | 0 | 0 | 0 |
 | Transform, minify | Blood, doc | 100 | 0 | 0 | 0 | 0 |
@@ -194,6 +194,7 @@ A reader with a loop that does not stop at the end of its text can crash, and sh
 | Transform, minify | simdjson, parse + minify | 100 | 0 | 0 | 0 | 0 |
 | Transform, minify | simdjson, minify | 20 | 0 | 80 | 0 | 0 |
 
+- Transform, filter, simdjson, on-demand: no result. Its driver expects another order of the fields and gets no further than the first record, which is correct. So this check says nothing about it.
 - Transform, minify, simdjson, minify, accepted: an open record with 0x01, spaces, quotes, backslashes and digits; a missing value with 0x01, spaces, quotes, backslashes and digits; an open number with 0x01, spaces, quotes, backslashes and digits; an open array with 0x01, spaces, quotes, backslashes and digits.
 
 We added this check after Vela itself had failed it. At commit `10aef477`, six of these documents crashed its record filter and its filter transform: 0x01 after varied records and an open record, a missing value or an open array. A loop in the kernel for records read past the end of the text. Commit `e118d88e` fixed it.

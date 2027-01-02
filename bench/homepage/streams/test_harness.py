@@ -19,6 +19,7 @@ import build
 import controls
 import corpora
 import filters
+import malformed
 import pages
 import report as results
 import run
@@ -619,6 +620,49 @@ class Filters(unittest.TestCase):
                 json.loads(document)
 
 
+class Malformed(unittest.TestCase):
+    def test_documents(self):
+        """The mistakes are those of the record filter, and only they are wrong."""
+        self.assertEqual(list(malformed.documents()), list(filters.malformed()))
+        for name, document in malformed.documents().items():
+            with self.assertRaises(ValueError, msg=name):
+                json.loads(document)
+        rows = json.loads(malformed.valid())["rows"]
+        # simdjson On-Demand needs the order of the timed records.
+        self.assertTrue(all(list(row) == ["id", "name", "age", "score", "x"] for row in rows))
+        self.assertEqual(len(rows), 80)
+        for text in malformed.GOOD:
+            json.loads(text)
+        self.assertIn(b'"age":70,"score":1.5,"x":01}', malformed.documents()["the number `01`"])
+        default = hashlib.sha256(b"".join(filters.malformed().values())).hexdigest()
+        self.assertEqual(default, "621dd79eecfef0ffa02a627ad608738783d4c00cfbeefddee34d632df0452a02")
+
+    def test_answers(self):
+        self.assertTrue(malformed.reads("minify", b'{"x": 1.2e+3}', b'{"x":1200.0}'))
+        self.assertFalse(malformed.reads("minify", b'{"x": 1}', b'{"x":2}'))
+        row = b'{"rows":[{"id":1,"name":"a","age":%d,"score":1.5,"x":1}]}'
+        self.assertTrue(malformed.reads("filter", row % 60, b'[{"id":1,"name":"a","score":1.5}]'))
+        self.assertTrue(malformed.reads("filter", row % 59, b"[]"))
+        self.assertFalse(malformed.reads("filter", row % 60, b"[]"))
+        self.assertFalse(malformed.reads("filter", row % 60, b""))
+
+    def test_programs(self):
+        """A wrong call, a slow program and a mistake of Vela are noticed."""
+        def shell(script):
+            return ["/bin/sh", "-c", script, "sh", "{file}"]
+
+        good = shell('/usr/bin/grep -q u12a4 "$1" && exec /bin/cat "$1"; exit 1')
+        found = malformed.check({"minify": {"vela": good, "refuses": shell("exit 1"), "silent": shell("exit 0")}})
+        self.assertEqual({name: row["valid"] for name, row in found["minify"].items()},
+                         {"vela": "accepted", "refuses": "refused", "silent": "wrong output"})
+        self.assertEqual(set(found["minify"]["vela"]["found"].values()), {"refused"})
+        self.assertEqual(set(found["minify"]["silent"]["found"].values()), {"accepted"})
+        self.assertEqual(malformed.problems(found), ["minify refuses: the valid document was refused", "minify silent: the valid document was wrong output"])
+        slow = malformed.check({"filter": {"vela": ["/bin/sleep", "20"]}}, 0.05, 0.12)["filter"]["vela"]
+        self.assertEqual((slow["valid"], list(slow["found"].values())[-1]), ("unfinished", "not run"))
+        self.assertEqual(len(malformed.problems({"filter": {"vela": slow}})), 11)
+
+
 class Broken(unittest.TestCase):
     def test_documents(self):
         """Python rejects each document, and accepts the records before the open one."""
@@ -661,6 +705,10 @@ class Broken(unittest.TestCase):
         self.assertIn("- Read all values, Rust, crash, crashed with SIGBUS: an open array with 0x01.", text)
         with self.assertRaisesRegex(ValueError, "did not get every"):
             results.long_documents({**report, "failed": [], "documents": 2})
+        # Its driver stops before the malformed part, so it gets no number.
+        text = results.long_documents({**report, "failed": [], "found": {"filter": {"simdjson on-demand": {"refused": [one[0][0]]}}}})
+        self.assertIn("| Transform, filter | simdjson, on-demand | – | – | – | – | – |", text)
+        self.assertIn("simdjson, on-demand: no result. Its driver expects another order", text)
 
 
 class Pages(unittest.TestCase):
@@ -709,12 +757,51 @@ class Pages(unittest.TestCase):
             return {"bytes": 50, "samples": samples, "notes": notes, "input_sha256": "same"}
 
         partial = {"filter": ["simdjson on-demand"], "minify": ["simdjson minify"]}
-        return {"revision": "abcdef123", "priority": {"nice": 0}, "binaries_sha256": {"vela": "same"},
+        return {"revision": "abcdef123", "priority": {"nice": 0}, "binaries_sha256": dict.fromkeys(["vela", *pages.PARTIAL, *(n for names in pages.TRANSFORMS.values() for n in names)], "same"),
                 "cases": {f"{mode} a": case(["vela", *names, *partial.get(mode, [])]) for mode, names in pages.TRANSFORMS.items()}}
+
+    def malformed(self, **ends):
+        """A report of malformed.py. ends holds what a program does with x, by its name."""
+        def row(name):
+            return {"sha256": "same", "valid": "accepted", "found": {"x": ends.get(name, "refused"), "y": "refused", "z": "aborted"}}
+
+        ends = {"simdjson on-demand": "accepted", "simdjson minify": "accepted", **ends}
+        less = {"filter": "simdjson on-demand", "minify": "simdjson minify"}
+        return {"documents_sha256": dict.fromkeys("xyz", "same"),
+                "programs": {mode: {name: row(name) for name in ("vela", *pages.TRANSFORMS[mode], less[mode])} for mode in less}}
+
+    def test_malformed(self):
+        """Nobody is said to validate the whole document after accepting a malformed one."""
+        runs = [self.transforms(10), self.transforms(11)]
+        values = pages.transform_values(runs, self.malformed())
+        self.assertIn("- **Remove whitespace:** Vela, Rust, Blood's document reader, Blood Pull and simdjson refuse all 3. "
+                      "`simdjson::minify` accepts 1 of our 3 malformed documents: x.", values["malformed"])
+        self.assertIn("all four that validate the whole document", values["headline"])
+        for how, text in (("accepted", "accepts"), ("crashed with SIGSEGV", "crashes with SIGSEGV on"), ("unfinished", "does not finish")):
+            values = pages.transform_values(runs, self.malformed(**{"blood pull": how}))
+            note = f"Blood Pull {text} 1 of our 3 malformed documents: x."
+            self.assertIn("It wins against all four that decide this row. It uses 50% less CPU time than Rust, the fastest of them. " + note, values["headline"])
+            self.assertIn("all five that validate the whole document", values["headline"])
+            self.assertIn("and simdjson refuse all 3. " + note, values["malformed"])
+        every = self.malformed()
+        every["programs"]["minify"]["simdjson minify"]["found"] = dict.fromkeys("xyz", "accepted")
+        self.assertIn("`simdjson::minify` accepts all 3 of our malformed documents.", pages.transform_values(runs, every)["malformed"])
+        # The sentence is there without a win too.
+        slow = pages.transform_values([self.transforms(h, **{"blood pull": 45}) for h in (10, 11)], self.malformed(**{"blood pull": "accepted"}))
+        self.assertIn("Vela loses to Blood Pull (1.11× / 1.11× the CPU time). Blood Pull accepts 1 of", slow["headline"])
+        for ends, text in (({"vela": "accepted"}, "Vela has to refuse"), ({"blood pull": "not run"}, "did not get every"),
+                           ({"simdjson minify": "refused"}, "checks less")):
+            with self.assertRaisesRegex(ValueError, text):
+                pages.transform_values(runs, self.malformed(**ends))
+        for key, text in (("sha256", "another build"), ("valid", "does not read the valid")):
+            wrong = self.malformed()
+            wrong["programs"]["filter"]["rust raw"][key] = "other"
+            with self.assertRaisesRegex(ValueError, text):
+                pages.transform_values(runs, wrong)
 
     def test_transforms(self):
         fast = {"simdjson minify": 10}
-        values = pages.transform_values([self.transforms(10, **fast), self.transforms(11, **fast)])
+        values = pages.transform_values([self.transforms(10, **fast), self.transforms(11, **fast)], self.malformed())
         page = results.render({**values, "folder": "F", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
         self.assertNotIn("{{", page)
         # A program that checks less decides nothing, but the list names it with what it leaves out.
@@ -723,15 +810,15 @@ class Pages(unittest.TestCase):
                       "invalid documents. It wins against all four that validate the whole document. It uses", page)
         self.assertIn("simdjson On-Demand", page.split("Times are medians")[0])
         self.assertIn("| minify a | `simdjson::minify` | 50.00 / 50.00 | 10.00 / 10.00 | loss, 5.00× / 5.00× |", page)
-        slow = pages.transform_values([self.transforms(10, blood=45), self.transforms(11, blood=45)])["headline"]
+        slow = pages.transform_values([self.transforms(10, blood=45), self.transforms(11, blood=45)], self.malformed())["headline"]
         self.assertIn("- **quote a:** Vela loses to Blood (1.11× / 1.11× the CPU time).", slow)
         with self.assertRaisesRegex(ValueError, "20 complete turns"):
-            pages.transform_values([self.transforms(10), self.transforms(11, 19)])
+            pages.transform_values([self.transforms(10), self.transforms(11, 19)], self.malformed())
         with self.assertRaisesRegex(ValueError, "after the first one"):
-            pages.transform_values([self.transforms(10, **fast), self.transforms(10)])
+            pages.transform_values([self.transforms(10, **fast), self.transforms(10)], self.malformed())
         for state, text in (({"nice": 5}, "nice 5"), (None, "no record of its priority")):
             with self.assertRaisesRegex(ValueError, text):
-                pages.transform_values([self.transforms(10), {**self.transforms(11), "priority": state}])
+                pages.transform_values([self.transforms(10), {**self.transforms(11), "priority": state}], self.malformed())
 
 
 class Small(unittest.TestCase):

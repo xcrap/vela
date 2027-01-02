@@ -104,14 +104,16 @@ def one_sided(cell):
     return f"was about {percent(ratios)} {'ahead' if ratios[0] > 1 else 'behind'} in both runs, {listed(ends)}"
 
 
-def headline(reports, judged, files, rivals=RIVALS, partial=None):
+def headline(reports, judged, files, rivals=RIVALS, partial=None, slack=None):
     """Judge Vela against the fastest rival of every file.
 
     partial holds {file: {(program, what it leaves out): comparison}} for
     programs that check less of the document. A result against one of them
-    comes first if Vela does not win it.
+    comes first if Vela does not win it. slack holds {file: sentence} if one of
+    the rivals that decide a row accepted a malformed document. They are not
+    said to validate the whole document then, and the sentence says why.
     """
-    lines = []
+    lines, slack = [], slack or {}
     for file, title in files.items():
         cells = judged[file]
         fastest = min(cells, key=lambda r: sum(medians(reports, file, r, "cpu_ns")))
@@ -123,15 +125,17 @@ def headline(reports, judged, files, rivals=RIVALS, partial=None):
         words = {"win": "wins against", "loss": "loses to", "inconclusive": "has no clear lead over"}
         before = "".join(f"Vela {words[c['verdict']]} {name} ({times(c['ratios'])} the CPU time), which {gap}. "
                          for (name, gap), c in less.items())
+        after = f" {slack[file]}" if file in slack else ""
         if not lost and not open_ and not apart:
+            group = " that decide this row" if after else " that validate the whole document" if before else ""
             count = ("none", "the rival", "both", "all three", "all four", "all five")[len(cells)]
             lines.append(f"- **{title}:** {before}{'It' if before else 'Vela'} wins against {count}"
-                         f"{' that validate the whole document' if before else ''}. It uses {percent(cells[fastest]['ratios'])} "
-                         f"less CPU time than {rivals[fastest]}, the fastest {'of them' if before else 'rival'}.")
+                         f"{group}. It uses {percent(cells[fastest]['ratios'])} "
+                         f"less CPU time than {rivals[fastest]}, the fastest {'of them' if group else 'rival'}.{after}")
         else:
             parts = ([f"loses to {listed(lost)}"] if lost else []) + \
                     ([f"has no clear lead over {listed(open_)}"] if open_ else [])
-            lines.append(f"- **{title}:** " + " ".join(filter(None, [before.strip(), f"Vela {' and '.join(parts)}." if parts else "", *apart])))
+            lines.append(f"- **{title}:** " + " ".join(filter(None, [before.strip(), f"Vela {' and '.join(parts)}." if parts else "", *apart])) + after)
     return "\n".join(lines)
 
 
@@ -360,6 +364,12 @@ def long_documents(found):
                       for kinds in (("refused", "refused after output"), ("aborted",), ("accepted",), crashed, ("unfinished",))]
             if sum(counts) != found["documents"]:
                 raise ValueError(f"{name} did not get every malformed document")
+            if (group, name) == ("filter", "simdjson on-demand"):
+                # broken.py writes age before name, so a refusal says nothing here.
+                rows.append([tasks[group], title, *["–"] * len(counts)])
+                notes.append(f"- {tasks[group]}, {title}: no result. Its driver expects another order of the fields and gets no further "
+                             "than the first record, which is correct. So this check says nothing about it.")
+                continue
             rows.append([tasks[group], title, *map(str, counts)])
             for end in ("accepted", *crashed, "unfinished"):
                 if end in ends:

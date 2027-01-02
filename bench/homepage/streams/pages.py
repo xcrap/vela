@@ -4,9 +4,10 @@ usage: pages.py filter FOLDER [--check]
        pages.py transforms FOLDER [--check]
 
 FOLDER holds filter-one.json and filter-two.json from filters.py, or
-transforms-one.json and transforms-two.json from ../json/run.py on a Mac. The
-text lives in filter.md and transforms.md. As on the stream page, every number
-and every sentence that depends on the outcome comes from the samples.
+transforms-one.json and transforms-two.json from ../json/run.py on a Mac, with
+malformed.json from malformed.py. The text lives in filter.md and transforms.md.
+As on the stream page, every number and every sentence that depends on the
+outcome comes from the samples.
 """
 import argparse
 import json
@@ -102,15 +103,59 @@ def adapt(data):
             "rounds": len(next(iter(rows.values()))["started"])}
 
 
-def transform_values(reports):
+def refusals(found, hashes):
+    """Say what the transform programs do with the documents of malformed.py.
+
+    Return the text and {mode: sentence} for the modes in which a rival that
+    decides a verdict did not refuse all of them.
+    """
+    labels, lines, slack = list(found["documents_sha256"]), [], {}
+    for mode, work, less in (("filter", "Filter records", "simdjson on-demand"), ("minify", "Remove whitespace", "simdjson minify")):
+        titles = {name: title.replace(",", "") for name, title in {"vela": "Vela", **TRANSFORMS[mode], less: PARTIAL[less]}.items()}
+        if "blood doc" in titles:
+            titles["blood doc"] = "Blood's document reader"
+        programs = found["programs"][mode]
+        if set(programs) != set(titles):
+            raise ValueError(f"the malformed documents need every {mode} program")
+        rest = {}
+        for name, title in titles.items():
+            row = programs[name]
+            if row["sha256"] != hashes[name]:
+                raise ValueError(f"{mode} {name} got the malformed documents in another build")
+            if row["valid"] != "accepted":
+                raise ValueError(f"{mode} {name} does not read the valid document")
+            if list(row["found"]) != labels or "not run" in row["found"].values():
+                raise ValueError(f"{mode} {name} did not get every malformed document")
+            ends = {}
+            for label, how in row["found"].items():
+                if how not in ("refused", "refused after output", "aborted"):
+                    ends.setdefault({"accepted": "accepts", "unfinished": "does not finish"}.get(how, how.replace("crashed", "crashes") + " on"), []).append(label)
+            if ends:
+                rest[name] = f"{title} " + " and ".join(
+                    (f"{how} all {len(labels)} of our malformed documents" if taken == labels else
+                     f"{how} {len(taken)} of our {len(labels)} malformed documents: {listed(taken)}") for how, taken in ends.items()) + "."
+        if "vela" in rest:
+            raise ValueError("Vela has to refuse every malformed document")
+        if less not in rest:
+            raise ValueError(f"the page says that {titles[less]} checks less, but it refuses every malformed document")
+        sound = [title for name, title in titles.items() if name not in rest]
+        lines.append(f"- **{work}:** {listed(sound)} {'refuses' if len(sound) == 1 else 'refuse'} all {len(labels)}. " + " ".join(rest.values()))
+        if len(rest) > 1:
+            slack[mode] = " ".join(text for name, text in rest.items() if name != less)
+    return "\n".join(lines), slack
+
+
+def transform_values(reports, malformed):
     reports = [adapt(r) for r in reports]
     values = report.conditions(reports, TURNS["transforms"])
     # All comparisons of equal work form one group, whatever the mode.
     names = {name: title for mode in TRANSFORMS.values() for name, title in mode.items()}
     judged = judge(reports, names)
     less = judge(reports, PARTIAL)
+    values["malformed"], slack = refusals(malformed, reports[0]["binaries_sha256"])
     values["headline"] = report.headline(reports, judged, {case: case for case in judged}, names,
-                                         {case: {(PARTIAL[n], GAPS[n]): cell for n, cell in cells.items()} for case, cells in less.items()})
+                                         {case: {(PARTIAL[n], GAPS[n]): cell for n, cell in cells.items()} for case, cells in less.items()},
+                                         {case: slack[mode] for case in judged if (mode := case.split(" ", 1)[0]) in slack})
     for mode, rivals in TRANSFORMS.items():
         files = {case: f"`{case.split(' ', 1)[1]}`" for case in judged if case.startswith(mode + " ")}
         sizes = {case: reports[0]["rows"][case]["bytes"] for case in files}
@@ -132,7 +177,10 @@ if __name__ == "__main__":
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
     runs = [json.loads((args.folder / f"{args.page}-{n}.json").read_text()) for n in ("one", "two")]
-    found = {"filter": filter_values, "transforms": transform_values}[args.page](runs)
+    if args.page == "filter":
+        found = filter_values(runs)
+    else:
+        found = transform_values(runs, json.loads((args.folder / "malformed.json").read_text()))
     # The transform reports leave the Mac to the stream report beside them.
     streams = args.folder.resolve().parent / "v0.9-mac-json-streams"
     machine = runs[0].get("machine") or json.loads((streams / "one.json").read_text())["machine"]

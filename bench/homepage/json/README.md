@@ -17,9 +17,11 @@ multi-byte text, strings of 0 to 16 bytes, a mixture, and one string of 4 MB.
 
 - Each program keeps one output buffer and clears it between rounds.
 - `filter` and `minify` validate the whole document in Vela, Rust, Blood and
-  the simdjson DOM parser. simdjson On-Demand skips the contents of fields it
-  does not read and `simdjson::minify` accepts invalid documents. Both are
-  listed as checking less and never decide a verdict.
+  the simdjson DOM parser, with one exception: Blood's document reader in
+  `minify` accepts invalid UTF-8. simdjson On-Demand skips the contents of
+  fields it does not read and `simdjson::minify` accepts invalid documents.
+  These two are listed as checking less and never decide a verdict.
+  [malformed.py](../streams/malformed.py) tests all of them on a Mac.
 - The raw versions of `filter` copy the validated spelling of a field. The
   typed ones decode it and encode it again. Vela copies.
 - The text holds no control bytes. Vela writes each as `\u00xx`, as

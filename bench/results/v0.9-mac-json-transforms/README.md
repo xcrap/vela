@@ -11,9 +11,9 @@ Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela comp
 - **quote mixed:** Vela wins against all four. It uses 37 to 39% less CPU time than simdjson, the fastest rival.
 - **quote long:** Vela wins against all four. It uses 35 to 36% less CPU time than simdjson, the fastest rival.
 - **filter records:** Vela has no clear lead over simdjson On-Demand (1.01× / 1.01× the CPU time), which does not check the contents of fields that it does not read. It wins against all five that validate the whole document. It uses 38% less CPU time than simdjson DOM, the fastest of them.
-- **minify records:** Vela loses to `simdjson::minify` (3.63× / 3.65× the CPU time), which does not validate and accepts invalid documents. It wins against all four that validate the whole document. It uses 46 to 47% less CPU time than simdjson, the fastest of them.
-- **minify irregular:** Vela loses to `simdjson::minify` (7.42× / 7.42× the CPU time), which does not validate and accepts invalid documents. It wins against all four that validate the whole document. It uses 39% less CPU time than simdjson, the fastest of them.
-- **minify citm_catalog:** Vela loses to `simdjson::minify` (2.77× / 2.76× the CPU time), which does not validate and accepts invalid documents. It wins against all four that validate the whole document. It uses 27% less CPU time than simdjson, the fastest of them.
+- **minify records:** Vela loses to `simdjson::minify` (3.63× / 3.65× the CPU time), which does not validate and accepts invalid documents. It wins against all four that decide this row. It uses 46 to 47% less CPU time than simdjson, the fastest of them. Blood's document reader accepts 1 of our 10 malformed documents: invalid UTF-8.
+- **minify irregular:** Vela loses to `simdjson::minify` (7.42× / 7.42× the CPU time), which does not validate and accepts invalid documents. It wins against all four that decide this row. It uses 39% less CPU time than simdjson, the fastest of them. Blood's document reader accepts 1 of our 10 malformed documents: invalid UTF-8.
+- **minify citm_catalog:** Vela loses to `simdjson::minify` (2.77× / 2.76× the CPU time), which does not validate and accepts invalid documents. It wins against all four that decide this row. It uses 27% less CPU time than simdjson, the fastest of them. Blood's document reader accepts 1 of our 10 malformed documents: invalid UTF-8.
 
 Times are medians of user and system CPU time for one pass over the document, for run one and run two. Each sample is the difference between a process with many passes and one with a single pass, so startup and reading the file cancel out. A win needs at least 3% less median CPU time and a repeatable lead over paired turns, in both runs. If a rival has several ways to do the same work, Vela has to beat each of them.
 
@@ -43,7 +43,7 @@ Median cycles for each byte of input:
 
 ## Filter records
 
-Write `id`, `name` and `score` of every record with an `age` of 60 or more, after validating the whole document. The raw programs copy the spelling of a field. The typed ones decode the value and write it again. Vela copies.
+The task is to validate the whole document and to write `id`, `name` and `score` of every record with an `age` of 60 or more. The raw programs copy the spelling of a field. The typed ones decode the value and write it again. Vela copies.
 
 | Document, CPU ms | Vela | Rust, raw | Rust, typed | Blood, raw | Blood, typed | simdjson DOM | vs Rust, raw | vs Rust, typed | vs Blood, raw | vs Blood, typed | vs simdjson DOM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -57,7 +57,7 @@ Median cycles for each byte of input:
 
 ## Remove whitespace
 
-Validate a document and write it without whitespace.
+The task is to validate a document and to write it without whitespace.
 
 | Document, CPU ms | Vela | Rust | Blood document | Blood Pull | simdjson | vs Rust | vs Blood document | vs Blood Pull | vs simdjson |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -83,6 +83,15 @@ simdjson On-Demand skips the contents of fields it does not read, and `simdjson:
 | minify records | `simdjson::minify` | 2.12 / 2.13 | 0.58 / 0.58 | loss, 3.63× / 3.65× |
 | minify irregular | `simdjson::minify` | 2.24 / 2.24 | 0.30 / 0.30 | loss, 7.42× / 7.42× |
 | minify citm_catalog | `simdjson::minify` | 0.32 / 0.32 | 0.12 / 0.12 | loss, 2.77× / 2.76× |
+
+## Malformed documents
+
+We gave the same programs ten short documents, one mistake in each, and a valid document of the same layout that every program reads correctly. This was a separate check without timing. Most mistakes are in a field that the filter does not need.
+
+- **Filter records:** Vela, Rust raw, Rust typed, Blood raw, Blood typed and simdjson DOM refuse all 10. simdjson On-Demand accepts 5 of our 10 malformed documents: the number `1-2e+`, the number `01`, the number `1.`, the escape `\q` and the escape `\u12x4`.
+- **Remove whitespace:** Vela, Rust, Blood Pull and simdjson refuse all 10. Blood's document reader accepts 1 of our 10 malformed documents: invalid UTF-8. `simdjson::minify` accepts all 10 of our malformed documents.
+
+[malformed.json](malformed.json) holds every result. A program that refuses all ten can still miss other mistakes. The [stream results](../v0.9-mac-json-streams/README.md) show what the programs do with long malformed documents.
 
 ## Limits
 

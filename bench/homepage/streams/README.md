@@ -61,6 +61,8 @@ The report also lists which of ten malformed documents each program accepts. The
 python3 -B "$b/broken.py" "$d" .build/transforms --json "$d/broken.json"
 ```
 
+[malformed.py](malformed.py) gives the transforms the same ten short mistakes as the record filter, and first a valid document that each of them has to read correctly. It runs only the programs of the timed reports and writes `malformed.json` beside them. The transforms page says that a program validates the whole document only if it refuses all ten.
+
 Blood's `bjq` comes from the archive that [build_blood.sh](../build_blood.sh) pins. `--blood DIR` takes the directory that this script made, checks the sources against a pinned hash and builds both programs of each rival. `filter-build.json` records the compiler, settings, source hash and program hash of each one, and the runner refuses a program that does not match it.
 
 ```sh
@@ -130,6 +132,7 @@ for n in one two; do
 done
 cp "$s/conditions.txt" "$f"
 cp "$s/conditions.txt" "$w"
+python3 -B "$b/malformed.py" .build/transforms "$w"
 python3 -B "$b/report.py" "$s"
 python3 -B "$b/pages.py" filter "$f"
 python3 -B "$b/pages.py" transforms "$w"
