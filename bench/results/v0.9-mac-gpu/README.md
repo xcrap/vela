@@ -127,7 +127,7 @@ In the default mode a loop can come before its shader is ready. The version `50e
 - 9 rounds for each size, 6 for the largest ones and 5 cold starts. Every round ran each program once, in alternating order, 9,809 processes in all.
 - All programs of a size had to print the same checksum, and every run that counts as a GPU run has the trace line of a completed command buffer.
 
-**Vela has changed in two points since this run.** Above 16 MiB instead of 32, the device and not the CPU saves an array before a loop updates it. And signed 64-bit divisions by a power of two count as much longer than before. Because of that, the first run of `adjust` in a process is split into two pieces at 2,048 and three at 4,095. In a separate measurement with 12 rounds it took 0.91 ms instead of 0.90 and 3.08 instead of 3.02. `stretch` and `pipeline:24` use `adjust` as well. The code of the kernels is the same. These tables do not show either change.
+**Vela has changed in three points since this run.** Above 16 MiB instead of 32, the device and not the CPU saves an array before a loop updates it. Every index hides from Metal's compiler how it was calculated, because that compiler got some addresses wrong. And `/` and `%` of `i64` by a fixed power of two are shifts now, unless a kernel can divide in 32 bits. Of these programs, only the slower checked version of `adjust` has such a division. These tables show none of this.
 
 ### The clock of the CPU
 

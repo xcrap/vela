@@ -144,7 +144,7 @@ vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 
 The device gives each iteration of a loop its own thread, and a single thread is slower than the CPU. So a loop with fewer than about 20 iterations stays on the CPU, whatever its inner loops do. Long loops are sent in pieces to keep the screen responsive, but an iteration cannot be split, and the screen can stand still while it runs. Two limits therefore apply to the length of one iteration.
 
-**Before the loop starts**, the program estimates how long one iteration can take, with all turns of its inner loops. It uses the longest time of each kind of operation, measured on an M4 Pro at its full clock. Most iterations end much sooner. On a slower Mac, or while the clock of the GPU is still low, they can take longer than estimated. Half a second is enough for about 9 million `f32` additions, 2 to 3 million `f32` divisions, 300,000 loads that jump through a large array or 125,000 64-bit divisions, if they follow one another. An unsigned 64-bit division by a constant power of two is only a shift. A signed one takes as long as any other. The estimate decides:
+**Before the loop starts**, the program estimates how long one iteration can take, with all turns of its inner loops. It uses the longest time of each kind of operation, measured on an M4 Pro at its full clock. Most iterations end much sooner. On a slower Mac, or while the clock of the GPU is still low, they can take longer than estimated. Half a second is enough for about 9 million `f32` additions, 2 to 3 million `f32` divisions, 300,000 loads that jump through a large array or 125,000 64-bit divisions, if they follow one another. A 64-bit division by a power of two takes only a few shifts if the number itself or a file constant stands there. By a name for it or by a negative power it takes as long as any other. The estimate decides:
 
 - Up to a tenth of a second, the loop may use the device.
 - Up to half a second, it may do so only if it promises at least ten times the speed of the CPU. That takes at least 200 iterations. Such a loop can cause a short hitch on the screen. With more than 4,096 iterations it runs in several pieces and can cause several hitches in a row.
@@ -234,7 +234,7 @@ This is the largest size of each workload as a whole process, with the compiled 
 
 Programs for which ordinary Vela needs less than about 30 ms are missing here, because they end before the GPU is ready. The first start after a build takes 84 to 147 ms, because macOS compiles the shaders then.
 
-All of this was measured once, at revision `6d93355`, while a system service kept one core busy. Since then, the device and not the CPU saves arrays above 16 MiB instead of 32 before a loop updates them, and signed 64-bit divisions by a power of two count as much longer. The table does not show that. The [full results](../bench/results/v0.9-mac-gpu/README.md) have every size, warm loops, hand-written Metal, the samples and the build commands.
+All of this was measured once, at revision `6d93355`, while a system service kept one core busy. Since then, the device and not the CPU saves arrays above 16 MiB instead of 32 before a loop updates them, signed 64-bit divisions by a fixed power of two became shifts, and every index hides from Metal's compiler how it was calculated. The table does not show that. The [full results](../bench/results/v0.9-mac-gpu/README.md) have every size, warm loops, hand-written Metal, the samples and the build commands.
 
 ## Comparisons
 

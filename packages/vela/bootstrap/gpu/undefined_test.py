@@ -337,6 +337,7 @@ int main() {
         uint low = 5;
         const int near = vela_near(x, low);
         printf("near %lu %d %u\\n", x, near, low);
+        for (uint n = 1; n < 63; n++) printf("shift %lu %u %lu %lu\\n", x, n, ulong(vela_shift_divide(long(x), n)), ulong(vela_shift_remainder(long(x), n)));
     }
     for (uint x : floats) {
         uint trap = 0;
@@ -366,7 +367,7 @@ int main() {
 """
 EVERY = f"""fn work({PARAMETERS}) {{
 for i in 0..w.len {{
-    big[i] = (w[i] / k + w[i] % k) ^ u64(s / i64(k) + s % i64(k)) ^ u64(f64(x)) ^ u64(i64(f64(x)))
+    big[i] = (w[i] / k + w[i] % k) ^ u64(s / i64(k) + s % i64(k)) ^ u64(f64(x)) ^ u64(i64(f64(x))) ^ u64(s / 256) ^ u64(s % 256)
     out[i] = f32Bits(sqrt(f[i] + x) - f[i] * x / f32(f64(w[i])) * f32(f64(s))) ^ u32(w[i])
     f[i] = f32(f64(f[i]))
     t = 0
@@ -444,7 +445,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(done.stderr, "")
         self.assertEqual(done.returncode, 0)
         lines = [line.split() for line in done.stdout.splitlines()]
-        self.assertEqual(len(lines), (3 + 5 * 7) * len(self.factors)**2 + 5 * 7 + 2 * len(self.words) + len(self.floats) + 16)
+        self.assertEqual(len(lines), (3 + 5 * 7) * len(self.factors)**2 + 5 * 7 + (2 + 62) * len(self.words) + len(self.floats) + 16)
 
         def signed(x):
             return x - 2**64 if x >> 63 else x
@@ -468,6 +469,10 @@ class Helpers(unittest.TestCase):
                 x, *got = numbers
                 low, high = undefined.LIMITS["vela_near"]
                 want = [signed(x), 5] if low <= signed(x) <= high else [0, 0]
+            elif kind == "shift":
+                x, n, *got = numbers
+                quotient = abs(signed(x)) >> n if signed(x) >= 0 else -(abs(signed(x)) >> n)
+                want = [quotient % 2**64, (signed(x) - (quotient << n)) % 2**64]
             elif kind == "float":
                 x, *got = numbers
                 size = x & 0x7FFFFFFF
