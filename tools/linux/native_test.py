@@ -234,6 +234,19 @@ fn main() {{
         self.vela("build", app, "-o", self.output)
         self.assertIn("libsqlite3.so.0", self.inspect())
 
+    @unittest.skipUnless(SQL.is_file(), "the SQLite submodule is absent")
+    def test_sqlite_after_128_siblings(self):
+        self.without_cc()
+        names = [f"child{i}" for i in range(130)]
+        for name in names:
+            (self.work / f"{name}.vel").write_text("fn unused() {}\n")
+        (self.work / "last.vel").write_text(
+            'import sqlite\nfn ask() -> Result { return sqlite.query(":memory:", "SELECT 73 AS x") }\n')
+        app = self.work / "app.vel"
+        app.write_text("".join(f"import {name}\n" for name in names) +
+                       "import last\nfn main() { print(last.ask()?) }\n")
+        self.assertIn(b"73", self.vela("run", app))
+
 
 @unittest.skipUnless(shutil.which("cc"), "the opt-in adapter fixture uses C")
 @patch.dict(os.environ, VELA_DRIVER="self-hosted")

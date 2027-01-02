@@ -254,6 +254,7 @@ vela 0.9.0-dev · standalone compiler
 
   vela run FILE [-- ARGS...]          Build and run a program
   vela build FILE --package ui -o EXE  Link the AppKit package on Apple Silicon
+  vela build|run FILE --native FILE.link  Link trusted adapters (Apple Silicon or Linux x86-64)
   vela build FILE --target wasm32-vela|x86_64-windows-gnu -o FILE  Build a resumable application
   vela build FILE [-o EXE]            Build an executable
   vela build|run FILE --with-gpu      Offer eligible loops to Metal (Apple Silicon)
@@ -326,9 +327,9 @@ HELP
                 echo "expected --package ui on Apple Silicon" >&2; exit 1 ;;
             --sqlite) exec sh "$core_dir/hosted.sh" "$@" ;;
             --native)
-                if [ "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" = Linux:x86_64:0 ]; then
-                    exec sh "$core_dir/hosted.sh" "$@"
-                fi
+                case "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" in
+                    Linux:x86_64:0|Darwin:arm64:*) exec sh "$core_dir/hosted.sh" "$@" ;;
+                esac
                 return 0 ;;
             ''|-o|--) ;;
             --no-foreign)

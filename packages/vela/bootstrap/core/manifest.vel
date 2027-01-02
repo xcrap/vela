@@ -11,6 +11,26 @@ fn library(name: string) -> bool {
     return name.len != 0
 }
 
+// Apple Silicon starts with macOS 11. Use MAJOR.MINOR with an optional
+// patch component. Keep the operand a version, never a compiler flag.
+fn macVersion(value: string) -> bool {
+    parts = 0
+    digits = 0
+    major = 0
+    for c in value {
+        if c == '.' {
+            if digits == 0 { return false }
+            parts = parts + 1
+            digits = 0
+        } else {
+            if c < '0' || c > '9' || digits == 2 { return false }
+            if parts == 0 { major = major * 10 + c - '0' }
+            digits = digits + 1
+        }
+    }
+    return major >= 11 && parts >= 1 && parts <= 2 && digits != 0
+}
+
 fn item(s: string, start: u64, stop: u64, line: u64) -> bool {
     begin = start
     end = stop
@@ -24,6 +44,19 @@ fn item(s: string, start: u64, stop: u64, line: u64) -> bool {
     while split < end && space(s[split]) { split = split + 1 }
     operand = slice(s, split, end)
     value = operand.value
+    if arg(2) == "--darwin" {
+        if key == "framework" && library(value) && value[0] != '-' && value[0] != '.' {
+            print(key + " " + value)
+            return true
+        }
+        if key == "macos-min" && macVersion(value) {
+            print(key + " " + value)
+            return false
+        }
+        if key != "input" && key != "include" && key != "library" {
+            fail(arg(1) + ":" + text(line) + ": expected input PATH, include DIR, library NAME, framework NAME or macos-min VERSION (11.0 or later)")
+        }
+    }
     if value.len == 0 || (key != "input" && key != "include" && !(key == "library" && library(value))) {
         fail(arg(1) + ":" + text(line) + ": expected input PATH, include DIR or library NAME")
     }

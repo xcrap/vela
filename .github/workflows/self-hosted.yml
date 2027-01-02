@@ -122,6 +122,7 @@ jobs:
           git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui \
             apps/vela-ledger apps/vela-balance apps/vela-expenses
           python3 -B packages/vela-sqlite/tests/sqlite_api.py \
+          python3 -B tools/darwin/test_native.py
             SQLite.test_sqlite SQLite.test_scan_is_read_only_and_connection_local \
             SQLite.test_batch_same_connection SQLite.test_batch_errors_and_rollback \
             SQLite.test_result_json_bytes SQLite.test_bad_rows_discard_previous_output \

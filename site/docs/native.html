@@ -157,7 +157,7 @@ int main(void) {
 <p>Use a single Vela library per process. Calls from different threads are serialized. Recursive entry is unsupported. Return a failure for recoverable conditions. Runtime traps still stop the process. Linux ARM64 has no library adapter yet. <a href="https://github.com/xcrap/vela/blob/main/docs/library.md">C and Swift examples</a></p>
 <p>On Apple Silicon, <code>vela app</code> packages a Vela executable, bundle metadata and resources in a local <code>.app</code>. It uses ad hoc signing. Distribution signing, notarization and the app’s user interface remain separate steps. <a href="https://github.com/xcrap/vela/blob/main/docs/macos-app.md">Build an app bundle</a></p>
 <h2 id="sqlite"><a href="#sqlite">SQLite</a></h2>
-<p>On Apple Silicon, <code>import sqlite</code> links the system SQLite library with the Xcode Command Line Tools. The standalone compiler selects the adapter automatically. Custom C adapters on Apple Silicon still use the legacy compiler.</p>
+<p>On Apple Silicon, <code>import sqlite</code> links the system SQLite library with the Xcode Command Line Tools. The standalone compiler selects the adapter automatically. This also works with <code>--package ui</code>, <code>--native</code> or both.</p>
 <p>Save this as <code>items.vel</code>. The bound value contains an apostrophe. It stays separate from the SQL text.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>import sqlite
 
@@ -185,7 +185,7 @@ int main(void) {
 <tbody>
 <tr>
 <td><code>input decode.c</code></td>
-<td>C source, object file, static archive or macOS dynamic library</td>
+<td>C source, object file or static archive. On Apple Silicon, also Objective-C <code>.m</code> with ARC and <code>.dylib</code> files.</td>
 </tr>
 <tr>
 <td><code>include headers</code></td>
@@ -195,14 +195,18 @@ int main(void) {
 <td><code>library sqlite3</code></td>
 <td>Library name for the linker</td>
 </tr>
+<tr><td><code>framework Foundation</code></td><td>Apple framework to link</td></tr>
+<tr><td><code>macos-min 12.0</code></td><td>Minimum macOS version on Apple Silicon. Defaults to <code>MACOSX_DEPLOYMENT_TARGET</code> or 11.0.</td></tr>
 </tbody>
-</table></div><p>Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither <code>check</code> nor <code>map</code> loads native libraries.</p>
-<p>The driver supplies the matching <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/vela.h">vela.h</a>. On Linux x86-64, use <code>--native</code> for <code>run</code> and <code>build</code>. Both Vela compiler profiles link object files and archives using Python 3, GNU <code>as</code> and GNU <code>ld</code>. Supplying a C source file explicitly requires a C compiler. General ARM64 native links still require <code>VELA_DRIVER=legacy</code>. See <a href="linux.html">Linux ARM64</a> for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.</p>
+</table></div>
+<p>On Apple Silicon, build with <code>./vela build app.vel --package ui --native app.link -o MyApp</code>. Use the Xcode Command Line Tools with a source checkout or the <code>--with-native</code> archive. The UI package reserves external names beginning with <code>ui</code>. Leave off <code>--package ui</code> for a command-line tool.</p>
+<p>Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither <code>check</code> nor <code>map</code> loads native libraries.</p>
+<p>The driver supplies the matching <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/vela.h">vela.h</a>. On Linux x86-64, use <code>--native</code> for <code>run</code> and <code>build</code>. Both Vela compiler profiles link object files and archives using Python 3, GNU <code>as</code> and GNU <code>ld</code>. Supplying a C source file explicitly requires a C compiler. Linux ARM64 native links still require <code>VELA_DRIVER=legacy</code>. See <a href="linux.html">Linux ARM64</a> for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>VELA_DRIVER=legacy ./vela asm examples/native/main.vel -o .build/adapter.s
 clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
 .build/adapter</code></pre></div>
 <h2 id="arm64-calling-convention"><a href="#arm64-calling-convention">ARM64 calling convention</a></h2>
-<p>On macOS, when a Vela file defines <code>main</code>, the compiler exports other top-level functions under <code>vx_user.</code>. A function named <code>pipe</code> therefore leaves the native <code>pipe()</code> available to adapters. A native caller previously calling the Vela helper by its bare name must use the Mach-O symbol <code>_vx_user.pipe</code> or link a library unit without <code>main</code>. The app entry point remains <code>_main</code>. Module-qualified functions and explicit adapters keep their names.</p>
+<p>For manual links with the legacy compiler on macOS, when a Vela file defines <code>main</code>, the compiler exports other top-level functions under <code>vx_user.</code>. A function named <code>pipe</code> therefore leaves the native <code>pipe()</code> available to adapters. A native caller previously calling the Vela helper by its bare name must use the Mach-O symbol <code>_vx_user.pipe</code> or link a library unit without <code>main</code>. The app entry point remains <code>_main</code>. Module-qualified functions and explicit adapters keep their names.</p>
 <p>The declaration <code>extern fn decode</code> requires the C symbol <code>vx_ext_decode</code>, including when imported through a module. Use C linkage for C++. Each external symbol must be unique. The first eight argument words use registers <code>x0</code> through <code>x7</code>. Remaining words occupy consecutive eight-byte slots beginning at the caller’s 16-byte-aligned stack pointer. The compiler accepts up to 2,048 words subject to the frame size limit.</p>
 <ul>
 <li><code>u64</code> and <code>i64</code> use one word each. Use <code>floatBits</code> and <code>fromBits</code> to exchange the exact bits of a floating-point number as an unsigned word.</li>

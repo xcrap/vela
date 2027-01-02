@@ -77,27 +77,6 @@ if [ "$action" = link ]; then
         done
         "$driver" program "$dest/program.s" "$mode" "$@"
     ) >> "$work/app.s"
-    # The adapter needs local arena and string helpers. Assemble it in the
-    # hosted runtime's translation unit only when the program calls it.
-    if [ "${3-}" = --package-ui ]; then
-        adapter=$root/packages/vela-ui/native
-        [ -f "$adapter/Package.s" ] || die "missing Vela UI checkout, run git submodule update --init packages/vela-ui"
-        # AppKit owns the main thread. The Vela entry starts on its own
-        # stack so the collector's bounds never include native event loops.
-        sed -e 's/^\.globl _main$/.globl _VUIRuntimeMain/' -e 's/^_main:$/_VUIRuntimeMain:/' "$work/app.s" > "$work/ui.s"
-        cat "$adapter/Package.s" >> "$work/ui.s"
-        printf '.set VELA_HOSTED, 1\n' > "$work/abi.s"
-        cat "$here/abi.s" >> "$work/abi.s"
-        assemble "$work/abi.s" "$work/abi.o"
-        assemble "$work/ui.s" "$work/app.o"
-        vt=$adapter/vendor/libvterm
-        /usr/bin/clang -arch arm64 -O2 -fobjc-arc -fmodules -DVELA_PACKAGE_UI \
-            -I"$vt/include" -I"$vt/src" "$vt"/src/*.c -framework ImageIO -lz \
-            -I"$root/packages/vela/src" "$work/app.o" "$work/abi.o" "$adapter"/*.m \
-            -Wl,-stack_size,0x2000000 -framework Carbon -framework Security -framework UserNotifications \
-            -framework Metal -framework AppKit -framework QuartzCore -o "$dest/program"
-        exit 0
-    fi
     if [ "${3-}" = --gpu ]; then
         build_bridge
         # The bridge checks the system version with @available, which needs
@@ -112,20 +91,60 @@ if [ "$action" = link ]; then
             -framework Metal -framework Foundation -o "$dest/program"
         exit 0
     fi
-    if [ "${3-}" = --sqlite ] && grep -qx 'bl vx_sql' "$dest/program.s"; then
+    # No Linux self-branch placeholder can ever be resolved by ld64.
+    if grep -Eq '^vx_(sql_[0-9_]+|native_[A-Za-z0-9_]+):' "$dest/program.s"; then
+        die "unresolved native adapter in the Darwin listing"
+    fi
+    package=${3-}
+    manifest=${4-}
+    output=${5-}
+    set --
+    # SQLite calls use the same local arena helpers with and without UI.
+    if grep -qx 'bl vx_sql' "$dest/program.s"; then
         cat "$here/sqlite.s" >> "$work/app.s"
         set -- -lsqlite3
-    else
-        set --
     fi
+    case "$package" in
+        --darwin-native|--darwin-native-ui)
+            [ -f "$here/adapter.sh" ] || die "custom adapters need the --with-native distribution"
+            . "$here/adapter.sh" ;;
+    esac
+    case "$package" in
+        --package-ui|--darwin-native-ui)
+            adapter=$root/packages/vela-ui/native
+            [ -f "$adapter/Package.s" ] || die "missing Vela UI checkout, run git submodule update --init packages/vela-ui"
+            # AppKit owns the main thread. Keep the collector on the Vela stack.
+            sed -e 's/^\.globl _main$/.globl _VUIRuntimeMain/' -e 's/^_main:$/_VUIRuntimeMain:/' "$work/app.s" > "$work/ui.s"
+            cat "$work/ui.s" "$adapter/Package.s" > "$work/app.s"
+            vt=$adapter/vendor/libvterm
+            # The UI bridge owns temporary C strings with free(), while
+            # application adapters use reference-counted strings from vela.h.
+            set -- "$@" -O2 -fobjc-arc -fmodules -DVELA_PACKAGE_UI \
+                -Dvx_ok=VUIPrivateOK -Dvx_error=VUIPrivateError \
+                -I"$vt/include" -I"$vt/src" "$vt"/src/*.c -framework ImageIO -lz \
+                -I"$root/packages/vela/src" "$adapter"/*.m \
+                -framework Carbon -framework Security -framework UserNotifications \
+                -framework Metal -framework AppKit -framework QuartzCore ;;
+    esac
     printf '.set VELA_HOSTED, 1\n' > "$work/abi.s"
     cat "$here/abi.s" >> "$work/abi.s"
     assemble "$work/abi.s" "$work/abi.o"
     assemble "$work/app.s" "$work/app.o"
-    link "$dest/program" "$work/app.o" "$work/abi.o" "$@"
+    case "$package" in
+        --package-ui|--darwin-native|--darwin-native-ui)
+            find_sdk
+            /usr/bin/clang -arch arm64 ${minimum:+"$minimum"} -isysroot "$sdk_path" \
+                -Wl,-stack_size,0x2000000 "$work/app.o" "$work/abi.o" "$@" -o "$dest/program" ;;
+        *) link "$dest/program" "$work/app.o" "$work/abi.o" "$@" ;;
+    esac
     exit 0
 fi
 
+# The bootstrap always uses the macosx SDK selected by xcrun. Python on
+# macOS can supply an SDKROOT that the caller's shell left unset. Use the
+# same resolved SDK for assembly, linking and the toolchain fingerprint.
+find_sdk
+export SDKROOT="$sdk_path"
 # Acquire the same BSD advisory lock as the benchmark readers. Create
 # the first lock helper privately so simultaneous first builds are safe.
 host=$bin/vela-host
@@ -157,7 +176,7 @@ fingerprint() (
         if [ -f "$file" ]; then set -- "$@" "$file"; fi
     done
     shasum -a 256 "$@" > "$work/inputs" || exit 1
-    printf '%s\0' "${MACOSX_DEPLOYMENT_TARGET-}" "${SDKROOT-}" "${DEVELOPER_DIR-}" >> "$work/inputs"
+    printf '%s\0' "${MACOSX_DEPLOYMENT_TARGET-}" "$sdk_path" "$sdk_version" "${DEVELOPER_DIR-}" >> "$work/inputs"
     sum=$(shasum -a 256 < "$work/inputs") || exit 1
     printf '%s' "${sum%% *}"
 )
@@ -176,7 +195,7 @@ if [ "$action" != rebuild ] && [ "$action" != reference ] &&
     [ -x "$bin/vela-optimize" ] && [ -x "$bin/vela-darwin" ] &&
     [ -f "$bin/ready" ] && [ "$(cat "$bin/ready")" = "$stamp" ]; then
     available=:core:
-    for name in reference wasm recover explain; do
+    for name in reference wasm recover explain manifest; do
         [ -f "$bin/$name.ready" ] && [ "$(cat "$bin/$name.ready")" = "$stamp" ] || continue
         if [ "$name" = reference ]; then
             [ -x "$bin/vela-reference0" ] && [ -x "$bin/vela-reference1" ] && [ -x "$bin/vela-reference2" ] || continue

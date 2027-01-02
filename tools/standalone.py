@@ -35,6 +35,7 @@ BRIDGE = tuple("tools/darwin/gpu/" + name for name in (
 GPU = [*BRIDGE, ":(glob)packages/vela/bootstrap/gpu/*.vel"]
 # Only an explicitly requested C example needs the C ABI header.
 NATIVE = (
+    "tools/darwin/adapter.c tools/darwin/adapter.sh packages/vela/src/runtime/text.c packages/vela/src/runtime/utf8.c "
     "packages/vela/src/vela.h examples/native/main.vel examples/native/decode.c examples/native/vela.link"
 ).split()
 PACKAGES = {

@@ -24,6 +24,8 @@ SOURCES = {
 
 def extra_sources(name):
     boot = CORE.parent
+    if name == "manifest":
+        return [CORE / "manifest.vel"]
     if name == "reference":
         return [boot / "reference/host.vel", CORE / "compiler.vel", *sorted(boot.glob("*.vel")),
                 CORE / "linux.vel", CORE / "decimal.vel", CORE / "fingerprint.vel"]

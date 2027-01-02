@@ -987,6 +987,24 @@ fn nativeArgument(mut p: u64[], t: u64) {
     }
 }
 
+// On Darwin the checked UI entry points still use Package.s. Only a
+// separately selected app manifest authorizes direct C calls. A combined
+// link reserves the ui prefix for the package's signature-checked labels.
+fn darwinAdapter(p: u64[], key: string) -> bool {
+    return p[8176] == 5 || (p[8176] == 6 && !same(key, 0, "vx_external_ui"))
+}
+
+fn nativeMode(p: u64[]) -> bool {
+    return p[8176] == 2 || p[8176] == 5 || p[8176] == 6
+}
+
+fn darwinTake(t: u64) {
+    if t == 2 { print("bl _vx_darwin_take_text") }
+    if t == 8 { print("bl _vx_darwin_take_buffer") }
+    if t == 16777218 { print("bl _vx_darwin_take_result") }
+    if t == 16777217 { print("bl _vx_darwin_take_count") }
+}
+
 // The bridge transfers the payload in x0 and a copied error string in
 // x1, using a null error on success. Wrap both in an ordinary Vela Result.
 fn nativeResult(mut p: u64[], t: u64) {
@@ -1034,7 +1052,7 @@ fn sqlCall(s: string, mut p: u64[], position: u64, callee: string) -> u64 {
         if callee == "sqlite_batch" { mode = 2 }
         if callee == "sqlite_scan" { mode = 3 }
         for i in 0..count { restore(count - 1 - i) }
-        if p[8176] == 3 {
+        if p[8177] != 0 {
             // Darwin passes frozen Vela strings in x0..x5 directly to
             // the trusted adapter. The Linux bridge uses per-arity stubs.
             print("mov x6, #" + text(count))
@@ -1881,8 +1899,10 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         return builtin(s, mut p, callee, position)
     }
     if callee == "main" { reject(p, "cannot call main") }
-    native = p[8176] == 2 && !callable(base) && (p[base + 35] & 1) != 0 &&
+    native = nativeMode(p) && !callable(base) && (p[base + 35] & 1) != 0 &&
              same(callee, 0, "vx_external_")
+    adapter = native && darwinAdapter(p, callee)
+    lengths = 0
     gpu = p[8176] == 4 && !callable(base) && (p[base + 35] & 1) != 0 && gpuKernel(callee) != ~0
     locals = p[3]
     n = 0
@@ -1909,6 +1929,13 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         }
         if native { nativeArgument(mut p, param) }
         save()
+        // The C ABI takes the length immediately after its pointer, even
+        // when they straddle x7 and the first stack argument.
+        if adapter && (param == 4 || param == 6 || param == 8 || param == 9) {
+            print("ldur x0, [x0, #-8]")
+            save()
+            lengths = lengths + 1
+        }
         n = n + 1
     }
     if !take(s, mut p, ")") {
@@ -1919,6 +1946,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     }
     // Darwin accepts eight register arguments. The compiler saves one
     // value per 16 bytes, the Apple ABI packs extra word arguments at 8.
+    n = n + lengths
     extra = 0
     if native && p[8177] == 1 && n > 8 {
         extra = ((n - 8 + 1) / 2) * 16
@@ -1949,8 +1977,10 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         } else { print("ldr x16, [x29, #" + text(p[binding + 2]) + "]") }
         print("blr x16")
     } else if native {
-        print("bl " + nativeLabel(p, base, callee))
+        if adapter { print("bl _vx_ext_" + piece(callee, 12, callee.len)) }
+        else { print("bl " + nativeLabel(p, base, callee)) }
         if extra != 0 { print("add sp, sp, #" + text(extra)) }
+        if adapter { darwinTake(p[base + 2]) }
         nativeResult(mut p, p[base + 2])
     } else if !gpu && (p[base + 35] & 1) != 0 {
         // Never lower an unapproved adapter, including during inspection.
@@ -3401,7 +3431,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     need(s, mut p, "fn")
     start = p[0]
     key = name(s, mut p)
-    native = external && (p[8176] == 1 || p[8176] == 2) && same(key, 0, "vx_external_")
+    native = external && (p[8176] == 1 || nativeMode(p)) && same(key, 0, "vx_external_")
     if native && key == "vx_external_main" {
         rejectAt(p, start, "extern_link", "main must be a Vela function")
     }
@@ -3431,6 +3461,9 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if local(s, p, id) != 0 { reject(p, "duplicate parameter") }
         need(s, mut p, ":")
         t = kind(s, mut p)
+        if native && p[8177] != 0 && t == 18 {
+            rejectAt(p, pos, "extern_type", "native socket readiness adapters require Linux")
+        }
         if native && t == 18 && !writable {
             rejectAt(p, pos, "extern_type", "use mut Socket for a native readiness adapter")
         }
@@ -3784,6 +3817,11 @@ fn compile() {
         if p[8177] == 0 { fail("AppKit package requires Darwin") }
         p[8176] = 2
     }
+    if mode == "--darwin-native" || mode == "--darwin-native-ui" {
+        if p[8177] == 0 { fail("Apple native calls require Darwin") }
+        p[8176] = 5
+        if mode == "--darwin-native-ui" { p[8176] = 6 }
+    }
     if mode == "--sqlite" {
         if p[8177] == 0 { fail("direct SQLite adapter requires Darwin") }
         p[8176] = 3
@@ -3794,7 +3832,7 @@ fn compile() {
     }
     if mode == "--inspect-json" || mode == "--check-json" { p[8179] = 1 }
     inspect = mode == "--inspect" || p[8179] != 0 || p[8176] == 1
-    if mode == "--hosted" || mode == "--test-plan" || p[8176] == 2 || mode == "--sqlite" || p[8176] == 4 || inspect {
+    if mode == "--hosted" || mode == "--test-plan" || nativeMode(p) || mode == "--sqlite" || p[8176] == 4 || inspect {
         first = first + 1
         p[8189] = 1
     }

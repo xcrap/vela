@@ -45,15 +45,28 @@ case "$cmd:${1-}" in
                     exit 1 ;;
             esac
         done ;;
-    build:--package|run:--package)
-        [ "$target" = arm64-apple-darwin ] && [ "${2-}" = ui ] || exit 1
-        foreign=--package-ui
-        shift 2 ;;
-    build:--native|run:--native)
-        [ -n "${2-}" ] || { echo "expected a trusted .link manifest" >&2; exit 1; }
-        foreign=--native
-        manifest=$2
-        shift 2 ;;
+    build:--package|run:--package|build:--native|run:--native)
+        while [ "${1-}" = --package ] || [ "${1-}" = --native ]; do
+            if [ "$1" = --package ]; then
+                if [ "$target" != arm64-apple-darwin ] || [ "${2-}" != ui ] || [ -n "$foreign" ]; then
+                    echo "expected one --package ui on Apple Silicon" >&2; exit 1
+                fi
+                foreign=--package-ui
+            else
+                if [ -z "${2-}" ] || [ -n "$manifest" ]; then
+                    echo "expected one trusted .link manifest" >&2; exit 1
+                fi
+                manifest=$2
+            fi
+            shift 2
+        done
+        if [ -n "$manifest" ]; then
+            case "$target:$foreign" in
+                arm64-apple-darwin:--package-ui) foreign=--darwin-native-ui ;;
+                arm64-apple-darwin:) foreign=--darwin-native ;;
+                *) foreign=--native ;;
+            esac
+        fi ;;
     build:--sqlite|run:--sqlite|asm:--sqlite) foreign=--sqlite; shift ;;
     build:--with-gpu|run:--with-gpu|explain:--with-gpu)
         foreign=--gpu
@@ -67,7 +80,7 @@ case "$cmd:${1-}" in
     native-object:*) foreign=--native ;;
 esac
 case "$target:$foreign" in
-    *:|x86_64-linux-gnu:*|arm64-apple-darwin:--sqlite|arm64-apple-darwin:--package-ui|arm64-apple-darwin:--gpu) ;;
+    *:|x86_64-linux-gnu:*|arm64-apple-darwin:--sqlite|arm64-apple-darwin:--package-ui|arm64-apple-darwin:--gpu|arm64-apple-darwin:--darwin-native*) ;;
     *) echo "Standalone native links require Linux x86-64" >&2; exit 1 ;;
 esac
 if [ "$cmd:${1-}:${2-}" = build:--target:wasm32-unknown-unknown ]; then
@@ -133,7 +146,7 @@ check_output() {
                 "$build/darwin-arm64/vela-darwin" "$build/darwin-arm64/vela-host" \
                 "$here/../seed/darwin-arm64/runtime.s.gz" "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
                 "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" "$build/vela-manifest" \
-                "$build/x86_64/vela-manifest" "$build/darwin-arm64/vela-optimize" \
+                "$build/x86_64/vela-manifest" "$build/darwin-arm64/vela-manifest" "$build/darwin-arm64/vela-optimize" \
                 "$build/vela-optimize" "$build/x86_64/vela-optimize" \
                 "$build/x86_64/vela-core" "$build/x86_64/vela-core-link" "$build/x86_64/vela-bundle" \
                 "$here/../seed/linux-arm64/vela-core" "$here/../seed/linux-arm64/vela-core-link" \
@@ -259,6 +272,7 @@ trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
 if [ "$target" = arm64-apple-darwin ]; then
     extra=$cmd
     if [ "$foreign" = --gpu ]; then extra=gpu; fi
+    if [ -n "$manifest" ]; then extra=manifest; fi
     sh "$darwin" pin "$stage" "$reference" "$wasm" "$extra"
 else
     (
@@ -304,7 +318,7 @@ reference_plan() {
     run_tool "$stage/vela-core" --plan "$host" "$@"
 }
 mode=${foreign:---hosted}
-if [ "$foreign" = --package-ui ]; then mode=--native; fi
+case "$foreign" in --package-ui|--darwin-native|--darwin-native-ui) mode=--native ;; esac
 if [ "$cmd" = native-object ] && [ "$#" -gt 0 ]; then mode=--inspect; fi
 case "$cmd" in
     check|map|brief) mode=--check ;;
@@ -447,9 +461,9 @@ if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd
     exit 0
 fi
 run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
-# Only bundling shares extern qualification with the Linux adapter.
-# The Darwin compiler itself never enters general --native mode.
-if [ "$foreign" = --package-ui ]; then mode=--package-ui; fi
+# The loader shares extern qualification. The emitter selects the host
+# ABI and keeps UI-only builds restricted to the package's signatures.
+case "$foreign" in --package-ui|--darwin-native|--darwin-native-ui) mode=$foreign ;; esac
 # Compile the program as written first. Its errors then name user source,
 # and the result is ready if no loop can run on the GPU.
 if [ "$foreign" = --gpu ]; then mode=--hosted; fi
@@ -515,7 +529,7 @@ case "$cmd" in
         exit 0 ;;
 esac
 if [ "$target" = arm64-apple-darwin ]; then
-    sh "$darwin" link "$stage" "$foreign"
+    sh "$darwin" link "$stage" "$foreign" "$manifest" "${output-}"
 elif [ -n "$foreign" ]; then
     python3 -B "$root/tools/linux/native.py" link "$stage" "$manifest" "${output-}"
 else
