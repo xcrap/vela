@@ -1005,15 +1005,17 @@ fn portableMixedRows(doc: string, start: u64, count: u64, fields: dict, mut layo
     return done
 }
 
-// Read records from the opening brace at state[0] on and append their rows at
-// cursor[0]. Return 1 behind the end of the array, 2 in front of a record for
-// which out has no room, and 0 at the start of an invalid record or at a
-// wrong byte between two. state[0] is that place. state[3] counts how often
-// the layouts varied lately, at most 10. That only decides how soon to learn
-// a layout again. Nothing else outlives a call.
-fn portableRecordRun(doc: string, count: u64, fields: dict, mut state: u64[], mut out: u64[], mut cursor: u64[]) -> u64 {
+struct RecordRun { at: u64, result: u64 }
+
+// Read records from the opening brace at start on and append their rows at
+// cursor[0]. The result is 1 behind the end of the array, 2 in front of a
+// record for which out has no room, and 0 at the start of an invalid record
+// or at a wrong byte between two. cursor[3] counts how often the layouts
+// varied lately, at most 10. That only decides how soon to learn a layout
+// again. Nothing else outlives a call.
+fn portableRecordRun(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> RecordRun {
     data = scan.asBytes(doc)
-    if !data.ok { return 0 }
+    if !data.ok { return RecordRun(start, 0) }
     layout = array(32 * 5 + 41)
     portableNames(fields, mut layout, 160)
     plan = vector()
@@ -1022,9 +1024,9 @@ fn portableRecordRun(doc: string, count: u64, fields: dict, mut state: u64[], mu
     // two short runs the layouts vary, so read a batch of any layout before
     // learning again. Batches grow while that keeps happening.
     learn = count != 0
-    short = state[3]
+    short = cursor[3]
     if count == 0 { short = 10 }
-    i = state[0]
+    i = start
     result = 0
     while i < doc.len && doc[i] == '{' {
         base = cursor[0]
@@ -1065,19 +1067,18 @@ fn portableRecordRun(doc: string, count: u64, fields: dict, mut state: u64[], mu
         if doc[i] != ',' { break }
         i = skip(doc, i + 1)
     }
-    state[0] = i
-    state[3] = short
-    return result
+    cursor[3] = short
+    return RecordRun(i, result)
 }
 
 fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     if start >= doc.len || doc[start] != '[' { return 0 }
     i = skip(doc, start + 1)
     if i < doc.len && doc[i] == ']' { return i + 1 }
-    state = array(4)
-    state[0] = i
-    if portableRecordRun(doc, count, fields, mut state, mut out, mut cursor) != 1 { return 0 }
-    return state[0]
+    cursor[3] = 0
+    run = portableRecordRun(doc, i, count, fields, mut out, mut cursor)
+    if run.result != 1 { return 0 }
+    return run.at
 }
 
 // The body of json.streamRows. state[2] is its phase.
@@ -1113,14 +1114,18 @@ fn portableStreamRows(doc: string, mut state: u64[], count: u64, mut fields: dic
             return 0
         }
     }
-    cursor = array(3)
+    cursor = array(4)
     if result == 0 {
         for i in 0..fields.len {
             name = keyAt(fields, i)
             fields[name] = i + 1
         }
         first = state[0]
-        result = portableRecordRun(doc, count, fields, mut state, mut out, mut cursor)
+        cursor[3] = state[3]
+        run = portableRecordRun(doc, first, count, fields, mut out, mut cursor)
+        state[0] = run.at
+        state[3] = cursor[3]
+        result = run.result
         if cursor[1] != 0 {
             state[0] = portableWrongRecord(doc, first, count, fields, mut out)
             result = 0
@@ -1197,7 +1202,7 @@ fn portableProjection(doc: string, key: string, topLevel: bool, count: u64, mut 
         name = keyAt(fields, i)
         fields[name] = i + 1
     }
-    cursor = array(3)
+    cursor = array(4)
     result = 0
     if topLevel {
         end = portableRecords(doc, skip(doc, 0), count, fields, mut out, mut cursor)
