@@ -40,10 +40,10 @@ We gave the same programs ten short documents, one mistake in each, and a valid 
 
 [malformed.json](malformed.json) holds every result. A program that refuses all ten can still miss other mistakes. The [stream results](../v0.9-mac-json-streams/README.md) show what the programs do with long malformed documents.
 
-## Limits
+{{balanced}}## Limits
 
 - {{background}} [conditions.txt](conditions.txt) holds these readings. The runs took place between {{from}} and {{to}} UTC. The one-minute load average ranged from {{load}} in that time. The reports hold the start and the load of every sample.
-- Filtering and removing whitespace: Vela and Rust check the UTF-8 of a file once, when they read it, so their check is not part of these times. simdjson and Blood check it in every pass, except Blood's document reader and `simdjson::minify`, which never do. We did not measure what a check in every pass would cost Vela here. The [stream results](../v0.9-mac-json-streams/README.md#utf-8-checks) show it for other work.
+- Filtering and removing whitespace: Vela and Rust check the UTF-8 of a file once, when they read it, so their check is not part of these times. simdjson and Blood check it in every pass, except Blood's document reader and `simdjson::minify`, which never do. {{utf8_cost}}
 - The two runs followed each other directly on the same Mac, so they show repeatability only.
 - {{clock}}
 - {{places}}

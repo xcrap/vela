@@ -15,7 +15,8 @@ from pathlib import Path
 import statistics
 
 import report
-from report import describe, grid, listed, medians, pair
+from report import describe, grid, listed, medians, pair, percent
+import run
 import verdict
 
 # Turns of every published run, fixed on 1 January 2027 before the first one.
@@ -181,13 +182,83 @@ def refusals(found, hashes):
     return "\n".join(lines), slack
 
 
-def transform_values(reports, malformed):
+CONTROL = "vela utf8"
+AGAIN = 24
+
+
+def balanced_values(reports, published, conditions):
+    """Show the two later runs in a balanced order, with a Vela build that checks UTF-8 in every pass.
+
+    They answer two questions, whether the published verdicts depend on the
+    order and what the check costs. They never replace a published figure.
+    """
+    names = {name: title for mode in ("filter", "minify") for name, title in TRANSFORMS[mode].items()}
+    for r in reports:
+        report.normal(r.get("priority"))
+        if {n: h for n, h in r["binaries_sha256"].items() if n != CONTROL} != \
+                {n: h for n, h in published[0]["binaries_sha256"].items() if n in r["binaries_sha256"]} or CONTROL not in r["binaries_sha256"]:
+            raise ValueError("the balanced runs need the published programs and the control")
+        if set(r["rows"]) != {case for case in published[0]["rows"] if not case.startswith("quote ")} or \
+                any(r["inputs_sha256"][case] != published[0]["inputs_sha256"][case] for case in r["rows"]):
+            raise ValueError("the balanced runs need the published inputs of both modes")
+        for case, row in r["rows"].items():
+            programs = ["vela", *TRANSFORMS[case.split(" ", 1)[0]], *(n for n in PARTIAL if n in published[0]["rows"][case]["counters"]), CONTROL]
+            order = run.complete(list(row["counters"]), AGAIN)
+            if set(row["counters"]) != set(programs) or row["order"] != order or \
+                    {len(n) for samples in row["counters"].values() for n in samples.values()} != {len(order)}:
+                raise ValueError(f"{case} is not complete or not balanced")
+    starts = [[t for row in r["rows"].values() for t in row["started"]] for r in reports]
+    if max(starts[0]) >= min(starts[1]) or max(t for r in published for row in r["rows"].values() for t in row["started"]) >= min(starts[0]):
+        raise ValueError("the balanced runs come one after the other and after the published ones")
+    everyone = {**names, **PARTIAL}
+    compare = verdict.native().compare
+    before, now, checked = ({case: {**decide[case], **less.get(case, {})} for case in reports[0]["rows"]} for decide, less in (
+        [verdict.judge(rs, compare, "cpu_ns", ours, list(group)) for group in (names, PARTIAL)]
+        for rs, ours in ((published, "vela"), (reports, "vela"), (reports, CONTROL))))
+
+    def changes(old, new):
+        return [f"{case} against {everyone[n]} ({describe(old[case][n])}, now {describe(new[case][n])})"
+                for case in old for n in old[case] if old[case][n]["verdict"] != new[case][n]["verdict"]]
+
+    open_ = [f"{case} against {everyone[n]} ({describe(cell)})" for case, cells in checked.items() for n, cell in cells.items()
+             if n in names and cell["verdict"] != "win"]
+    moved, later = changes(before, now), changes(now, checked)
+    cost = {case: [b / a - 1 for a, b in zip(medians(reports, case, "vela", "cpu_ns"), medians(reports, case, CONTROL, "cpu_ns"))]
+            for case in reports[0]["rows"]}
+    loads = [n for r in reports for row in r["rows"].values() for n in row["load_1m"]]
+    turns = {mode: len(next(row["order"] for case, row in reports[0]["rows"].items() if case.startswith(mode))) for mode in ("filter", "minify")}
+    return "\n".join([
+        "## Balanced order and a UTF-8 check in every pass", "",
+        "The order of the published runs was not balanced, and their times leave out Vela's UTF-8 check. So we ran the filter and the whitespace rows "
+        f"twice more, between {min(starts[0]).replace('T', ' ')[:16]} and {max(starts[1]).replace('T', ' ')[:16]} UTC, with the same programs and inputs. "
+        "Every program now came first equally often and ran equally often right after each other one, "
+        f"in {turns['filter']} turns for the filter and {turns['minify']} for the whitespace. A second build of the Vela program also checked the UTF-8 "
+        "of the whole document in every pass. We fixed the rules for this section before the runs. They do not replace the figures above.", "",
+        "- **Order:** " + (f"These verdicts change: {listed(moved)}." if moved else "Every verdict is the same as in the published runs."),
+        "- **UTF-8 check:** " + (f"With the check in every pass, Vela no longer wins {listed(open_)}." if open_ else
+                                 "With the check in every pass, Vela still wins against every rival that decides a row.")
+        + (f" Compared with the same runs without it, these verdicts change: {listed(later)}." if later else " No verdict changes."),
+        "- **Cost of the check:** " + listed([f"{pair([100 * n for n in found])}% for {case}" for case, found in cost.items()]) + ", in run one and run two.", "",
+        grid(["Work", "Program", "Published", "Balanced order", "With the UTF-8 check"],
+             [[case, everyone[n], *(describe(found[case][n]) for found in (before, now, checked))] for case, cells in now.items() for n in cells]), "",
+        f"{report.clock(reports)} {report.service(conditions)} The one-minute load average ranged from {min(loads):.1f} to {max(loads):.1f}. "
+        "[balanced-one.json](balanced-one.json) and [balanced-two.json](balanced-two.json) hold every sample, and "
+        "[balanced-conditions.txt](balanced-conditions.txt) the readings around both runs.", "", ""])
+
+
+def transform_values(reports, malformed, balanced=None, conditions=""):
     reports = [adapt(r) for r in reports]
     values = {**report.conditions(reports, TURNS["transforms"]), "clock": report.clock(reports), "places": unbalanced(reports)}
     # All comparisons of equal work form one group, whatever the mode.
     names = {name: title for mode in TRANSFORMS.values() for name, title in mode.items()}
     judged = judge(reports, names)
     less = judge(reports, PARTIAL)
+    values["balanced"] = balanced_values([adapt(r) for r in balanced], reports, conditions) if balanced else ""
+    values["utf8_cost"] = ("[Two later runs](#balanced-order-and-a-utf-8-check-in-every-pass) show what a check in every pass costs." if balanced else
+                           "We did not measure what a check in every pass would cost Vela here. The "
+                           "[stream results](../v0.9-mac-json-streams/README.md#utf-8-checks) show it for other work.")
+    if balanced:
+        values["places"] += " [Two later runs](#balanced-order-and-a-utf-8-check-in-every-pass) repeat the filter and the whitespace rows in a balanced order."
     values["malformed"], slack = refusals(malformed, reports[0]["binaries_sha256"])
     values["headline"] = report.headline(reports, judged, {case: case for case in judged}, names,
                                          {case: {(PARTIAL[n], GAPS[n]): cell for n, cell in cells.items()} for case, cells in less.items()},
@@ -216,7 +287,11 @@ if __name__ == "__main__":
     if args.page == "filter":
         found = filter_values(runs)
     else:
-        found = transform_values(runs, json.loads((args.folder / "malformed.json").read_text()))
+        again = [args.folder / f"balanced-{n}.json" for n in ("one", "two")]
+        later = any(path.exists() for path in again)
+        found = transform_values(runs, json.loads((args.folder / "malformed.json").read_text()),
+                                 [json.loads(path.read_text()) for path in again] if later else None,
+                                 (args.folder / "balanced-conditions.txt").read_text() if later else "")
     # The transform reports leave the Mac to the stream report beside them.
     streams = args.folder.resolve().parent / "v0.9-mac-json-streams"
     machine = runs[0].get("machine") or json.loads((streams / "one.json").read_text())["machine"]

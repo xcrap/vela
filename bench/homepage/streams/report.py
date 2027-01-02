@@ -358,13 +358,26 @@ def first_cost(reports, name):
     return statistics.median(found)
 
 
-def background(text, machine):
-    """Describe what conditions.txt holds: date, CPU time of fseventsd and uptime, before and after both runs."""
+def readings(text):
+    """Return the seconds of both runs and the CPU hundredths of fseventsd in them.
+
+    conditions.txt holds the date, its CPU time and the uptime, before, between and after the runs."""
     clocks = [3600 * int(h) + 60 * int(m) + int(s) for h, m, s in re.findall(r"^\w{3} \w{3} +\d+ (\d+):(\d+):(\d+) ", text, re.M)]
     used = [6000 * int(m) + 100 * int(s) + int(part) for m, s, part in re.findall(r"^ *(\d+):(\d\d)\.(\d\d)$", text, re.M)]
     if len(clocks) != 3 or len(used) != 3 or clocks != sorted(clocks):
         raise ValueError("conditions.txt needs the date and the CPU time before, between and after the runs")
-    spans, cost = [b - a for a, b in zip(clocks, clocks[1:])], [b - a for a, b in zip(used, used[1:])]
+    return [b - a for a, b in zip(clocks, clocks[1:])], [b - a for a, b in zip(used, used[1:])]
+
+
+def service(text):
+    """Say how busy fseventsd was, however much that is."""
+    one, two = (round(c / max(s, 1)) for s, c in zip(*readings(text)))
+    return f"fseventsd, a macOS service, used {one}% of one core in run one and {two}% in run two."
+
+
+def background(text, machine):
+    """Describe the service that kept one core busy in both runs."""
+    spans, cost = readings(text)
     if any(round(c / 100 / s, 1) != 1 for c, s in zip(cost, spans)):
         raise ValueError("fseventsd did not keep one core busy in both runs")
     tenths = [(c + 5) // 10 for c in cost]

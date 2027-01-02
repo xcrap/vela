@@ -24,7 +24,7 @@ import corpora
 
 sys.path.append(str(ROOT / "bench"))
 import counters
-from latin import orders, schedule
+from latin import complete, orders, schedule
 import lock
 
 ROWS = {"gsoc-2018.json": 20, "canada.json": 20, "citm_catalog.json": 30}

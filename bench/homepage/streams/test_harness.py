@@ -855,6 +855,59 @@ class Pages(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, text):
                 pages.transform_values(runs, wrong)
 
+    def again(self, hour, **cpu):
+        """A run in the balanced order, with the control."""
+        r = self.transforms(hour, 24, **cpu)
+        r["cases"] = {case: row for case, row in r["cases"].items() if not case.startswith("quote")}
+        r["binaries_sha256"][pages.CONTROL] = "other"
+        for row in r["cases"].values():
+            names = [*row["samples"], pages.CONTROL]
+            row["order"] = run.complete(names, 24)
+            n = len(row["order"])
+            row["samples"] = {name: {key: [cpu.get(name, 50 if name.startswith("vela") else 100) * 1e6 + t for t in range(n)]
+                                     for key in ("cycles", "instructions", "cpu_ns")} for name in names}
+            row["notes"] = {name: {"started": [f"2027-01-02T{hour}:{t:02}:00Z" for t in range(n)], "load_1m": [2.0] * n} for name in names}
+        return r
+
+    def test_balanced(self):
+        """The later runs never touch a published figure, and every change of a verdict is named."""
+        readings = "".join(f"Sat Jan  2 09:0{n}:00 -01 2027\n   1:{10 * n:02}.00\n up\n" for n in range(3))
+
+        def page(one, two):
+            values = pages.transform_values([self.transforms(10), self.transforms(11)], self.malformed(), [one, two], readings)
+            return values, values["balanced"]
+
+        plain = pages.transform_values([self.transforms(10), self.transforms(11)], self.malformed())
+        self.assertEqual(plain["balanced"], "")
+        self.assertIn("We did not measure", plain["utf8_cost"])
+        values, text = page(self.again(12, **{"vela utf8": 52}), self.again(13, **{"vela utf8": 52}))
+        self.assertEqual({k: v for k, v in values.items() if k not in ("balanced", "utf8_cost", "places")},
+                         {k: v for k, v in plain.items() if k not in ("balanced", "utf8_cost", "places")})
+        self.assertIn("in 24 turns for the filter and 28 for the whitespace.", text)
+        self.assertIn("- **Order:** Every verdict is the same as in the published runs.", text)
+        self.assertIn("Vela still wins against every rival that decides a row. No verdict changes.", text)
+        self.assertIn("4.0 / 4.0% for filter a and 4.0 / 4.0% for minify a, in run one and run two.", text)
+        self.assertIn("fseventsd, a macOS service, used 17% of one core in run one and 17% in run two.", text)
+        self.assertIn("| minify a | Blood Pull | win, 50% less | win, 50% less | win, 48% less |", text)
+        page_text = results.render({**values, "folder": "F", "background": "Quiet.", "doubts": "Some."}, "transforms.md")
+        self.assertIn("around both runs.\n\n## Limits\n", page_text)
+        # A result against Vela comes out in words.
+        _, text = page(*(self.again(hour, **{"vela utf8": 120, "rust": 50}) for hour in (12, 13)))
+        self.assertIn("These verdicts change: minify a against Rust (win, 50% less, now inconclusive, 1.00× / 1.00×).", text)
+        self.assertIn("Vela no longer wins filter a against Rust, raw (loss, 1.20× / 1.20×), ", text)
+        self.assertIn("minify a against `simdjson::minify` (win, 50% less, now loss, 1.20× / 1.20×).", text)
+        # Anything else than the announced runs is refused.
+        for change, error in ((lambda r: r["binaries_sha256"].update(rust="new"), "published programs"),
+                              (lambda r: r["cases"]["minify a"].update(order=pages.rotation(list(r["cases"]["minify a"]["samples"]), 28)), "not balanced"),
+                              (lambda r: r["cases"]["filter a"].update(input_sha256="new"), "published inputs"),
+                              (lambda r: r["cases"].pop("filter a"), "published inputs")):
+            one, two = self.again(12), self.again(13)
+            change(one), change(two)
+            with self.assertRaisesRegex(ValueError, error):
+                page(one, two)
+        with self.assertRaisesRegex(ValueError, "one after the other"):
+            page(self.again(13), self.again(12))
+
     def test_transforms(self):
         fast = {"simdjson minify": 10}
         values = pages.transform_values([self.transforms(10, **fast), self.transforms(11, **fast)], self.malformed())
