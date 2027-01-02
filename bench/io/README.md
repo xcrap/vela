@@ -51,6 +51,39 @@ A program that calls a library in another language is a library adapter. Example
 
 Vela's own side is Vela code plus hand-written ARM64 kernels for some functions of its runtime modules. Each kernel has a Vela body that gives the same answer, and that body is what runs on Linux. These Mac results say nothing about Linux.
 
+## How the programs are matched
+
+Rust and Blood are built at their highest optimization level for this CPU, and Rust with fat LTO. No program brings its own allocator. Every build runs in one fixed environment without `SDKROOT`, `RUSTFLAGS` or `VELA_` variables. Sizes, flags and worker counts are the best ones for each program, where we measured a difference. The numbers below come from short paired runs on a busy M4 Pro in January 2027. They were good enough to choose settings and should not be quoted as results.
+
+| Regex program | Reads | Why |
+| --- | --- | --- |
+| Rust | 256 KiB, searched in pieces of 32 KiB | On the anchored pattern it took 46 ms with one search per read, 72 ms with 1 MiB reads and 24 ms with pieces. The other six patterns did not change measurably. |
+| Blood's `bgrep` | 256 KiB | This is its own size. 1 MiB was within 3% on all three patterns we tried. |
+| Vela | 1 MiB | It took 7 to 8% less than with 256 KiB on two of three patterns. |
+
+Earlier versions of these programs favored Vela. This is what changed, with the CPU time that the rival saved:
+
+- **Regex lines:** Rust searches small pieces, as above. That saves 47% on the anchored pattern.
+- **NUL bytes:** `bgrep` and ripgrep looked for binary files in every block, which the Vela and Rust programs do not. They now run with `-a`, which saves up to 8%.
+- **Homepage regex:** Rust mapped the file and now reads blocks, which saves 10%.
+- **Homepage tree search:** These rows now have the faster of our two Rust programs, which saves 8 to 15%.
+- **Workers:** rayon and Blood used all 14 cores by default, and Vela the 10 performance cores. All three now get 10, also in the tree search with several workers, which has the number in its name. rayon saves 16 to 19% on many small files.
+- **Copies with workers:** Rust and Blood held every file in memory until the end. Now they also run with 64 files at a time. On many small files that cut Rust's CPU time by more than 40% and took more than three times the wall time, so both forms are rivals.
+- **Ignore files:** `bgrep` looked for `.gitignore` files, which the other programs do not. With `-uu` it lists a folder with 6 to 10% less, which is close to the noise. Searching did not change measurably.
+- **Numbers as text:** Rust uses the `itoa` crate, which saves 7% when it writes short lines.
+- **Streams from memory:** Rust's gzip decoder gets its pieces without a copy, which saves 2%.
+- **Byte sums over a map:** Blood no longer checks each addition for overflow, as Vela and Rust do not either. We did not measure the difference.
+- **Interpreters:** `bawk2` and `bjq` run a program written in their own language, so they count as tools. The stream section has a Blood program that only sums a column.
+- **Builds:** The two Rust programs built by `rustc` had no LTO. Adding it changed nothing measurable. The compression rival had no lock file, and the gzip rival used an older zlib-rs.
+
+These differences favor a rival or work both ways, and we left them alone:
+
+- Vela checks that the lines it prints are valid UTF-8. The regex programs of the rivals do not.
+- In "print short lines" Blood collects its output, while Vela and Rust make one system call per line.
+- Rust's hand-written copy loops use a 1 MiB buffer and Vela's `fs.copy` 128 KiB. Other sizes for Rust are not measured yet.
+- For messages of a few hundred bytes zlib could use a smaller window than its default of 32 KiB. The rivals keep the default, and so does Vela.
+- The homepage regex row times an older Vela program that only accepts two expressions joined by `.*`. The rivals in that row accept any pattern. The regex section times Vela's general module on the same pattern, so quote that one.
+
 ## What the numbers cannot show
 
 - Files come from the page cache unless a case says otherwise. Results do not describe cold disks or network volumes.

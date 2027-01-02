@@ -1,7 +1,25 @@
 // flate2 with miniz_oxide or zlib-rs as its pure Rust backend, crc32fast and simd-adler32.
 // Usage: inflate raw|gzip|stream|crc32|adler32 FILE SIZE REPEAT [OUTPUT].
 use flate2::{bufread::GzDecoder, Decompress, FlushDecompress, Status};
-use std::io::Read;
+use std::io::{BufRead, Read};
+
+/// Hands out a slice in pieces of 64 KiB. A BufReader would copy them first.
+struct Pieces<'a>(&'a [u8]);
+
+impl Read for Pieces<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(out)
+    }
+}
+
+impl BufRead for Pieces<'_> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        Ok(&self.0[..self.0.len().min(65536)])
+    }
+    fn consume(&mut self, n: usize) {
+        self.0 = &self.0[n..];
+    }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -27,7 +45,7 @@ fn main() {
             // Pieces of 64 KiB in and out.
             let (mut chunk, mut total) = (vec![0u8; 65536], 0);
             for _ in 0..repeat {
-                let mut decoder = GzDecoder::new(std::io::BufReader::with_capacity(65536, &input[..]));
+                let mut decoder = GzDecoder::new(Pieces(&input));
                 total = 0;
                 loop {
                     match decoder.read(&mut chunk).unwrap() {

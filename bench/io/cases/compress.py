@@ -121,7 +121,7 @@ def build_rust(ctx):
     found = {}
     for name, feature in (("rust-miniz", "miniz"), ("rust-zlibrs", "zlibrs")):
         import subprocess
-        subprocess.run(["cargo", "build", "--release", "--offline", "--quiet", "--no-default-features", "--features", feature],
+        subprocess.run(["cargo", "build", "--release", "--offline", "--locked", "--quiet", "--no-default-features", "--features", feature],
                        cwd=IO / "programs/compress-rust", env=env, check=True)
         found[name] = ctx.bin / name
         shutil.copy2(target / "release/compress", found[name])

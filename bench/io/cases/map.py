@@ -21,7 +21,7 @@ def build(ctx):
         return
     saved = ctx.env
     ctx.env = dict(saved, CARGO_TARGET_DIR=str(ctx.work / "cargo-map"), RUSTFLAGS="-C target-cpu=native")
-    ctx.run("cargo", "build", "--quiet", "--release", "--offline", "--manifest-path", HERE / "map_rust/Cargo.toml")
+    ctx.run("cargo", "build", "--quiet", "--release", "--offline", "--locked", "--manifest-path", HERE / "map_rust/Cargo.toml")
     shutil.copy2(ctx.work / "cargo-map/release/map_rust", ctx.bin / "map_rust")
     home = ctx.work / "blood-map"  # Blood keeps its store outside the sources.
     shutil.rmtree(home, ignore_errors=True)

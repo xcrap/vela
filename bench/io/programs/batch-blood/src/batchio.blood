@@ -1,5 +1,6 @@
 /// The same per-file work as batch.vel on Blood's pool of OS threads.
-/// par_map_dynamic keeps the input order.
+/// for_n_bounded keeps the input order. hash|copy LIST WORKERS [WINDOW]. With a
+/// window, copies come back that many files at a time, which needs less memory.
 namespace batchio
 
 fn hash(path: str) -> Option<u64> needs { std.sys.Fs } {
@@ -25,24 +26,29 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
         let paths = std.sys.Fs.read_text(a[1])?.lines()
-        let one = a[2] == "1"
+        let workers = std.num.parse_u64(a[2])?
+        let many = paths.len()
+        let window = if a.len() > 3 { std.num.parse_u64(a[3])? } else { many }
         let total: u64 = 0
         let failed: u64 = 0
         if a[0] == "hash" {
-            let found = if one { paths.map({ p => hash(p) }) } else { std.tasks.par_map_dynamic(paths, 1, { p => hash(p) }) }
-            for r in found {
+            for r in std.tasks.for_n_bounded(many, workers, { i => hash(paths[i]) }) {
                 let value = r.unwrap_or(1)
                 if r.is_none() { failed = failed + 1 }
                 total = total.wrapping_mul(31).wrapping_add(value)
             }
         } else {
-            let found = if one { paths.map({ p => copy(p) }) } else { std.tasks.par_map_dynamic(paths, 1, { p => copy(p) }) }
-            for r in found {
-                if r is .Some(data) { total = total.wrapping_mul(31).wrapping_add(digest(data)) }
-                else {
-                    failed = failed + 1
-                    total = total.wrapping_mul(31).wrapping_add(1)
+            let from: u64 = 0
+            while from < many {
+                let part = paths[from..std.num.min(from + window, many)]
+                for r in std.tasks.for_n_bounded(part.len(), workers, { i => copy(part[i]) }) {
+                    if r is .Some(data) { total = total.wrapping_mul(31).wrapping_add(digest(data)) }
+                    else {
+                        failed = failed + 1
+                        total = total.wrapping_mul(31).wrapping_add(1)
+                    }
                 }
+                from = from + window
             }
         }
         std.sys.Stdio.write_out("$total $failed\n")?

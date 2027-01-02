@@ -66,7 +66,8 @@ RIVALS = {
     "archive": ("rust", "gzip", "libdeflate-gzip"),
 }
 LIBRARIES = {"libdeflate", "apple-zlib", "C libc"}
-TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_find", "wc -l", "cat", "gzip", "libdeflate-gzip"}
+TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_find", "wc -l", "cat", "gzip", "libdeflate-gzip",
+         "blood bawk2", "blood bjq"}
 KINDS = {"native": "Native programs", "library": "Libraries in another language", "tool": "Whole tools"}
 # What cannot be measured on this machine, and how to tell.
 MISSING = (

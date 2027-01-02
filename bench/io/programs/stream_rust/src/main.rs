@@ -153,15 +153,10 @@ fn main() {
         "cat" => { io::copy(&mut open(&a[3]), &mut io::stdout().lock()).unwrap(); }
         "emit" if tuned => {
             let mut out = BufWriter::with_capacity(SIZE, io::stdout().lock());
+            let mut digits = itoa::Buffer::new();
             for i in 0..a[3].parse::<u64>().unwrap() {
-                let (mut text, mut at, mut n) = ([b'\n'; 21], 20, i);
-                loop {
-                    at -= 1;
-                    text[at] = b'0' + (n % 10) as u8;
-                    n /= 10;
-                    if n == 0 { break; }
-                }
-                out.write_all(&text[at..]).unwrap();
+                out.write_all(digits.format(i).as_bytes()).unwrap();
+                out.write_all(b"\n").unwrap();
             }
             out.flush().unwrap();
         }

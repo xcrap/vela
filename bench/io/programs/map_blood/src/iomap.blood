@@ -6,13 +6,13 @@ pub fn work(kind: str, data: [u8]) -> u64 {
     let n = data.len()
     let sum = n
     if kind == "sum" {
-        for b in data { sum = sum + b.to_u64() }
+        for b in data { sum = sum.wrapping_add(b.to_u64()) }
     } else if kind == "page" || kind == "line" {
         let step: u64 = if kind == "page" { 4096 } else { 64 }
         let at: u64 = 0
         while at < n {
-            sum = sum + data[at].to_u64()
-            at = at + step
+            sum = sum.wrapping_add(data[at].to_u64())
+            at = at.wrapping_add(step)
         }
     } else if n > 0 { sum = sum + data[n / 2].to_u64() }
     sum

@@ -1,17 +1,21 @@
 """Parallel work over many files: scheduling, ordered delivery and large results.
 
 Every implementation does the same work per file, so the differences come from
-file access, scheduling and moving results. Zero workers selects each one's
-default: performance cores in Vela, all cores in rayon and Blood."""
+file access, scheduling and moving results. All of them get as many workers as
+there are performance cores, which is Vela's default. rayon and Blood would use
+every core, which cost rayon more CPU time and saved no wall time. Copies also
+run in windows of 64 files. On many small files that cut Rust's CPU time by more
+than 40% and took more than three times the wall time, so both forms are rivals."""
 import os
 from pathlib import Path
 import random
 import shutil
 
-from harness import Case
+from harness import Case, performance_cores
 
 HERE = Path(__file__).resolve().parents[1] / "programs"
 SIZES = (1, 4, 10)
+WINDOW = 64
 WRAP = (1 << 64) - 1
 
 
@@ -30,7 +34,7 @@ def build(ctx):
         return
     target = ctx.work / "batch-cargo"
     with_env(ctx, dict(CARGO_TARGET_DIR=str(target), RUSTFLAGS="-C target-cpu=native"),
-             "cargo", "build", "--release", "--offline", "--manifest-path", HERE / "batch-rust/Cargo.toml")
+             "cargo", "build", "--release", "--offline", "--locked", "--manifest-path", HERE / "batch-rust/Cargo.toml")
     shutil.copy2(target / "release/batch-rust", ctx.bin / "batch_rust")
     # Blood keeps its store outside the sources.
     home = ctx.work / "blood-batch"
@@ -116,30 +120,33 @@ def same_lines(folder, word):
 
 
 def cases(ctx):
+    workers = performance_cores()
     vela, rust, blood = (ctx.bin / f"batch_{n}" for n in ("vela", "rust", "blood"))
-    native = ("vela", "vela one", "blood pool", "rust one", "rust rayon")
+    native = ("vela", "vela one", "blood pool", "blood windows", "rust one", "rust rayon", "rust windows")
     found = []
     lists = fixtures(ctx)
     for mode, name in (("hash", "few"), ("hash", "tiny"), ("hash", "mixed"), ("copy", "tiny"), ("copy", "large")):
         file = lists[name]
         want = expected(ctx, mode, file)
         size = sum(os.path.getsize(p) for p in file.read_text().splitlines())
+        windows = {} if mode == "hash" else {
+            "rust windows": [rust, mode, file, workers, WINDOW], "blood windows": [blood, mode, file, workers, WINDOW]}
         found.append(Case(f"{mode} {name}", {
-            "vela": [vela, mode, file, "0"], "rust rayon": [rust, mode, file, "0"],
-            "blood pool": [blood, mode, file, "0"], "vela one": [vela, mode, file, "1"],
-            "rust one": [rust, mode, file, "1"]}, want, size, native))
+            "vela": [vela, mode, file, workers], "rust rayon": [rust, mode, file, workers],
+            "blood pool": [blood, mode, file, workers], "vela one": [vela, mode, file, "1"],
+            "rust one": [rust, mode, file, "1"]} | windows, want, size, native))
     for name in ("tiny", "mixed"):
         file = lists[name]
         want = expected(ctx, "hash", file)
-        for workers in SIZES:
-            found.append(Case(f"scale {name} {workers}", {
-                "vela": [vela, "hash", file, workers], "rust rayon": [rust, "hash", file, workers]}, want, 0, native))
+        for count in SIZES:
+            found.append(Case(f"scale {name} {count}", {
+                "vela": [vela, "hash", file, count], "rust rayon": [rust, "hash", file, count]}, want, 0, native))
     rg = shutil.which("rg", path=ctx.env["PATH"])
     folder = ctx.data / "batch" / ctx.scale / "mixed"
     word = needle(max(folder.rglob("*.txt"), key=lambda p: p.stat().st_size))
     search = [ctx.bin / "batch_search", word.decode(), folder]
-    commands = {"vela": search + ["0"], "vela one": search + ["1"]}
+    commands = {"vela": search + [workers], "vela one": search + ["1"]}
     if rg:
-        commands["ripgrep"] = [rg, "-uuu", "--no-heading", "--color=never", "-nF", "-e", word.decode(), folder]
+        commands["ripgrep"] = [rg, "-uu", "-a", f"-j{workers}", "--no-heading", "--color=never", "-nF", "-e", word.decode(), folder]
     found.append(Case("search mixed", commands, same_lines(folder, word), 0, native))
     return found

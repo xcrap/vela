@@ -15,8 +15,9 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
-import unittest.mock
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
@@ -54,6 +55,26 @@ class Base(unittest.TestCase):
         return sample(program(body), self.ctx.env, self.out, **options)
 
 
+class Building(Base):
+    def test_builds_do_not_depend_on_the_shell(self):
+        shell = {"SDKROOT": "/old", "RUSTFLAGS": "-C opt-level=0", "VELA_DRIVER": "reference", "VELA_LATER": "1"}
+        with mock.patch.dict(os.environ, shell):
+            env = Context(self.dir.name + "/other", "small").env
+            self.assertEqual(os.environ["SDKROOT"], "/old")
+        self.assertEqual(env, self.ctx.env)
+
+    def test_rustc_gets_the_release_profile_of_the_cargo_projects(self):
+        with mock.patch.object(self.ctx, "run") as run:
+            self.ctx.rust("x.rs", "x")
+        flags = " ".join(str(a) for a in run.call_args.args)
+        for path in (harness.HERE).rglob("Cargo.toml"):
+            profile = tomllib.loads(path.read_text())["profile"]["release"]
+            self.assertEqual(profile.pop("opt-level", 3), 3, path)
+            self.assertEqual(profile, {"lto": "fat", "codegen-units": 1, "panic": "abort"}, path)
+        for flag in ("opt-level=3", "lto=fat", "codegen-units=1", "panic=abort", "target-cpu=native"):
+            self.assertIn("-C " + flag, flags)
+
+
 class Sampling(Base):
     def test_counts_cpu_time_but_not_sleep(self):
         got = self.run_one(BURN % .2 + "time.sleep(.3)")
@@ -84,7 +105,7 @@ class Sampling(Base):
     @unittest.skipUnless(harness.DARWIN, "macOS")
     def test_an_empty_group_is_not_a_child(self):
         # A busy Mac answers EPERM for a group that has just become empty.
-        with unittest.mock.patch.object(harness.os, "killpg", side_effect=PermissionError):
+        with mock.patch.object(harness.os, "killpg", side_effect=PermissionError):
             self.assertEqual(self.run_one("pass")["status"], 0)
             with self.assertRaisesRegex(ValueError, "left a child"):
                 self.run_one("if os.fork() == 0: time.sleep(1)")
@@ -239,7 +260,7 @@ class Locking(Base):
         self.assertGreater(run.length, .9)  # The wait counts, not only the CPU time.
         for length, warmed in ((.9, 3), (1.7, 1)):
             run.length, started = length, []
-            with unittest.mock.patch.object(run, "start", side_effect=lambda name: (started.append(name), time.sleep(.3))):
+            with mock.patch.object(run, "start", side_effect=lambda name: (started.append(name), time.sleep(.3))):
                 run.warm(4, time.monotonic() - (0 if warmed == 3 else 2.1))
             self.assertEqual(len(started), warmed)
 
@@ -533,7 +554,7 @@ class Whole(Base):
     """Drive main() over a small area, including a paired run and the audit."""
     def setUp(self):
         super().setUp()
-        patch = unittest.mock.patch.object(harness, "priority", lambda: NORMAL)
+        patch = mock.patch.object(harness, "priority", lambda: NORMAL)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -632,7 +653,7 @@ def cases(ctx):
     def test_stored_files_are_whole(self):
         path = Path(self.dir.name, "a", "input")
         harness.store(path, b"one")
-        with unittest.mock.patch.object(Path, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(Path, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             harness.store(path, b"two")  # stopped before the last step
         self.assertEqual(path.read_bytes(), b"one")
 
@@ -649,7 +670,7 @@ def cases(ctx):
         folder, path = Path(self.dir.name), Path(self.dir.name, "out.json")
         (folder / "cases").mkdir(exist_ok=True)
         (folder / "cases" / "later.py").write_text("def build(ctx): pass\ndef cases(ctx): return []\n")
-        with unittest.mock.patch.object(harness, "HERE", folder):
+        with mock.patch.object(harness, "HERE", folder):
             code, text = self.main("tiny", "later", "--only", "five", "--rounds", 2, "--json", path, "--work", self.ctx.work)
         self.assertEqual(code, 0, text)
         self.assertEqual(json.loads(path.read_text())["empty"], ["later"])
@@ -661,7 +682,7 @@ def cases(ctx):
 
     def test_a_lowered_priority_stops_timing_but_not_checking(self):
         path = Path(self.dir.name, "out.json")
-        with unittest.mock.patch.object(harness, "priority", lambda: dict(NORMAL, nice=5)):
+        with mock.patch.object(harness, "priority", lambda: dict(NORMAL, nice=5)):
             code, text = self.main("tiny", "--only", "five", "--rounds", 2, "--json", path, "--work", self.ctx.work)
             self.assertEqual(code, 3)
             self.assertIn("nice 5", text)
