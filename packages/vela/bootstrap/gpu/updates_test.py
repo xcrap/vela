@@ -31,6 +31,13 @@ LOOPS = {
     "inner loop": "for i in 0..n { for k in 0..w[i] & 7 { j = (w[i] >> k) % m\n bins[j] = bins[j] + u32(k + 1) } }",
     "grid": "for y in 0..n / 50 { for x in 0..50 { j = w[y * 50 + x] % m\n bins[j] = bins[j] + a[y * 50 + x] } }",
     "before an inner loop": "for y in 0..n / 50 { j = w[y] % m\n bins[j] = bins[j] + a[y]\n for x in 0..50 { bins[x % m] = bins[x % m] + a[y * 50 + x] } }",
+    "read before": "for i in 0..n { j = w[i] % m\n old = bins[j]\n bins[j] = old + a[i] }",
+    "read long before": "for i in 0..n { old = bins[w[i] % m]\n x = a[i] & u32(1023)\n out[i] = x\n y = x * u32(3) + u32(1)\n bins[w[i] % m] = y + old - x }",
+    "named result": "for i in 0..n { j = w[i] % m\n next = bins[j] + a[i]\n bins[j] = next }",
+    "both names": "for i in 0..n { j = w[i] % m\n old = bins[j]\n next = old ^ a[i]\n bins[j] = next }",
+    "one after the other": "for i in 0..n { p = a[i]\n r = u64(p & u32(255)) % m\n g = u64(p >> 8 & u32(255)) % m\n x = bins[r]\n bins[r] = x + u32(1)\n y = bins[g]\n bins[g] = y + p }",
+    "read in a branch": "for i in 0..n { j = w[i] % m\n if a[i] & u32(1) == u32(0) { old = bins[j]\n bins[j] = old + a[i] } }",
+    "read in an inner loop": "for i in 0..n { for k in 0..w[i] & 7 { old = bins[(w[i] >> k) % m]\n bins[(w[i] >> k) % m] = old - u32(k + 1) } }",
     "fixed element": "for i in 0..n { bins[m - 1] = bins[m - 1] + a[i] }",
     "neighbors": "for i in 0..n { bins[i / 3 % m] = bins[i / 3 % m] + a[i] }",
     "two arrays": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] + u32(1)\n more[m - 1 - j] = more[m - 1 - j] ^ a[i] }",
@@ -135,6 +142,7 @@ FAULTS = (
 )
 TRAPS = (
     ("bounds", "bins[far[i]] = bins[far[i]] + u32(1)", "far[at] = bins.len"),
+    ("bounds_before", "old = bins[far[i]]\n bins[far[i]] = old + u32(1)", "far[at] = bins.len"),
     ("bounds_far", "bins[far[i]] = bins[far[i]] + u32(1)", "far[at] = ~0"),
     # Index zero in the lower half only.
     ("bounds_wide", "wide[far[i]] = wide[far[i]] ^ 1", "far[at] = 4294967296"),

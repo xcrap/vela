@@ -1496,7 +1496,27 @@ class Updates(Case):
             "j = w[i]\n bins[j] = (bins[j] ^ a[i]) + u32(1)": unproved,
             "j = w[i]\n bins[j] = bins[j] + bins[j]": "uses bins while combining values with its elements",
             "j = w[i]\n if a[i] > bins[j] { bins[j] = a[i] }": unproved,
-            # The index changes between the two places.
+            # Something between the two places could tell them apart. First the
+            # index changes, by itself or through an array.
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { j = 7 }\n bins[j] = x + u32(1)": unproved,
+            "x = bins[small[i]]\n small[i] = 7\n bins[small[i]] = x + u32(1)": unproved,
+            # Another update could mean the same element.
+            "j = w[i]\n l = w[i + 1]\n x = bins[j]\n y = bins[l]\n bins[j] = x + u32(1)\n bins[l] = y + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n bins[i & 7] = bins[i & 7] + u32(1)\n bins[j] = x + u32(1)": unproved,
+            # The store runs several times, or not at all after a load that may trap.
+            "j = w[i]\n x = bins[j]\n for m in 0..k { bins[j] = x + u32(1) }": unproved,
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { bins[j] = x + u32(1) }": unproved,
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { continue }\n bins[j] = x + u32(1)": unproved,
+            # The value is used elsewhere, or is not the one read.
+            "j = w[i]\n x = bins[j]\n out[i] = x\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n bins[j] = x + x": unproved,
+            "j = w[i]\n x = bins[j]\n x = x + u32(1)\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n bins[j] = a[i] - x": unproved,
+            # Read once, but it has another value by then.
+            "j = w[i]\n x = bins[j]\n x = a[i]\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j]\n if a[i] > u32(3) { x = a[i] }\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[j] * u32(3)\n bins[j] = x + u32(1)": unproved,
+            "j = w[i]\n x = bins[i]\n bins[j] = x + u32(1)": unproved,
             "j = w[i]\n x = bins[j]\n j = j + 1\n bins[j] = x + u32(1)": unproved,
             "j = w[i]\n small[j] = u64(u32(small[j]) + u32(1)) & 255": "cannot prove that each iteration stores to its own element of small",
             "j = w[i]\n small[j] = small[j] | 1": "which the device cannot do for u8[]. Use u32[]",
