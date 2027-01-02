@@ -64,6 +64,16 @@ class Plan:
             if (m[3] == "-") != (m[2] == "refused"):
                 raise AssertionError(f"wrong kernel in {m[0]}")
 
+    def records(self):
+        """Flags, fixed_ns, operation_ns and table of each record. Versions with tables are the last ones."""
+        text = self.assembly.decode()
+        found = [tuple(map(int, record)) for record in re.findall(r"\.quad \d+, [12], (\d+)\n\s*\.quad (\d+), (\d+)\n\s*\.quad (\d+)\n", text)]
+        ordinary = len(found) - len(re.findall(r'"vela_k\d+_table', text))
+        first = [record for record in found[:ordinary] if record[3]]
+        if [record[3] for record in first] != list(range(ordinary, len(found))) or found[ordinary:] != first:
+            raise AssertionError(f"records that do not belong together: {found}")
+        return found
+
 
 def run_planner(work, source, *names):
     """Plan a flattened program in bytes. Like the compiler, the tool never replaces a file."""
@@ -370,10 +380,9 @@ class Bounded(Case):
     def times(self, loop, **options):
         """Return flag 16, fixed_ns and operation_ns of each kernel."""
         plan = self.body(loop, **options)
-        found = re.findall(r"\.quad \d+, [12], (\d+)\n\s*\.quad (\d+), (\d+)\n", plan.assembly.decode())
-        self.assertEqual(len(found), plan.kernels, plan.loops)
+        found = plan.records()[:plan.kernels]
         self.assertGreater(plan.kernels, 0, plan.loops)
-        return [(int(flags) & 16, int(fixed), int(rate)) for flags, fixed, rate in found]
+        return [(flags & 16, fixed, rate) for flags, fixed, rate, _ in found]
 
     def flags(self, loop, **options):
         return [flag for flag, _, _ in self.times(loop, **options)]
@@ -725,7 +734,7 @@ class Refused(Case):
             "reads elements of out": "for i in 1..n { out[i] = out[i * 2] * u32(2) }",
             "uses elements of out that other iterations may store": "for i in 0..n { out[i] = a[i] + u32(1)\n out[i + 1] = a[i] }",
             "uses elements of out": "for i in 0..n { out[i * 3] = a[i] + u32(1)\n out[i * 3 + 3] = a[i] }",
-            "stores to its own elements of out": "for i in 0..n { out[i * 3] = a[i] + u32(1)\n out[i * 3 + k] = a[i] }",
+            "stores to its own elements of out": "for i in 0..n { out[i * 3] = a[i] + u32(1)\n out[i * 3 + u64(a[i])] = a[i] }",
             "cannot prove that each iteration stores to its own element of out": "for i in 0..n { out[i / 2] = a[i] + u32(1) }",
             "several iterations store to the same element of out": "for i in 0..n { out[k] = a[i] + u32(1) }",
             "updates sum from one step": "for y in 0..n {\n sum = u32(0)\n for x in 0..k { sum = sum + a[x]\n out[y * k + x] = sum }\n}",
@@ -1433,7 +1442,7 @@ class Updates(Case):
         return self.body(loop, parameters=self.PARAMETERS, **options)
 
     def flags(self, plan):
-        return [int(flags) for flags in re.findall(r"\.quad \d+, [12], (\d+)\n", plan.assembly.decode())]
+        return [flags for flags, _, _, _ in plan.records()[:plan.kernels]]
 
     def test_accepted(self):
         for loop, calls in {
@@ -1456,6 +1465,24 @@ class Updates(Case):
                 # The bridge saves an array that is read and changed.
                 self.assertRegex(plan.rewritten.decode(), rf"!vx_gpu_0\(.*, mut {name}[,)]")
                 self.assertEqual([flag & ~1 for flag in self.flags(plan)], [16])
+                self.assertEqual(len(plan.records()), 2)
+
+    def test_tables(self):
+        # The bridge learns from the roles which arrays need a table.
+        def roles(plan):
+            return [int(role) & 16 for role in re.search(r"Lvela_gpu_roles0:\n\s*\.byte ([\d, ]+)", plan.assembly.decode())[1].split(", ")]
+        plan = self.planned("for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1)\n out[i] = a[i] * u32(3)\n wide[w[i]] = wide[w[i]] + 1 }")
+        self.assertEqual(sum(roles(plan)), 32)
+        # Iterations of these would have to share the budget of a thread.
+        for loop in ("for i in 0..n { for j in 0..w[i] { bins[j] = bins[j] + u32(1) } }",
+                     "for i in 0..n { j = w[i]\n while j > k { j = j >> 1 }\n bins[j] = bins[j] + u32(1) }"):
+            with self.subTest(loop):
+                plan = self.planned(loop)
+                self.assertEqual([table for _, _, _, table in plan.records()], [0])
+                self.assertEqual(sum(roles(plan)), 0)
+        # Nothing else has this version.
+        plan = self.planned("for i in 0..n { bins[i] = bins[i] + a[i] }")
+        self.assertEqual([table for _, _, _, table in plan.records()], [0])
 
     def test_estimate(self):
         plan = self.planned("for i in 0..n { bins[w[i]] = bins[w[i]] + u32(1) }")

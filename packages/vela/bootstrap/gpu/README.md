@@ -24,10 +24,11 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `program.vel` | Parse the flattened program into declarations, interned names and syntax trees |
 | `typing.vel` | The type and binding of every expression and name |
 | `indices.vel` | Proofs about index values inside one loop |
-| `forms.vel` | The constant distance between two index expressions |
+| `forms.vel` | The distance between two index expressions, as a number or as an expression for the running program |
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
 | `reduce.vel`, `combine.vel` | Loops that combine values into outer integers: which ones qualify, and how the threads combine them |
 | `updates.vel`, `scatter.vel` | Loops that change elements which iterations may share: the proof, and the atomic operations for it |
+| `tables.vel` | A second version of such a kernel that counts in the memory of each thread group first |
 | `cost.vel` | The work estimate as a Vela expression, and the longest time of one iteration |
 | `weights.vel` | The time of each kind of operation on the device |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
@@ -128,9 +129,18 @@ Several iterations may change the same element of an array, as in `bins[v] = bin
 - The device adds only 32 bits at once, so a sum of `u64` takes two additions: the lower half of the value to the lower half of the element, then the upper half and the carry to the upper half. Write `v` for the lower half of a value, `b` for what the addition found in memory and `c` for its carry, which is 1 if `b + v` reached 2^32 and 0 otherwise. The addition leaves `b + v - c * 2^32`. The device performs the additions to one half in some order, and each finds what the one before it left. So after all of them the lower half is its first value plus the sum of every `v`, minus 2^32 times the sum of every `c`. It is also below 2^32, and only one number of carries makes that true. This number depends on the first value and the sum, and both are the same in any order. Each carry reaches the upper half in an addition of its own, and additions modulo 2^32 commute, so the upper half is right as well. Between the two additions an element may hold a wrong value, and nobody reads it then: the loop has no other use of the array, and the program continues after all threads are done.
 - Atomic operations alone give the right result. To keep threads from waiting for each other, those of a SIMD group that want the same element combine their values first. That must not depend on which threads the device runs together, see `scatter.vel`.
 
+If such a kernel has `VELA_GPU_BOUNDED`, `tables.vel` writes a second version of it, `vela_k<n>_table`. Every thread group counts in a table in its own memory and adds the table to the array at its end.
+
+- The record of this version stands behind those of all ordinary kernels, and both hold its index in the field `table`. Everything else in the two records is the same.
+- The role of each shared array has the bit `VELA_GPU_SHARED`. `vela_gpu_version` in `encode.m` adds up the lengths of these arrays when the loop is reached. It takes the version with tables only if they fit into the memory of a thread group and the loop is long enough to pay for clearing and adding them. The ordinary kernel serves every other call, and also those before the other pipeline is ready.
+- A thread runs several iterations, whose number is in `args[count + 1]`. It holds back its changes of one element until it gets to another one. This keeps an image in one color fast, where all threads would wait for the same element of the table.
+- The body of the loop is a function that runs once for each iteration. What ends an iteration, such as `continue` or a fault, returns from it. So every thread reaches both barriers of the kernel. After a fault the bridge restores the arrays as before.
+- The bridge starts whole groups, and the kernel compares with `args[2]` and `args[4]` itself. So they hold the end of the piece here, not of the loop.
+- The longest time of a thread is that of all its iterations and a fixed time for its part of the tables. The times in `weights.vel` for an update of the array serve for one of the table, too. All threads changing two elements in turn was the worst case found: with 64 updates of `u64` each, 4,096 threads took 0.13 ms on an M4 Pro, and the estimate for one thread is 0.28 ms.
+
 ## Rules that keep results exact
 
-1. A loop is eligible only if every store goes to an index that no other iteration can use, and no iteration loads an element that another one stores.
+1. A loop is eligible only if every store goes to an index that no other iteration can use, and no iteration loads an element that another one stores. For `out[i]` and `out[count + i]` this depends on `count`, so the program compares the distance with the length of the loop before it offers the loop.
 2. A possible trap never executes on the device. The thread stores a fault code and returns. The bridge discards the result and the original loop runs on the CPU, where it stops with the ordinary message and status.
 3. `f32` results must match the CPU bit for bit. Apple GPUs flush subnormal numbers and replace NaN payloads, so a shader that meets either one reports a fault. `precise::sqrt` is required. The default `sqrt` is not correctly rounded.
 4. There is no `f64` on the device. A loop that needs it stays on the CPU.

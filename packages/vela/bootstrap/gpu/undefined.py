@@ -45,7 +45,7 @@ WIDTH = {"bool": 1, "uchar": 8, "int": 32, "uint": 32, "long": 64, "ulong": 64}
 SIGNED = {"int", "long"}
 ZERO = re.compile(r"const uint zero = uint\(args\[\d+\]\);")
 TYPES = {*WIDTH, "float", "uint2", "atomic_uint", "void", "T"}
-SPACES = {"const", "device", "thread", "constant", "static", "kernel"}
+SPACES = {"const", "device", "thread", "threadgroup", "constant", "static", "kernel"}
 LEVEL = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, ">": 7, "<=": 7, ">=": 7, "<<": 8, ">>": 8,
          "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
 # What the functions of Metal itself return. None stands for the type of the argument.
@@ -255,8 +255,10 @@ class Reader:
             self.take(",")
         self.functions.setdefault(self.name, []).append(Function(result, tuple(inputs), tuple(names)))
         self.expect("{")
-        if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_", "vela_change_")):
-            self.helper({name for name, kind in zip(names, inputs) if "*" in kind}, names[1] if hides(self.name) else None)
+        if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_", "vela_change_", "vela_table_", "vela_hold_")):
+            depth = 1
+            while depth:
+                depth += {"{": 1, "}": -1}.get(self.next(), 0)
         elif not self.block() and result != "void":
             self.at -= 1
             self.complain("may end without a result")
@@ -684,6 +686,15 @@ class Reader:
         raise Unknown(f"{self.name}: unknown call of {name} with {', '.join(kinds)}: {self.line()}")
 
 
+def held(source):
+    """Leave out what tables.vel puts around the body of a loop, which takes
+    nothing from the program but the lengths of its arrays. trap_order.py knows
+    its form. In the body, an update that waits counts as one that happens."""
+    source = re.sub(r"^struct vela_held\d+ \{\n.*?^\};\n|^// \w+, with tables\nkernel void vela_k\d+_table\(.*?^\}\n", "", source, flags=re.M | re.S)
+    source = re.sub(r"thread vela_held\d+ &held, ", "", source)
+    return re.sub(r"vela_hold_(\w+)\((t_\w+), held\.last\d+, held\.change\d+, ", r"vela_table_\1(\2, ", source)
+
+
 def body(source):
     """The part after the header, without what only the preprocessor needs."""
     lines = source.split("\n")
@@ -693,7 +704,7 @@ def body(source):
 
 def read(source):
     """A Reader for a Metal source, which is empty if no loop was selected."""
-    reader = Reader(body(source))
+    reader = Reader(body(held(source)))
     if source and not reader.functions:
         raise Unknown("no function")
     return reader

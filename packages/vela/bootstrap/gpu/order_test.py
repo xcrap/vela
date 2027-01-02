@@ -55,7 +55,7 @@ def silent(assembly, source):
     The bridge does not look at the fault word after such a kernel."""
     quiet = {name for name, flag in flags_of(assembly) if flag & 1 == 0}
     # Its quick version reports for it, too.
-    found = re.findall(r"^(?:kernel void vela|static bool quick)(_k\d+)\((.*?)^}", source, re.M | re.S)
+    found = re.findall(r"^(?:kernel void vela|static bool quick|static void held)(_k\d+)\((.*?)^}", source, re.M | re.S)
     return ["vela" + name for name, body in found if "vela_report(" in body and "vela" + name in quiet]
 
 
@@ -64,7 +64,7 @@ def unpaid(assembly, source):
     or they pay from the budget, or the kernel has the flag which says that the
     bridge knows them."""
     known = {name for name, flag in flags_of(assembly) if flag & 16}
-    return [f"{reader.name}: {line}" for reader in trap_order.read(source) if reader.name.replace("quick_", "vela_") not in known for line in reader.lines
+    return [f"{reader.name}: {line}" for reader in trap_order.read(source) if re.sub("^(quick|held)_", "vela_", reader.name) not in known for line in reader.lines
             if line.startswith("for (") and not re.search(r" = vela_span\(|; vela_turn\(| end\d+ = \d+ul; | < \d+u; ", line)]
 
 
@@ -282,7 +282,9 @@ class Generated(unittest.TestCase):
             for at, loop in enumerate(loops)))
         source = self.source(path)
         kernels = re.findall(r"^kernel void .*?^}\n", source, re.M | re.S)
-        self.assertEqual(sum("vela_change_" in kernel for kernel in kernels), len(updates_test.LOOPS) + len(loops))
+        tables = [kernel for kernel in kernels if re.match(r"kernel void vela_k\d+_table\(", kernel)]
+        self.assertEqual(sum("vela_change_" in kernel for kernel in kernels if kernel not in tables), len(updates_test.LOOPS) + len(loops))
+        self.assertGreater(len(tables), len(updates_test.LOOPS))
         self.read("updates", source)
 
     def test_random_programs(self):

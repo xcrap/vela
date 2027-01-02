@@ -39,6 +39,16 @@ static bool has_tables(uint64_t index) { return vela_gpu_kernels[index].table ==
 // adds it to the array, so a table has to be small beside the loop.
 enum { TABLE_BYTES = 32768, FEWEST = 16384, FEWEST_PER_BYTE = 8 };
 
+// What the table for argument i takes, or zero if no iterations share elements
+// of it. Metal wants a multiple of 16 bytes and rejects none at all.
+static uint64_t table_bytes(uint64_t index, const uint64_t *words, uint64_t i) {
+    uint8_t role = vela_gpu_kernels[index].roles[i];
+    if (!(role & VELA_GPU_SHARED)) return 0;
+    if (words[i] > TABLE_BYTES) return TABLE_BYTES + 1;
+    uint64_t bytes = words[i] << ((role & ~VELA_GPU_SHARED) >> VELA_GPU_SIZE_SHIFT);
+    return MAX((bytes + 15) / 16 * 16, 16);
+}
+
 uint64_t vela_gpu_version(uint64_t index, const uint64_t *args, MTLSize grid) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
     if (!kernel->table || kernel->count + 1 >= VELA_GPU_WORDS) return index;
@@ -51,22 +61,20 @@ uint64_t vela_gpu_version(uint64_t index, const uint64_t *args, MTLSize grid) {
     if (wanted && !*wanted) wanted = NULL;
     uint64_t words[VELA_GPU_WORDS], bytes = 0;
     vela_gpu_gather(index, args, words, NULL, 0);
-    for (uint64_t i = 0; i < kernel->count; i++) {
-        if (!(kernel->roles[i] & VELA_GPU_SHARED)) continue;
-        if (words[i] > TABLE_BYTES) return index;
-        bytes += words[i] << ((kernel->roles[i] & ~VELA_GPU_SHARED) >> VELA_GPU_SIZE_SHIFT);
-    }
+    for (uint64_t i = 0; i < kernel->count; i++) bytes += table_bytes(index, words, i);
     bool few = (double)grid.width * grid.height < MAX(FEWEST, FEWEST_PER_BYTE * bytes);
     return bytes > TABLE_BYTES || (few && !wanted) ? index : kernel->table;
 }
 
 // More iterations for each thread make more updates for each table. But the
-// threads should still fill the device, and none should run for long.
-static const double MOST_SHARE = 16, DEVICE_THREADS = 4096, SHARE_NS = 1e6;
+// threads should still fill the device and the rows of its groups, and none
+// should run for long.
+static const double MOST_SHARE = 16, DEVICE_THREADS = 4096, ROW_THREADS = 32, SHARE_NS = 1e6;
 
 MTLSize vela_gpu_threads(uint64_t index, uint64_t work, MTLSize grid, struct vela_gpu_call *call) {
     if (!has_tables(index)) return grid;
     double share = MIN(MOST_SHARE, (double)grid.width * grid.height / DEVICE_THREADS);
+    if (vela_gpu_kernels[index].dims == 2) share = MIN(share, grid.width / ROW_THREADS);
     share = MIN(share, SHARE_NS / MAX(vela_gpu_hold_ns(index, work, grid, 1), 1));
     call->share = MAX((uint64_t)share, 1);
     call->words[vela_gpu_kernels[index].count + 1] = call->share;
@@ -128,10 +136,8 @@ void vela_gpu_encode(id<MTLComputeCommandEncoder> encoder, uint64_t index, MTLSi
         return;
     }
     for (uint64_t i = 0, place = 0; i < kernel->count; i++) {
-        if (!(kernel->roles[i] & VELA_GPU_SHARED)) continue;
-        // Metal wants a multiple of 16 bytes and rejects none at all.
-        NSUInteger bytes = call->words[i] << ((kernel->roles[i] & ~VELA_GPU_SHARED) >> VELA_GPU_SIZE_SHIFT);
-        [encoder setThreadgroupMemoryLength:MAX((bytes + 15) / 16 * 16, 16) atIndex:place++];
+        NSUInteger bytes = table_bytes(index, call->words, i);
+        if (bytes) [encoder setThreadgroupMemoryLength:bytes atIndex:place++];
     }
     // A group with few threads would take long to clear its tables.
     MTLSize whole = group(pipeline, kernel->dims, MTLSizeMake(UINT32_MAX, UINT32_MAX, 1));

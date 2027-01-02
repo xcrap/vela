@@ -132,6 +132,41 @@ fn expand(
     pending(words, nodes, kinds, links, b, mut c, mut w, scale, multiplied(product, number))
 }
 
+// second - first modulo 2^64 as an expression that can run just before the
+// loop, or an empty string if it is not the same in every iteration.
+//
+// It is also empty for a few neighbors or rows of `row` elements, as in
+// a[i] = a[i + 1]. Only tiny loops keep away from those, so a kernel is no use.
+fn between(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], first: u64, second: u64,
+    row: string
+) -> string {
+    indices.question(mut c)
+    w = array(128)
+    expand(words, nodes, kinds, links, b, mut c, mut w, second, 1, 0)
+    expand(words, nodes, kinds, links, b, mut c, mut w, first, ~0, 0)
+    sum = "0"
+    close = true
+    for i in 0..w[0] {
+        scale = w[65+2*i]
+        if scale == 0 { continue }
+        term = ""
+        factors = w[64+2*i]
+        while factors != 0 {
+            n = w[7+(factors & 255)]
+            if !indices.invariant(words, nodes, kinds, links, b, mut c, n) { return "" }
+            factor = indices.spelled(words, nodes, kinds, links, b, mut c, n)
+            if factor == "" { return "" }
+            term = term + " * " + factor
+            factors = factors >> 8
+        }
+        if (scale >= 128 && 0 - scale >= 128) || (term != "" && term != " * " + row) { close = false }
+        sum = sum + " + " + text(scale) + term
+    }
+    if w[2] != 0 || close || sum.len > 400 { return "" }
+    return "(" + sum + ")"
+}
+
 // second - first modulo 2^64, if that is the same literal in every
 // iteration. Callers pass a first index made of loop variables and
 // invariants only, so anything else in the second one has to cancel.

@@ -27,12 +27,29 @@ GUARDS = {"trap == 0": {"trap", "spent"}, "low >= vela_enough": {"low"}}
 TURN = re.compile(r"vela_turn\([1-9]\d*, left\)")
 SPAN = re.compile(r" = vela_span\(.*, [1-9]\d*, left\)")
 SPENT = "if (left == 0) trap |= 16u;"
-FUNCTION = re.compile(r"^(kernel void|static \w+) (vela_k\d+|quick_k\d+|q?\d*f?_\w+)\(([^{]*?)\)\n\{\n(.*?)^\}", re.M | re.S)
+FUNCTION = re.compile(r"^(kernel void|static \w+) (vela_k\d+|quick_k\d+|held_k\d+|q?\d*f?_\w+)\(([^{]*?)\)\n\{\n(.*?)^\}", re.M | re.S)
 DECLARED = re.compile(r"(const )?(ulong|long|uint|int|float|bool|uchar) \w+ = .*;")
 ASSIGNED = re.compile(r"\w+ (\|)?= .*;")
 # The value of a reduction goes into its slot, see combine.vel, and an update
-# to an element that threads may share, see scatter.vel. Both are stores.
-STORED = re.compile(r"v_\w+\[.*\] = .*;|vela_join_(add|or|xor|and|min|max)\(v_\w+ \+ \d+, (v_\w+|ulong\(v_\w+\))\);|vela_change_(add|or|xor|and)\(v_\w+, at\d+, value\d+\);")
+# to an element that threads may share, see scatter.vel and tables.vel. All of
+# them are stores.
+STORED = re.compile(r"v_\w+\[.*\] = .*;|vela_join_(add|or|xor|and|min|max)\(v_\w+ \+ \d+, (v_\w+|ulong\(v_\w+\))\);|vela_change_(add|or|xor|and)\(v_\w+, at\d+, value\d+\);"
+                    r"|vela_hold_(add|or|xor|and)(_wide)?\(t_\w+, held\.last\d+, held\.change\d+, uint\(at\d+\), value\d+\);")
+# A version with tables runs the body of its loop from a function, which the
+# reader takes for a kernel. Nothing around that may leave before a barrier.
+TABLES = re.compile(r"^kernel void vela_(k\d+)_table\(\n(.*?)\)\n\{\n(.*?)^\}", re.M | re.S)
+AROUND = re.compile(r"""(    const uint group = whole\.x \* whole\.y;
+)?(    for \(uint k = own; .*; k \+= group\) atomic_store_explicit\(t_.*\);
+)+    threadgroup_barrier\(mem_flags::mem_threadgroup\);
+    vela_held\d+ held;
+    const ulong share = args\[\d+\];
+    for \(ulong i = .*; i < end; i\+\+\) held_(k\d+)\(.*\);
+(    if \(held\.last\d+ != ~0u\) vela_table_.*\);
+)+    threadgroup_barrier\(mem_flags::mem_threadgroup\);
+(    for \(uint k = own; .*; k \+= group\) \{
+(        (const uint|if \(all != |vela_change_halves\().*;
+)+    \}
+)+""")
 
 
 class Unknown(Exception):
@@ -241,13 +258,17 @@ def read(source):
         # A copy would give each call a budget of its own.
         if re.search(r"(?<!thread )\buint (&?left|trap)\b", inputs):
             raise Unknown(f"{name}: what a function spends or finds is lost: {inputs}")
-        kind = "kernel" if head.startswith("kernel") else "quick" if name.startswith("quick_k") else "function"
+        kind = "kernel" if head.startswith("kernel") or name.startswith("held_k") else "quick" if name.startswith("quick_k") else "function"
         found.append(Reader(name, kind, inputs, body, harmless))
         # A function may take trap only to end its loops early. Every function
         # stands before its first use.
         if kind == "function" and not any(noted(line, harmless) for line in body.splitlines()):
             harmless.add(name)
     kernels = len(re.findall(r"^kernel void ", source, re.M))
+    bodies = [reader.name for reader in found if reader.name.startswith("held_k")]
+    around = [(name, AROUND.fullmatch(body)) for name, _, body in TABLES.findall(source)]
+    if any(form is None or form[3] != name for name, form in around) or ["held_" + name for name, _ in around] != bodies:
+        raise Unknown("a version with tables has an unknown form")
     if sum(reader.kind == "kernel" for reader in found) != kernels:
         raise Unknown("a kernel has an unknown form")
     return found

@@ -33,6 +33,9 @@ LOOPS = {
     "backwards": "for i in 0..n { for k in 0..w[i] & 7 { j = (w[i] % m + m - 1 - k % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i] } }",
     "backwards in 32 bits": "for i in 0..n { k = u32(0)\n while k < a[i] & u32(7) { j = (w[i] % m + m - 1 - u64(k) % m) % m\n bins[j] = bins[j] + a[i]\n wide[j] = wide[j] + w[i]\n k = k + u32(1) } }",
     "grid": "for y in 0..n / 50 { for x in 0..50 { j = w[y * 50 + x] % m\n bins[j] = bins[j] + a[y * 50 + x] } }",
+    "flat grid": "for y in 0..3 { for x in 0..n / 3 { j = w[y * (n / 3) + x] % m\n bins[j] = bins[j] + a[y * (n / 3) + x] } }",
+    "many updates": "for i in 0..n { " + "\n ".join(f"bins[(w[i] + {k}) % m] = bins[(w[i] + {k}) % m] + a[i]" for k in range(40)) + " }",
+    "too many updates": "for i in 0..n { " + "\n ".join(f"bins[(w[i] + {k}) % m] = bins[(w[i] + {k}) % m] + a[i]" for k in range(41)) + " }",
     "before an inner loop": "for y in 0..n / 50 { j = w[y] % m\n bins[j] = bins[j] + a[y]\n for x in 0..50 { bins[x % m] = bins[x % m] + a[y * 50 + x] } }",
     "read before": "for i in 0..n { j = w[i] % m\n old = bins[j]\n bins[j] = old + a[i] }",
     "read long before": "for i in 0..n { old = bins[w[i] % m]\n x = a[i] & u32(1023)\n out[i] = x\n y = x * u32(3) + u32(1)\n bins[w[i] % m] = y + old - x }",
@@ -45,6 +48,8 @@ LOOPS = {
     "neighbors": "for i in 0..n { bins[i / 3 % m] = bins[i / 3 % m] + a[i] }",
     "two arrays": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] + u32(1)\n more[m - 1 - j] = more[m - 1 - j] ^ a[i] }",
     "own element": "for i in 0..n { j = w[i] % m\n out[i] = a[i] * u32(3)\n bins[j] = bins[j] + u32(1) }",
+    # Three tables with odd lengths, which together take all the memory of a group.
+    "three arrays": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] + u32(1)\n more[m - 1 - j] = more[m - 1 - j] + a[i]\n wide[j] = wide[j] + w[i] }",
     "sum": "t = 5\nfor i in 0..n { j = w[i] % m\n t = t + w[i]\n bins[j] = bins[j] + u32(1) }\nout[0] = u32(t & 4294967295)",
     "or": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] | (a[i] & a[(i + 1) % n] & u32(1048560)) }",
     "xor": "for i in 0..n { j = w[i] % m\n bins[j] = bins[j] ^ a[i] }",
@@ -62,10 +67,10 @@ LOOPS = {
     "u64 and": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] & (w[i] | w[(i + 1) % n] | 16777215) }",
     "set of bits": "for i in 0..n { x = w[i] % (m * 64)\n wide[x >> 6] = wide[x >> 6] | (1 << (x & 63)) }",
 }
-# The number of steps of their inner loops is not known, so they get no tables.
-UNKNOWN = ("inner loop", "read in an inner loop")
+# These get no tables, most because the steps of their inner loops are not known.
+UNKNOWN = ("inner loop", "read in an inner loop", "too many updates")
 SIZES = (300007, 1, 2, 31, 32, 33, 64, 1000, 4103)
-ELEMENTS = (1, 2, 3, 5, 16, 256, 5003)
+ELEMENTS = (1, 2, 3, 5, 16, 256, 2047, 5003)
 
 
 def program():
@@ -172,16 +177,31 @@ class Updated(combine_test.Programs):
             trace = self.same(programs, VELA_GPU_TABLES=tables)
             self.assertNotIn("reason=", trace)
             for at, name in enumerate(LOOPS):
-                # Less than 50 elements make no row. Only the longest loop is worth
-                # tables, and not if it is one over 6,000 rows.
-                sizes = [size for size in SIZES if size >= (50 if name in ("grid", "before an inner loop") else 1)]
-                bytes = 8 if name == "two arrays" or "wide" in LOOPS[name] else 4
+                # Short arrays make no row. Only the longest loop is worth tables, and
+                # not if it is one over 6,000 rows.
+                sizes = [size for size in SIZES if size >= {"grid": 50, "before an inner loop": 50, "flat grid": 3}.get(name, 1)]
+                bytes = {"two arrays": 8, "three arrays": 16}.get(name, 8 if "wide" in LOOPS[name] else 4)
                 fitting = 0 if tables == "no" or name in UNKNOWN else sum(m * bytes <= 32768 for m in ELEMENTS)
                 with self.subTest(name, tables=tables):
                     ran = re.findall(rf"^vela-gpu: dispatch kernel=vela_k\d+(\w*) place=work{at} ", trace, re.M)
                     self.assertEqual((len(ran), ran.count("_table")),
                                      (len(sizes) * len(ELEMENTS), fitting * (len(sizes) if tables else name != "before an inner loop")))
             self.assertRegex(trace, r"n=300007 .* pieces=([2-9]|\d\d)")
+
+    def test_pieces_with_tables(self):
+        # A piece of any length runs in whole thread groups, and the threads
+        # behind its end must not count the iterations of the next one.
+        updates = "\n ".join(f"bins[(x + {k}) % m] = bins[(x + {k}) % m] + u32(x & 255)" for k in range(40))
+        loops = (f"for i in 0..w.len {{ x = w[i]\n {updates} }}",
+                 f"for y in 0..5 {{ for i in 0..w.len / 5 {{ x = w[y * (w.len / 5) + i]\n {updates} }} }}",
+                 f"for y in 0..w.len / 1000 {{ for i in 0..1000 {{ x = w[y * 1000 + i]\n {updates} }} }}")
+        text = [f"fn work{at}(w: u64[], m: u64, mut bins: u32[]) {{\n{loop}\n}}" for at, loop in enumerate(loops)]
+        calls = "\n".join(f"work{at}(w, 769, mut bins)\nfor i in 0..bins.len {{ sum = (sum ^ u64(bins[i])) * 1099511628211 }}\nprint(sum)" for at in range(len(loops)))
+        text.append("fn main() {\nw = array(2000000)\nfor i in 0..w.len { w[i] = (i * 11400714819323198485) >> 11 }\nbins = u32s(769)\nsum = 7\n"
+                    f"for turn in 0..3 {{\n{calls}\n}}\n}}\n")
+        trace = self.same(self.build("pieces", "\n".join(text)))
+        for at in range(len(loops)):
+            self.assertRegex(trace, rf"kernel=vela_k\d+_table place=work{at} .* pieces=([3-9]|\d\d)")
 
     def spoiled(self, name, loop, spoil, **variables):
         return self.build(name, "import scan\n" + SPOILED.replace("LOOP", loop).replace("SPOIL", spoil), **variables)
