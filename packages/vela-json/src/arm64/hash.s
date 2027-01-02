@@ -32,6 +32,11 @@
     .byte 255, 255, 255, 255, 255, 255, 255, 255
     .byte 255, 255, 255, 255, 255, 255, 255, 255
     .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+// The places from 0 to 15 that have bit 0, 1, 2 and 3, from offset 32 on.
+    .quad 0xff00ff00ff00ff00, 0xff00ff00ff00ff00
+    .quad 0xffff0000ffff0000, 0xffff0000ffff0000
+    .quad 0xffffffff00000000, 0xffffffff00000000
+    .quad 0, 0xffffffffffffffff
 
 // Cut a single string from this many bytes on. Measured. 78 is the least
 // that leaves every segment a byte and room for a vector.
@@ -332,14 +337,17 @@
     adrp x11, .Njson_hash_slide
     add x11, x11, :lo12:.Njson_hash_slide
 
+    // The even and the odd powers, in two chains that do not wait for each other.
     add x12, sp, #.Njson_hash_POWERS
+    mul x10, x24, x24
     mov x8, #1
-    mov x9, #17
-.Njson_hash_spans_powers:
-    str x8, [x12], #8
-    mul x8, x8, x24
-    subs x9, x9, #1
-    b.ne .Njson_hash_spans_powers
+    mov x9, x24
+    .rept 8
+    stp x8, x9, [x12], #16
+    mul x8, x8, x10
+    mul x9, x9, x10
+    .endr
+    str x8, [x12]
     // 1 / p modulo 256. The first guess has five correct bits and a Newton
     // step doubles them.
     add w8, w24, w24, lsl #1
@@ -347,26 +355,24 @@
     mov w9, #2
     msub w9, w24, w8, w9
     mul w8, w8, w9
-    // Starting low bytes, 16 one by one and the rest by vectors.
-    add x12, sp, #.Njson_hash_STARTS
+    // Starting low bytes. Each bit of a place multiplies by one more square
+    // of 1 / p. Four steps give 16 places, and v1 the factor to the next 16.
     eor w9, w23, #128
-    mov x10, #16
-.Njson_hash_spans_starts:
-    strb w9, [x12], #1
-    mul w9, w9, w8
-    subs x10, x10, #1
-    b.ne .Njson_hash_spans_starts
-    mul w8, w8, w8
-    mul w8, w8, w8
-    mul w8, w8, w8
-    mul w8, w8, w8
+    dup v0.16b, w9
     dup v1.16b, w8
-    ldur q0, [x12, #-16]
+    ldp q4, q5, [x11, #32]
+    ldp q6, q7, [x11, #64]
+    .irp bit, 4, 5, 6, 7
+    mul v2.16b, v0.16b, v1.16b
+    mul v1.16b, v1.16b, v1.16b
+    bit v0.16b, v2.16b, v\bit\().16b
+    .endr
+    add x12, sp, #.Njson_hash_STARTS
     mul v2.16b, v0.16b, v1.16b
     mul v3.16b, v2.16b, v1.16b
     mul v4.16b, v3.16b, v1.16b
-    str q2, [x12]
-    stp q3, q4, [x12, #16]
+    stp q0, q2, [x12]
+    stp q3, q4, [x12, #32]
     movi v0.16b, #0
     str q0, [sp, #.Njson_hash_ZERO]
     add x12, sp, #(.Njson_hash_TEXT & 0xfff000)
