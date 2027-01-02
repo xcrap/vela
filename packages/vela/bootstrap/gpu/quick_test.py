@@ -153,6 +153,10 @@ fn c_rows(a: u32[], n: u64, mut out: u32[]) {
     for i in 0..out.len { out[i] = a[i / n] }
 }
 
+fn c_quotient(a: u32[], k: u64, n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i / (k / n)] + a[i / n] }
+}
+
 fn c_blur(pixels: u8[], width: u64, radius: u64, mut out: u8[]) {
     for x in 0..width {
         sum = 0
@@ -288,6 +292,13 @@ class Shapes(Comparison):
         self.assertEqual(faults, [0] * 497 + [BOUNDS] * 3)
         faults, _ = self.program.on_device("c_rows", [words, 0, [0] * 500], 500)
         self.assertEqual(faults, [DIVIDE] * 500)
+        # A divisor that is a quotient itself. Metal's compiler once forgot the
+        # test for zero in front of such a division.
+        for k, n in ((70, 7), (7, 7), (2**30, 1)):
+            self.check("c_quotient", [words[:500], k, n, [0] * 500], 500)
+        for k, n in ((70, 0), (0, 0), (6, 7), (0, 7)):
+            faults, _ = self.program.on_device("c_quotient", [words[:500], k, n, [0] * 500], 500)
+            self.assertEqual(faults, [DIVIDE] * 500, (k, n))
 
     def test_multiplication_and_addition_round_separately(self):
         x, y = [f32(rng.uniform(1, 2)) for _ in range(3000)], [f32(rng.uniform(1, 2)) for _ in range(3000)]

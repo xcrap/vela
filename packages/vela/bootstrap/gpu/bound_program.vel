@@ -312,6 +312,11 @@ fn rowsInBranch(a: u32[], c: u32[], n: u64, mut out: u32[]) {
     }
 }
 
+// A length as dividend, and a divisor that is a quotient and may be zero.
+fn rowsOfLength(a: u32[], w: u64[], n: u64, k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[w[i] % a.len / n] + a[i / (k / n)] }
+}
+
 // The dividend may be just below 2^32.
 fn rowsOfNumber(a: u32[], c: u32[], n: u64, mut out: u32[]) {
     for i in 0..out.len { out[i] = a[(u64(c[i]) & 4294967291) / n] }

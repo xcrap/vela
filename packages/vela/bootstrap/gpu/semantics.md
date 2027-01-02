@@ -158,7 +158,7 @@ Four things hold for all of them:
 | Name that is never assigned again | Bound of its value. No name in that value may change either | Yes | `remainder`, `changedEnd` |
 | `x + y`, `x * y`, `x << literal` | Sum or product of the bounds. Wrapping only makes the result smaller | `<<` | `stride`, `strideFixed`, `sumAsIndex`. The numbers in `productWithLargeNumber` and `shiftAsIndex` could wrap, so these keep their tests |
 | `x - y` | Bound of `x`, less a lower bound of `y`. A difference that wraps is large, so this needs `x >= y`. Either the ranges show it, or a test at the start compares a lower bound of `x` with the bound of `y`. Under a condition there is no such test and no bound | Yes | `away`, `fromEnd`, `beforeStart`. `window` and `lessThenSum` keep their tests |
-| `x / y` | Bound of `x`, divided by `y` if that is a literal, or else by a lower bound of `y`. A test at the start refuses a lower bound of zero before anything is divided by it. Under a condition there is no such test, and the bound is that of `x`. The same holds if the bound of `x` can reach 2^31, because Metal gets constants just below 2^32 divided by an unknown number wrong | Variable `y` | `halves`, `flatRows`, `flatProduct`, `rowsByCall`. `rowsOfSum`, `rowsInBranch` and `rowsOfNumber` are not divided |
+| `x / y` | Bound of `x`, divided by `y` if that is a literal, or else by a lower bound of `y`. A test at the start refuses a lower bound of zero before anything is divided by it. The division itself uses `vela_divide` with the hidden zero, like all others. Under a condition there is no such test, and the bound is that of `x` | Variable `y` | `halves`, `flatRows`, `flatProduct`, `rowsByCall`, `rowsOfLength`, `rowsOfNumber`. `rowsOfSum` and `rowsInBranch` are not divided |
 | `x % y` | Bound of `y`, less one. If `y` may be zero, `max(y, 1) - 1`, see below | Variable `y` | `rest`, `restOfLength`, `zeroDivisor` |
 | `x & y` | Bound of either side | No | `mask`, `maskOnTheLeft` |
 | `popcount(x)` | 64 | No | `ones` |
@@ -249,7 +249,7 @@ Metal's compiler gets some addresses wrong if the index subtracts something. In 
 
 The counter need not have 32 bits, and no loop is necessary. Of 292 small kernels with bytes, 63 were wrong. Among them were some with `ulong j`, and `w[(len - 1ul) - ulong(at)]` with the position of the thread, if an early `return` tested the length before. Negations, `~j + 1` and products with 2^64 - 1 failed as well. All 24 forward indices were right.
 
-It does not help to put `vela_apart` around the index or to give it a name. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
+It does not help to put `vela_apart` around the index, to give it a name or to calculate it as an `int`. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
 
 - Both versions write `^ zero` behind every index except a literal, also in loops over arrays and for updates of shared elements.
 - This includes the indices that the quick version calculates in 32 bits. In an inner loop, `x[(a[i] & 7) + ((a[i] & 4095) + 500 - (i % 9 ^ 1))]` loaded the wrong byte where `a[i] & 4095` was less than `i % 9 ^ 1`. Nothing wraps there. The compiler probably adds the 500 last, and what it has before that is below zero.

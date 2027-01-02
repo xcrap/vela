@@ -117,7 +117,7 @@ ARRAY = re.compile(r"^ *(const )?device (\w+) \*(v_\w+) \[\[buffer", re.M)
 MANY = 400  # runs for each kernel
 LONGEST = 400  # elements of an array whose shortest length is looked for
 # What a quick version tests before it does anything else.
-QUICK = r"^static bool quick_%s\(.*\)\n\{\n((?:    const ulong \w+ = args\[\d+\];\n|    if \(.*\) return false;\n)+)"
+QUICK = r"^static bool quick_%s\(.*\)\n\{\n((?:    const ulong \w+ = args\[\d+\];\n|    const uint zero = uint\(args\[\d+\]\);\n|    if \(.*\) return false;\n)+)"
 
 
 def scalar(body, n):
@@ -287,7 +287,7 @@ REMOVED = {
 # The loops of bound_program.vel whose quick version never finishes. In the
 # first two some iteration always traps. In the others the bound is higher than
 # needed.
-NEVER = {"throughFour", "beforeStart", "limits2", "limits3", "rowsOfNumber"}
+NEVER = {"throughFour", "beforeStart", "limits2", "limits3"}
 # Sizes of arrays and loops, iterations of a loop that counts, what fits a uint,
 # and arguments of type i64, with 1048576 added.
 LIMITS = {"1073741824", "16777216", "0xffffffff", "2097152"}
