@@ -17,7 +17,7 @@ import statistics
 # report puts bench/ on the path, where latin is.
 import report
 import latin
-from report import RIVALS, describe, grid, listed, medians, pair
+from report import RIVALS, describe, grid, listed, medians, pair, times
 
 FIRST = "v0.9-mac-json-streams"
 # Turns of every run, fixed on 2 January 2027 before the first one of this set.
@@ -77,9 +77,9 @@ def background(text, reports):
         starts = [t for row in r["rows"].values() for t in row["started"]]
         if not done[run][0] <= min(starts) <= max(starts) <= done[run][1]:
             raise ValueError(f"{run} did not run between its readings")
-    shares = [round(used / max(1, seconds(start, end))) for start, end, used in done.values()]
-    ends = sorted({min(shares), max(shares)})
-    return (f"fseventsd, a macOS service, used {' to '.join(map(str, ends))}% of one core while they ran. " +
+    # Over all runs together, because the readings only have whole seconds.
+    share = sum(used for *_, used in done.values()) / sum(seconds(start, end) for start, end, _ in done.values())
+    return (f"fseventsd, a macOS service, used {share:.0f}% of one core while they ran. " +
             (f"{len(stopped)} of the runs stopped early and started again from the beginning: {listed(stopped)}. The samples that they had "
              "until then count for nothing. " if stopped else "No run was stopped or repeated. "))
 
@@ -111,9 +111,16 @@ def same(first, now):
 
 
 def titles(kind, r):
+    """Return {file: name for a table}."""
     if kind == "small":
         return {file: f"{report.SMALL[file]}, {row['bytes']:,} bytes" for file, row in r["rows"].items()}
     return {**report.FILES, **report.NUMBERS, **VALUES, **{file: file[:-5] for file in r["rows"] if kind == "extended"}}
+
+
+def brief(title):
+    """Shorten the names of a table for a list, as long as they stay different."""
+    short = {file: text.split(", ")[0] for file, text in title.items()}
+    return {file: text if list(short.values()).count(text) == 1 else title[file].replace(", ", " of ") for file, text in short.items()}
 
 
 def cell(found):
@@ -129,28 +136,35 @@ def count(judged):
 
 
 def summary(kind, judged, before, title):
-    """One line for the top of the page, with every comparison that Vela does not win."""
-    rank = ("loss", "inconclusive")
-    missed = sorted(((rank.index(c["verdict"]), f"{title[file]} against {RIVALS[r]} ({cell(c)})") for file, cells in judged.items()
-                     for r, c in cells.items() if c["verdict"] in rank), key=lambda found: found[0])
-    return (f"- **{TITLES[kind]}:** Vela {count(judged)} comparisons. " +
-            (f"It does not win {listed(text for _, text in missed)}. " if missed else "") +
-            (f"In the first runs, it {count(before).replace('loses', 'lost').replace('has no', 'had no').replace('wins', 'won')}." if before else
-             "These were not in the first runs."))
+    """Count the results of one group, and name every comparison that Vela does not win."""
+    title = brief(title)
+    lines = [f"- **{TITLES[kind]}:** Vela {count(judged)} comparisons. " +
+             (f"In the first runs, it {count(before).replace('loses', 'lost').replace('has no', 'had no').replace('wins', 'won')}." if before else
+              "These were not in the first runs.")]
+    for verdict, words in (("loss", "Loses to"), ("inconclusive", "No clear lead over")):
+        for r, rival in RIVALS.items():
+            found = [f"{title[file]} ({times(cells[r]['ratios']) if 'ratios' in cells[r] else 'cannot read it'})"
+                     for file, cells in judged.items() if r in cells and cells[r]["verdict"] == verdict]
+            if found:
+                lines.append(f"  - {words} {rival}: {listed(found)}")
+    return "\n".join(lines)
 
 
 def changes(pairs):
     """List every verdict that differs between the two sets, worse ones first."""
-    rank = {"win": 0, "inconclusive": 1, "loss": 2}
-    found = {1: [], -1: []}
-    for judged, before, title in pairs:
-        for file, cells in judged.items():
-            for r, now in cells.items():
-                old = before[file][r]
-                if now["verdict"] != old["verdict"]:
-                    found[1 if rank[now["verdict"]] > rank[old["verdict"]] else -1].append(
-                        f"{title[file]} against {RIVALS[r]}: {cell(now)}, before {cell(old)}")
-    lines = [f"- **{word}:** " + ("; ".join(found[key]) + "." if found[key] else "none.") for key, word in ((1, "Worse"), (-1, "Better"))]
+    rank = ["win", "inconclusive", "loss"]
+    words = {"win": "win", "inconclusive": "no clear lead", "loss": "loss"}
+    lines = []
+    for word, worse in (("Worse", True), ("Better", False)):
+        found = []
+        for r, rival in RIVALS.items():
+            moved = [f"{brief(title)[file]} (from {words[before[file][r]['verdict']]} to {words[cells[r]['verdict']]})"
+                     for judged, before, title in pairs for file, cells in judged.items()
+                     if cells[r]["verdict"] != before[file][r]["verdict"]
+                     and (rank.index(cells[r]["verdict"]) > rank.index(before[file][r]["verdict"])) == worse]
+            if moved:
+                found.append(f"  - Against {rival}: {listed(moved)}")
+        lines.append(f"- **{word}:**" + ("\n" + "\n".join(found) if found else " none"))
     return "\n".join(lines)
 
 
@@ -161,7 +175,7 @@ def compared(kind, now, old, judged, before, title):
     def cost(reports, file, program):
         if program not in reports[0]["rows"][file]["median"]:
             return "cannot read it"
-        return pair([n * unit for n in medians(reports, file, program, "cpu_ns")], 0 if kind in OURS else 1)
+        return pair([n * unit for n in medians(reports, file, program, "cpu_ns")])
 
     def itself(file):
         if any(ours not in rs[0]["rows"][file]["median"] for rs in (now, old)):
@@ -200,7 +214,7 @@ def single_values(now, judged):
     rows = []
     for file in judged:
         new, old = (medians(now, file, n, "cpu_ns") for n in ("vela-small", BEFORE))
-        rows.append([VALUES[file], *(pair([n * 1e6 for n in medians(now, file, n_, "cpu_ns")], 0) for n_ in ("vela-small", *RIVALS, BEFORE)),
+        rows.append([VALUES[file], *(pair([n * 1e6 for n in medians(now, file, n_, "cpu_ns")]) for n_ in ("vela-small", *RIVALS, BEFORE)),
                      *(describe(judged[file][r]) for r in RIVALS), shift([b / a for a, b in zip(old, new)])])
     return grid(["Value, CPU ns", "Vela", *RIVALS.values(), "Vela of the first runs", *(f"vs {r}" for r in RIVALS.values()), "Vela against itself"], rows)
 

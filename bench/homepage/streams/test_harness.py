@@ -1050,10 +1050,10 @@ class Short(unittest.TestCase):
         self.assertNotIn("{{", page)
         self.assertIn("- **Small documents:** Vela wins 6 of 6 comparisons. In the first runs, it won 6 of 6.", page)
         self.assertIn("- **Single values:** Vela wins 3 of 3 comparisons. These were not in the first runs.", page)
-        self.assertIn("- **Worse:** none.\n- **Better:** none.", page)
+        self.assertIn("- **Worse:** none\n- **Better:** none\n", page)
         self.assertIn("No run was stopped or repeated.", page)
         self.assertIn("fseventsd, a macOS service, used 1% of one core while they ran.", page)
-        self.assertIn("| `true` | 50 / 50 | 100 / 100 | 100 / 100 | 100 / 100 | 45 / 45 | win, 50% less | win, 50% less | win, 50% less | +11% / +11% |", page)
+        self.assertIn("| `true` | 50.0 / 50.0 | 100.0 / 100.0 | 100.0 / 100.0 | 100.0 / 100.0 | 45.0 / 45.0 | win, 50% less | win, 50% less | win, 50% less | +11% / +11% |", page)
         self.assertIn("The first runs used Vela at `aaaaaaa` and these use `bbbbbbb`.", page)
         self.assertNotIn("We did not run these groups", page)
         self.assertIn("differs between the two sets by 0.0% in the median and by at most 0.0%.", page)
@@ -1064,14 +1064,18 @@ class Short(unittest.TestCase):
     def test_losses_come_first(self):
         """A loss against one rival stands in the first lines, and a verdict that got worse before the better ones."""
         page = self.page(*self.sets(small={"blood": 40, "rust": 50}))
-        self.assertIn("- **Small documents:** Vela loses 2, has no clear lead in 2 and wins 2 of 6 comparisons. It does not win `[0.1]`, 5 bytes "
-                      "against Blood (loss, 1.25× / 1.25×), Two coordinates, 5 bytes against Blood (loss, 1.25× / 1.25×), `[0.1]`, 5 bytes against Rust "
-                      "(inconclusive, 1.00× / 1.00×)", page)
-        self.assertIn("- **Worse:** `[0.1]`, 5 bytes against Blood: loss, 1.25× / 1.25×, before win, 50% less;", page)
+        self.assertIn("- **Small documents:** Vela loses 2, has no clear lead in 2 and wins 2 of 6 comparisons. In the first runs, it won 6 of 6.\n"
+                      "  - Loses to Blood: `[0.1]` (1.25× / 1.25×) and Two coordinates (1.25× / 1.25×)\n"
+                      "  - No clear lead over Rust: `[0.1]` (1.00× / 1.00×) and Two coordinates (1.00× / 1.00×)\n"
+                      "- **Public files:** Vela wins 9 of 9", page)
+        self.assertIn("- **Worse:**\n  - Against Blood: `[0.1]` (from win to loss) and Two coordinates (from win to loss)\n"
+                      "  - Against Rust: `[0.1]` (from win to no clear lead) and", page)
         # Vela against itself is never a verdict, however large the change.
+        self.assertEqual(short.brief({"a": "`[]`, 2 bytes", "b": "Decimals, 793 bytes", "c": "Decimals, 3,193 bytes"}),
+                         {"a": "`[]`", "b": "Decimals of 793 bytes", "c": "Decimals of 3,193 bytes"})
         page = self.page(*self.sets(small={"vela-small": 10}))
         self.assertIn("| -80% / -80% |", page)
-        self.assertIn("- **Better:** none.", page)
+        self.assertIn("- **Better:** none\n", page)
 
     def test_groups_left_out(self):
         first, now, text, *rest = self.sets(("small", "public", "numbers"))
