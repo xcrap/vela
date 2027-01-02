@@ -286,5 +286,5 @@ if __name__ == "__main__":
     beside = args.folder.resolve().parent / FIRST
     found = fill(load(beside), load(args.folder), (args.folder / "conditions.txt").read_text(), json.loads((args.folder / "broken.json").read_text()),
                  json.loads((beside / "variants.json").read_text()), f"bench/results/{args.folder.resolve().name}")
-    found["newer"] = report.newer(args.folder, "v0.9-mac-json-third", "the same rivals", "the second official runs")
+    found["newer"] = report.newer(args.folder, "v0.9-mac-json-third", "the same rivals", "the second official runs", "v0.9-mac-json-fourth")
     report.finish(args.folder, report.render(found, "short.md"), args.check)

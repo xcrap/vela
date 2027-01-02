@@ -4,7 +4,7 @@ The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimi
 
 The [UI benchmarks](ui/README.md) compare retained layout and single-line text across Vela UI, BloodUI, GPUI and Rune. The report also includes the independent framework suites.
 
-The [GPU comparison](gpu/PROTOCOL.md) has its own runner, rules and [results](results/v0.9-mac-gpu/README.md). None of them count towards the strict CPU gate.
+The [GPU comparison](gpu/PROTOCOL.md) has its own runner, rules and [results](results/v0.9-mac-gpu-2/README.md). None of them count towards the strict CPU gate.
 
 The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
 
@@ -14,7 +14,7 @@ Linux x86-64 comparisons use the standalone Vela compiler by default. Use `VELA_
 
 Use the [Darwin benchmark runners](darwin/README.md) for standalone builds. The [first standalone Mac snapshot](results/v0.9-mac-standalone/README.md) covers two runs each of 13 kernels, three upstream CPU rows, Particles and four apps, plus an isolated scalar and NEON UTF-8 comparison. Two apps needed a SQLite adapter unavailable on that revision.
 
-The JSON comparison against Blood, Rust and simdjson has three parts: [reading whole streams](results/v0.9-mac-json-streams/README.md), from 2 bytes to 119 MB, with [second runs of a newer Vela](results/v0.9-mac-json-short/README.md), [writing JSON](results/v0.9-mac-json-transforms/README.md) and [filtering records](results/v0.9-mac-json-filter/README.md). The [third runs](results/v0.9-mac-json-third/README.md) repeat most of all three with the latest Vela and compare its verdicts with the published ones. The [stream guide](homepage/streams/README.md) explains how to repeat them.
+The JSON comparison against Blood, Rust and simdjson has three parts: [reading whole streams](results/v0.9-mac-json-streams/README.md), from 2 bytes to 119 MB, with [second runs of a newer Vela](results/v0.9-mac-json-short/README.md), [writing JSON](results/v0.9-mac-json-transforms/README.md) and [filtering records](results/v0.9-mac-json-filter/README.md). The [third runs](results/v0.9-mac-json-third/README.md) repeat most of all three with a newer Vela and compare its verdicts with the published ones. The [fourth runs](results/v0.9-mac-json-fourth/README.md) do the same with the latest Vela for the public files, the number files, short documents and the record filter. The [stream guide](homepage/streams/README.md) explains how to repeat them.
 
 The [file, search and compression comparison](results/v0.9-mac-io/README.md) covers 191 cases against Rust, Blood, C libraries and command-line tools. The [guide](io/README.md) explains the programs and how to repeat it.
 

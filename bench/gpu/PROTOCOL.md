@@ -1,6 +1,6 @@
 # Worker protocol
 
-Every implementation of a workload is a program that the [runner](run.py) starts and reads in the same way. The runner never trusts a time without a matching checksum, and never counts a GPU time without evidence of the dispatch. The [results](../results/v0.9-mac-gpu/README.md) show what it measured on an M4 Pro.
+Every implementation of a workload is a program that the [runner](run.py) starts and reads in the same way. The runner never trusts a time without a matching checksum, and never counts a GPU time without evidence of the dispatch. The [results](../results/v0.9-mac-gpu-2/README.md) show what it measured on an M4 Pro.
 
 ## Files
 
