@@ -59,7 +59,7 @@ On Apple Silicon, `python3.12 -B packages/vela-json/tests/differential.py` compa
 
 After changing a function inside a kernel, run `python3 packages/vela-json/tests/live_registers.py FILE LABEL`. It lists the registers that are still needed after each call of that function, and which of them the function changes.
 
-[What is validated, and when](VALIDATION.md) lists each rule with its test and compares the checks of other JSON readers. Run `python3.12 -B packages/vela-json/tests/stream_rules.py` after changing `json.stream` or its kernel. `stream_stretches.py` beside it covers long strings and text with many `\uXXXX`, for which the kernel has loops of its own. `unicode_masks.py` checks the masks of the second one against a byte by byte model.
+[What is validated, and when](VALIDATION.md) lists each rule with its test and compares the checks of other JSON readers. Run `python3.12 -B packages/vela-json/tests/stream_rules.py` after changing `json.stream` or its kernel. `stream_stretches.py` beside it covers long strings and text with many `\uXXXX`, for which the kernel has loops of its own. `unicode_masks.py` checks the masks of the second one against a byte by byte model. `stream_ends.py` covers short documents and the last 512 bytes of a text, which the kernel reads from a copy with space behind it.
 
 ## Write JSON into a reusable buffer
 

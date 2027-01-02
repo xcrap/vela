@@ -643,11 +643,14 @@ class Probe:
         self.program, self.names, self.hooked = program, names, hooked
         self.layout = {name: layout.split() for name, layout, _ in TABLE}
 
-    def request(self, name, text, *args, mode=0, salt=0, counts=None):
+    def request(self, name, text, *args, mode=0, salt=0, counts=None, small_stack=False, below=0):
         """Pack one call. Skip the text itself in args. A buffer is either its
         length, filled with zeroes, or its contents as a list or bytes.
         counts[i] is the used part of vector i, by default all of it. For a
-        stream it holds the three settings of its driver, all mandatory."""
+        stream it holds the three settings of its driver, all mandatory.
+        small_stack runs the kernel on a stack of 64 KB. With below the text
+        is the end of a view of 2**32 - below bytes, and nothing maps the
+        bytes in front of it."""
         args, values, key, data, counts = list(args), [], b"", b"", dict(counts or {})
         allowed = {1, 2, 3} if "X" in {token[0] for token in self.layout[name]} else {i for i, token in enumerate(self.layout[name]) if token[0] in "VY"}
         if set(counts) - allowed or (1 in allowed and len(allowed) == 3 and set(counts) != allowed):
@@ -672,6 +675,7 @@ class Probe:
         if args:
             raise ValueError("too many arguments for " + name)
         values += [0] * (8 - len(values))
+        mode |= small_stack << 2 | below << 3
         return struct.pack("<21Q", self.names.index(name), mode, salt, len(text), len(key), *values,
                            *(counts.get(i, n if i in allowed else 0) for i, n in enumerate(values))) + text + key + data
 

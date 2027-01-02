@@ -185,14 +185,32 @@ static __attribute__((noinline)) void fill_stack(void) {
     volatile u64 below_[4096];
     for (int i = 0; i < 4096; i++) below_[i] = stackFill;
 }
+// A kernel may get a stack of its own with 64 KB. Whatever it reads far below
+// its frame then lies in the guard and not in the stack of this program.
+static Region ownStack;
+static int onOwnStack;
+u64 call_on(const void *fn, const u64 *args, u64 *result, Caller call, void *top);
+__asm__(".text\n"
+        ".p2align 2\n"
+        ".globl _call_on\n"
+        "_call_on:\n"
+        "    stp x29, x30, [sp, #-16]!\n"
+        "    mov x29, sp\n"
+        "    mov sp, x4\n"
+        "    blr x3\n"
+        "    mov sp, x29\n"
+        "    ldp x29, x30, [sp], #16\n"
+        "    ret\n");
 static Answer run(Caller call, const void *fn, const u64 *args, int results, int shim) {
     Answer a = {0};
+    const int apart = onOwnStack && call == k_call;
     fill_stack();
+    if (apart) for (u64 *w = (u64 *)(void *)ownStack.base; w < (u64 *)(void *)ownStack.end; w++) *w = stackFill;
     ticks++;
     int how = sigsetjmp(escape, 0);
     if (!how) {
         armed = 1;
-        a.clobbered = call(fn, args, a.result);
+        a.clobbered = apart ? call_on(fn, args, a.result, call, ownStack.end) : call(fn, args, a.result);
     }
     armed = 0;
     // The program wrappers report a rejected document by failing.
@@ -782,6 +800,9 @@ static Answer last[2];
 #define BECAUSE(...) (snprintf(reason, sizeof reason, __VA_ARGS__), 1)
 
 static size_t textHead = 8; // 0 while the text is the data of a view
+// Bytes of a view in front of its text that nothing maps. Large offsets need
+// no large text if only its end is read.
+static u64 unmapped;
 static void put_text(const Case *c) {
     for (int f = 0; f < 2; f++) {
         // The reference keeps its bounds checks, so it always sits at the end.
@@ -793,9 +814,9 @@ static void put_text(const Case *c) {
 // words, the address of the data and the array that owns it, behind the
 // length. The view has the top bit set.
 static u64 text_argument(const Case *c, int f) {
-    u64 data[2] = {(u64)placed[f].p, (u64)placed[f].p};
+    u64 data[2] = {(u64)placed[f].p - unmapped, (u64)placed[f].p};
     if (textHead) return data[0];
-    headerAt[f][0] = place(header_[f][0], 16, c->n, f || c->salt >> 40 & 1 ? AT_END : AT_START, c->salt >> 33);
+    headerAt[f][0] = place(header_[f][0], 16, c->n + unmapped, f || c->salt >> 40 & 1 ? AT_END : AT_START, c->salt >> 33);
     memcpy(headerAt[f][0].p, data, 16);
     return (u64)headerAt[f][0].p | 1ull << 63;
 }
@@ -828,11 +849,11 @@ static int stray(const Case *c) {
     u64 n;
     if (spilled(&placed[0]) || memcmp(placed[0].p, c->text, c->n)) return BECAUSE("kernel wrote to its text or next to it");
     if (!textHead) {
-        u64 data[2] = {(u64)placed[0].p, (u64)placed[0].p};
+        u64 data[2] = {(u64)placed[0].p - unmapped, (u64)placed[0].p};
         if (memcmp(headerAt[0][0].p, data, 16) || spilled(&headerAt[0][0])) return BECAUSE("kernel wrote to a view or next to it");
     }
     memcpy(&n, (textHead ? placed[0].p : headerAt[0][0].p) - 8, 8);
-    if (n != c->n) return BECAUSE("kernel changed the length of its text");
+    if (n != c->n + unmapped) return BECAUSE("kernel changed the length of its text");
     for (int i = 0; i < toks[c->entry]; i++) {
         const char *t = tok[c->entry][i];
         if (!is_buffer(t[0])) continue;
@@ -1003,7 +1024,7 @@ static int stream_steps(const Case *whole) {
     }
     for (int k = 0; k < 3; k++) logLen[k] = 0;
     int clean = words >= 16, windows = 0, stuck = 0, valid = 0;
-    for (size_t i = 1; i < words && i < 16; i++) clean &= !contents[1][i];
+    for (size_t i = 1; i < words && i < 15; i++) clean &= !contents[1][i];
     clean &= contents[1][0] <= c->n;
     if (clean && c->count[1]) {
         state_at(c, c->count[1], mix(coin) & 1, 0, st[1]);
@@ -1048,7 +1069,7 @@ static int stream_steps(const Case *whole) {
         if (last[0].result[0] != result) return BECAUSE("call %zu: kernel returned %" PRIu64 " at byte %" PRIu64 ", portable body %" PRIu64 " at byte %" PRIu64,
             step, last[0].result[0], words ? st[0][0] : 0, result, words ? st[1][0] : 0);
         // A new array (1) and any other value (0) differ only before ']'.
-        if (words >= 16 && st[0][1] + st[1][1] == 1 && st[0][0] == st[1][0] && st[1][0] < c->n && c->text[st[1][0]] != ']') {
+        if (words >= 16 && st[0][1] + st[1][1] == 1 && st[0][0] == st[1][0] && st[1][0] - unmapped < c->n && c->text[st[1][0] - unmapped] != ']') {
             st[0][1] = st[1][1];
             notes++;
         }
@@ -1102,10 +1123,12 @@ static int stream_differs(const Case *c) {
 // Compare a finished stream with the columns that the reader above implies.
 static int stream_wrong(const Case *c) {
     Reader r;
-    u64 begin = contents[1][0];
+    u64 begin = contents[1][0] - unmapped;
     if (c->value[1] < (tok[c->entry][1][1] == 'b' ? 17 : 16) || c->value[2] < 2 || c->value[3] < 2 || c->value[4] < 1)
         return last[0].outcome == RETURNED && last[0].result[0] ? BECAUSE("both forms worked with arrays that are too short") : 0;
-    for (int i = 1; i < 16; i++) if (contents[1][i]) return 0;
+    // How much the last window left counts only if more text follows.
+    for (int i = 1; i < 15; i++) if (contents[1][i]) return 0;
+    if (contents[1][15] && c->count[3]) return 0;
     if (begin > c->n || stream_stuck) return 0;
     if (!strcmp(entries[c->entry].name, "streamBytes") && c->value[1] > 16 && contents[1][16]) {
         // A count of checked bytes that is not true. More than there are must
@@ -1117,10 +1140,10 @@ static int stream_wrong(const Case *c) {
     int ok = document(c->text + begin, c->n - begin, &r) == 2 && is_text(c->text + begin, c->n - begin);
     if (last[0].outcome != RETURNED) return 0;
     if (last[0].result[0] != (u64)ok) return BECAUSE("both forms ended with %" PRIu64 ", the grammar says %d", last[0].result[0], ok);
-    if (!ok) return finalState[0] > c->n ? BECAUSE("error offset %" PRIu64 " lies past the text", finalState[0]) : 0;
+    if (!ok) return finalState[0] - unmapped > c->n ? BECAUSE("error offset %" PRIu64 " lies past the text", finalState[0]) : 0;
     size_t at[3] = {0};
     for (size_t i = 0; i < r.used; i += 2) {
-        u64 tag = r.tape[i] & 255, pos = begin + r.tape[i + 1], want[2] = {pos + 1, 0};
+        u64 tag = r.tape[i] & 255, pos = begin + r.tape[i + 1], want[2] = {unmapped + pos + 1, 0};
         int k = tag == 'k' ? 0 : tag == '"' ? 1 : tag == '0' ? 2 : 3;
         if (k == 3) continue;
         if (k == 2) want[0] = number_bits(c->text, pos, pos + (r.tape[i] >> 8));
@@ -1481,7 +1504,8 @@ static int fails(const Case *c, int fresh) {
     const u64 fills[] = {0, ~0ull, 0x5c5c5c5c5c5c5c5c, c->salt % 251, c->salt};
     stackFill = fills[c->salt / 8 % 5];
     // L takes a view, or one time in four an array, which is laid out as text.
-    if (tok[c->entry][0][0] == 'L' && c->salt >> 43 & 3) textHead = 0;
+    // Only a view can have a front that nothing maps.
+    if (tok[c->entry][0][0] == 'L' && (unmapped || c->salt >> 43 & 3)) textHead = 0;
     if (fresh || !textHead) put_text(c);
     int bad = differs(c) || wrong(c);
     if (bad && openText && last[0].outcome != FAULT && last[0].outcome != HUNG && last[1].outcome != FAULT && last[1].outcome != HUNG && !last[0].clobbered && (isStream[c->entry] ? !strstr(reason, "wrote") && !strstr(reason, "changed") : !stray(c))) {
@@ -2314,8 +2338,8 @@ static void stream_codes(int entry) {
 }
 // A kernel that gives up too early costs only time, which no comparison of
 // results shows. differential.py makes the Vela bodies of json.stream note
-// the offset at which they first take over, for text and for bytes. In a
-// valid document that is the last part, which a kernel leaves to them.
+// the offset at which they first take over, for text and for bytes. They get
+// nothing of a valid document that is an array.
 extern u64 k_taken[2];
 static int kept_mode(void) {
     static const struct { const char *what, *piece; int inside, often; } kinds[] = {
@@ -2328,12 +2352,15 @@ static int kept_mode(void) {
         {"whitespace", " ,\n\t 1 ,  [ 2 , 3 ] , { \"a\" : null }", 0, 150}, {"many code units", "\\u00e9\\u20AC\\uD7ff\\u0005", 1, 800}, {"nesting", ",[[[[[[1]]]]]],{\"a\":{\"b\":{\"c\":[{}]}}}", 0, 100}};
     int bad = 0;
     for (int e = 0; e < COUNT; e++) if (isStream[e] && !strncmp(entries[e].name, "portableStream", 14))
-        for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) for (int narrow = 0; narrow < 2; narrow++) {
+        for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) for (int form = 0; form < 2 + 12; form++) {
+            // In long texts with wide and narrow columns, then in short ones.
+            int narrow = form == 1, often = form < 2 ? kinds[i].often : form - 1;
             size_t k = (size_t)sprintf((char *)doc, kinds[i].inside ? "[0,\"" : "[0");
-            for (int j = 0; j < kinds[i].often; j++) k += (size_t)sprintf((char *)doc + k, "%s", kinds[i].piece);
+            for (int j = 0; j < often; j++) k += (size_t)sprintf((char *)doc + k, "%s", kinds[i].piece);
             if (kinds[i].inside) doc[k++] = '"';
-            // The last tokens belong to the body, whatever their length.
-            for (int j = 0; j < 60; j++) k += (size_t)sprintf((char *)doc + k, ",%d", j);
+            // A kernel may leave the last tokens if they are longer than the
+            // part of the end that it copies, so a long string is not the last.
+            for (int j = 0; form < 2 && j < 60; j++) k += (size_t)sprintf((char *)doc + k, ",%d", j);
             doc[k++] = ']';
             docLen = k;
             Case c = {.text = doc, .n = k, .mode = AT_END, .entry = e};
@@ -2344,14 +2371,161 @@ static int kept_mode(void) {
             k_taken[0] = k_taken[1] = ~0ull;
             int failed = fails(&c, 0);
             u64 at = k_taken[tok[e][1][1] == 'b'];
-            int early = at != ~0ull && at + 200 < k;
-            printf("%s %s%s: %zu bytes, body takes over at %lld%s%s\n", entries[e].name, kinds[i].what, narrow ? ", narrow columns" : "", k, (long long)at,
-                   early ? " TOO EARLY" : "", failed ? " FAILED" : "");
+            int early = at != ~0ull;
+            if (early) printf("%s %s%s: %zu bytes, TOO EARLY, the body takes over at %" PRIu64 "%s\n", entries[e].name, kinds[i].what, narrow ? ", narrow columns" : "", k, at, failed ? ", FAILED" : "");
+            else printf("%s %s%s: %zu bytes%s\n", entries[e].name, kinds[i].what, narrow ? ", narrow columns" : "", k, failed ? ", FAILED" : "");
             bad |= early | failed;
         }
     return bad;
 }
+// Short texts and the last bytes of longer ones. A kernel may read them from a
+// copy with other bytes behind it, which must not complete a token.
+static void small_case(int entry, size_t n, u64 index) {
+    u64 begin = 0;
+    if (tok[entry][0][0] == 'L' && chance(8)) {
+        // The end of a view of about 2^32 bytes. Of a longer rest a kernel may
+        // also read some bytes in front.
+        if (n > 100) { memmove(doc + 40, doc, n); memset(doc, '7', 40); n += 40; begin = 40; }
+        unmapped = (1ull << 32) + 2 - below(40) - n;
+        begin += unmapped;
+    }
+    docLen = n;
+    Case c = {.text = doc, .n = n, .mode = chance(50) ? AT_END : 1 + (int)below(2), .salt = rnd(), .entry = entry};
+    c.value[1] = tok[entry][1][1] == 'b' ? 17 : 16;
+    int wide = chance(50);
+    c.value[2] = c.value[3] = wide ? 600 : 2 + below(20);
+    c.value[4] = wide ? 600 : 1 + below(12);
+    // Go on behind some tokens, take one token at a time, or cut the text.
+    c.count[1] = chance(25) ? 1 + below(chance(70) ? 6 : 200) : 0;
+    c.count[2] = chance(25);
+    c.count[3] = chance(70) || !n ? 0 : chance(50) ? rnd() >> 1 | 1 : 1ull << 63 | (1 + below(n));
+    memset(contents[1], 0, 17 * 8);
+    contents[1][0] = begin;
+    if (unmapped) c.count[1] = c.count[3] = 0;
+    // The end of the text may come behind a pause, and a caller may write
+    // anything into both words.
+    if (!c.count[3] && chance(25)) contents[1][15] = (u64[]){1, n - begin % (n + 1), n, n + 1, n + 2, 1ull << 32, 1ull << 63, ~0ull, rnd()}[below(9)];
+    if (!c.count[3] && chance(8)) contents[1][14] = (u64[]){1, 1, 2, 3, 1ull << 32, (1ull << 32) + 1, 1ull << 63, ~0ull}[below(8)];
+    onOwnStack = chance(5);
+    put_text(&c);
+    if (fails(&c, 0)) report(&c, 0, index);
+    onOwnStack = 0;
+    unmapped = 0;
+}
+static void stream_small(int entry) {
+    static const char *const tokens[] = {"[", "]", "{", "}", ",", ":", "\"a\"", "\"", "1", "-", " ", "true", "\\", "nul"};
+    static const char *const kinds[] = {"1", "-22.5", "0.1", "\"s\"", "\"\"", "\"a longer string with \\\" in it\"", "\"\\u00e9\\ud83d\\ude00\"", "true", "null", "[]", "{}", "{\"k\":1}", "{\"a\\n\":[{}]}",
+        "13.404954", "[1.5,2.5]", "[1.5,2.5,3.5]", "6e7", "-1.25E-3", "12345678901234567890123", "0.30000000000000004441", "[[[]]]", "\"\xe2\x82\xac\"", " 7 ", "[ ]",
+        "123456789012345678901234567890123456789012345678901234567890123456789", "0.1234567890123456789012345678901234567890123456789012345678901234567890e-5", "4.9406564584124654e-324", "9007199254740993", "1e400"};
+    static const char *const ends[] = {"]", "", ",", ",]", "]]", "} ", "-]", "-", "1.", "1e", "1e+", "01]", "\"", "\"ab", "\"\\", "\"\\u", "\"\\u12", "\"\\ud83d\\ude0", "\"\\ud83d\\ude00", "tru", "nul", "{\"k\"", "{\"k\":", "{\"k\":1,",
+        "\"\\\\", "\"\\\\\\", "\"\\\\\\\\", "\"ab\\n\\", "\"\\u0041\\", "\"\\ud83d\\", "\"\\ud83d\\ude00\\", "{\"k\\\\\\", "{\"k\":\"\\\\\\"};
+    enum { TOKENS = sizeof tokens / sizeof *tokens, KINDS = sizeof kinds / sizeof *kinds, ENDS = sizeof ends / sizeof *ends };
+    u64 index = 0;
+    for (int length = 0, all = 1; length <= 5; length++, all *= TOKENS) for (int i = 0; i < all; i++) {
+        state = mix(++index + 0x5a11);
+        size_t k = 0;
+        for (int d = 0, j = i; d < length; d++, j /= TOKENS) k += (size_t)sprintf((char *)doc + k, "%s", tokens[j % TOKENS]);
+        small_case(entry, k, index);
+    }
+    for (int i = 0; i < 65536 + 256; i++) {
+        state = mix(++index + 0x5a11);
+        doc[0] = (u8)i;
+        doc[1] = (u8)(i >> 8);
+        small_case(entry, i < 65536 ? 2 : 1, index);
+    }
+    // Every length, each kind of item in front and each end behind it. Space
+    // at the start, between or behind them makes up the length.
+    for (size_t size = 1; size < 1500; size += size < 760 ? 1 : 7) for (int kind = 0; kind < KINDS; kind++) for (int end = 0; end < ENDS; end++) {
+        state = mix(++index + 0x5a11);
+        size_t last = strlen(ends[end]), k = 0;
+        int mixed = chance(40), open = chance(90);
+        if (size < last + 1) continue;
+        size_t lead = chance(20) ? below(size - last) : 0;
+        memset(doc, chance(50) ? ' ' : '\n', lead);
+        k = lead;
+        if (open) doc[k++] = '[';
+        int values = 0;
+        for (;;) {
+            const char *item = kinds[mixed ? below(KINDS) : (u64)kind];
+            if (k + strlen(item) + 1 + last > size) break;
+            if (values++) doc[k++] = ',';
+            k += (size_t)sprintf((char *)doc + k, "%s", item);
+        }
+        // What can open a value needs a comma in front.
+        if (values && end >= 6 && k + 1 + last <= size) doc[k++] = ',';
+        if (chance(60)) while (k + last < size) doc[k++] = ' ';
+        k += (size_t)sprintf((char *)doc + k, "%s", ends[end]);
+        if (chance(70)) while (k < size) doc[k++] = (u8)" \n\t\r"[below(4)];
+        small_case(entry, k, index);
+    }
+    // A last token that is long, with more left than a copy can hold.
+    for (int i = 0; i < 24000; i++) {
+        static const char *const parts[] = {"s", "\\n", "\\\\", "\\\"", "\\u0041", "\\ud83d\\ude00", "\xc3\xa9", "ab\\n"};
+        static const char *const lasts[] = {"\"]", "\"", "", "\\", "\\\\", "\\\\\\", "\\u", "\\u004", "\\ud83d", "\\ud83d\\", "\":1}", "\" ,2]", "\x01\"]"};
+        state = mix(++index + 0x5a11);
+        size_t k = 0, size = chance(50) ? 400 + below(300) : below(9000);
+        doc[k++] = '[';
+        for (u64 m = below(chance(50) ? 400 : 20); m--;) k += (size_t)sprintf((char *)doc + k, "%s,", kinds[below(KINDS)]);
+        u64 what = below(4);
+        if (what < 3) {
+            // One kind of part or a mixture, and the text may end inside.
+            u64 part = below(8);
+            doc[k++] = '"';
+            for (size_t m = k + size; k < m;) k += (size_t)sprintf((char *)doc + k, "%s", parts[what ? part : below(8)]);
+            k += (size_t)sprintf((char *)doc + k, "%s", lasts[below(13)]);
+        } else {
+            if (chance(50)) doc[k++] = '7';
+            memset(doc + k, ' ', size);
+            k += size;
+            k += (size_t)sprintf((char *)doc + k, "%s", ends[below(ENDS)]);
+        }
+        if (chance(30)) { size_t m = below(300); memset(doc + k, ' ', m); k += m; }
+        small_case(entry, k, index);
+    }
+    // Every byte behind a closed document, and in the last places of one.
+    for (int b = 0; b < 256; b++) for (size_t gap = 0; gap < 72; gap++) for (int front = 0; front < 6; front++) {
+        state = mix(++index + 0x5a11);
+        size_t k = (size_t)sprintf((char *)doc, "%s", (const char *[]){"[]", "{\"a\":1}", "[1,2]", "[\"x\"]", "[[1.5,2.5]", "7"}[front]);
+        if (chance(30)) { k = 0; doc[k++] = '['; for (size_t m = below(300); m--;) k += (size_t)sprintf((char *)doc + k, "8,"); k += (size_t)sprintf((char *)doc + k, "9]"); }
+        if (chance(70)) { memset(doc + k, ' ', gap); k += gap; }
+        doc[k++] = (u8)b;
+        if (chance(30)) k += (size_t)sprintf((char *)doc + k, "%s", ends[below(ENDS)]);
+        // With enough space behind it, the document ends before the last bytes.
+        if (chance(40)) { size_t m = below(700); memset(doc + k, ' ', m); k += m; }
+        small_case(entry, k, index);
+    }
+}
+// The kernel remembers how far a number stands from its comma. An old distance
+// must not count in a copy of the last bytes, which begins elsewhere. On the
+// small stack nothing is mapped that far in front of the copy.
+static void stream_distances(int entry) {
+    static const char *const rows[] = {"[3.5,4.5]", "[3.5,4.5,5.5]", "3.5,4.5", "[3.5, 4.5]", "[7]", "{\"k\":3.5}"};
+    for (int i = 0; i < 1500; i++) {
+        state = mix((u64)i + 0xd157);
+        size_t k = 0, gap = i % 3 ? 66000 + below(50000) : below(3000);
+        k += (size_t)sprintf((char *)doc, "%s", i % 2 ? "[[1.5," : "[1.5,");
+        memset(doc + k, ' ', gap);
+        k += gap;
+        k += (size_t)sprintf((char *)doc + k, "%s", i % 2 ? "2.5]" : "2.5");
+        int ones = (int)below(140), filler = (int)below(4);
+        while (ones--) k += (size_t)sprintf((char *)doc + k, "%s", (const char *[]){",[5]", ",\"s\"", ",[]", ",{\"a\":5}"}[filler]);
+        for (u64 more = 1 + below(40), kind = below(6); more--;) k += (size_t)sprintf((char *)doc + k, ",%s", rows[chance(80) ? kind : below(6)]);
+        if (chance(90)) doc[k++] = ']';
+        docLen = k;
+        Case c = {.text = doc, .n = k, .mode = (int)below(3), .salt = rnd(), .entry = entry};
+        c.value[1] = tok[entry][1][1] == 'b' ? 17 : 16;
+        c.value[2] = c.value[3] = c.value[4] = 600;
+        memset(contents[1], 0, 17 * 8);
+        onOwnStack = 1;
+        put_text(&c);
+        if (fails(&c, 0)) report(&c, 0, (u64)i);
+        onOwnStack = 0;
+    }
+}
 static void stream_sweep(int entry) {
+    stream_small(entry);
+    stream_distances(entry);
+    if (getenv("PROBE_SMALL")) return;
     stream_lengths(entry);
     stream_escapes(entry);
     stream_stretches(entry);
@@ -3102,16 +3276,23 @@ static size_t take(void *p, size_t n) { return fread(p, 1, n, stdin) == n; }
 
 // Requests on stdin: entry, mode, salt, text length, key length, eight values,
 // eight vector counts, text, key and the contents of each buffer in order, as
-// words. Replies: outcome, both results, register mask, the length of a
-// returned text or of all buffers and their contents, for each form, then a
-// flag for a difference and its description.
+// words. Bit 2 of the mode gives the kernel the small stack. The bits above it
+// are zero, or the length of a view is 2^32 less that number. Then the text is
+// the end of the view, and the state counts from the start of the view.
+// Replies: outcome, both results, register mask, the length of a returned text
+// or of all buffers and their contents, for each form, then a flag for a
+// difference and its description.
 static int call_mode(void) {
     handlers();
     u64 head[21];
     static u8 input[TEXT + 64];
     while (take(head, sizeof head)) {
-        Case c = {.entry = (int)head[0], .mode = (int)head[1], .salt = head[2], .n = head[3], .keyLen = head[4], .text = input};
+        Case c = {.entry = (int)head[0], .mode = (int)(head[1] & 3), .salt = head[2], .n = head[3], .keyLen = head[4], .text = input};
         if (head[0] >= COUNT || c.n > TEXT || c.keyLen > sizeof c.key) return 2;
+        const u64 less = head[1] >> 3;
+        if (less && (less > 1 << 20 || tok[c.entry][0][0] != 'L')) return 2;
+        onOwnStack = head[1] >> 2 & 1;
+        unmapped = less ? (1ull << 32) - less - c.n : 0;
         memcpy(c.value, head + 5, sizeof c.value);
         memcpy(c.count, head + 13, sizeof c.count);
         if ((c.n && !take(input, c.n)) || (c.keyLen && !take(c.key, c.keyLen))) return 2;
@@ -3234,6 +3415,7 @@ int main(int argc, char **argv) {
     make_tails();
     seeking = getenv("PROBE_FIRST") != NULL;
     if (getenv("PROBE_PARENT")) parent = atoi(getenv("PROBE_PARENT"));
+    ownStack = region(1 << 16);
     for (int f = 0; f < 2; f++) {
         text_[f] = region(TEXT + 8192);
         key_[f] = region(8192 + 4096);

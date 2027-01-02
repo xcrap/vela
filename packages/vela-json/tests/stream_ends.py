@@ -15,7 +15,7 @@ import sys
 import tempfile
 import unittest
 
-from differential import Probe, build
+from differential import Probe, build, words
 from stream_test import events
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -113,10 +113,8 @@ class StreamEnds(unittest.TestCase):
         self.verdicts(docs)
 
     def test_distance_from_a_comma(self):
-        """The kernel remembers how far numbers stand from their comma. The
-        pair conversion refuses a distance that reaches in front of a number,
-        so these texts only compare results. A distance longer than the stack
-        would read outside it, but the texts of the probe are too short."""
+        """The kernel remembers how far numbers stand from their comma, and
+        the next text in the copy may have another distance."""
         docs = []
         for gap in (1, 2, 31, 32, 64, 500, 513, 5000, 20000):
             space = b" " * gap
@@ -125,6 +123,45 @@ class StreamEnds(unittest.TestCase):
                     docs.append(b"[" + (b"1.5," + space) * count + end)
                     docs.append(b"[" + b"[1.5," * 1 + space + b"2.5]," + (b"[1.5," + space + b"2.5],") * count + end)
         self.verdicts(doc for doc in docs if len(doc) < 60000)
+
+    def test_old_comma_distance(self):
+        """A distance from the text in front must not reach into the copy.
+
+        The pair conversion refuses a number that ends before it starts, so an
+        old distance never changes a result. It only reads far in front of the
+        copy. Here that is below a stack of 64 KB, where nothing is mapped.
+        Rows of one number leave the distance as it is, and the one in front
+        of 2.5 is the last that the kernel measures before the copy."""
+        docs = [b"[[1.5," + b" " * gap + b"2.5]," + b"[5]," * ones + b"[3.5,4.5],[6.5,7.5]]"
+                for gap in (70000, 90000, 120000) for ones in (40, 61, 90)]
+        requests = [self.probe.request(name, doc, size, 64, 64, 256, mode=mode, counts={1: 0, 2: 0, 3: 0}, small_stack=True)
+                    for doc in docs for name, size in (("stream", 16), ("portableStreamBytes", 17)) for mode in (0, 1)]
+        for at, (kernel, _, reason) in enumerate(self.probe.call(requests)):
+            self.assertFalse(reason, (len(docs[at // 4]), reason))
+            self.assertEqual(kernel[:2], ("returned", 1))
+
+    def test_just_below_four_gigabytes(self):
+        """Offsets have 32 bits, and so have those of the space behind the
+        text. Only the last bytes of these views are mapped. An offset that
+        wraps around points four gigabytes in front of the copy."""
+        rows = (b"[[1]]", b"[[1,2,3],[1]]", b"[[1],[2,3]]", b"[[1.5,2.5],[3.5,4.5]]", b"[[1.5,2.5,3.5],[4.5,5.5,6.5]]", b"[1,2,3]", b"[1.5, 2.5, 3.5]",
+                b"[" + b"[1.5,2.5]," * 60 + b"[1]]", b"[" + b"1," * 300 + b"1]")
+        calls = []
+        for whole in rows + tuple(s for s in SAMPLES if s[:1] in (b"[", b"{")):
+            # The view goes on behind the first bracket, in a new container.
+            new = [2, 1, 1] if whole[:1] == b"{" else [1, 1, 0]
+            for end in range(max(1, len(whole) - 60), len(whole) + 1):
+                want = int(events(whole[:end]) != "0")
+                for below in (1, 2, 3, 5, 9, 15, 16, 17, 5000):
+                    calls.append((whole[1:end], new, below, want))
+        requests = [self.probe.request("portableStreamBytes", text, [2 ** 32 - below - len(text), *new] + [0] * 13, 64, 64, 400,
+                                       mode=at % 3, salt=at * 0x9E3779B97F4A7C15 % (1 << 64), counts={1: 0, 2: 0, 3: 0}, below=below)
+                    for at, (text, new, below, _) in enumerate(calls)]
+        for (text, new, below, want), (kernel, _, reason) in zip(calls, self.probe.call(requests), strict=True):
+            self.assertFalse(reason, (text, new, below, reason))
+            self.assertEqual(kernel[:2], ("returned", want), (text, new, below))
+            if want:
+                self.assertEqual(words(kernel[3])[0], 2 ** 32 - below, (text, new, below))
 
     def test_values_of_numbers(self):
         """The copy may not change a bit of a number next to the end."""

@@ -1,8 +1,8 @@
 """Check each validation rule of json.stream on its own.
 
 Every test breaks one rule. The documents run through the Apple Silicon
-kernel and through the portable Vela body. The kernel leaves short documents
-and the last tokens to that body, so each fragment also appears deep inside a
+kernel and through the portable Vela body. The kernel reads short documents
+and the last tokens from a copy, so each fragment also appears deep inside a
 longer document, at changing offsets from a 64-byte block. differential.py
 supplies the two programs and the reference reader that confirms each verdict.
 
