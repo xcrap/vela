@@ -495,8 +495,10 @@ def main():
             time_all(out, work, scale, args.rounds if dry else ROUNDS, sections, args.group if dry else GROUP)
         return write_report(out, work, scale)
     except FileNotFoundError as error:
-        print(f"stopped: missing {error.filename}. For a complete Apple Silicon setup, use ./tools/measure-io.sh --check",
-              file=sys.stderr)
+        hint = ""
+        if args.action in ("check", "run") and error.filename in ("cargo", "rustc", "blood", "rg"):
+            hint = ". On Apple Silicon, ./tools/measure-io.sh --check prepares the dependencies"
+        print(f"stopped: missing {error.filename}{hint}", file=sys.stderr)
         return 3
     except Stop as reason:
         print(f"stopped: {reason}", file=sys.stderr)

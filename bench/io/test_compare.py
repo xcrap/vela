@@ -252,6 +252,15 @@ class Running(Base):
     def saved(self):
         return {(p.parent.name, p.stem): json.loads(p.read_text()) for p in self.results.glob("raw/pass-*/*.json")}
 
+    def test_missing_cargo_names_the_setup_command(self):
+        cases = self.out / "cases/tiny.py"
+        cases.write_text(CASES.replace("def build(ctx): pass", 'def build(ctx): ctx.run("cargo", env={"PATH": ""})'))
+        code, text = self.run_it("check", "--scale", "small", "--answers-only")
+        self.assertEqual(code, 3, text)
+        self.assertIn("missing cargo", text)
+        self.assertIn("./tools/measure-io.sh --check", text)
+        self.assertNotIn("Traceback", text)
+
     def test_answers_only_runs_every_case_without_publishing_times(self):
         code, text = self.run_it("check", "--scale", "small", "--answers-only")
         self.assertEqual(code, 0, text)

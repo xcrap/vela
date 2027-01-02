@@ -2,25 +2,35 @@
 
 These programs compare Vela with Rust, Blood and common tools on macOS. Every row runs the same work in each implementation, and every answer is checked.
 
-Run commands from the repository root with Python 3.12. They need Rust with the crates in `rivals/Cargo.lock` already downloaded, since builds are offline. A rival whose tool is missing may be left out of the row.
+## Automatic checks and measurements
+
+The [Standalone Vela workflow](../../.github/workflows/self-hosted.yml) checks the full inputs on Apple Silicon on pushes to `perf/io-*` that touch the workflow's paths, and on manual runs. Its **Full I/O answers on Apple Silicon** job runs `./tools/measure-io.sh --check`. The job checks each implementation and shows the number of cases that passed. It publishes no timings. For short messages it decodes each stream with Python zlib, checks each message boundary and rejects a larger output for any of the nine combinations of level and size. The input hash must match both archived passes.
+
+On a quiet physical Apple Silicon Mac with Homebrew and the Apple command line tools, run `./tools/measure-io.sh` in the foreground from a clean checkout. It keeps the machine awake, checks the hardware counters, measures all sections twice and audits the report in `.build/io-reports/<commit>/`. Run the same command after an interruption to continue. It leaves the published results alone.
+
+Both modes prepare the pinned HTTP package, Blood 0.0.24 compiler, source tree and tools, and fetch missing Rust crates from all nine lockfiles. They use Homebrew to install any missing Python 3.12, Rust, LLD, ripgrep and libdeflate. They keep inputs under `.build/io-compare/pinned/`, separate from earlier experiments.
+
+## Individual commands
+
+Run these from the repository root with Python 3.12 and the rivals already installed. Cargo builds are offline. Individual areas in `harness.py` may omit an unavailable tool. The complete comparison requires all its rivals.
 
 ```sh
 python3.12 -B bench/io/harness.py --check --scale small     # answers only, no clocks
 python3.12 -B bench/io/harness.py baseline --repeat 2 --json .build/io.json
 python3.12 -B bench/io/harness.py --audit .build/io.json    # recompute every verdict
 python3.12 -B bench/io/harness.py search --paired ../old    # two Vela builds
-python3.12 -B bench/io/compare.py run                       # every area, twice, with a report
+python3.12 -B bench/io/compare.py run --out .build/io-manual  # every area, twice, with a report
 python3.12 -B bench/io/fuzz.py                              # about a minute, plus builds
 python3.12 -B bench/io/hotspots.py bench/homepage/cli.vel sum FILE
 ```
 
-Everything they write goes under `.build`.
+These commands keep their output under `.build`.
 
 The harness rewrites its report after every case, so a run that stops early leaves a readable file. Only the last step marks it `complete`, and `--audit` rejects a report without that mark. A finished report that was already there moves to `NAME.previous`. `fuzz.py` does the same with `.build/io-fuzz/report.json`.
 
 ## The complete comparison
 
-`compare.py run` measures every area and writes `bench/results/v0.9-mac-io`. It needs a checkout without changes and a quiet machine, and about two hours. Start it with `caffeinate -i` so that the Mac stays awake, and not with `&` from zsh, which lowers its priority. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
+Without `--out`, `compare.py run` writes to the published directory `bench/results/v0.9-mac-io`. Always give `run`, `report` and `audit` the same output directory. It needs a checkout without changes and a quiet machine, and about two hours. Start it with `caffeinate -i` so that the Mac stays awake, and not with `&` from zsh, which lowers its priority. Everything is built first, so that no compiler runs while a clock does. Two complete passes follow, the second one backwards. You can stop it at any time. The same command continues with the next case and refuses to continue if the commit, a tool version or the list of cases has changed.
 
 A row whose two passes disagree is called undecided and stays that way. Do not repeat a pass until it agrees.
 

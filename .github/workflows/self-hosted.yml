@@ -255,6 +255,14 @@ jobs:
           done
           test -z "$failed" || { echo "failed:$failed"; exit 1; }
 
+      - name: Test process accounting, answer checks and report audits
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          python3 -B bench/io/test_harness.py
+          python3 -B bench/io/test_compare.py
+          python3 -B bench/io/test_compress_sizes.py
+          python3 -B bench/io/compare.py audit --out bench/results/v0.9-mac-io
+
   io-answers:
     name: Full I/O answers on Apple Silicon
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/perf/io-')
