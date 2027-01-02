@@ -93,13 +93,47 @@ We gave the same programs ten short documents, one mistake in each, and a valid 
 
 [malformed.json](malformed.json) holds every result. A program that refuses all ten can still miss other mistakes. The [stream results](../v0.9-mac-json-streams/README.md) show what the programs do with long malformed documents.
 
+## Balanced order and a UTF-8 check in every pass
+
+The order of the published runs was not balanced, and their times leave out Vela's UTF-8 check. So we ran the filter and the whitespace rows twice more, between 2027-01-02 08:44 and 2027-01-02 08:46 UTC, with the same programs and inputs. Every program now came first equally often and ran equally often right after each other one, in 24 turns for the filter and 28 for the whitespace. A second build of the Vela program also checked the UTF-8 of the whole document in every pass. We fixed the rules for this section before the runs. They do not replace the figures above.
+
+- **Order:** Every verdict is the same as in the published runs.
+- **UTF-8 check:** With the check in every pass, Vela still wins against every rival that decides a row. Compared with the same runs without it, these verdicts change: filter records against simdjson On-Demand (inconclusive, 1.01× / 1.01×, now loss, 1.06× / 1.05×).
+- **Cost of the check:** 4.9 / 4.9% for filter records, 8.4 / 8.1% for minify records, 0.6 / 2.2% for minify irregular and 3.8 / 4.3% for minify citm_catalog, in run one and run two.
+
+| Work | Program | Published | Balanced order | With the UTF-8 check |
+| --- | ---: | ---: | ---: | ---: |
+| filter records | Rust, raw | win, 69% less | win, 69% less | win, 68% less |
+| filter records | Rust, typed | win, 70% less | win, 70% less | win, 68 to 69% less |
+| filter records | Blood, raw | win, 60% less | win, 60% less | win, 58 to 59% less |
+| filter records | Blood, typed | win, 77% less | win, 77% less | win, 76% less |
+| filter records | simdjson DOM | win, 38% less | win, 38% less | win, 35% less |
+| filter records | simdjson On-Demand | inconclusive, 1.01× / 1.01× | inconclusive, 1.01× / 1.01× | loss, 1.06× / 1.05× |
+| minify records | Rust | win, 79% less | win, 79% less | win, 78% less |
+| minify records | Blood document | win, 69% less | win, 69% less | win, 66% less |
+| minify records | Blood Pull | win, 77% less | win, 77% less | win, 75% less |
+| minify records | simdjson | win, 46 to 47% less | win, 46 to 47% less | win, 42% less |
+| minify records | `simdjson::minify` | loss, 3.63× / 3.65× | loss, 3.64× / 3.65× | loss, 3.94× / 3.95× |
+| minify irregular | Rust | win, 71% less | win, 71% less | win, 70% less |
+| minify irregular | Blood document | win, 67% less | win, 67% less | win, 67% less |
+| minify irregular | Blood Pull | win, 65 to 66% less | win, 65 to 66% less | win, 65% less |
+| minify irregular | simdjson | win, 39% less | win, 39 to 40% less | win, 38% less |
+| minify irregular | `simdjson::minify` | loss, 7.42× / 7.42× | loss, 7.45× / 7.36× | loss, 7.49× / 7.52× |
+| minify citm_catalog | Rust | win, 67 to 68% less | win, 67 to 68% less | win, 66% less |
+| minify citm_catalog | Blood document | win, 34% less | win, 34% less | win, 31 to 32% less |
+| minify citm_catalog | Blood Pull | win, 59 to 60% less | win, 59 to 60% less | win, 58% less |
+| minify citm_catalog | simdjson | win, 27% less | win, 27% less | win, 24% less |
+| minify citm_catalog | `simdjson::minify` | loss, 2.77× / 2.76× | loss, 2.76× / 2.76× | loss, 2.87× / 2.88× |
+
+The programs ran one after the other without a pause. We recomputed the clock speed from the cycles and the CPU time of every sample. Its median was 4.04 GHz for every program, and the slowest single sample ran at 3.65 GHz. fseventsd, a macOS service, used 99% of one core in run one and 102% in run two. The one-minute load average ranged from 2.5 to 3.1. [balanced-one.json](balanced-one.json) and [balanced-two.json](balanced-two.json) hold every sample, and [balanced-conditions.txt](balanced-conditions.txt) the readings around both runs.
+
 ## Limits
 
 - fseventsd, a macOS service, kept one of the 14 cores busy the whole time. It used 4:00.6 minutes of processor time in run one and 4:00.5 in run two. The runs took 4:00 and 3:59 minutes. That was the same for all programs, but we do not know what it costs them. Our other projects on this Mac paused for both runs. [conditions.txt](conditions.txt) holds these readings. The runs took place between 2027-01-02 05:09 and 2027-01-02 05:14 UTC. The one-minute load average ranged from 2.5 to 3.3 in that time. The reports hold the start and the load of every sample.
-- Filtering and removing whitespace: Vela and Rust check the UTF-8 of a file once, when they read it, so their check is not part of these times. simdjson and Blood check it in every pass, except Blood's document reader and `simdjson::minify`, which never do. We did not measure what a check in every pass would cost Vela here. The [stream results](../v0.9-mac-json-streams/README.md#utf-8-checks) show it for other work.
+- Filtering and removing whitespace: Vela and Rust check the UTF-8 of a file once, when they read it, so their check is not part of these times. simdjson and Blood check it in every pass, except Blood's document reader and `simdjson::minify`, which never do. [Two later runs](#balanced-order-and-a-utf-8-check-in-every-pass) show what a check in every pass costs.
 - The two runs followed each other directly on the same Mac, so they show repeatability only.
 - The programs ran one after the other without a pause. We recomputed the clock speed from the cycles and the CPU time of every sample. Its median was 4.04 GHz for every program, and the slowest single sample ran at 3.77 GHz.
-- The order of the programs was not balanced. In the rows that remove whitespace, only Rust, Blood Pull and `simdjson::minify` ever came first. In the filter row, a program came first 2 to 4 times, and in the quote rows 4 times. Every program followed only two others. In the median, the CPU time in each place of a turn was within 0.1% of the program's own median.
+- The order of the programs was not balanced. In the rows that remove whitespace, only Rust, Blood Pull and `simdjson::minify` ever came first. In the filter row, a program came first 2 to 4 times, and in the quote rows 4 times. Every program followed only two others. In the median, the CPU time in each place of a turn was within 0.1% of the program's own median. [Two later runs](#balanced-order-and-a-utf-8-check-in-every-pass) repeat the filter and the whitespace rows in a balanced order.
 - The rivals use the build settings that were fastest on the stream documents. We did not search for better ones on this work. The search for the rival builds ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided builds were not tried.
 - The [harness guide](../../homepage/json/README.md) describes the inputs, the work of each program and how to repeat the runs.
 
