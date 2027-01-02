@@ -231,6 +231,8 @@ def describe(out, drivers, rounds, rows):
         info["tools"]["assembler"] = version("/usr/bin/as", "--version")
         info["tools"]["rust_llvm"] = version("sh", "-c", "rustc -vV | grep LLVM")
         info["source_sha256"][vela_program()] = digest(HERE / vela_program())
+        # A change in these decides what rerun.py measures and what its page says.
+        info["source_sha256"].update({"hash.s": digest(ROOT / "packages/vela-json/src/arm64/hash.s"), "cli.vel": digest(HERE.parent / "cli.vel")})
     info["inputs_sha256"].update({name: digest(out / name) for name in rows})
     return info
 

@@ -11,6 +11,7 @@ as in short.py. The text lives in third.md.
 import argparse
 import json
 from pathlib import Path
+import sys
 
 # report puts bench/ on the path, where latin is.
 import report
@@ -31,9 +32,16 @@ PREVIOUS = {"small": "v0.9-mac-json-short", "values": "v0.9-mac-json-short", "fi
 TURNS = {"small": 30, "values": 30, "filter": 30, "transforms": 24, "public": 24, "numbers": 24}
 # Expected seconds of one run, from the first two sets.
 EXPECTED = {"small": 36, "values": 20, "filter": 24, "transforms": 95, "public": 15, "numbers": 13}
+# The set that the stream programs are shown beside.
+THEN = "second runs"
 TITLES = {**short.TITLES, "filter": "Record filter", "transforms": "Transforms"}
 CONTROL = pages.CONTROL
 RIVAL_TRANSFORMS = {n: title for mode in TRANSFORMS.values() for n, title in mode.items()}
+
+
+def groups():
+    """Return the groups that rerun.py builds and measures, in order."""
+    return list(TURNS)
 
 
 def load(folder, kinds=TURNS):
@@ -64,7 +72,7 @@ def planned(kind, r):
     return parts
 
 
-def same(before, now):
+def same(before, now, then=THEN):
     """Refuse a comparison that changes more than Vela."""
     if len({r["revision"] for reports in now.values() for r in reports}) != 1:
         raise ValueError("the new runs need one revision")
@@ -82,7 +90,7 @@ def same(before, now):
             if any(r["binaries_sha256"][n] == old["binaries_sha256"][n] for n in ("vela", "vela-small") if n in r["binaries_sha256"]):
                 raise ValueError("these are not the programs of a newer Vela")
             if kind == "values" and r["binaries_sha256"][BEFORE] != small["vela-small"]:
-                raise ValueError("the single values need the small program of the second runs")
+                raise ValueError(f"the single values need the small program of the {then}")
     last = max(t for reports in before.values() for r in reports for row in r["rows"].values() for t in row["started"])
     if last >= min(t for reports in now.values() for r in reports for row in r["rows"].values() for t in row["started"]):
         raise ValueError("the new runs come after the published ones")
@@ -149,12 +157,12 @@ def transforms(now, old, old_control, groups, lines):
         listed(f"{short.shift(found)} for {case}" for case, found in cost.items()) + "."
 
 
-def fill(before, control, now, text, broken, malformed, search, folder):
-    """Return the value of every placeholder."""
+def fill(before, control, now, text, broken, malformed, search, folder, plan=sys.modules[__name__]):
+    """Return the value of every placeholder. plan is the module of a set, with its turns and the published runs beside it."""
     full = {kind: reports for kind, reports in now.items() if len(reports) == 2}
     if "small" not in full:
         raise ValueError("the page needs both runs of the small documents")
-    same(before, now)
+    same(before, now, plan.THEN)
     one = now["small"][0]
     parts = [[planned(kind, r) for r in reports] for kind, reports in now.items()]
     every = [(n, run[n]) for runs in parts for n in runs[0] for run in runs]
@@ -164,14 +172,14 @@ def fill(before, control, now, text, broken, malformed, search, folder):
     judge, used = report.judging(search, one)
     values = {**report.conditions([r for _, r in whole], [n for n, _ in whole]), **report.machine(one), "folder": folder,
               "clock": report.clock([r for _, r in every]), "background": short.background(text, now), "drift": short.drift(before, now),
-              "missing": "".join([f"We did not run these groups again: {listed(gone)}. " if (gone := [TITLES[k].lower() for k in TURNS if k not in now]) else "",
+              "missing": "".join([f"We did not run these groups again: {listed(gone)}. " if (gone := [TITLES[k].lower() for k in plan.TURNS if k not in now]) else "",
                                   f"These have only one run, which is not enough for a verdict: {listed(half)}. "
                                   if (half := [TITLES[k].lower() for k in now if k not in full]) else ""]),
               "second_revision": before["small"][0]["revision"][:7], "first_revision": before["filter"][0]["revision"][:7]}
     lines, groups = [], []
-    for kind in TURNS:
+    for kind in plan.TURNS:
         if kind not in full:
-            values[kind] = f"This group has no two new runs. The [published ones](../{PREVIOUS[kind]}/README.md) stay the latest."
+            values[kind] = f"This group has no two new runs. The [published ones](../{plan.PREVIOUS[kind]}/README.md) stay the latest."
         elif kind == "transforms":
             values[kind] = transforms(full[kind], before[kind], control, groups, lines)
         else:
@@ -183,12 +191,12 @@ def fill(before, control, now, text, broken, malformed, search, folder):
             else:
                 title, rivals, ours = short.titles(kind, reports[0]), RIVALS, OURS.get(kind, "vela")
                 judged, earlier = (judge(rs, ours, list(RIVALS)) for rs in (reports, old))
-                values[kind] = short.compared(kind, reports, old, judged, earlier, title, "second runs")
+                values[kind] = short.compared(kind, reports, old, judged, earlier, title, plan.THEN)
             lines.append(short.summary(TITLES[kind], judged, earlier, title, rivals, "published runs"))
             groups.append((TITLES[kind], judged, earlier, title, rivals))
     if "values" in full:
-        values["values"] += "\n\nIn the same turns, the small program of the second runs took:\n\n" + grid(
-            ["Value, CPU ns", "Vela of the second runs", "Vela now", "Vela against itself"],
+        values["values"] += f"\n\nIn the same turns, the small program of the {plan.THEN} took:\n\n" + grid(
+            ["Value, CPU ns", f"Vela of the {plan.THEN}", "Vela now", "Vela against itself"],
             [[short.VALUES[file], *(pair([n * 1e6 for n in found]) for found in (old, new)), short.shift([b / a for a, b in zip(old, new)])]
              for file in full["values"][0]["rows"] for old, new in [[medians(full["values"], file, n, "cpu_ns") for n in (BEFORE, "vela-small")]]])
     if "filter" in full:
@@ -212,15 +220,19 @@ def fill(before, control, now, text, broken, malformed, search, folder):
     return values
 
 
+def published(beside, previous):
+    """Return {kind: both published reports} from the folders beside the new one."""
+    return {kind: load(beside / folder, [kind])[kind] for kind, folder in previous.items()}
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", type=Path)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
     beside = args.folder.resolve().parent
-    published = {kind: load(beside / folder, [kind])[kind] for kind, folder in PREVIOUS.items()}
     control = [pages.adapt(json.loads((beside / PREVIOUS["transforms"] / f"balanced-{run}.json").read_text())) for run in ("one", "two")]
-    found = fill(published, control, load(args.folder), (args.folder / "conditions.txt").read_text(),
+    found = fill(published(beside, PREVIOUS), control, load(args.folder), (args.folder / "conditions.txt").read_text(),
                  *(json.loads((args.folder / f"{n}.json").read_text()) for n in ("broken", "malformed")),
                  json.loads((beside / short.FIRST / "variants.json").read_text()), f"bench/results/{args.folder.resolve().name}")
     report.finish(args.folder, report.render(found, "third.md"), args.check)

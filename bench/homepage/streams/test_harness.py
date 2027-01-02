@@ -20,6 +20,7 @@ import build
 import controls
 import corpora
 import filters
+import fourth
 import malformed
 import pages
 import report as results
@@ -1126,8 +1127,9 @@ class Short(unittest.TestCase):
                 self.page(first, now, "\n".join(wrong), *rest)
 
 
-class Third(unittest.TestCase):
-    """The third official runs, beside the published files of the first two."""
+class Invented:
+    """Invented runs beside the published files. plan is the module of a set."""
+    plan = third
 
     def invented(self, kind, old, hour, factors):
         """A report with the medians of a published one, times a factor for each program."""
@@ -1136,7 +1138,7 @@ class Third(unittest.TestCase):
             programs = list(row["counters"])
             if kind == "transforms" and not file.startswith("quote"):
                 programs.append(third.CONTROL)
-            turns = len(third.latin.complete(programs, 24)) if kind == "transforms" else third.TURNS[kind]
+            turns = len(third.latin.complete(programs, 24)) if kind == "transforms" else self.plan.TURNS[kind]
             cost = {n: row["median"]["vela" if n == third.CONTROL else n]["cpu_ns"] * factors.get(n, 1) for n in programs}
             samples = {n: {"cpu_ns": [c * (1 + k / 1e5) for k in range(turns)], "cycles": [4 * c * (1 + k / 1e5) for k in range(turns)]} for n, c in cost.items()}
             rows[file] = {**row, "counters": samples, "started": [f"2027-01-03T{hour:02}:00:{k:02}Z" for k in range(turns)], "load_1m": [3.0] * turns,
@@ -1144,30 +1146,35 @@ class Third(unittest.TestCase):
             if kind == "transforms":
                 rows[file]["order"] = third.latin.complete(programs, 24)
         hashes = {n: "new" if n.startswith("vela") else d for n, d in old["binaries_sha256"].items()}
-        data = {**old, "rows": rows, "rounds": third.TURNS[kind], "revision": "c" * 40, "priority": {"nice": 0}, "binaries_sha256": hashes}
+        data = {**old, "rows": rows, "rounds": self.plan.TURNS[kind], "revision": "c" * 40, "priority": {"nice": 0}, "binaries_sha256": hashes}
         if kind == "transforms":
             hashes[third.CONTROL] = "new"
             data["commands"] = {**old["commands"], third.CONTROL: None}
         else:
-            data["order"] = run.schedule(list(old["commands"]), third.TURNS[kind])
+            data["order"] = run.schedule(list(old["commands"]), self.plan.TURNS[kind])
         return data
 
-    def sets(self, kinds=tuple(third.TURNS), **factors):
+    def sets(self, kinds=None, **factors):
+        kinds = kinds or self.plan.TURNS
         here = build.ROOT / "bench/results"
-        before = {kind: third.load(here / folder, [kind])[kind] for kind, folder in third.PREVIOUS.items()}
-        now = {kind: [self.invented(kind, before[kind][0], 2 * n + k, factors.get(kind, {})) for k in (0, 1)] for n, kind in enumerate(third.TURNS) if kind in kinds}
+        before = {kind: third.load(here / folder, [kind])[kind] for kind, folder in self.plan.PREVIOUS.items()}
+        now = {kind: [self.invented(kind, before[kind][0], 2 * n + k, factors.get(kind, {})) for k in (0, 1)] for n, kind in enumerate(self.plan.TURNS) if kind in kinds}
         for r in now.get("values", ()):
             r["binaries_sha256"][third.BEFORE] = before["small"][0]["binaries_sha256"]["vela-small"]
         for r in now.get("filter", ()):
             r["builds"] = {**r["builds"], "vela": {"binary_sha256": "new"}}
-        text = "".join(f"{when} {kind}-{word} 2027-01-03T{2 * n + k:02}:{at}Z fseventsd {2 * n + k}:{part}.00 load 2 3 3\n" for n, kind in enumerate(third.TURNS)
+        text = "".join(f"{when} {kind}-{word} 2027-01-03T{2 * n + k:02}:{at}Z fseventsd {2 * n + k}:{part}.00 load 2 3 3\n" for n, kind in enumerate(self.plan.TURNS)
                        if kind in kinds for k, word in enumerate(("one", "two")) for when, at, part in (("before", "00:00", "00"), ("after", "00:50", "50")))
-        control, (broken_, wrong) = ([pages.adapt(json.loads((here / third.PREVIOUS["transforms"] / f"balanced-{n}.json").read_text())) for n in ("one", "two")],
+        control, (broken_, wrong) = ([pages.adapt(json.loads((here / "v0.9-mac-json-transforms" / f"balanced-{n}.json").read_text())) for n in ("one", "two")],
                                      (json.loads((here / name).read_text()) for name in ("v0.9-mac-json-short/broken.json", "v0.9-mac-json-transforms/malformed.json")))
         broken_["binaries_sha256"]["stream"]["vela-small"] = "new"
         for programs in wrong["programs"].values():
             programs["vela"]["sha256"] = "new"
         return before, control, now, text, broken_, wrong, json.loads((here / short.FIRST / "variants.json").read_text()), "folder"
+
+
+class Third(Invented, unittest.TestCase):
+    """The third official runs, beside the published files of the first two."""
 
     def page(self, *args):
         return results.render(third.fill(*args), "third.md")
@@ -1261,6 +1268,106 @@ class Third(unittest.TestCase):
             (Path(d) / "new").mkdir()
             (Path(d) / "new/small-one.json").write_text("{}")
             self.assertIn("**[Later runs](../new/README.md)", results.newer(Path(d) / "old", "new", "x", "y"))
+
+
+class Fourth(Invented, unittest.TestCase):
+    """The fourth official runs, beside the published files of the third."""
+    plan = fourth
+    ALL = tuple(fourth.TURNS)
+
+    def sets(self, kinds=ALL, code="new", program="new", **factors):
+        before, _, now, text, broken_, _, search, folder = super().sets(kinds, **factors)
+        for reports in now.values():
+            for r in reports:
+                r["source_sha256"] = {**r["source_sha256"], "hash.s": code, "cli.vel": program}
+        for r in now.get("filter", ()):
+            r["builds"]["vela"]["source_sha256"] = program
+            for file, row in r["rows"].items():
+                for n, peak in {"vela": 4e7, **{n: before["filter"][0]["rows"][file]["median"][n]["peak_rss"] for n in pages.FILTERS}}.items():
+                    row["median"][n]["peak_rss"] = peak
+        return [before, now, text, broken_, search, folder, broken_["binaries_sha256"]["minify"]["vela"]]
+
+    def page(self, *args):
+        return results.render(fourth.fill(*args), "fourth.md")
+
+    def old_program(self):
+        return self.sets()[0]["filter"][0]["builds"]["vela"]["source_sha256"]
+
+    def test_page(self):
+        page = self.page(*self.sets())
+        self.assertNotIn("{{", page)
+        self.assertNotIn("second runs took", page)
+        # The same medians give the verdicts of the third runs.
+        self.assertIn("- **Small documents:** Vela loses 16 and wins 11 of 27 comparisons. In the published runs, it lost 16 and won 11 of 27.\n  - Loses to Blood: `[]` (4.28× / 4.28×)", page)
+        self.assertIn("- **Single values:** Vela loses 12 of 12 comparisons. In the published runs, it lost 12 of 12.", page)
+        self.assertIn("In the same turns, the small program of the third runs took:", page)
+        self.assertIn("| Document | vs Blood, third runs | vs Blood, now |", page)
+        for text in ("The hash of up to seven strings has a loop of its own.", "hash code from before this change.", "is not the one of the published runs.**", "above 79,691,756 bytes",
+                     "[Its section](#record-filter)", "`small`, `values`, `filter` and `numbers` each have"):
+            self.assertIn(text, page)
+        self.assertNotIn("**Transforms:** Vela", page)
+        self.assertIn("Their Vela program is byte for byte that of the third runs.", page)
+        self.assertIn("because it shares code with the others", self.page(*self.sets()[:-1], "older"))
+        self.assertRegex(page, r"\| `array` \| 15\.1 \| 30\.6 / 30\.6 \| 40\.0 / 40\.0 \| 17\.2 / 17\.2 \| 18\.6 / 18\.6 \|")
+        self.assertNotIn("malformed.json", page)
+
+    def test_losses(self):
+        page = self.page(*self.sets(filter={"vela": 3}, small={"vela-small": 2}))
+        self.assertRegex(page, r"- \*\*Record filter:\*\* Vela loses \d+ .*In the published runs, it had no clear lead in 2 and won 26 of 28\.\n  - Loses to Rust: `array`")
+        self.assertRegex(page, r"- \*\*Worse:\*\*\n  - Small documents against Blood: 8 decimals \(from win to loss\)")
+
+    def test_published_filter(self):
+        """Without a new Vela program, the filter takes no part and the page says why."""
+        kinds, old = [kind for kind in self.ALL if kind != "filter"], self.old_program()
+        page = self.page(*self.sets(kinds, program=old))
+        self.assertNotIn("{{", page)
+        self.assertIn("We did not run these groups again: record filter.", page)
+        self.assertIn("A new version of the Vela program was not ready before these runs", page)
+        self.assertNotIn("We changed the Vela program itself", page)
+        self.assertIn("`small`, `values` and `numbers` each have", page)
+        # A group that ran out of time is another case.
+        self.assertIn("is not the one of the published runs.**", self.page(*self.sets(kinds)))
+        with self.assertRaisesRegex(ValueError, "needs its new Vela program"):
+            self.page(*self.sets(program=old))
+        for source, count in ((old, 4), ("new", 5)):
+            with mock.patch.object(build, "digest", lambda _: source):
+                self.assertEqual(len(fourth.groups()), count)
+                self.assertEqual("filter" in fourth.groups(), count == 5)
+
+    def test_published_hash(self):
+        page = self.page(*self.sets(code=fourth.HASH))
+        self.assertNotIn("Few strings", page)
+        self.assertIn("This code has not changed since.", page)
+        args = self.sets()
+        args[1]["small"][0]["source_sha256"]["hash.s"] = "other"
+        with self.assertRaisesRegex(ValueError, "same sources"):
+            self.page(*args)
+
+    def test_two_speeds(self):
+        """The published samples show the two speeds that the third page names, and even samples show none."""
+        args = self.sets()
+        page = self.page(*args)
+        self.assertIn("| `0.1` | Vela | 10 / 11, +31% cycles | 0 / 0 |", page)
+        self.assertIn("| `48213` | Vela | 8 / 11, +20% cycles | 0 / 0 |", page)
+        self.assertIn("| `[0.1]` | Vela | 7 / 5, +27% cycles | 0 / 0 |", page)
+        self.assertRegex(page, r"\| `\[6\.02214076e23\]` \| Rust \| 7 / 3, ")
+        for turn, much in ((0, 1.3), (9, 1.3), (20, 1.3), (25, 1.11)):
+            args[1]["values"][1]["rows"]["value-true.json"]["counters"][third.BEFORE]["cycles"][turn] *= much
+        self.assertIn("| `true` | Vela of the third runs, in the same turns |  | 0 / 3, +30% cycles |", self.page(*args))
+        even = [{"rows": {"small-empty.json": {"bytes": 2, "counters": {n: {"cycles": [1.0] * 30} for n in ("vela-small", *results.RIVALS)}}}}] * 2
+        self.assertEqual(fourth.speeds({"small": even}, {"small": even}), "No program ran at two speeds, in either set.")
+
+    def test_rules(self):
+        """Only the groups differ from the third runs."""
+        self.assertEqual(fourth.TURNS, {kind: turns for kind, turns in third.TURNS.items() if kind != "transforms"})
+        self.assertEqual(list(fourth.EXPECTED), list(fourth.TURNS))
+        text = " ".join((Path(fourth.__file__).parent / "fourth.md").read_text().split())
+        self.assertIn("ahead in 24 of 30 turns, or in 20 of 24", text)
+        compare = verdict.native().compare
+        for kind, pairs in (("small", 27), ("values", 12), ("filter", 28), ("public", 9), ("numbers", 12)):
+            turns = fourth.TURNS[kind]
+            least = next(k for k in range(turns // 2, turns + 1) if compare([1] * k + [3] * (turns - k), [2] * turns, 0.05 / pairs)["sign_test_p"] <= 0.05 / pairs)
+            self.assertEqual(least, {30: 24, 24: 20}[turns])
 
 
 class Rerun(unittest.TestCase):
@@ -1358,6 +1465,54 @@ class Rerun(unittest.TestCase):
             self.assertEqual(len(commands), 8)
         self.assertLess(2 * sum(third.EXPECTED.values()), 7 * 60)
         self.assertEqual(list(third.EXPECTED), list(third.TURNS))
+
+    def test_fourth(self):
+        """The plan decides the groups, and its page needs no short malformed documents."""
+        for kinds in (list(fourth.TURNS), ["small", "values", "public", "numbers"]):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(rerun, "plan", fourth), mock.patch.object(fourth, "groups", lambda: kinds):
+                out, commands = Path(d), []
+                (out / "rerun.json").write_text('{"revision": "r", "plan": "fourth", "binaries_sha256": {}}')
+                (out / "broken.json").write_text("{}")
+                self.assertIn("all done", self.measure(out / "folder", out, commands, minutes=7))
+                self.assertEqual(commands, [f"measured-{kind}-{n}.json" for kind in kinds for n in ("one", "two")])
+                self.assertFalse((out / "folder/malformed.json").exists())
+        self.assertLess(2 * sum(fourth.EXPECTED.values()), 4 * 60)
+
+    def test_hash_code_of_the_controls(self):
+        """A changed hash.s only matters to a plan that measures the rivals with it."""
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "kernel.c").write_text("published")
+            small_ = json.loads((build.ROOT / "bench/results/v0.9-mac-json-third/small-one.json").read_text())["binaries_sha256"]["vela-small"]
+            hashes = {out / third.BEFORE: small_, out / "rival": "r"}
+            with mock.patch.multiple(rerun, plan=fourth, published=lambda: {("stream", "rival"): "r"}, programs=lambda _: {("stream", "rival"): out / "rival"}), \
+                    mock.patch.object(build, "digest", hashes.get), mock.patch.object(controls, "assembly", lambda: "changed"):
+                with mock.patch.object(fourth, "groups", lambda: list(fourth.TURNS)):
+                    self.assertEqual(rerun.rivals(out), 1)
+                with mock.patch.object(fourth, "groups", lambda: [*fourth.TURNS, "controls"]):
+                    with self.assertRaisesRegex(SystemExit, "hash.s has changed"):
+                        rerun.rivals(out)
+                    (out / "kernel.c").write_text("changed")
+                    self.assertEqual(rerun.rivals(out), 1)
+                # A changed rival is refused in any case.
+                hashes[out / "rival"] = "x"
+                with mock.patch.object(fourth, "groups", lambda: list(fourth.TURNS)), self.assertRaisesRegex(SystemExit, "not the program of the first official runs"):
+                    rerun.rivals(out)
+
+    def test_plan_of_a_build(self):
+        """A directory belongs to one plan. Those of the third runs did not name it."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(rerun, revision=lambda: "r" * 40, steps=lambda *_: {}, hashes=lambda _: {}, rivals=lambda _: 31):
+            out = Path(d)
+            for state, plan, fits in (({"revision": "r" * 40, "done": []}, third, True), ({"revision": "r" * 40, "done": []}, fourth, False),
+                                      ({"revision": "r" * 40, "plan": "fourth", "done": []}, fourth, True), ({"revision": "s" * 40, "plan": "fourth", "done": []}, fourth, False)):
+                (out / "rerun.json").write_text(json.dumps(state))
+                with mock.patch.object(rerun, "plan", plan), contextlib.redirect_stdout(io.StringIO()) as said:
+                    if fits:
+                        rerun.prepare(out, out, out)
+                        self.assertIn("groups: small, values, ", said.getvalue())
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "Use a fresh directory for rrrrrrrr and the fourth runs"):
+                            rerun.prepare(out, out, out)
 
     def test_commands(self):
         for kind, turns in third.TURNS.items():
