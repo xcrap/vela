@@ -118,6 +118,13 @@ The CPU result is the definition. The device must produce the same bits or its r
 - `f32` addition, multiplication, division and `sqrt` round like the CPU. Multiplication and addition are never fused into one rounding.
 - Apple GPUs replace subnormal numbers with zero and do not keep the bits of a NaN. A loop that meets either one is repeated on the CPU. A simulation whose values fade towards zero can pay for both. The [particles guide](../examples/gpu/particles/README.md#speeds-that-fade-away) shows how to avoid that. Without `VELA_GPU`, such a loop is also offered less often. Each discarded result in a row doubles the number of calls that go straight to the CPU, and one success ends the pause.
 
+Programs built with `--with-gpu` from the versions of 1 January 2027 and early 2 January 2027 can break this promise and should be built again. Apple's shader compiler gets two kinds of integer divisions wrong, and those versions did not work around it:
+
+- A known number just below 2^32 divided by an unknown one, such as `u32(4294967295) / d[i]`, could give a wrong quotient or remainder.
+- A division whose divisor is itself the result of a division, such as `a[i] / (a[i] / b[i])`, could continue with a wrong number where the program has to stop because `b[i]` is zero.
+
+Builds without the flag were never affected.
+
 ## Controls and evidence
 
 These variables have an effect only in programs built with the flag.
