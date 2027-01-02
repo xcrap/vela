@@ -3,12 +3,14 @@
 take the timing lock."""
 import contextlib
 import io
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
 import thresholds
+from thresholds import metal
 
 
 class Turn(contextlib.nullcontext):
@@ -21,7 +23,7 @@ class Invented:
 
     def __init__(self, cpu, fixed, each, limit=None, group=lambda most: 1):
         self.cpu, self.fixed, self.each, self.group = cpu, fixed, each, group
-        self.calls, self.limit = [], limit
+        self.calls, self.limit, self.known = [], limit, False
 
     def __call__(self, program, kind, size, steps, reps, rest, **settings):
         if self.limit is not None and len(self.calls) >= self.limit:
@@ -31,7 +33,8 @@ class Invented:
         time = work * self.cpu
         if settings["VELA_GPU"] == "force":
             time = (self.fixed + work * self.each) * self.group(int(settings.get("VELA_GPU_GROUP", 256)))
-        ready = 5e6 if [call[:2] for call in self.calls].count((program.name, kind)) > 2 else 90e6
+        ready = 5e6 if self.known else 90e6
+        self.known = self.known or settings["VELA_GPU"] == "force"
         return {"setup": time + ready, "samples": [time] * (reps + 1), "result": f"{kind} {size}", "work": work,
                 "gpu": [time] * reps, "clock": [{"mhz": 338}] * reps}
 
@@ -41,13 +44,11 @@ class Flow(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        salted = mock.patch.object(thresholds.workers, "salted", lambda source, target, pattern: Path(target).touch())
-        salted.start()
-        self.addCleanup(salted.stop)
 
     def results(self, launch, *names):
         said = io.StringIO()
-        with contextlib.redirect_stdout(said):
+        forget = mock.patch.object(thresholds, "forget_shaders", lambda: setattr(launch, "known", False))
+        with forget, contextlib.redirect_stdout(said):
             parts = thresholds.parts(thresholds.Runs(self.folder, launch, Turn()), 12)
             for name in names or parts:
                 parts[name]()
@@ -74,7 +75,7 @@ class Flow(unittest.TestCase):
     def test_waiting(self):
         # It costs the most where the CPU is fast and the device no faster. If
         # the CPU is very slow, it always pays.
-        for cpu, device, wanted in ((0.02, 0.02, "becomes 0.0625 from 20 ms"), (0.2, 0.2, "stays"), (10, 0, "becomes 1 from 20 ms")):
+        for cpu, device, wanted in ((0.02, 0.02, "becomes 0.0625 from 20 ms"), (0.25, 0.1, "stays"), (10, 0, "becomes 1 from 20 ms")):
             with self.subTest(wanted):
                 self.setUp()
                 self.assertEqual(self.results(Invented(cpu, 0, device), "wait"), [f"wait: 0.25 from 20 ms {wanted}"])
@@ -104,6 +105,24 @@ class Flow(unittest.TestCase):
         # A pair of setups starts again from its beginning, nothing else does.
         self.assertLessEqual(len(first.calls) + len(second.calls), len(whole.calls) + 2)
         self.assertEqual(self.results(Invented(0, 0, 0, limit=0)), expected)
+
+
+class Shaders(unittest.TestCase):
+    def test_only_the_shaders_of_this_process_are_forgotten(self):
+        with tempfile.TemporaryDirectory() as name:
+            every = Path(name)
+            mine, other = f"{os.environ[metal.CACHE]}/com.apple.metal/1/a.data", "com.apple.metal/1/a.data"
+            library = f"{os.environ[metal.CACHE]}/com.apple.metalfe/1/a.data"
+            with mock.patch.object(metal, "caches", lambda: every):
+                thresholds.forget_shaders()  # nothing to forget
+                for file in (mine, other, library):
+                    (every / file).parent.mkdir(parents=True)
+                    (every / file).touch()
+                thresholds.forget_shaders()
+            self.assertEqual([(every / file).exists() for file in (mine, other, library)], [False, True, True])
+
+    def test_the_folder_belongs_to_this_process(self):
+        self.assertEqual(thresholds.shaders().parent.name, f"local.vela.tests.{os.getpid()}")
 
 
 class Launch(unittest.TestCase):

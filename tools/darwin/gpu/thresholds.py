@@ -37,6 +37,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -234,6 +235,19 @@ def least_work(runs, part, kinds, steps, total, times, rounds, low, high, up):
             for loop, (cpu, device) in found.items()}
 
 
+def shaders():
+    """The folder of the compiled shaders that only this process and its
+    programs use, see metal.py."""
+    return metal.caches() / os.environ[metal.CACHE] / "com.apple.metal"
+
+
+def forget_shaders():
+    """Make all shaders new again. The folder com.apple.metalfe beside them
+    stays. It holds the standard library of Metal, which every user has."""
+    if shaders().exists():
+        shutil.rmtree(shaders())
+
+
 def setups(runs, rounds):
     """How long each round waited for a shader that nobody compiled before,
     and for one that the system remembers."""
@@ -241,19 +255,11 @@ def setups(runs, rounds):
     for number in range(rounds):
         keys = {state: ("setup", number, state) for state in found}
         if not all(key in runs.done for key in keys.values()):
-            # Copying and signing is no measurement.
-            runs.turn.close()
-            fresh = runs.folder / "fresh"
-            # The system remembers the signature of a file it has run.
-            fresh.unlink(missing_ok=True)
-            workers.salted(runs.program, fresh, workers.KERNELS["vela-gpu"])
             with runs.turn:
-                # The system inspects a new program before its first start.
-                runs.launch(fresh, "mix", 64, 1, 1, 0, VELA_GPU="off")
+                forget_shaders()
                 facts = {"started": round(time.time(), 1), "load": os.getloadavg()[0]}
                 # Without a filled cache, "known" would be new as well.
-                pair = [runs.launch(fresh, "mix", 100000, 1, 1, 0, VELA_GPU="force") for _ in found]
-            fresh.unlink()
+                pair = [runs.launch(runs.program, "mix", 100000, 1, 1, 0, VELA_GPU="force") for _ in found]
             runs.store(*({"key": key, **facts, **run} for key, run in zip(keys.values(), pair)))
         for state, key in keys.items():
             run = runs.done[key]
@@ -368,9 +374,8 @@ def own_shaders(runs, kind):
     """Run a loop on the device and see that its shaders went to our cache."""
     with runs.turn:
         runs.launch(runs.program, kind, 64, 1, 1, 0, VELA_GPU="force")
-    folder = metal.caches() / os.environ[metal.CACHE]
-    if not [*folder.glob("com.apple.metal/*/*.data")]:
-        raise Stopped(f"{folder} has no shaders, so they went to the cache of all other programs")
+    if not [*shaders().glob("*/*.data")]:
+        raise Stopped(f"{shaders()} is empty, so the shaders went to the cache of all other programs")
 
 
 def prepare(folder, text=HERE / "thresholds.vel"):
