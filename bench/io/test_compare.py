@@ -120,10 +120,13 @@ class Verdicts(Base):
         split = [entry("vela", "native", "win"), entry("vela", "native", "loss"),
                  entry("vela two", "native", "loss"), entry("vela two", "native", "win")]
         self.assertEqual(compare.swept(split, ["native"]), "0 of 1")
+        self.assertEqual(compare.standing(split, ["native"]), (0, 1, 1))  # Each program loses somewhere.
         options = [entry("vela", "native", "loss"), *(entry(name, "native", "win") for name in sorted(compare.OPTIONS))]
         self.assertEqual(compare.swept(options, ["native"]), "0 of 1")
         mixed = [entry("vela", "native", "win"), entry("vela", "tool", "tie"), entry("vela", "native", "undecided", "b")]
         self.assertEqual(compare.swept(mixed, ["native"]), "1 of 2")
+        self.assertEqual(compare.standing(mixed, ["native"]), (1, 0, 2))
+        self.assertEqual(compare.standing(split[:2] + [entry("vela two", "native", "tie")], ["native"]), (0, 0, 1))
         self.assertEqual(compare.swept(mixed, compare.KINDS), "0 of 2")
 
     def test_long_holds_are_counted(self):
@@ -235,6 +238,12 @@ class Running(Base):
         ran = self.log.read_text()
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual(self.log.read_text(), ran)
+        self.assertEqual(self.run_it("audit"), (0, "consistent\n"))
+        (self.results / "notes.json").write_text('{"findings": ["More is less."], "conditions": ["One core was busy."]}')
+        self.assertIn("does not follow", self.run_it("audit")[1])
+        self.run_it("report")
+        for text in ("pass 1.\n\nMore is less.\n\n## By section", "Noted by hand.\n\n- One core was busy.\n"):
+            self.assertIn(text, (self.results / "README.md").read_text())
         self.assertEqual(self.run_it("audit"), (0, "consistent\n"))
         page = self.results / "README.md"
         page.write_text(page.read_text().replace("loss", "win").replace("inconclusive", "win"))

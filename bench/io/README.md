@@ -24,7 +24,7 @@ The harness rewrites its report after every case, so a run that stops early leav
 
 A row whose two passes disagree is called undecided and stays that way. Do not repeat a pass until it agrees.
 
-The files in `raw` hold every sample, the load average of each round, hashes of programs and inputs, and toolchain versions. They hold no verdicts. `compare.py report` works those out and writes the summary, and `compare.py audit` checks that the summary follows from the raw files. A section that lacks one of its rivals stops the run, because the report would hide that rival.
+The files in `raw` hold every sample, the load average of each round, hashes of programs and inputs, and toolchain versions. They hold no verdicts. Write what a reader has to know into `notes.json` beside `raw`, with the lists `findings` and `conditions`, and run `compare.py report`. `compare.py report` works those out and writes the summary, and `compare.py audit` checks that the summary follows from the raw files. A section that lacks one of its rivals stops the run, because the report would hide that rival.
 
 `compare.py dry` does the same with small inputs and two rounds under `.build`. Use it to test a change. Its numbers mean nothing. `compare.py check` only verifies the answers and shows how long a round of each case would hold the lock.
 

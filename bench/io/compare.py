@@ -286,15 +286,21 @@ def tally(entries, clock="cpu"):
     return ", ".join(f"{counts[k]} {k}" for k in reversed(ORDER) if counts[k]) or "none"
 
 
-def swept(entries, kinds):
-    """In how many cases one Vela program beats every rival of these kinds, in
-    every form that the rival has. Some cases have several Vela programs, so wins
+def standing(entries, kinds):
+    """Cases won, lost and all. A case is won if one Vela program beats every rival
+    of these kinds, in every form that the rival has. It is lost if every Vela
+    program loses to one of them. Some cases have several Vela programs, so wins
     alone would count them twice."""
     cases = {}
     for e in entries:
         if e["kind"] in kinds and e["ours"] not in OPTIONS:
-            cases.setdefault((e["section"], e["case"]), {}).setdefault(e["ours"], []).append(e["cpu"]["verdict"] == "win")
-    return f"{sum(any(map(all, ours.values())) for ours in cases.values())} of {len(cases)}"
+            cases.setdefault((e["section"], e["case"]), {}).setdefault(e["ours"], []).append(e["cpu"]["verdict"])
+    won = sum(any(all(v == "win" for v in found) for found in ours.values()) for ours in cases.values())
+    return won, sum(all("loss" in found for found in ours.values()) for ours in cases.values()), len(cases)
+
+
+def swept(entries, kinds):
+    return "{0} of {2}".format(*standing(entries, kinds))
 
 
 def table(entries):
@@ -310,13 +316,23 @@ def table(entries):
     return lines
 
 
-def summary(report, wrong, missing):
-    """The Markdown report. Every number in it comes from the raw files."""
+def notes(out):
+    """What a person wrote about the run: findings, each a block of Markdown, and
+    conditions of the Mac, each a sentence or two."""
+    path = out / "notes.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def summary(report, wrong, missing, noted=None):
+    """The Markdown report. Every number in it comes from the raw files, except in
+    the notes."""
+    noted = noted or {}
     entries, host, tree = comparisons(report), report["host"], report["checkouts"][0]
     loads = [x for row in report["rows"] for x in row["loads"]]
     holds = {(r["turn"], r["area"], h["id"]): h["held_s"] for r in report["rows"] for h in r["holds"]}
     by_kind = {k: [e for e in entries if e["kind"] == k] for k in KINDS}
     full = report["scale"] == "full"
+    won, lost, cases = standing(entries, ["native"])
     out = ["# File, search and compression results on macOS", ""]
     if not full:
         out += ["**This is a dry run with small inputs and few rounds. Its numbers mean nothing.**", ""]
@@ -326,19 +342,23 @@ def summary(report, wrong, missing):
             f"with {len(entries)} comparisons. `bench/io/compare.py` measured them and wrote this page from the files in `raw`.", "",
             "| Rivals | CPU time | Wall time |", "| --- | --- | --- |",
             *[f"| {KINDS[k]} | {tally(v)} | {tally(v, 'wall')} |" for k, v in by_kind.items() if v], "",
-            f"In **{swept(entries, ['native'])} cases** one Vela program wins on CPU time against every native rival. Counting libraries and "
-            f"whole tools too, it is {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs. "
+            f"In **{won} of {cases} cases** one Vela program wins on CPU time against every native rival. In **{lost} of {cases} cases** every "
+            f"Vela program loses to at least one of them. The remaining {cases - won - lost} are neither, because of ties or unclear results. Counting libraries and "
+            f"whole tools too, Vela wins {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs. "
             "Where a case has several numbers of workers, a rival counts with each of them and Vela only with its default.", "",
             f"A win needs a median CPU time at least {100 * verdict.MARGIN:.0f}% lower and a paired sign test that holds after dividing "
             f"{report['rule']['alpha']} by {report['family']} comparisons, in both passes. A loss is the reverse. A tie is a gap below "
             f"{100 * verdict.MARGIN:.0f}% in both. Passes that disagree leave a row undecided, and the rest is inconclusive.", "",
             "CPU time belongs to the whole process and its children, startup included. Ratios are Vela's time over the rival's, for pass 1 "
             "and pass 2, so lower is better. Load is the median load average of the whole Mac during each pass. Parallel programs trade CPU time for wall time, so read both.", "",
-            "## By section", "", "CPU time only.", "", "| Section | Cases won against every native rival | " + " | ".join(KINDS.values()) + " |",
-            "| --- | --- |" + " --- |" * len(KINDS)]
+            *(["## Findings", "", "Written by hand from the tables below, mostly with the numbers of pass 1.", "", *[line for text in noted["findings"] for line in (text, "")]]
+              if noted.get("findings") else []),
+            "## By section", "", "CPU time only. A case is won if one Vela program beats every native rival, and lost if every Vela program loses to at least one.", "",
+            "| Section | Cases won | Cases lost | " + " | ".join(KINDS.values()) + " |", "| --- | --- | --- |" + " --- |" * len(KINDS)]
     for section, (title, _, _) in SECTIONS.items():
         cells = [tally([e for e in by_kind[k] if e["section"] == section]) for k in KINDS]
-        out.append(f"| {title} | {swept([e for e in entries if e['section'] == section], ['native'])} | " + " | ".join(cells) + " |")
+        here = standing([e for e in entries if e["section"] == section], ["native"])
+        out.append(f"| {title} | {here[0]} of {here[2]} | {here[1]} of {here[2]} | " + " | ".join(cells) + " |")
     losses = [e for e in entries if e["cpu"]["verdict"] in ("loss", "undecided")]
     losses.sort(key=lambda e: -statistics.mean(e["cpu"]["ratios"]))
     out += ["", "## Losses and undecided rows", ""]
@@ -357,6 +377,8 @@ def summary(report, wrong, missing):
             f"- The timing lock was held {len(holds):,} times, for at most {max(holds.values()):.1f} s. Holds over the agreed {HOLD} s: {sum(h > HOLD for h in holds.values())}.",
             f"- {sum(bool(r['noise']) for r in report['rows'])} of {len(report['rows'])} rows were noisy: samples that spread widely, time on "
             "efficiency cores or a load above the number of cores. The mark never changes a verdict.", ""]
+    if noted.get("conditions"):
+        out += ["## Conditions during the run", "", "Noted by hand.", "", *[f"- {text}" for text in noted["conditions"]], ""]
     for section, (title, _, _) in SECTIONS.items():
         chosen = [e for e in entries if e["section"] == section]
         if not chosen:
@@ -374,7 +396,7 @@ def write_report(out, work, scale):
     missing = out / "raw/missing.json"
     if not missing.exists():
         raise Stop(f"{missing} is gone, so the report could not say what was not measured")
-    harness.store(path, summary(report, wrong, json.loads(missing.read_text())).encode())
+    harness.store(path, summary(report, wrong, json.loads(missing.read_text()), notes(out)).encode())
     print(f"wrote {path}")
     for problem in wrong:
         print("WRONG", problem)
@@ -434,7 +456,7 @@ def main():
         if args.action == "audit":
             report, wrong = gathered(out)
             missing = json.loads((out / "raw/missing.json").read_text())
-            if (out / "README.md").read_text() != summary(report, wrong, missing):
+            if (out / "README.md").read_text() != summary(report, wrong, missing, notes(out)):
                 wrong.append("the summary does not follow from the raw files")
             print("\n".join(wrong) or "consistent")
             return 1 if wrong else 0
