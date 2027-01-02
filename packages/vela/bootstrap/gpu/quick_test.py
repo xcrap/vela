@@ -1482,7 +1482,7 @@ fn c_fill(mut a: u32[], k: u32) {{
             (work / "shared.vel").write_text(SHARED)
             run([ROOT / "vela", "build", work / "shared.vel", "--with-gpu", "-o", work / "shared"], env=environment(VELA_GPU_PLANNER="require"))
             kernels, text = Image(work / "shared").kernels()
-        self.assertEqual([place for _, place in kernels], ["fill", "count", "total"])
+        self.assertEqual(kernels, [("vela_k0", "fill"), ("vela_k1", "count"), ("vela_k2", "total"), ("vela_k1_table", "count")])
         self.assertEqual(re.findall(r"^static bool (quick_k\d+)\(", text, re.M), ["quick_k0"])
 
     def test_a_kernel_that_may_start_over_says_so(self):

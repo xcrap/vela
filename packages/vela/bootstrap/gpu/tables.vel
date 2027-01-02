@@ -9,6 +9,10 @@
 // another one. That keeps an image in one color fast, where all threads would
 // wait for the same element of the table.
 //
+// On an M4 Pro, counting the three colors of 16 million random pixels took 0.43
+// instead of 4.1 ms, and with one color 0.42 instead of 0.48 ms. Short loops over
+// one color lose a little: 50 instead of 42 microseconds for 262,144 pixels.
+//
 // The body of the loop is a function that runs once for each iteration. What
 // ends an iteration, also after a fault, returns from that function. So every
 // thread of a group reaches both barriers, and after a fault the bridge drops

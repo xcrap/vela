@@ -56,7 +56,7 @@ _Noreturn void vela_gpu_stop(const char *message);
 
 // A build with -DVELA_GPU_TEST can be told to fail with VELA_GPU_FAIL=POINT or
 // POINT:N, where N is the occurrence that fails and 0 means every one. The point
-// "slow" only makes setup take 200 ms longer.
+// "slow" only makes setup take 200 ms longer. VELA_GPU_TABLES is in encode.m.
 #ifdef VELA_GPU_TEST
 bool vela_gpu_fails(const char *point);
 #else

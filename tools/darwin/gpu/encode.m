@@ -53,17 +53,19 @@ uint64_t vela_gpu_version(uint64_t index, const uint64_t *args, MTLSize grid) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
     if (!kernel->table || kernel->count + 1 >= VELA_GPU_WORDS) return index;
 #ifdef VELA_GPU_TEST
-    const char *wanted = getenv("VELA_GPU_TABLES"); // no or yes, whatever it costs
-    if (wanted && *wanted == 'n') return index;
+    // Tests choose with VELA_GPU_TABLES=no, or with yes for loops that are too
+    // short to gain anything.
+    const char *wanted = getenv("VELA_GPU_TABLES");
+    if (wanted && !strcmp(wanted, "no")) return index;
+    bool any = wanted && !strcmp(wanted, "yes");
 #else
-    const char *wanted = NULL;
+    bool any = false;
 #endif
-    if (wanted && !*wanted) wanted = NULL;
     uint64_t words[VELA_GPU_WORDS], bytes = 0;
     vela_gpu_gather(index, args, words, NULL, 0);
     for (uint64_t i = 0; i < kernel->count; i++) bytes += table_bytes(index, words, i);
     bool few = (double)grid.width * grid.height < MAX(FEWEST, FEWEST_PER_BYTE * bytes);
-    return bytes > TABLE_BYTES || (few && !wanted) ? index : kernel->table;
+    return bytes > TABLE_BYTES || (few && !any) ? index : kernel->table;
 }
 
 // More iterations for each thread make more updates for each table. But the
