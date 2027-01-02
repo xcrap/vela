@@ -187,54 +187,56 @@ macOS also lowers the clock of an idle GPU. On this M4 Pro it runs between 338 a
 
 ## Measured speed
 
-On an M4 Pro, whole programs built with `--with-gpu` were mostly faster than the same programs without it, and mostly slower than Rust on all 14 cores. They won 51 of 53 comparisons with ordinary Vela. Against Rust on all cores they won 12, lost 40 and one was undecided.
+On an M4 Pro, whole programs built with `--with-gpu` were mostly faster than the same programs built without it, and mostly slower than Rust on all 14 cores. Against ordinary Vela they had 51 wins, 1 loss and 1 undecided as whole processes, and against Rust on all cores 13 wins, 37 losses and 3 undecided.
 
 | compared with                           | wins | losses | undecided |
 | --------------------------------------- | ---: | -----: | --------: |
 | Whole process, ordinary Vela            |   51 |      1 |         1 |
-| Whole process, best on one thread       |   21 |     30 |         2 |
-| Whole process, Rust on all cores        |   12 |     40 |         1 |
-| One warm repetition, ordinary Vela      |   66 |      2 |        12 |
-| One warm repetition, best on one thread |   43 |     36 |         1 |
-| One warm repetition, Rust on all cores  |   24 |     51 |         5 |
+| Whole process, best on one thread       |   22 |     31 |         0 |
+| Whole process, Rust on all cores        |   13 |     37 |         3 |
+| One warm repetition, ordinary Vela      |   67 |      3 |        13 |
+| One warm repetition, best on one thread |   49 |     31 |         3 |
+| One warm repetition, Rust on all cores  |   25 |     54 |         4 |
 
-- **Large pictures gain most**, if each pixel needs some calculation. A Mandelbrot picture with 4,095 by 4,095 pixels took 86 ms as a whole process with the GPU at 495 to 681 MHz. Rust on all cores took 372 ms and ordinary Vela 7.4 seconds.
-- **Matrix and particle programs lose to Rust on all cores**, and so do most smaller pictures. A matrix product of 2,048 by 2,048 took 244 ms with the GPU at 1378 MHz. Rust needed 92 ms with its loops in a better order.
+- **Where it wins against all cores.** In the clearest case, a Mandelbrot picture with 4,095 by 4,095 pixels took 64 ms as a whole process with the GPU at 338 to 826 MHz. Rust took 374 ms on all cores and ordinary Vela 7.4 seconds. Every one of these 13 wins is a picture.
+- **Where it loses.** Matrix programs and particle programs never beat Rust on all cores as a whole process. `bodies:1` with 16,384 bodies took 38 ms with the GPU at 638 MHz. Rust needed 15 ms.
 - **A large factor over ordinary Vela is partly the fault of its CPU code.** On one thread that took 2 to 27 times as long as the faster of Rust and Blood in the largest of these loops.
 
 This is the largest size of each workload as a whole process, with the compiled shader in the cache of macOS. A factor is the time of the other program divided by the time of this one, so above 1 means that `--with-gpu` was faster. W is a win, L a loss and = undecided. `CPU` in the last column means that Vela kept the loop on the CPU.
 
-| workload             |     size | `--with-gpu`, ms | ordinary Vela | best on one thread | Rust on all cores |       GPU clock |
-| -------------------- | -------: | ---------------: | ------------: | -----------------: | ----------------: | --------------: |
-| matrix/multiply      | 16777215 |             96.6 |       0.955 L |            0.687 L |           0.688 L |             CPU |
-| matrix/scaleAdd      | 16777215 |              112 |        1.01 = |            0.627 L |           0.622 L |         338 MHz |
-| matrix/timesVector   |     4095 |             51.5 |        1.61 W |            0.634 L |             0.5 L |         338 MHz |
-| matrix/transpose     |     4095 |             97.4 |         1.6 W |            0.885 L |           0.515 L |         338 MHz |
-| matrix/product       |     2048 |              244 |        41.4 W |             2.24 W |           0.378 L |        1378 MHz |
-| matrix/productWords  |     1024 |             40.3 |        30.4 W |             1.81 W |           0.418 L |         338 MHz |
-| image/premultiply    |     4095 |               50 |        7.21 W |              1.3 W |             1.2 W |         338 MHz |
-| image/grayscale      |     4095 |             49.9 |        6.29 W |             1.28 W |             1.2 W |         338 MHz |
-| image/adjust         |     4095 |             50.6 |        8.32 W |             1.47 W |             1.2 W |         338 MHz |
-| image/over           |     4095 |             57.2 |        13.7 W |             2.21 W |            2.03 W |         338 MHz |
-| image/blur           |     2048 |             30.6 |        11.1 W |             1.82 W |            0.85 L |         338 MHz |
-| image/sobel          |     4095 |             53.8 |        10.7 W |             1.55 W |            1.18 W |         338 MHz |
-| image/convolve       |     2048 |             32.6 |        13.6 W |              2.6 W |           0.812 L |         338 MHz |
-| image/mandelbrot     |     4095 |             86.3 |        86.3 W |             16.6 W |            4.31 W |  495 to 681 MHz |
-| image/histogram      |     4095 |             43.2 |        6.55 W |             1.08 W |           0.932 = |         338 MHz |
-| image/histogram:14   |     4095 |             66.6 |        4.63 W |            0.541 L |           0.911 L |         338 MHz |
-| image/histogram:1    |     4095 |             58.7 |        5.26 W |            0.766 L |            1.07 W |         338 MHz |
-| image/stretch        |     4095 |             70.6 |        7.09 W |             1.29 W |            1.07 W |  338 to 565 MHz |
-| image/pipeline:24    |     2048 |              110 |        89.3 W |             9.95 W |            2.57 W | 338 to 1074 MHz |
-| particles/drift:1    |  8388608 |              146 |        2.94 W |            0.715 L |           0.706 L |         338 MHz |
-| particles/drift:100  |   524288 |             56.5 |        18.6 W |             1.34 W |           0.507 L |         442 MHz |
-| particles/tumble:1   |  8388608 |              101 |        1.61 W |            0.575 L |           0.698 L |         338 MHz |
-| particles/tumble:100 |   524288 |             28.8 |        6.36 W |            0.984 = |            0.64 L |         338 MHz |
-| particles/bodies:1   |    16384 |             67.9 |        38.7 W |             1.42 W |           0.223 L |         845 MHz |
-| particles/bodies:20  |     4096 |             97.2 |        32.5 W |             1.23 W |           0.209 L |        1090 MHz |
+| workload             |     size | `--with-gpu`, ms | ordinary Vela | best on one thread | Rust on all cores |      GPU clock |
+| -------------------- | -------: | ---------------: | ------------: | -----------------: | ----------------: | -------------: |
+| matrix/multiply      | 16777215 |              101 |       0.927 L |            0.669 L |           0.668 L |            CPU |
+| matrix/scaleAdd      | 16777215 |              111 |        1.01 = |            0.612 L |           0.617 L |        338 MHz |
+| matrix/timesVector   |     4095 |             50.2 |        1.65 W |            0.651 L |           0.516 L |        338 MHz |
+| matrix/transpose     |     4095 |             95.7 |        1.62 W |             0.89 L |            0.51 L |        338 MHz |
+| matrix/product       |     2048 |             96.4 |         106 W |             5.71 W |           0.967 = |       1168 MHz |
+| matrix/productWords  |     1024 |             38.8 |        31.6 W |             1.89 W |           0.432 L |        410 MHz |
+| image/premultiply    |     4095 |             52.6 |        6.91 W |             1.27 W |            1.16 W |        338 MHz |
+| image/grayscale      |     4095 |             52.1 |        6.07 W |             1.24 W |            1.16 W |        338 MHz |
+| image/adjust         |     4095 |             52.5 |        8.09 W |             1.42 W |            1.17 W |        338 MHz |
+| image/over           |     4095 |             60.9 |          13 W |             2.12 W |            1.95 W | 338 to 470 MHz |
+| image/blur           |     2048 |             32.2 |        10.6 W |             1.73 W |           0.817 L |        338 MHz |
+| image/sobel          |     4095 |             54.1 |        10.7 W |             1.55 W |            1.18 W |        338 MHz |
+| image/convolve       |     2048 |             32.5 |        13.5 W |             2.59 W |           0.817 L |        338 MHz |
+| image/mandelbrot     |     4095 |             63.6 |         117 W |             22.4 W |            5.87 W | 338 to 826 MHz |
+| image/histogram      |     4095 |             30.5 |        9.21 W |             1.52 W |             1.3 W |        338 MHz |
+| image/histogram:14   |     4095 |             58.4 |        5.27 W |            0.622 L |            1.04 W |        338 MHz |
+| image/histogram:1    |     4095 |             57.9 |        5.29 W |             0.77 L |            1.08 W |        338 MHz |
+| image/stretch        |     4095 |             58.5 |        8.48 W |             1.53 W |            1.28 W |        338 MHz |
+| image/pipeline:24    |     2048 |               85 |         115 W |             12.9 W |            3.33 W |       1312 MHz |
+| particles/drift:1    |  8388608 |              146 |        2.96 W |            0.728 L |           0.716 L |        338 MHz |
+| particles/drift:100  |   524288 |             37.3 |        28.3 W |             2.04 W |           0.739 L |        338 MHz |
+| particles/tumble:1   |  8388608 |              106 |        1.56 W |            0.564 L |            0.67 L |        338 MHz |
+| particles/tumble:100 |   524288 |             29.8 |        6.16 W |            0.959 L |           0.623 L |        338 MHz |
+| particles/bodies:1   |    16384 |             37.6 |          70 W |             2.58 W |           0.388 L |        638 MHz |
+| particles/bodies:20  |     4096 |             43.5 |        72.6 W |             2.75 W |           0.468 L |        782 MHz |
 
-Programs for which ordinary Vela needs less than about 30 ms are missing here, because they end before the GPU is ready. The first start after a build takes 84 to 147 ms, because macOS compiles the shaders then.
+The histograms count the levels of red, green and blue, with three updates for each pixel. `histogram` is our test card, `histogram:14` has random pixels of 14 values and `histogram:1` a single color.
 
-All of this was measured once, at revision `6d93355`, while a system service kept one core busy. Since then, the device and not the CPU saves arrays above 16 MiB instead of 32 before a loop updates them, signed 64-bit divisions by a fixed power of two became shifts, and every index hides from Metal's compiler how it was calculated. The table does not show that. The [full results](../bench/results/v0.9-mac-gpu/README.md) have every size, warm loops, hand-written Metal, the samples and the build commands.
+Programs for which ordinary Vela needs less than about 30 ms are missing here, because they end before the GPU is ready. The first start after a build took 81 to 127 ms, because macOS compiles the shaders then.
+
+All of this was measured once, at revision `1f33d6f`, while a system service kept one core busy. The [full results](../bench/results/v0.9-mac-gpu-2/README.md) have every size, warm loops, hand-written Metal, the samples and the build commands.
 
 ## Comparisons
 
@@ -263,8 +265,8 @@ A size is rejected if any program returns a different checksum or if a device ru
 - No value combined from all iterations and no elements that iterations share inside a [group of steps](#loops-over-time-steps), because the next step may need it. The CPU then waits after each step.
 - Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
 - A loop with fewer than about 20 iterations stays on the CPU by default, and so does one where a single iteration could take more than half a second by the estimate. `VELA_GPU=force` and `VELA_GPU=require` run it on the device anyway, where it can [freeze the screen](#controls-and-evidence) until it ends.
-- Loops with few elements that run over many steps can be slower with `--with-gpu` than without it. In the [particle example](../examples/gpu/particles/README.md), 100 steps with 86 bodies took 22 ms on the GPU of an M4 Pro after a pause, and 8 ms on its CPU. `VELA_GPU=off` keeps the whole program on the CPU.
-- A single loop with less than about 4 million operations by the estimate stays on the CPU by default, even where the GPU would be faster. Blending two pictures of 256 by 256 pixels with `over` took 1.07 ms this way in a running program, and 0.13 ms with `VELA_GPU=require` and the GPU at 338 MHz.
+- Loops with few elements that run over many steps can be slower with `--with-gpu` than without it. In the [particle example](../examples/gpu/particles/README.md), 100 steps with 86 bodies took 10 ms on the GPU of an M4 Pro after a pause, and 8 ms on its CPU. Repeated without a pause, the GPU took 2.7 ms. `VELA_GPU=off` keeps the whole program on the CPU.
+- A single loop with less than about 4 million operations by the estimate stays on the CPU by default, even where the GPU would be faster. Blending two pictures of 256 by 256 pixels with `over` took 1.1 ms this way in a running program, and 0.18 ms with `VELA_GPU=require` and the GPU at 338 MHz.
 - A loop with at least 200 iterations that could take between a tenth and half a second each can run on the device by default and make the screen [stand still for a moment](#controls-and-evidence), several times in a row if the loop is long.
 - If a loop contains an inner `while` or an inner range of unknown length, each iteration may do only [a limited amount of work](#controls-and-evidence) on the device, also with `force`. If one needs more, the CPU runs the whole loop.
 - The first run of a long loop starts in small pieces if the planner cannot bound its length, to keep the device free for the screen. It can take noticeably longer than in one piece. A loop with a known bound starts whole, unless it is very long.
@@ -296,4 +298,4 @@ A size is rejected if any program returns a different checksum or if a device ru
 | Loops of standard modules and the bundled HTTP package never become GPU code | Checked by [library_test.py](../packages/vela/bootstrap/gpu/library_test.py) |
 | Worker processes give the same result on the CPU while their parent uses the device | Checked by [worker_test.py](../packages/vela/bootstrap/gpu/worker_test.py) |
 | A real device loss or GPU timeout during a command | Open, only simulated |
-| Cold, warm and complete measurements at an equal CPU clock | [Done once](../bench/results/v0.9-mac-gpu/README.md) on an M4 Pro. A system service kept one core busy, so an idle Mac is still open |
+| Cold, warm and complete measurements at an equal CPU clock | [Done for revision `1f33d6f`](../bench/results/v0.9-mac-gpu-2/README.md) on an M4 Pro. A system service kept one core busy, so an idle Mac is still open |
