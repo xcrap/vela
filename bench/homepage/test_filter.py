@@ -70,6 +70,16 @@ class FilterTest(unittest.TestCase):
             self.check(doc)
             self.check(doc, 502)
 
+    def test_more_rows_and_matches_than_an_array_can_hold(self):
+        # An array has up to 2**23 words and a vector of words grows to 2**22.
+        row, n = '{"id":7,"status":5}', (1 << 22) + 5
+        doc = "[" + (row + ",") * (n - 1) + row + "]"
+        self.assertGreater(len(doc), 80_000_000)
+        actual = self.invoke(doc, 5)
+        self.assertEqual(actual.returncode, 0, actual.stderr)
+        self.assertEqual(actual.stdout, b"7\n" * n)
+        self.reject(doc + "]")
+
     def test_layout_changes_and_ignored_values(self):
         first = '{"id":1,"status":501,"ok":true,"tag":"a"}'
         for middle in ('{"status":500,"id":2}', r'{"\u0069d":2,"status":501}',

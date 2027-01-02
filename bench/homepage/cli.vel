@@ -1,3 +1,5 @@
+import builder
+import fs
 import json
 import scan
 import output
@@ -24,26 +26,28 @@ fn column(s: string) -> Result<u64> {
     return success(sum)
 }
 
-fn selectRows(s: string, limit: u64) {
+fn selectRows(s: string, limit: u64) -> Result {
     fields = dict()
     fields["id"] = 0
     fields["status"] = 0
-    // Any row can be the last one before an error, so keep the matching
-    // IDs until the whole document is valid.
     rows = array(2 * 4096)
     state = array(4)
-    found = vector()
+    // Any row can be the last one before an error, so keep the matching
+    // IDs until the whole document is valid.
+    out = byteVector()
     result = 2
     while result == 2 {
         result = json.streamRows(s, mut state, 2, mut fields, mut rows)
         for i in 0..state[1] {
-            if rows[2 * i + 1] >= limit { push(mut found, rows[2 * i]) }
+            if rows[2 * i + 1] >= limit {
+                builder.appendU64(mut out, rows[2 * i])
+                push(mut out, '\n')
+            }
         }
     }
-    if result == 0 { fail("bad rows") }
-    lines = stringVector()
-    for i in 0..found.len { output.emit(mut lines, text(found[i])) }
-    output.flush(mut lines)
+    if result == 0 { return failure("bad rows") }
+    fs.drain(mut out, 0)?
+    return success("")
 }
 
 // Skip the rest of each matching line so repeated matches count once.
@@ -128,7 +132,7 @@ fn search(root: string, needle: string, counts: bool) -> Result {
 
 fn main() {
     mode = arg(1)
-    if mode == "filter" { selectRows(readFile(arg(2))?, number(arg(3), 0)) }
+    if mode == "filter" { selectRows(readFile(arg(2))?, number(arg(3), 0))? }
     else if mode == "sum" { print(column(readFile(arg(2))?)?) }
     else if mode == "words" || mode == "count" { search(arg(2), arg(3), mode == "count")? }
     else { fail("expected filter, sum, words or count") }
