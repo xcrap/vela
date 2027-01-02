@@ -21,6 +21,7 @@ Each domain folder (`matrix`, `image`, `particles`) holds one program per langua
 
 Optional keys:
 
+- `"small": [256]` lists sizes at which the whole program ends on the CPU before Metal has started. They are measured only warm. The lists use this for sizes at which the ordinary Vela build needs less than about 30 ms.
 - `"large": [4096]` lists sizes at which the work takes seconds on a CPU. They are measured only as complete processes, to answer whether the device can outweigh its start-up.
 - `"cpu_reference": {"rust": "NAME", "vela": "NAME"}` also runs the workload `NAME` of those programs, which must give the same checksum. Use it when a CPU program can do the same work faster in another way than with the plain loops. Otherwise the comparison would credit the GPU with a gain that the CPU can have too. The tables show both and call the second one `rust-1 alt`, since it can also be the slower one, as for the counters of an image in one color. Any text about the results compares with the faster of the two.
 - `"metal_modes": ["batch"]` adds a second Metal run that passes the mode as a fourth argument, for a different way to submit the same work, such as all steps in one command buffer.
@@ -64,7 +65,24 @@ metal: dispatch kernel=blur place=blur n=1048576 gpu_ns=210000 wall_ns=480000 ze
 
 `gpu_ns` is `GPUEndTime - GPUStartTime` of the command buffer. When Vela runs the loops of several steps in one command buffer, it prints one `batch` line with `steps=` and `dispatches=` in place of `kernel=` and `n=`. The runner rejects a device sample if a loop or a batch in it fell back.
 
-Every kernel function in the Metal program has a name that starts with `bench_`, and the shader source is plain ASCII. For a cold start the runner copies the executable, replaces that prefix (`vela_k` in Vela programs) with random letters of the same length and signs the copy again. macOS keys its shader cache by the generated code, so the copy compiles from nothing while the caches of all other programs stay as they are.
+## Equal starts
+
+Two mistakes once spoiled a whole night of measurements here. **Only the device programs started after a pause, so the clock of the CPU had fallen for them alone and their CPU code looked about 2.5 times slower than the same code in the ordinary build. All programs also shared the one shader cache of macOS, which thousands of test shaders had filled to 3.5 GB, so that starting Metal took 115 ms instead of 10 to 15.** The runner now prevents both and checks the result.
+
+- **The same start for every program.** The runner waits for half a second, so that the GPU returns to its lowest clock. Then it works on one core for 50 ms, which lifts the clock of the CPU again, and starts the program. `--rest-device-only` leaves out the wait, but not the work, for programs that never use the GPU. `--clock` shows within seconds which clock one core reaches with and without the pause and the work. Run it first on a quiet Mac.
+- **A shader cache for each program.** The two device programs of a domain lie in a folder like that of an app, `vela-gpu.app/Contents/MacOS/vela-gpu`, with an `Info.plist` that names an identifier made from their path. macOS then keeps their compiled shaders in a cache folder with that name. The report gives its size. For a cold start the runner deletes the folder `com.apple.metal` in it. It leaves `com.apple.metalfe`, the prepared standard library of Metal, because a shader that includes it would need another 600 ms that no user pays twice. The runner deletes nothing outside folders with such an identifier. The caches of a temporary build go with it, and those of a `--binaries` folder stay.
+- **The clock of every process.** After a program has ended, the runner reads its cycles and its CPU time from the kernel with [counters.py](../counters.py). The tables show the median clock of each program in GHz.
+
+A size is rejected, with its samples kept, if one of these limits is exceeded:
+
+| What | Limit |
+| --- | --- |
+| Clock before the start, between any two programs | 5% |
+| Clock of a process, between two CPU programs with one thread, over all of its CPU time | 5% |
+| The same between a device program and any other one, on fast cores only, since the clock falls while it waits for the GPU | 15% |
+| Loops of the default mode against the ordinary build, in processes that never offered a loop to the GPU, if a loop takes at least 0.1 ms | 10% |
+
+Programs with a thread on every core are shown but not judged, because their clock is lower by design. Where the default mode waited for a shader before it used the CPU, its loop takes longer for a real reason. The report lists those sizes on their own.
 
 ## Clock in Vela
 
@@ -107,7 +125,7 @@ python3 -B bench/gpu/report.py .build/gpu-parts/*.json
 
 A part that already has a report is skipped, so the second command continues after an interruption. `--part 7` measures only that part.
 
-The load average is recorded before every process. The tables list each size that was measured while it was above the number of cores. `--repeat-above LOAD` measures the parts again in which it was higher than `LOAD` and keeps the old samples in a `.disturbed-1` file, which the tables do not read.
+The load average is recorded before every process. It says nothing about the clock. A busy machine keeps that up, and a quiet one lets it fall. The tables list each size that was measured while it was above the number of cores. `--repeat-above LOAD` measures the parts again in which it was higher than `LOAD` and keeps the old samples in a `.disturbed-1` file, which the tables do not read.
 
 Every round runs each program once. Every second round reverses the order of the one before. A win or loss needs an exact sign test over the rounds with p <= 0.05 and medians that differ by at least 3%. Everything else is inconclusive.
 
@@ -119,9 +137,9 @@ macOS changes the clock of the GPU with its load. On an M4 Pro it runs between 3
 - Dispatches of 2 ms stayed there even when 60 of them followed each other. Dispatches that need 20 ms at the lowest clock ran at a medium one from the second on, and one of 100 ms reached the highest before it ended.
 - The state belongs to the device. Work of any other program raises it too.
 
-A program that runs one loop after an idle time therefore usually meets the lowest clock. That is the normal case for a user and not a disturbance. Cold and complete processes are measured this way, without any warm-up. Before every device program, warm ones included, the runner leaves the GPU alone for half a second, so that the clock follows from the program's own work and not from the program before it.
+A program that runs one loop after an idle time therefore usually meets the lowest clock. That is the normal case for a user and not a disturbance. Cold and complete processes are measured this way, without any warm-up of the GPU. Before every program, warm ones included, the runner leaves the GPU alone for half a second, so that the clock follows from the program's own work and not from the program before it.
 
-A short warm-up does not help, because it does not raise the clock. Equal programs do not end at the same clock either. In 24 processes of one blur program 7 reached 1578 MHz, 11 stayed near 1056 MHz and 6 below that. A faster kernel can also stay at a lower clock because it is shorter. So the runner records the clock of every repetition next to its device time, as `mhz`, with `steady` if it did not change meanwhile. It reads the clock when the line that ends a repetition arrives.
+A short warm-up of the GPU does not help, because it does not raise the clock. Equal programs do not end at the same clock either. In 24 processes of one blur program 7 reached 1578 MHz, 11 stayed near 1056 MHz and 6 below that. A faster kernel can also stay at a lower clock because it is shorter. So the runner records the clock of every repetition next to its device time, as `mhz`, with `steady` if it did not change meanwhile. It reads the clock when the line that ends a repetition arrives.
 
 - The tables print the clock beside each device time. `~` marks a time if more than a quarter of the repetitions ran at a clock over 15% from the middle one. A median across clocks is not a result, so the table of device times lists each clock on its own.
 - Warm times of two device programs, and the two sides of `compare.py`, are compared only between steady repetitions at the same clock. With fewer than six rounds that have such repetitions there is no verdict, `?`.
@@ -137,7 +155,7 @@ The first run of a loop in a process starts in small pieces if the planner could
 python3 -B bench/gpu/first_run.py --json .build/first.json
 ```
 
-It builds one Vela program with an uneven `while` loop and makes a copy in which only the flag `VELA_GPU_BOUNDED` of that loop is set, so that the copy sends it whole. Both alternate in fresh processes that start after half a second of rest. Two shapes of the loop each take about 20, 80, 150 and 300 ms. A case is refused if the trace does not show pieces on one side and a single piece on the other. The longest inner loop of `deep` uses about 80% of what one iteration may do on the device. If a loop ever needs more, the CPU repeats it, and every tool here stops with the trace line instead of counting that time.
+It builds one Vela program with an uneven `while` loop and makes a copy in which only the flag `VELA_GPU_BOUNDED` of that loop is set, so that the copy sends it whole. Both alternate in fresh processes that [start in the same way](#equal-starts). Two shapes of the loop each take about 20, 80, 150 and 300 ms. A case is refused if the trace does not show pieces on one side and a single piece on the other. The longest inner loop of `deep` uses about 80% of what one iteration may do on the device. If a loop ever needs more, the CPU repeats it, and every tool here stops with the trace line instead of counting that time.
 
 The output gives elapsed time, device time, the mean clock and device time times clock. Elapsed time is what a user pays, including a clock that differs because of the pieces. It comes from the trace line and leaves out opening the device. Device time times clock shows the part that is more work. The cost depends on the shape of the loop, so name the shape with every figure. Loops with many more elements are not covered, because their estimated work is above the limit at which even a bounded loop is cut.
 
@@ -149,7 +167,7 @@ The output gives elapsed time, device time, the mean clock and device time times
 python3 -B bench/gpu/first_change.py hub/main . --all --json .build/change.json
 ```
 
-Every process starts after half a second of rest, runs one loop once and ends. The shader is in the cache by then. The loops are a test card, a Mandelbrot and a convolution in three sizes each and the two shapes of `first_run.py`. `--all` adds every other workload at its largest usual size. Those workers may have used the device for their inputs before.
+Every process [starts in the same way](#equal-starts), runs one loop once and ends. The shader is in the cache by then. The loops are a test card, a Mandelbrot and a convolution in three sizes each and the two shapes of `first_run.py`. `--all` adds every other workload at its largest usual size. Those workers may have used the device for their inputs before.
 
 The question is whether a first run got longer by more than 10%, so the sign test compares each round with that limit. The answer is `MORE`, `LESS` or `UNDECIDED`, always with the spread of the rounds, the number of pieces and the clock. On a busy machine 20 rounds may decide little.
 
@@ -161,4 +179,4 @@ The question is whether a first run got longer by more than 10%, so the sign tes
 python3 -B bench/gpu/compare.py hub/main . matrix/product 512
 ```
 
-It prints how often each side ran at which GPU clock, the device time and elapsed time of both at every clock they shared, and a verdict by the same rule. It also names two groups of device times if there are any. `NO VERDICT` means that the sides hardly ever had the same clock. More `--rounds` or `--reps` help then. Compare a revision with itself to see the noise. Runs may overlap, because each one builds its programs into a folder of its own. The first run of a revision also builds its compiler in `.build/gpu-revisions`. These checkouts are kept and can be deleted with `git worktree remove` while no comparison runs.
+It prints how often each side ran at which GPU clock, the device time and elapsed time of both at every clock they shared, and a verdict by the same rule. It also names two groups of device times if there are any. `NO VERDICT` means that the sides hardly ever had the same clock. More `--rounds` or `--reps` help then. This tool and the two for first runs print the clock of the CPU for both sides and say `NOT EQUAL` if it differs by more than 5%. Compare a revision with itself to see the noise. Runs may overlap, because each one builds its programs into a folder of its own. The first run of a revision also builds its compiler in `.build/gpu-revisions`. These checkouts are kept and can be deleted with `git worktree remove` while no comparison runs.

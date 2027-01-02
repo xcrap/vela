@@ -22,7 +22,6 @@ import statistics
 import struct
 import subprocess
 import sys
-import tempfile
 
 import build
 import compare
@@ -67,7 +66,7 @@ def whole(source, target):
 
 
 def programs(folder):
-    source, copy = folder / "pieces", folder / "whole"
+    source, copy = build.bundle(folder, "pieces"), build.bundle(folder, "whole")
     with compare.building():
         compare.compile_worker(build.ROOT, "first", source)
     whole(source, copy)
@@ -77,10 +76,7 @@ def programs(folder):
 
 def measured(made, shape, turns, rounds, turn):
     agreement = measure.Agreement()
-    with turn:
-        for program in made:
-            # Fill the shader cache. The first run counts only with a cached shader.
-            agreement.run(program, shape, turns, 1)
+    measure.fill(made, shape, turns, agreement, turn)
     runs = measure.rounds(made, shape, turns, 1, range(rounds), agreement, turn)
     for run in runs:
         pieces = run["samples"][0]["pieces"]
@@ -107,7 +103,7 @@ def summary(title, runs):
         lines.append(f"  {text}: whole {statistics.median(theirs):.4g} {unit}, in pieces {statistics.median(ours):.4g} "
                      f"{unit}, ratio {found['time_over_rival']:.3f}, higher in {found['slower']} of {len(ours)} rounds, "
                      f"p = {found['p']:.2g}")
-    return lines
+    return lines + report.cpu_lines(runs)
 
 
 def main(arguments=None):
@@ -126,8 +122,8 @@ def main(arguments=None):
     turn, found, late = measure.Turn(measure.LOCK, held=[]), {}, False
     try:
         compare.KEPT.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="first-", dir=compare.KEPT) as folder:
-            made = programs(Path(folder))
+        with build.workspace("first-", compare.KEPT) as folder:
+            made = programs(folder)
             for shape in options.shape or CASES:
                 for turns in options.turns or CASES[shape]:
                     title = f"{shape} {turns}"

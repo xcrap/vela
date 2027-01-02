@@ -19,7 +19,6 @@ import os
 from pathlib import Path
 import statistics
 import sys
-import tempfile
 
 import build
 import compare
@@ -75,15 +74,12 @@ def summary(title, runs, old, new, limit):
                      f"{statistics.median(b / a for a, b in zip(*cycles)):.2f} times as much")
     else:
         lines.append("  the GPU clock was not read in every run")
-    return found, lines
+    return found, lines + report.cpu_lines(runs)
 
 
 def measured(programs, name, size, rounds, turn):
     agreement = measure.Agreement()
-    with turn:
-        for program in programs:
-            # Fill the shader cache. Compiling the shader is not in question.
-            agreement.run(program, name, size, 1)
+    measure.fill(programs, name, size, agreement, turn)
     return measure.rounds(programs, name, size, 1, range(rounds), agreement, turn)
 
 
@@ -114,10 +110,10 @@ def main(arguments=None):
     turn, found, names, late = measure.Turn(measure.LOCK, held=[]), {}, [], False
     try:
         compare.KEPT.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="change-", dir=compare.KEPT) as folder:
+        with build.workspace("change-", compare.KEPT) as folder:
             made = {}
             for worker in dict.fromkeys(case[0] for case in cases):
-                made[worker] = Path(folder) / worker.replace("/", "-")
+                made[worker] = folder / worker.replace("/", "-")
                 made[worker].mkdir()
                 with compare.building():
                     made[worker] = [compare.worker(revision, worker, side, made[worker])

@@ -6,7 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -65,29 +65,20 @@ if fault == "crash":
     sys.exit(70)
 '''
 
-NATIVE = '''
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-const char source[] = "kernel void bench_fill(uint i) {}";
-const char *volatile prefix = "bench_";
-int main(int argc, char **argv) {
-    char name[32];
-    snprintf(name, sizeof name, "%sfill", prefix);
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc < 4 || strcmp(argv[1], "fill")) return 2;
-    if (!strstr(source, name)) return 3;
-    for (int i = 0; i < atoi(argv[3]); i++) {
-        puts("begin");
-        fflush(stdout);
-        fprintf(stderr, "metal: dispatch kernel=%s place=fill n=8 gpu_ns=40 wall_ns=90 zero_copy=1 copied_bytes=0\\n", name);
-        puts("sample 900");
-    }
-    fflush(stdout);
-    fprintf(stderr, "metal: summary device=%s\\n", name);
-    puts("checksum 11");
-    return 0;
-}
+# A device program that compiles its shader unless the cache has one.
+COMPILING = '''#!/bin/sh
+[ "$1" = fill ] || exit 2
+state=cached
+[ -f "{cache}/com.apple.metal/32024/libraries.data" ] || state=compiled
+echo "$state" >> "{log}"
+[ "{fault}" = forgets ] || {{ mkdir -p "{cache}/com.apple.metal/32024"; echo shader > "{cache}/com.apple.metal/32024/libraries.data"; }}
+for _ in $(seq "$3"); do
+    echo begin
+    echo "metal: dispatch kernel=k place=fill n=8 gpu_ns=40 wall_ns=90 zero_copy=1 copied_bytes=0"
+    echo "sample 900"
+done
+echo "metal: summary device=$state"
+echo "checksum 11"
 '''
 
 KERNELS = '''
@@ -132,9 +123,12 @@ class Workers(unittest.TestCase):
         self.lock = str(self.tmp / "lock")
         self.log = self.tmp / "log"
         (self.tmp / "fake.py").write_text(FAKE)
-        # The workers use no GPU. Nothing has to rest, there is no clock, and no
-        # test may wait for the lock of the machine.
-        for patch in (mock.patch.object(measure.Turn, "REST", 0), mock.patch.object(measure, "LOCK", self.lock),
+        # The workers use no GPU. Nothing has to rest, there are no clocks, and no
+        # test may wait for the lock of the machine or touch a cache of macOS.
+        self.caches = self.tmp / "caches"
+        for patch in (mock.patch.object(measure.Turn, "REST", 0), mock.patch.object(protocol.Ready, "WARM", 0),
+                      mock.patch.object(protocol.Ready, "LAST", 0), mock.patch.object(protocol, "library", lambda: None),
+                      mock.patch.object(measure, "LOCK", self.lock), mock.patch.object(build, "caches", lambda: self.caches),
                       mock.patch.object(clock, "shared", lambda: Readings([]))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -152,10 +146,10 @@ class Workers(unittest.TestCase):
 
     def measure(self, programs, size=8, plan=None, **changes):
         plan = {"sizes": [8], "reps": 3, **(plan or {})}
-        return measure.measure(programs, "fill", size, plan, self.options(**changes), self.turn(), self.tmp)
+        return measure.measure(programs, "fill", size, plan, self.options(**changes), self.turn())
 
     def report(self, *rows, workload="fill"):
-        return {"kind": "k", "format": 3, "machine": {"cpu": "M", "cores": 1, "os": "1"}, "rounds": 6, "large_rounds": 6,
+        return {"kind": "k", "format": 5, "rest_for_all": True, "shader_caches": {"matrix/metal": 2000000}, "machine": {"cpu": "M", "cores": 1, "os": "1"}, "rounds": 6, "large_rounds": 6,
                 "revision": {"commit": "c" * 40, "clean": True}, "load_before": [1.0], "load_after": [2.0],
                 "domains": {"matrix": {"missing": {}, "sha256": {"vela": "ab"}, "workloads": [
                     {"workload": workload, "about": "", "reps": 3, "rows": list(rows)}]}}}
@@ -477,20 +471,180 @@ class Clocks(Workers):
         self.assertRegex(text, r"\| matrix/fill \|    8 \| +7.2~ \|")
         self.assertNotIn("~", table([[self.HIGH] * 2] * 6, [[(1.2, 900)] * 2] * 6).replace(report.RULE, ""))
 
-    def test_device_programs_start_after_a_rest(self):
+    def started(self, every):
+        """Run two device programs and a CPU program after 0.15 s of rest.
+        Return (program, seconds since the end of the last process) and how
+        often the work before a start was done."""
         programs = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("metal", "foreign", 800, "metal"),
                     self.fake("vela", "cpu", 10)]
         turn = self.turn(readings=Readings(range(100, 200)))
-        with mock.patch.object(measure.Turn, "REST", 0.15):
+        turn.ready = mock.Mock(return_value=4.0)
+        with mock.patch.object(measure.Turn, "REST", 0.15), mock.patch.object(measure.Turn, "EVERY", every):
             runs = measure.rounds(programs, "fill", 8, 1, range(4), measure.Agreement(), turn)
         self.assertEqual([r["samples"][0]["mhz"] for r in runs if r["program"] != "vela"], list(range(100, 108)))
         self.assertFalse(any("mhz" in r["samples"][0] for r in runs if r["program"] == "vela"))
+        self.assertEqual({r["ready_ghz"] for r in runs}, {4.0})
         # The log has the start and the end of each process in order.
-        ran = list(zip(runs, ([int(n) for n in line.split()[-2:]] for line in self.log.read_text().splitlines())))
-        ends = [end if r["program"] != "vela" else 0 for r, (_, end) in ran]
-        for place, (run_, (begun, _)) in enumerate(ran):
-            if run_["program"] != "vela" and place:
-                self.assertGreater(begun - max(ends[:place]), 0.15e9)
+        spans = [[int(n) for n in line.split()[-2:]] for line in self.log.read_text().splitlines()]
+        self.assertEqual(turn.ready.call_count, len(runs))
+        return [(run_["program"], (begun - end) / 1e9, run_["program"] != "vela" and before["program"] != "vela")
+                for run_, before, (begun, _), (_, end) in zip(runs[1:], runs, spans[1:], spans)]
+
+    def test_every_program_starts_in_the_same_way(self):
+        for name, pause, _ in self.started(True):
+            self.assertGreater(pause, 0.15, name)
+
+    def test_a_program_without_the_gpu_can_skip_the_rest(self):
+        found = self.started(False)
+        for name, pause, both_use_it in found:
+            if both_use_it:
+                self.assertGreater(pause, 0.15, name)
+        self.assertLess(min(pause for name, pause, _ in found if name == "vela"), 0.15)
+
+
+def counted(ready=4.0, rounds=6, **programs):
+    """Runs with (clock, clock on fast cores, loop in ms, refusals) for each program."""
+    return [{"program": name.replace("_", "-"), "round": number, "load": 1.0, "process_ns": 10 ** 7,
+             "ready_ghz": ready if name != "blood" else ready * 0.98, "refused": refused,
+             "cpu": {"ghz": ghz, "fast_ghz": fast, "fast_share": 1 if ghz == fast else 0.5},
+             "samples": [{"wall_ns": ms * 10 ** 6, "gpu_ns": 0, "places": {}}]}
+            for name, (ghz, fast, ms, *refused) in programs.items() for number in range(rounds)]
+
+
+class EqualStarts(Workers):
+    def reason(self, *more, kind="complete", **programs):
+        return report.unequal({kind: counted(**programs) + list(more)})
+
+    def test_equal_clocks(self):
+        self.assertIsNone(self.reason(vela=(4.0, 4.0, 2), blood=(4.05, 4.05, 2), vela_gpu=(3.2, 3.9, 1)))
+        # Threads on the slow cores and a lower clock of all cores are normal there.
+        self.assertIsNone(self.reason(vela=(4.0, 4.0, 2), rust_14=(2.1, 3.0, 1)))
+
+    def test_unequal_clocks(self):
+        self.assertRegex(self.reason(vela=(4.0, 4.0, 2), rust_1=(3.7, 3.7, 2)),
+                         "complete: unequal clock of the CPU, 3.70 GHz in rust-1 and 4.00 GHz in vela")
+        # A CPU program on a slow core has a normal clock on its fast ones.
+        self.assertIn("2.60 GHz in rust-1", self.reason(vela=(4.0, 4.0, 2), rust_1=(2.6, 4.0, 2)))
+        self.assertIn("3.20 GHz in metal", self.reason(vela=(4.0, 4.0, 2), metal=(2.9, 3.2, 1), kind="warm"))
+        late = counted(ready=3.0, rust_14=(3.0, 3.0, 2))
+        self.assertIn("3.00 GHz before the start of rust-14", self.reason(*late, vela=(4.0, 4.0, 2)))
+
+    def test_too_few_rounds_say_nothing(self):
+        self.assertIsNone(report.unequal({"warm": counted(rounds=5, vela=(4.0, 4.0, 2), rust_1=(2.0, 2.0, 2))}))
+        self.assertIsNone(report.unequal({"complete": runs(vela=[1] * 6, rust_1=[2] * 6)}))
+
+    def test_both_builds_run_the_same_code_on_the_cpu(self):
+        self.assertIsNone(self.reason(vela=(4.0, 4.0, 2), vela_auto=(4.0, 4.0, 2.1, "cost")))
+        self.assertIn("the loops of vela-auto took 2.50 times as long as those of vela",
+                      self.reason(vela=(4.0, 4.0, 2), vela_auto=(4.0, 4.0, 5, "cost")))
+        # The time spent waiting for a shader belongs to the default mode.
+        self.assertIsNone(self.reason(vela=(4.0, 4.0, 2), vela_auto=(4.0, 4.0, 5, "compiling")))
+        self.assertIsNone(self.reason(vela=(4.0, 4.0, 0.02), vela_auto=(4.0, 4.0, 0.05, "cost")))
+
+    def test_an_unequal_size_keeps_its_samples_but_has_no_verdict(self):
+        row = {"size": 8, "large": True, "small": False, "omitted": {}, "checksum": 1}
+        half = lambda first: {**row, "complete": [r for r in counted(vela_gpu=(4, 4, 1), rust_1=(2, 2, 9), vela=(4, 4, 9))
+                                                  if (r["round"] < 3) == first]}
+        joined = report.combine([self.report(half(True)), self.report(half(False))])
+        found = joined["domains"]["matrix"]["workloads"][0]["rows"][0]
+        self.assertEqual(len(found["complete"]), 18)
+        text = report.render(joined)
+        self.assertIn("- matrix/fill at 8 REJECTED: complete: unequal clock of the CPU, 2.00 GHz in rust-1", text)
+        self.assertNotIn("Complete process", text)
+        self.assertRegex(text, r"\| matrix/fill \| +8 \| complete \| +4.00 to 4.00 \|")
+        self.assertIn("matrix/metal 2.0.", text)
+
+    def test_the_default_mode_that_waited_is_listed(self):
+        rows = {"size": 8, "large": True, "omitted": {}, "checksum": 1,
+                "complete": counted(vela=(4, 4, 2), vela_auto=(4, 4, 5, "compiling"))}
+        self.assertIn("- matrix/fill at 8: 6 of 6 processes, the loop took 5 ms against 2 ms", report.render(self.report(rows)))
+
+    def test_every_refusal_of_a_process_is_kept(self):
+        fallback = "vela-gpu: fallback kernel=k place=fill reason={} code=0"
+        found = parse(text(fallback.format("compiling"), "begin", fallback.format("cost"), "sample 200", "checksum 1"), 1, "auto")
+        self.assertEqual((found["refused"], found["samples"][0]["fallbacks"]), (["compiling", "cost"], ["cost"]))
+
+
+@unittest.skipUnless(sys.platform == "darwin", "the counters need macOS")
+class Counters(unittest.TestCase):
+    def test_a_process_has_a_clock(self):
+        protocol.library.cache_clear()
+        busy = Program("vela", [sys.executable, "-I", "-c", "sum(i * i for i in range(2000000))\n"
+                                "print('begin\\nsample 5\\nchecksum 1')"])
+        found = protocol.launch(busy, "fill", 8, 1)["cpu"]
+        self.assertGreater(found["instructions"], 10 ** 7)
+        for name in ("ghz", "fast_ghz"):
+            self.assertTrue(0.5 < found[name] < 8, found)
+        self.assertTrue(0 < found["fast_share"] <= 1)
+
+    def test_the_work_before_a_start(self):
+        begun = time.perf_counter()
+        reached = protocol.Ready()()
+        self.assertGreaterEqual(time.perf_counter() - begun, protocol.Ready.WARM)
+        self.assertTrue(0.5 < reached < 8, reached)
+
+
+class Caches(Workers):
+    """Programs in folders like those of apps. No real cache is touched."""
+
+    def program(self, name="metal", fault=""):
+        path = build.bundle(self.tmp / "bin", name)
+        path.write_text(COMPILING.format(cache=build.cache(path), log=self.log, fault=fault))
+        path.chmod(0o755)
+        return Program(name, [path], name)
+
+    def test_cold_starts_have_an_empty_cache(self):
+        metal, mine = self.program(), self.turn()
+        other = self.caches / "com.apple.metal/functions.data"
+        library_ = build.cache(metal.command[0]) / "com.apple.metalfe/library.pcm"
+        for kept in (other, library_):
+            kept.parent.mkdir(parents=True)
+            kept.write_text("kept")
+        agreement = measure.Agreement()
+        measure.fill([metal, self.fake("vela")], "fill", 8, agreement, mine)
+        runs_ = measure.cold_starts([metal, self.fake("vela")], "fill", 8, range(2), agreement, mine)
+        self.assertEqual([(r["program"], r["cache"], r["trace_summary"]) for r in runs_],
+                         [("metal", "cleared", "device=compiled"), ("metal", "filled", "device=cached")] * 2)
+        self.assertEqual((other.read_text(), library_.read_text()), ("kept", "kept"))
+
+    def test_a_program_that_uses_another_cache(self):
+        metal = self.program(fault="forgets")
+        with self.assertRaisesRegex(Rejected, "left no shader in its own cache"):
+            measure.cold_starts([metal], "fill", 8, range(1), measure.Agreement(), self.turn())
+
+    def test_only_folders_of_this_runner_are_deleted(self):
+        path = build.bundle(self.tmp / "bin", "metal")
+        facts = path.parents[1] / "Info.plist"
+        own = build.cache(path)
+        self.assertRegex(own.name, r"^vela-gpu-bench\.metal\.[0-9a-f]{12}$")
+        for name in ("com.apple.Safari", "vela-gpu-bench.metal.0123456789ab/../other", "*", ""):
+            facts.write_bytes(plistlib.dumps({"CFBundleIdentifier": name}))
+            for remove in (build.forget, build.forget_shaders):
+                with self.subTest(name), self.assertRaisesRegex(Rejected, "not from this runner"):
+                    remove(path)
+        facts.write_bytes(plistlib.dumps({"CFBundleIdentifier": own.name}))
+        (self.tmp / "elsewhere").mkdir()
+        self.caches.mkdir()
+        own.symlink_to(self.tmp / "elsewhere")
+        with self.assertRaisesRegex(Rejected, "is a link"):
+            build.forget(path)
+        # An ordinary program has no cache of its own, so there is nothing to delete.
+        self.assertIsNone(build.cache(self.tmp / "fake.py"))
+        build.forget(self.tmp / "fake.py")
+
+    def test_two_folders_never_share_a_cache(self):
+        found = {build.cache(build.bundle(self.tmp / folder, name)).name for folder in "ab" for name in ("old", "new")}
+        self.assertEqual(len(found), 4)
+
+    def test_caches_of_a_temporary_folder_go_with_it(self):
+        with self.assertRaises(KeyError), build.workspace("run-", self.tmp) as folder:
+            path = build.bundle(folder / "image", "metal")
+            path.write_text("")
+            own = build.cache(path)
+            (own / "com.apple.metal").mkdir(parents=True)
+            self.assertEqual(build.cache_bytes(path), 0)
+            raise KeyError
+        self.assertFalse(own.exists() or folder.exists())
 
 
 class Revisions(Workers):
@@ -525,6 +679,8 @@ class Revisions(Workers):
         self.kept.mkdir()
         found, rounds = {}, measure.rounds
         def together(*arguments):
+            # The other run needs the lock for its first start.
+            arguments[-1].close()
             self.both.wait()
             return rounds(*arguments)
         def job(old, new):
@@ -555,7 +711,7 @@ class Revisions(Workers):
         rounds = measure.rounds
         def replaced(*arguments):
             runs = rounds(*arguments)
-            self.compile("999", "matrix", self.tmp / "own/new")
+            self.compile("999", "matrix", self.tmp / "own/new.app/Contents/MacOS/new")
             return runs
         (self.tmp / "own").mkdir()
         with mock.patch.object(measure, "rounds", replaced), self.assertRaisesRegex(Rejected, "changed while"):
@@ -585,7 +741,7 @@ class FirstRuns(Workers):
     def test_both_programs_have_to_run_as_their_name_says(self):
         # The workers report one piece. That is right for one side only.
         for name in ("pieces", "whole"):
-            agreement = mock.patch.object(measure.Agreement, "run", lambda *_: {
+            agreement = mock.patch.object(measure.Agreement, "run", lambda *_, **__: {
                 "samples": [{"pieces": 1 if name == "pieces" else 4}]})
             turn = self.turn()
             with agreement, self.assertRaisesRegex(Rejected, f"{name} ran in"):
@@ -678,11 +834,19 @@ class Runs(Workers):
         row = self.measure([self.fake("vela")], 64, {"large": [64]}, large_rounds=7)
         self.assertEqual((len(row["complete"]), "warm" in row), (7, False))
 
+    def test_small_sizes_are_warm_only(self):
+        row = self.measure([self.fake("vela")], 2, {"small": [2]})
+        self.assertEqual((len(row["warm"]), "complete" in row), (6, False))
+        self.assertEqual(report.gaps(self.report({**row, "warm": row["warm"][:3]})), ["- matrix/fill at 2: 3 of 6 warm rounds"])
+        # The cold start belongs to the smallest size of all.
+        self.assertEqual([measure.pieces({"small": [2], "sizes": [8]}, size, self.options(cold=5))[0][0] for size in (2, 8)],
+                         ["cold", "complete"])
+
     def test_pieces_keep_the_order_of_the_whole(self):
         programs = [self.fake(name) for name in ("vela", "blood", "rust-1", "rust-14")]
         turn = self.turn()
         ran = lambda *wanted: [(r["round"], r["program"]) for r in measure.measure(
-            programs, "fill", 8, {"sizes": [8], "reps": 3}, self.options(), turn, self.tmp, wanted)["warm"]]
+            programs, "fill", 8, {"sizes": [8], "reps": 3}, self.options(), turn, wanted)["warm"]]
         whole = ran(("warm", 0, 6))
         self.assertEqual(ran(("warm", 0, 3), ("warm", 3, 3)), whole)
         self.assertEqual(ran(("warm", 3, 2)), whole[12:20])
@@ -717,7 +881,7 @@ class Runs(Workers):
             self.assertIsNone(started.evidence, "started without the lock")
             return {"checksum": 11, "samples": []}
         for name, work in (("check", lambda: measure.check([self.fake("vela"), program], "fill", 8, {})),
-                           ("prime", lambda: measure.prime(program)),
+                           ("fill", lambda: measure.fill([program], "fill", 8, measure.Agreement(), self.turn())),
                            ("first run", lambda: first_run.measured([program], "fill", 8, 6, self.turn())),
                            ("first change", lambda: first_change.measured([program], "fill", 8, 6, self.turn()))):
             with self.subTest(name), mock.patch.object(measure, "launch", launch), \
@@ -913,31 +1077,6 @@ class Locks(Workers):
         self.assertEqual(len(spans), 10)
         for before, after in zip(spans, spans[1:]):
             self.assertLessEqual(before[1], after[0], (before, after))
-
-
-@unittest.skipUnless(sys.platform == "darwin" and shutil.which("clang"), "needs clang and codesign on a Mac")
-class Cold(Workers):
-    def setUp(self):
-        super().setUp()
-        (self.tmp / "worker.c").write_text(NATIVE)
-        self.worker = self.tmp / "worker"
-        subprocess.run(["clang", "-O2", self.tmp / "worker.c", "-o", self.worker], check=True)
-
-    def test_every_cold_start_uses_new_kernel_names(self):
-        before = self.worker.read_bytes()
-        metal = Program("metal", [self.worker], "metal")
-        runs = measure.cold_starts([metal, self.fake("vela")], "fill", 8, range(2),
-                                   measure.Agreement(), self.turn(), self.tmp)
-        self.assertEqual([(r["program"], r["cache"]) for r in runs], [("metal", "cleared"), ("metal", "filled")] * 2)
-        names = [r["trace_summary"] for r in runs]
-        self.assertEqual((names[0], names[2]), (names[1], names[3]))
-        self.assertEqual(len({*names, "device=bench_fill"}), 3)
-        self.assertEqual(self.worker.read_bytes(), before)
-        self.assertEqual(list(self.tmp.glob("cold-*")), [])
-
-    def test_a_program_without_kernel_names(self):
-        with self.assertRaisesRegex(Rejected, "no kernel names"):
-            build.salted(self.worker, self.tmp / "copy", build.KERNELS["vela-gpu"])
 
 
 if __name__ == "__main__":

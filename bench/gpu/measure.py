@@ -2,14 +2,14 @@
 import contextlib
 import fcntl
 import os
-from pathlib import Path
 import random
 import threading
 import time
 
 import build
 import clock
-from protocol import Rejected, launch
+import report
+from protocol import Ready, Rejected, launch
 
 LOCK = "/tmp/vela-benchmark.lock"
 SEED = 27
@@ -37,8 +37,15 @@ class Turn:
     measurement, such as a build.
 
     The clock of the GPU falls back to its lowest state within 0.4 seconds
-    after the last work. Every device program starts after a rest, so that
-    its clock depends on its own work and not on the program before it.
+    after the last work. Every program starts after a rest, so that this clock
+    depends on its own work and not on the program before it. A rest lets the
+    clock of the CPU fall as well. So the same work on one core follows every
+    rest, and no program gets one without the other. A rest before the device
+    programs alone once made their CPU code look two to six times slower.
+
+    A program that never uses the GPU needs only the work and not the rest.
+    With EVERY = False it starts without one, which saves much time. The
+    clocks in the report show whether that made a difference.
 
     Nothing starts after UNTIL, if it is set. Others may have been promised a
     quiet machine from then on.
@@ -46,10 +53,12 @@ class Turn:
 
     BUDGET = 20
     REST = 0.5
+    EVERY = True
     UNTIL = None
 
     def __init__(self, path=LOCK, timeout=1800, held=None, readings=None):
         self.path, self.timeout, self.held = path, timeout, held
+        self.ready = Ready()
         self.readings = readings or clock.shared()
         self.lock = None
 
@@ -91,8 +100,12 @@ class Turn:
         if kind or time.monotonic() - self.begun > self.BUDGET:
             self.close()
 
-    def rest(self):
-        time.sleep(max(0, self.used + self.REST - time.monotonic()))
+    def rest(self, program):
+        """Bring the machine into the state in which every program starts.
+        Return the clock that the CPU reached."""
+        if self.EVERY or program.evidence:
+            time.sleep(max(0, self.used + self.REST - time.monotonic()))
+        return self.ready()
 
     def close(self):
         if self.lock:
@@ -135,17 +148,16 @@ LONGEST = 60
 
 
 def timed(turn, agreement, program, workload, size, reps, **facts):
-    """One process with the load average just before it and, for a device
-    program, the clock of the GPU in every repetition."""
-    if program.evidence:
-        turn.rest()
+    """One process with the load average just before it, the clock of the CPU
+    and, for a device program, that of the GPU in every repetition."""
+    reached = turn.rest(program)
     # The start in seconds since 1970. If something else used the machine, its
     # time decides which rounds to drop, and not their values.
-    facts = {"program": program.name, **facts, "load": os.getloadavg()[0], "started": round(time.time(), 1)}
-    if not program.evidence:
-        return {**facts, **agreement.run(program, workload, size, reps, timeout=LONGEST)}
-    result = agreement.run(program, workload, size, reps, turn.readings, LONGEST)
-    turn.used = time.monotonic()
+    facts = {"program": program.name, **facts, "load": os.getloadavg()[0], "started": round(time.time(), 1),
+             "ready_ghz": reached}
+    result = agreement.run(program, workload, size, reps, turn.readings if program.evidence else None, LONGEST)
+    if program.evidence or turn.EVERY:
+        turn.used = time.monotonic()
     return {**facts, **result}
 
 
@@ -177,40 +189,29 @@ def device(program):
             turn.close()
 
 
-def prime(program):
-    """Let the system inspect a new executable before its first timed launch.
-
-    An unknown workload has to fail. Some workers prepare their inputs on the
-    device before they notice.
-    """
-    try:
-        with device(program):
-            launch(program, "no-such-workload", 8, 1)
-    except Rejected:
-        return
-    raise Rejected(f"{program.name} accepted an unknown workload")
+def fill(programs, workload, size, agreement, turn):
+    """Run each device program once without timing it. Its shaders are in the
+    cache afterwards, and macOS has inspected a new executable."""
+    for program in programs:
+        if program.evidence:
+            with turn:
+                agreement.run(program, workload, size, 1, timeout=LONGEST)
+                turn.used = time.monotonic()
 
 
-def cold_starts(programs, workload, size, numbers, agreement, turn, work):
-    """Start fresh copies of each device program with unseen kernel names."""
+def cold_starts(programs, workload, size, numbers, agreement, turn):
+    """Start each device program without compiled shaders and then with them."""
     runs = []
-    devices = [p for p in programs if p.evidence in build.KERNELS]
+    devices = [p for p in programs if p.evidence in build.BUNDLED]
     for number in numbers:
-        turn.close()
-        copies = []
-        for program in order(devices, f"{workload} {size} cold", number):
-            path = build.salted(program.command[0], work / f"cold-{program.name}-{number}",
-                                build.KERNELS[program.evidence])
-            copies.append(type(program)(program.name, [path, *program.command[1:]], program.evidence,
-                                        program.env, program.extra))
-            prime(copies[-1])
         with turn:
-            for position, fresh in enumerate(copies):
+            for position, program in enumerate(order(devices, f"{workload} {size} cold", number)):
+                build.forget_shaders(program.command[0])
                 for cache in ("cleared", "filled"):
-                    runs.append(timed(turn, agreement, fresh, workload, size, 1, round=number, position=position,
+                    runs.append(timed(turn, agreement, program, workload, size, 1, round=number, position=position,
                                       cache=cache))
-        for fresh in copies:
-            Path(fresh.command[0]).unlink()
+                if not build.has_shaders(program.command[0]):
+                    raise Rejected(f"{program.name} left no shader in its own cache, so the cold start proves nothing")
     return runs
 
 
@@ -222,24 +223,26 @@ def chosen(programs, omitted):
 
 def pieces(plan, size, options):
     """What to measure at one size as (kind, first round, number of rounds)."""
-    large = size in plan.get("large", [])
+    large, small = size in plan.get("large", []), size in plan.get("small", [])
     count = options.large_rounds if large else options.rounds
-    cold = [("cold", 0, options.cold)] if options.cold and size == min(plan["sizes"]) else []
-    # A large size answers one question, whether a whole process gains.
-    return cold + [("complete", 0, count)] + ([] if large else [("warm", 0, count)])
+    cold = [("cold", 0, options.cold)] if options.cold and size == min(plan["sizes"] + plan.get("small", [])) else []
+    # A large size answers one question, whether a whole process gains. At a
+    # small one it cannot, because the CPU is done before Metal has started.
+    return cold + [("complete", 0, count)] * (not small) + [("warm", 0, count)] * (not large)
 
 
-def measure(programs, workload, size, plan, options, turn, work, wanted=None):
+def measure(programs, workload, size, plan, options, turn, wanted=None):
     """Measure one size or some pieces of it. Return the raw runs, or the
     reason to reject it."""
     agreement = Agreement()
     programs, left = chosen(programs, plan.get("omit", {}).get(str(size), {}))
-    row = {"size": size, "large": size in plan.get("large", []), "omitted": left}
+    row = {"size": size, "large": size in plan.get("large", []), "small": size in plan.get("small", []), "omitted": left}
     try:
+        fill(programs, workload, size, agreement, turn)
         for kind, first, count in wanted or pieces(plan, size, options):
             numbers = range(first, first + count)
             if kind == "cold":
-                runs = cold_starts(programs, workload, size, numbers, agreement, turn, work)
+                runs = cold_starts(programs, workload, size, numbers, agreement, turn)
             else:
                 reps = 1 if kind == "complete" else options.reps or plan["reps"]
                 runs = rounds(programs, workload, size, reps, numbers, agreement, turn)
@@ -247,7 +250,10 @@ def measure(programs, workload, size, plan, options, turn, work, wanted=None):
     except Rejected as error:
         turn.close()
         return {"size": size, "rejected": str(error)}
-    return {**row, "checksum": agreement.first[1]}
+    row["checksum"] = agreement.first[1]
+    # Keep the samples of unequal starts, since they show what went wrong.
+    reason = report.unequal(row)
+    return {**row, "rejected": reason} if reason else row
 
 
 def check(programs, workload, size, plan):

@@ -1,8 +1,8 @@
 {
-  "drift:1": {"about": "One step of independent f32 particles with drag, gravity and walls, six arrays in place", "sizes": [1024, 16384, 131072, 1048576, 8388608], "reps": 20},
-  "drift:100": {"about": "100 such steps, each completed before the next one", "sizes": [1024, 16384, 131072, 524288], "reps": 5, "metal_modes": ["batch"]},
-  "tumble:1": {"about": "One step of independent fixed-point u32 particles, four arrays in place", "sizes": [1024, 16384, 131072, 1048576, 8388608], "reps": 20},
-  "tumble:100": {"about": "100 such steps, each completed before the next one", "sizes": [1024, 16384, 131072, 524288], "reps": 5, "metal_modes": ["batch"]},
-  "bodies:1": {"about": "Gravity between all pairs of f32 bodies, then one step", "sizes": [64, 256, 1024, 4096, 16384], "reps": 5},
-  "bodies:20": {"about": "20 such steps", "sizes": [64, 256, 1024, 2048], "large": [4096, 8192], "reps": 5, "metal_modes": ["batch"]}
+  "drift:1": {"about": "One step of independent f32 particles with drag, gravity and walls, six arrays in place", "small": [131072], "sizes": [1048576, 8388608], "reps": 20},
+  "drift:100": {"about": "100 such steps, each completed before the next one", "sizes": [16384, 131072, 524288], "reps": 5, "metal_modes": ["batch"]},
+  "tumble:1": {"about": "One step of independent fixed-point u32 particles, four arrays in place", "small": [131072, 1048576], "sizes": [8388608], "reps": 20},
+  "tumble:100": {"about": "100 such steps, each completed before the next one", "small": [16384], "sizes": [131072, 524288], "reps": 5, "metal_modes": ["batch"]},
+  "bodies:1": {"about": "Gravity between all pairs of f32 bodies, then one step", "small": [1024], "sizes": [4096], "large": [16384], "reps": 5},
+  "bodies:20": {"about": "20 such steps", "small": [256], "sizes": [1024, 2048], "large": [4096], "reps": 5, "metal_modes": ["batch"]}
 }

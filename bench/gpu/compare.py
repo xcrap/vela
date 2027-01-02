@@ -24,7 +24,6 @@ from pathlib import Path
 import statistics
 import subprocess
 import sys
-import tempfile
 
 import build
 import clock
@@ -77,7 +76,7 @@ def compile_worker(root, worker, target):
 
 def worker(revision, domain, side, folder):
     root, name = compiler(revision)
-    target = folder / side
+    target = build.bundle(folder, side)
     compile_worker(root, domain, target)
     return Program(f"{side} {name}", [target], "vela-gpu", {"VELA_GPU": "require", "VELA_GPU_TRACE": "1"})
 
@@ -87,11 +86,12 @@ def compared(options, domain, name, reps, folder):
     with building():
         programs = [worker(options.old, domain, "old", folder), worker(options.new, domain, "new", folder)]
     hashes = [build.digest(program.command[0]) for program in programs]
-    for program in programs:
-        measure.prime(program)
-    turn = measure.Turn(measure.LOCK, held=[])
-    runs = measure.rounds(programs, name, options.size, reps, range(options.rounds), measure.Agreement(), turn)
-    turn.close()
+    turn, agreement = measure.Turn(measure.LOCK, held=[]), measure.Agreement()
+    try:
+        measure.fill(programs, name, options.size, agreement, turn)
+        runs = measure.rounds(programs, name, options.size, reps, range(options.rounds), agreement, turn)
+    finally:
+        turn.close()
     if [build.digest(program.command[0]) for program in programs] != hashes:
         raise Rejected("the programs changed while they were measured")
     return programs, hashes, runs, sum(turn.held)
@@ -136,7 +136,7 @@ def summary(title, runs, old, new):
     sides = report.by_program(runs, lambda run: run)
     old, new, names = sides[old], sides[new], (old, new)
     lines = [f"{title}, {len(new)} rounds, load average {min(r['load'] for r in runs):.1f} to "
-             f"{max(r['load'] for r in runs):.1f}", states(names[0], old), states(names[1], new)]
+             f"{max(r['load'] for r in runs):.1f}", states(names[0], old), states(names[1], new), *report.cpu_lines(runs)]
     lines += at_common_clocks(old, new)
     for field, text in FIELDS:
         found = report.compare_devices(new, old, field)
@@ -172,8 +172,8 @@ def main(arguments=None):
         parser.error("use at least 6 rounds and 2 repetitions")
     try:
         KEPT.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="run-", dir=KEPT) as folder:
-            programs, hashes, runs, held = compared(options, domain, name, reps, Path(folder))
+        with build.workspace("run-", KEPT) as folder:
+            programs, hashes, runs, held = compared(options, domain, name, reps, folder)
     except (Rejected, FileNotFoundError) as error:
         print(error, file=sys.stderr)
         return 1

@@ -29,13 +29,14 @@ import json
 import os
 from pathlib import Path
 import re
+import statistics
 import sys
-import tempfile
+import time
 
 import build
 import measure
 import report
-from protocol import Rejected
+from protocol import Ready, Rejected
 
 DOMAINS = ("matrix", "image", "particles")
 START = 0.015  # seconds to find the device, which use no CPU time of the process
@@ -50,19 +51,19 @@ def units(options):
     for domain in options.domain or DOMAINS:
         for name, plan in listing(domain).items():
             if not options.workload or name in options.workload:
-                for size in options.size or sorted(plan["sizes"] + plan.get("large", [])):
+                for size in options.size or sorted(plan["sizes"] + plan.get("large", []) + plan.get("small", [])):
                     yield domain, name, size
 
 
 def blank(options, built):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    return {"kind": "vela-gpu-comparison", "format": 4, "started": now, "machine": build.machine(),
+    return {"kind": "vela-gpu-comparison", "format": 5, "started": now, "machine": build.machine(),
             "toolchains": built["toolchains"], "revision": built["revision"], "rounds": options.rounds,
-            "large_rounds": options.large_rounds, "cold_starts": options.cold, "load_before": os.getloadavg(),
-            "domains": {}}
+            "large_rounds": options.large_rounds, "cold_starts": options.cold, "rest_for_all": measure.Turn.EVERY,
+            "load_before": os.getloadavg(), "domains": {}}
 
 
-def collect(options, built, folder, chosen, work, turn=None):
+def collect(options, built, folder, chosen, turn=None):
     """Measure (domain, workload, size, pieces). Without a turn only compare
     the checksums of one run per program."""
     result = blank(options, built)
@@ -75,7 +76,7 @@ def collect(options, built, folder, chosen, work, turn=None):
             entry["workloads"].append({"workload": name, "about": plan["about"],
                                        "reps": options.reps or plan["reps"], "rows": []})
         if turn:
-            row = measure.measure(programs, name, size, plan, options, turn, work, wanted)
+            row = measure.measure(programs, name, size, plan, options, turn, wanted)
         else:
             row = measure.check(programs, name, size, plan)
         entry["workloads"][-1]["rows"].append(row)
@@ -84,6 +85,8 @@ def collect(options, built, folder, chosen, work, turn=None):
     if turn:
         turn.close()
     held = turn.held if turn else []
+    result["shader_caches"] = {f"{domain}/{name}": build.cache_bytes(build.executable(folder / domain, name))
+                               for domain, entry in result["domains"].items() for name in build.BUNDLED if name in entry["sha256"]}
     result.update(load_after=os.getloadavg(), lock_periods=len(held), lock_s=sum(held),
                   longest_lock_s=max(held, default=0))
     return result
@@ -111,10 +114,10 @@ def estimate(row, plan, size, options):
     for kind, _, count in measure.pieces(plan, size, options):
         seconds = 0
         for run in row["complete"]:
-            # Device programs start after a rest of the GPU.
-            process, rest = unloaded(run), measure.Turn.REST * run["program"].startswith(report.DEVICE)
+            process, device = unloaded(run), run["program"].startswith(report.DEVICE)
+            rest = measure.Turn.REST * (device or measure.Turn.EVERY) + Ready.WARM
             if kind == "cold":
-                seconds += 2 * (process + rest) * run["program"].startswith(tuple(build.KERNELS))
+                seconds += 2 * (process + rest) * run["program"].startswith(build.BUNDLED)
                 continue
             sample = process * min(1, run["samples"][0]["wall_ns"] / run["process_ns"])
             seconds += rest + process + ((options.reps or plan["reps"]) - 1) * sample * (kind == "warm")
@@ -150,6 +153,9 @@ def options_from(arguments):
     parser.add_argument("--large-rounds", type=int, default=6, help="rounds of the sizes listed as large")
     parser.add_argument("--reps", type=int, help="replace the listed repetitions of a warm process")
     parser.add_argument("--cold", type=int, default=5, help="cold starts per device program")
+    parser.add_argument("--rest-device-only", action="store_true",
+                        help="start programs that never use the GPU without half a second of rest")
+    parser.add_argument("--clock", action="store_true", help="show how fast the clock of the CPU rises after a pause")
     parser.add_argument("--binaries", type=Path, help="build here once and reuse the programs afterwards")
     parser.add_argument("--check", action="store_true", help="build and compare checksums without timing")
     parser.add_argument("--plan", type=Path, metavar="FILE", help="estimate the time and write the parts")
@@ -161,7 +167,7 @@ def options_from(arguments):
     parser.add_argument("--json", type=Path, help="a new report file, or a folder with --parts")
     parser.add_argument("--until", type=measure.moment, metavar="HH:MM", help="start nothing under the lock after this time")
     options = parser.parse_args(arguments)
-    measure.Turn.UNTIL = options.until
+    measure.Turn.UNTIL, measure.Turn.EVERY = options.until, not options.rest_device_only
     # Six wins in six rounds is the smallest run that can pass the sign test.
     # Nine rounds allow one exception.
     if min(options.rounds, options.large_rounds) < 6 or options.cold < 0 or \
@@ -183,8 +189,8 @@ def write(path, value):
     partial.rename(path)
 
 
-def plan_parts(options, built, folder, work):
-    found = collect(options, built, folder, [(*unit, None) for unit in units(options)], work)
+def plan_parts(options, built, folder):
+    found = collect(options, built, folder, [(*unit, None) for unit in units(options)])
     costs = []
     for domain, entry in found["domains"].items():
         for result in entry["workloads"]:
@@ -195,7 +201,8 @@ def plan_parts(options, built, folder, work):
                     costs += [(place, *cost) for cost in estimate(row, plan, row["size"], options)]
     parts = split(costs, options.part_seconds)
     write(options.plan, {"revision": built["revision"], "rounds": options.rounds, "cold": options.cold,
-                         "large_rounds": options.large_rounds, "reps": options.reps, "parts": parts})
+                         "large_rounds": options.large_rounds, "reps": options.reps, "rest_for_all": measure.Turn.EVERY,
+                         "parts": parts})
     for number, part in enumerate(parts, 1):
         print(f"part {number}: {part['seconds']:.0f} s, " + ", ".join(
             f"{domain}/{name} at {size} {kind} {first + 1}-{first + count}"
@@ -225,22 +232,23 @@ def set_aside(target):
     return other
 
 
-def run_parts(options, built, folder, work):
+def run_parts(options, built, folder):
     plan = json.loads(options.parts.read_text())
     if plan["revision"] != built["revision"]:
         raise Rejected("the plan belongs to other binaries")
     for name in ("rounds", "cold", "large_rounds", "reps"):
         setattr(options, name, plan[name])
+    measure.Turn.EVERY = plan["rest_for_all"]
     options.json.mkdir(parents=True, exist_ok=True)
     with open(options.json / "lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Rejected(f"another run is writing its parts to {options.json}") from None
-        return measured_parts(options, built, folder, work, plan["parts"])
+        return measured_parts(options, built, folder, plan["parts"])
 
 
-def measured_parts(options, built, folder, work, parts):
+def measured_parts(options, built, folder, parts):
     bad = False
     for number, part in enumerate(parts, 1):
         target = options.json / f"part-{number:02}.json"
@@ -256,7 +264,7 @@ def measured_parts(options, built, folder, work, parts):
             print(f"no time left for part {number}. Repeat the command to continue there")
             return 1
         turn = measure.Turn(measure.LOCK, held=[])
-        found = collect(options, built, folder, grouped(part["pieces"]), work, turn)
+        found = collect(options, built, folder, grouped(part["pieces"]), turn)
         write(target, found)
         print(f"{target}: {found['lock_s']:.0f} s under the lock in {found['lock_periods']} periods, "
               f"planned {part['seconds']:.0f} s, load average up to {report.highest_load(found):.1f}")
@@ -264,20 +272,44 @@ def measured_parts(options, built, folder, work, parts):
     return 1 if bad else 0
 
 
+def show_clock(turn):
+    """The clock that one core reaches with and without the work before a start."""
+    class Shorter(Ready):
+        pass
+    for rest, work in ((0, 0), (0, 50), (turn.REST, 0), (turn.REST, 20), (turn.REST, 50), (turn.REST, 100)):
+        found = []
+        for _ in range(8):
+            with turn:
+                Shorter.WARM = Shorter.LAST + work / 1000
+                time.sleep(rest)
+                found.append(Shorter()())
+        if None in found:
+            raise Rejected("the clock of the CPU cannot be read here")
+        print(f"{rest} s of rest and {work} ms of work: {statistics.median(found):.2f} GHz in the next 10 ms, "
+              f"{min(found):.2f} to {max(found):.2f}, load average {os.getloadavg()[0]:.1f}")
+    turn.close()
+    return 0
+
+
 def main(arguments=None):
     options = options_from(arguments)
-    with tempfile.TemporaryDirectory(prefix="vela-gpu-bench-") as temporary:
-        work = Path(temporary)
+    if options.clock:
+        try:
+            return show_clock(measure.Turn(measure.LOCK, held=[]))
+        except (Rejected, measure.Busy) as error:
+            print(error, file=sys.stderr)
+            return 1
+    with build.workspace("vela-gpu-bench-") as work:
         folder = (options.binaries or work / "binaries").resolve()
         folder.mkdir(parents=True, exist_ok=True)
         try:
             built = build.prepare(folder, options.domain or DOMAINS)
             if options.parts:
-                return run_parts(options, built, folder, work)
+                return run_parts(options, built, folder)
             if options.plan:
-                return plan_parts(options, built, folder, work)
+                return plan_parts(options, built, folder)
             turn = None if options.check else measure.Turn(measure.LOCK, held=[])
-            found = collect(options, built, folder, [(*unit, None) for unit in units(options)], work, turn)
+            found = collect(options, built, folder, [(*unit, None) for unit in units(options)], turn)
         except (Rejected, measure.Busy) as error:
             print(error, file=sys.stderr)
             return 1

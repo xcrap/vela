@@ -1,16 +1,17 @@
 """Build every implementation of a domain and describe the machine."""
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
-import random
+import plistlib
 import re
 import shutil
-import string
 import subprocess
+import tempfile
 
 from protocol import Program, Rejected, environment
 
@@ -21,10 +22,8 @@ BLOOD_FLAGS = ["--release", "--opt", "3"]
 # The C code around a kernel must round like the other programs as well.
 METAL_FLAGS = ["-ffp-contract=off", "-O3", "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation"]
 BLOOD = Path.home() / "Library/Developer/Blood/bin/blood"
-# Kernel names as they occur in the shader source and in the tables that look
-# them up. Generated names always have a number. A Metal program may keep the
-# bare prefix in a string of its own and add the rest while it runs.
-KERNELS = {"vela-gpu": re.compile(rb"vela_k(?=[0-9])"), "metal": re.compile(rb"bench_")}
+BUNDLED = ("vela-gpu", "metal")  # the executables that compile shaders
+IDENTIFIER = re.compile(r"vela-gpu-bench\.[a-z0-9-]+\.[0-9a-f]{12}")
 
 
 def blood():
@@ -43,6 +42,90 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def caches():
+    """The folder in which macOS keeps a cache folder for each program."""
+    return Path(output("getconf", "DARWIN_USER_CACHE_DIR") or "/nonexistent")
+
+
+def bundle(folder, name):
+    """Where to put an executable that gets a shader cache of its own.
+
+    Programs without an identifier share one cache. Thousands of test shaders
+    made it so large that starting Metal took 100 ms longer, for every program
+    that uses it. In a folder like that of an app, macOS reads an identifier
+    and keeps a separate cache. The path makes the identifier unique, so that
+    no other run empties the cache in between.
+    """
+    contents = Path(folder).resolve() / f"{name}.app/Contents"
+    target = contents / "MacOS" / name
+    found = f"vela-gpu-bench.{name}.{hashlib.sha256(str(target).encode()).hexdigest()[:12]}"
+    target.parent.mkdir(parents=True)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(
+        {"CFBundleIdentifier": found, "CFBundleExecutable": name, "CFBundlePackageType": "APPL"}))
+    return target
+
+
+def cache(path):
+    """The cache folder of a bundled executable, or None for any other one.
+    Nothing outside a folder with a name from `bundle` is ever deleted."""
+    facts = Path(path).parents[1] / "Info.plist"
+    if Path(path).parent.name != "MacOS" or not facts.exists():
+        return None
+    found = plistlib.loads(facts.read_bytes())["CFBundleIdentifier"]
+    if not IDENTIFIER.fullmatch(found):
+        raise Rejected(f"{path} has the identifier {found}, which is not from this runner")
+    folder = caches() / found
+    if folder.is_symlink():
+        raise Rejected(f"{folder} is a link")
+    return folder
+
+
+def forget_shaders(path):
+    """Empty the cache of compiled shaders of one bundled executable.
+
+    The folder com.apple.metalfe beside it stays. It holds the standard
+    library of Metal in a prepared form. Every user has that already, and
+    making it again takes 600 ms in a program whose shader includes it.
+    """
+    folder = cache(path)
+    if folder and (folder / "com.apple.metal").exists():
+        shutil.rmtree(folder / "com.apple.metal")
+
+
+def has_shaders(path):
+    folder = cache(path)
+    return folder is None or any((folder / "com.apple.metal").rglob("*.data"))
+
+
+def forget(path):
+    """Remove the whole cache folder of a program that will not run again."""
+    folder = cache(path)
+    if folder and folder.exists():
+        shutil.rmtree(folder)
+
+
+@contextlib.contextmanager
+def workspace(prefix, where=None):
+    """A temporary folder for programs. Their shader caches go with it."""
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=where) as name:
+        folder = Path(name).resolve()
+        try:
+            yield folder
+        finally:
+            for path in folder.rglob("*.app/Contents/MacOS/*"):
+                forget(path)
+
+
+def cache_bytes(path):
+    folder = cache(path)
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) if folder else None
+
+
+def executable(folder, name):
+    """The path of a program in its build folder."""
+    return Path(folder) / f"{name}.app/Contents/MacOS/{name}" if name in BUNDLED else Path(folder) / name
+
+
 def links_metal(path):
     return "/Metal.framework/" in (output("otool", "-L", path) or "")
 
@@ -50,7 +133,7 @@ def links_metal(path):
 def compile_one(name, domain, folder):
     """Return the executable, or a reason why there is none."""
     source = HERE / domain
-    target = folder / name
+    target = bundle(folder, name) if name in BUNDLED else folder / name
     cwd = ROOT
     env = environment({})
     if name in ("vela", "vela-gpu"):
@@ -119,8 +202,9 @@ def prepared(folder, domains):
         known = json.loads(record.read_text())
         for domain in domains:
             for name, sha in known["domains"].get(domain, {}).get("sha256", {}).items():
-                if digest(folder / domain / name) != sha:
-                    raise Rejected(f"{folder / domain / name} changed since it was built")
+                path = executable(folder / domain, name)
+                if digest(path) != sha:
+                    raise Rejected(f"{path} changed since it was built")
         absent = [d for d in domains if d not in known["domains"]]
         if absent:
             raise Rejected(f"{folder} holds no {', '.join(absent)} programs, use a fresh folder")
@@ -136,41 +220,20 @@ def prepared(folder, domains):
 def programs(folder, available, cores, plan):
     """The programs to run for one workload."""
     trace = {"VELA_GPU_TRACE": "1"}
-    every = [Program("vela-gpu", [folder / "vela-gpu"], "vela-gpu", {**trace, "VELA_GPU": "require"}),
-             Program("vela-auto", [folder / "vela-gpu"], "auto", trace),
+    flagged, metal = executable(folder, "vela-gpu"), executable(folder, "metal")
+    every = [Program("vela-gpu", [flagged], "vela-gpu", {**trace, "VELA_GPU": "require"}),
+             Program("vela-auto", [flagged], "auto", trace),
              Program("vela", [folder / "vela"]),
              Program("rust-1", [folder / "rust"], extra=[1]),
              Program(f"rust-{cores}", [folder / "rust"], extra=[cores]),
              Program("blood", [folder / "blood"]),
-             Program("metal", [folder / "metal"], "metal")]
-    every += [Program(f"metal-{mode}", [folder / "metal"], "metal", extra=[mode])
+             Program("metal", [metal], "metal")]
+    every += [Program(f"metal-{mode}", [metal], "metal", extra=[mode])
               for mode in plan.get("metal_modes", [])]
     better = plan.get("cpu_reference", {})
     every += [Program(f"{p.name}:{better[p.family]}", p.command, extra=p.extra, workload=better[p.family])
               for p in every if p.evidence is None and p.family in better]
     return [p for p in every if Path(p.command[0]).name in available]
-
-
-def salted(source, target, pattern):
-    """Copy an executable and rename its kernels, so no shader cache matches.
-
-    macOS caches compiled shaders by source and by generated code, in a folder
-    that all programs share. Deleting that folder would slow down unrelated
-    programs. A comment does not change the generated code, but a name does.
-    """
-    data = Path(source).read_bytes()
-    found = pattern.findall(data)
-    if len(found) < 2:
-        raise Rejected(f"{Path(source).name} has no kernel names to replace for a cold start")
-    random_name = random.SystemRandom()
-    salt = "".join(random_name.choice(string.ascii_lowercase) for _ in found[0]).encode()
-    Path(target).write_bytes(pattern.sub(salt, data))
-    os.chmod(target, 0o755)
-    # The changed pages no longer match the signature, and Apple Silicon kills
-    # such a program.
-    if platform.system() == "Darwin":
-        subprocess.run(["codesign", "-f", "-s", "-", str(target)], check=True, capture_output=True)
-    return target
 
 
 def machine():

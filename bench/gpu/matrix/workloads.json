@@ -1,11 +1,11 @@
 {
-  "multiply": {"about": "Element-wise product of two f32 vectors", "sizes": [4096, 65536, 1048576, 16777215], "reps": 20},
-  "scaleAdd": {"about": "k * x + y over f32 vectors, in place", "sizes": [4096, 65536, 1048576, 16777215], "reps": 20},
-  "timesVector": {"about": "Square f32 matrix times a vector", "sizes": [64, 256, 1024, 4095], "reps": 20},
-  "transpose": {"about": "Transposed copy of a square f32 matrix", "sizes": [64, 256, 1024, 4095], "reps": 10},
-  "product": {"about": "Product of two square f32 matrices, each element summed from left to right", "sizes": [16, 64, 128, 256, 512], "large": [1024, 2048], "reps": 5,
+  "multiply": {"about": "Element-wise product of two f32 vectors", "small": [65536, 1048576], "sizes": [16777215], "reps": 20},
+  "scaleAdd": {"about": "k * x + y over f32 vectors, in place", "small": [65536, 1048576], "sizes": [16777215], "reps": 20},
+  "timesVector": {"about": "Square f32 matrix times a vector", "small": [256, 1024], "sizes": [4095], "reps": 20},
+  "transpose": {"about": "Transposed copy of a square f32 matrix", "small": [256, 1024], "sizes": [4095], "reps": 10},
+  "product": {"about": "Product of two square f32 matrices, each element summed from left to right", "small": [128], "sizes": [256, 512], "large": [1024, 2048], "reps": 5,
     "cpu_reference": {"rust": "productByRows", "vela": "productByRows", "blood": "productByRows"},
     "omit": {"2048": {"vela": "the plain loop needs 8 times the work of size 1024 and runs out of cache. The better order is measured", "rust": "the plain loop needs 8 times the work of size 1024 and runs out of cache. The better order is measured", "blood": "the plain loop needs 8 times the work of size 1024 and runs out of cache. The better order is measured"}}},
-  "productWords": {"about": "Product of two square u32 matrices modulo 2^32", "sizes": [16, 64, 128, 256, 512], "large": [1024], "reps": 5,
+  "productWords": {"about": "Product of two square u32 matrices modulo 2^32", "small": [128, 256], "sizes": [512], "large": [1024], "reps": 5,
     "cpu_reference": {"rust": "productWordsByRows", "vela": "productWordsByRows", "blood": "productWordsByRows"}}
 }

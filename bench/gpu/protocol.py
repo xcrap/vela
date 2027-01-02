@@ -1,9 +1,18 @@
 """Start a worker and check its output against PROTOCOL.md."""
+import contextlib
+import ctypes
+import functools
 import os
+from pathlib import Path
 import re
 import subprocess
+import sys
 import threading
 import time
+
+# Last, because this folder has modules with the same names as that one.
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+import counters
 
 PREFIXES = ("vela-gpu", "metal")
 NUMBER = re.compile(r"[0-9]+")
@@ -60,7 +69,7 @@ def whole(values, key, line):
 
 def parse(output, reps, evidence):
     """Return the repetitions, checksum and trace summary of one process."""
-    samples, checksum, summary, current = [], None, None, None
+    samples, checksum, summary, current, refused = [], None, None, None, set()
     for line in output.splitlines():
         word, _, rest = line.partition(" ")
         if checksum is not None and word.rstrip(":") not in PREFIXES:
@@ -73,6 +82,8 @@ def parse(output, reps, evidence):
             kind = rest.partition(" ")[0]
             if kind == "summary":
                 summary = rest.partition(" ")[2]
+            if kind == "fallback":
+                refused.add(fields(line).get("reason", "unknown"))
             # After a fault the CPU repeats what the device has begun. No time
             # of such a program means anything, in any mode.
             if kind == "fallback" and fields(line).get("reason") == "fault":
@@ -126,7 +137,59 @@ def parse(output, reps, evidence):
         # The device cannot have worked longer than the whole repetition took.
         if sample["gpu_ns"] > sample["wall_ns"]:
             raise Rejected(f"repetition {number} reports more device time than elapsed time")
-    return {"samples": samples, "checksum": checksum, "trace_summary": summary}
+    return {"samples": samples, "checksum": checksum, "trace_summary": summary, "refused": sorted(refused)}
+
+
+@functools.lru_cache(maxsize=None)
+def library():
+    """The system calls of bench/counters.py and the length of a tick in
+    nanoseconds, or None where they are missing."""
+    try:
+        found, base = counters._library(), counters.Timebase()
+        found.mach_timebase_info(ctypes.byref(base))
+        return found, base.numer / base.denom
+    except (OSError, AttributeError):
+        return None
+
+
+def effort(usage, tick):
+    """The clock of the CPU during one process, and the part of its CPU time
+    on performance cores. Cycles and time are counted by the kernel."""
+    total, fast = usage.user_time + usage.system_time, usage.user_ptime + usage.system_ptime
+    if not total or not fast:
+        return {}
+    return {"ghz": round(usage.cycles / (total * tick), 3), "fast_ghz": round(usage.pcycles / (fast * tick), 3),
+            "fast_share": round(fast / total, 3), "instructions": usage.instructions}
+
+
+class Ready:
+    """The same work on one core before every start.
+
+    A pause lets the clock of the CPU fall, and a program that starts after
+    one runs slowly at first. WARM seconds of work lift it again. The clock
+    of the last part shows whether that was enough.
+    """
+
+    WARM = 0.05
+    LAST = 0.01
+
+    def read(self):
+        system, usage = library(), counters.Usage()
+        if not system or system[0].proc_pid_rusage(os.getpid(), counters.FLAVOR, ctypes.byref(usage)):
+            return None
+        return usage.cycles, (usage.user_time + usage.system_time) * system[1]
+
+    def __call__(self):
+        """Return the clock in GHz that this process reached."""
+        before = None
+        for seconds in (self.WARM - self.LAST, self.LAST):
+            before, end = self.read(), time.perf_counter() + seconds
+            while time.perf_counter() < end:
+                pass
+        after = self.read()
+        if not before or not after or after[1] == before[1]:
+            return None
+        return round((after[0] - before[0]) / (after[1] - before[1]), 3)
 
 
 def launch(program, workload, size, reps, timeout=300, readings=None):
@@ -150,8 +213,16 @@ def launch(program, workload, size, reps, timeout=300, readings=None):
                 if readings and (line.startswith(b"sample ") or line == b"begin\n" and not marks):
                     marks.append(readings.mark())
                 lines.append(line)
+        # Wait for the end, read the counters, and only then collect the child.
+        # The program has ended by then, so the reading costs it nothing.
+        system, counted = library(), None
+        if system:
+            with contextlib.suppress(OSError):
+                counted = counters._usage(system[0], child.pid)
+            elapsed = time.monotonic_ns() - start
         _, status, usage = os.wait4(child.pid, 0)
-        elapsed = time.monotonic_ns() - start
+        if not system:
+            elapsed = time.monotonic_ns() - start
         child.returncode = os.waitstatus_to_exitcode(status)
     finally:
         guard.cancel()
@@ -170,4 +241,5 @@ def launch(program, workload, size, reps, timeout=300, readings=None):
         sample.update(found)
     result["process_ns"] = elapsed
     result["process_cpu_ns"] = round((usage.ru_utime + usage.ru_stime) * 1e9)
+    result["cpu"] = effort(counted, system[1]) if counted else {}
     return result

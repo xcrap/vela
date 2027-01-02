@@ -156,6 +156,84 @@ def device_times(runs):
             for name, times in found.items() if any(times)}
 
 
+CLOCK = 0.05  # the largest difference of the CPU clock at the start and between CPU programs
+CLOCK_DEVICE = 0.15  # the same for a program that waits for the GPU, since its clock falls meanwhile
+SAME_CODE = 0.10  # the largest difference between both Vela builds where no loop used the GPU
+SHORT = 100_000  # nanoseconds. The few microseconds of a decision show in shorter loops
+
+
+def threads(program):
+    found = re.match(r"rust-([0-9]+)", program)
+    return int(found[1]) if found else 1
+
+
+def cpu_clock(run):
+    """The clock in GHz. All CPU time counts for a program with one thread, so
+    that a move to an efficiency core shows. Metal and programs with more
+    threads use those cores anyway, so only their fast cores are looked at."""
+    alone = threads(run["program"]) == 1 and not run["program"].startswith(DEVICE)
+    return (run.get("cpu") or {}).get("ghz" if alone else "fast_ghz")
+
+
+def middles(runs, value):
+    """The median of each program, without the runs that lack the value."""
+    return {name: statistics.median(known) for name, found in by_program(runs, value).items()
+            if (known := [v for v in found if v is not None])}
+
+
+def apart(found, limit):
+    """The slowest and the fastest program if they are further apart."""
+    if not found:
+        return None
+    low, high = min(found, key=found.get), max(found, key=found.get)
+    return (low, high) if found[low] < (1 - limit) * found[high] else None
+
+
+def cpu_lines(runs):
+    """What the clock of the CPU did in a comparison of two device programs."""
+    lines = []
+    for text, value in (("at the start", lambda run: run.get("ready_ghz")), ("in the program", cpu_clock)):
+        found = middles(runs, value)
+        if found:
+            lines.append(f"  CPU clock {text}: " + ", ".join(f"{name} {ghz:.2f} GHz" for name, ghz in found.items()) +
+                         (", NOT EQUAL, so the elapsed times prove nothing" if apart(found, CLOCK) else ""))
+    return lines
+
+
+def same_code(row, kind):
+    """How long the loops of the default mode took against the ordinary build,
+    over the processes that never offered a loop to the GPU. Where one waited
+    for a shader, that wait is a cost of the default mode and no fault."""
+    runs = [r for r in row.get(kind, []) if not r.get("refused") or r["refused"] == ["cost"]]
+    sides = by_program([r for r in runs if not any(s["gpu_ns"] for s in r["samples"])],
+                       lambda run: statistics.median(s["wall_ns"] for s in run["samples"][1:] or run["samples"]))
+    ours, theirs = sides.get("vela-auto", []), sides.get("vela", [])
+    if min(len(ours), len(theirs)) < ROUNDS or statistics.median(theirs) < SHORT:
+        return None
+    return statistics.median(ours) / statistics.median(theirs)
+
+
+def unequal(row):
+    """Why the programs of a size did not start under equal conditions."""
+    for kind in ("complete", "warm"):
+        runs = row.get(kind, [])
+        if len({run["round"] for run in runs}) < ROUNDS:
+            continue
+        ready, used = middles(runs, lambda run: run.get("ready_ghz")), middles(runs, cpu_clock)
+        # With a thread on every core the clock is lower by design.
+        used = {name: ghz for name, ghz in used.items() if threads(name) == 1}
+        alone = {name: ghz for name, ghz in used.items() if not name.startswith(DEVICE)}
+        for text, found, limit in (("before the start of", ready, CLOCK), ("in", alone, CLOCK), ("in", used, CLOCK_DEVICE)):
+            if pair := apart(found, limit):
+                return (f"{kind}: unequal clock of the CPU, {found[pair[0]]:.2f} GHz {text} {pair[0]} and "
+                        f"{found[pair[1]]:.2f} GHz {text} {pair[1]}")
+        ratio_ = same_code(row, kind)
+        if ratio_ and abs(ratio_ - 1) > SAME_CODE:
+            return (f"{kind}: the loops of vela-auto took {ratio_:.2f} times as long as those of vela, although none "
+                    f"was offered to the GPU")
+    return None
+
+
 def verdicts(row, kind, ours):
     runs, value = by_program(row.get(kind, []), lambda run: run), VALUES[kind]
     if ours not in runs:
@@ -289,7 +367,7 @@ def cold_table(report):
     rows = []
     for title, result in workloads(report):
         for row in result["rows"]:
-            runs = row.get("cold", [])
+            runs = [] if "rejected" in row else row.get("cold", [])
             times = {cache: by_program([r for r in runs if r["cache"] == cache], process_time)
                      for cache in ("cleared", "filled")}
             for name, cleared in times["cleared"].items():
@@ -317,7 +395,7 @@ def device_table(report):
     rows = []
     for title, result in workloads(report):
         for row in result["rows"]:
-            runs = row.get("warm") or row.get("complete", [])
+            runs = [] if "rejected" in row else row.get("warm") or row.get("complete", [])
             found, by_name = device_times(runs), by_program(runs, lambda run: run)
             if not found:
                 continue
@@ -329,6 +407,50 @@ def device_table(report):
                 cells.append(at_clock(by_name[name], got["median_ns"]) + share if got else "")
             rows.append([title, row["size"], *cells])
     return markdown(["workload", "size", "vela-gpu ms", "vela-auto ms (on device)", "metal ms"], rows) if rows else []
+
+
+def clock_table(report):
+    rows, names = [], set()
+    for title, result in workloads(report):
+        for row in result["rows"]:
+            for kind in ("complete", "warm"):
+                runs = row.get(kind, [])
+                used = middles(runs, cpu_clock)
+                if not used:
+                    continue
+                share = middles(runs, lambda run: (run.get("cpu") or {}).get("fast_share"))
+                ready, same = middles(runs, lambda run: run.get("ready_ghz")), same_code(row, kind)
+                cells = {name: f"{ghz:.2f}" + (f" ({share[name]:.0%})" if share[name] < 0.95 else "") for name, ghz in used.items()}
+                names |= set(cells)
+                span = f"{min(ready.values()):.2f} to {max(ready.values()):.2f}" if ready else ""
+                rows.append(([title, row["size"], kind, span], cells, f"{same:.2f}" if same else ""))
+    names = sorted(names, key=order)
+    return markdown(["workload", "size", "measured", "at the start", *names, "vela-auto / vela"],
+                    [[*head, *(cells.get(n, "") for n in names), same] for head, cells, same in rows]) if rows else []
+
+
+CLOCK_TEXT = (f"Every program starts after the same work on one core. The table shows the clock in GHz that this work "
+              f"reached, then the median clock during each program, from the cycles and the CPU time that the kernel "
+              f"counted. In brackets is the part of the CPU time on fast cores if it is below 95%. The last column "
+              f"compares the loops of both Vela builds where the GPU was never offered one, in loops of at least 0.1 ms. "
+              f"A size is rejected if the clocks differ by more than {CLOCK:.0%}, or {CLOCK_DEVICE:.0%} for a program "
+              f"that waits for the GPU, or if the last column is more than {SAME_CODE:.0%} from 1. Programs with a "
+              f"thread on every core are shown but not judged, because their clock is lower by design.")
+
+
+def waiting(report):
+    """Where the default mode ran on the CPU after waiting for its shader."""
+    lines = []
+    for title, result in workloads(report):
+        for row in result["rows"]:
+            sides = by_program(row.get("complete", []), lambda run: run)
+            ours = [r["samples"][0]["wall_ns"] for r in sides.get("vela-auto", [])
+                    if "compiling" in r.get("refused", []) and not r["samples"][0]["gpu_ns"]]
+            theirs = [r["samples"][0]["wall_ns"] for r in sides.get("vela", [])]
+            if ours and theirs and "rejected" not in row:
+                lines.append(f"- {title} at {row['size']}: {len(ours)} of {len(sides['vela-auto'])} processes, the loop took "
+                             f"{milliseconds(statistics.median(ours))} ms against {milliseconds(statistics.median(theirs))} ms")
+    return lines
 
 
 def places(report):
@@ -356,7 +478,7 @@ def gaps(report):
                                                 other.partition(":")[2] == better for other in ran):
                     lines.append(f"- {title} at {row['size']}: {name} ran on one thread only")
             wanted = report["large_rounds"] if row["large"] else report["rounds"]
-            for kind in ("complete",) if row["large"] else ("complete", "warm"):
+            for kind in ["complete"] * (not row.get("small")) + ["warm"] * (not row["large"]):
                 count = len({run["round"] for run in row.get(kind, [])})
                 if count < wanted:
                     lines.append(f"- {title} at {row['size']}: {count} of {wanted} {kind} rounds")
@@ -387,6 +509,10 @@ def render(report, subjects=("vela-gpu", "vela-auto")):
     lines = [f"{facts['cpu']}, {facts['cores']} cores, macOS {facts['os']}, commit {report['revision']['commit'][:12]}"
              + ("" if report["revision"]["clean"] else " with local changes")
              + f", load average {report['load_before'][0]:.1f} to {report['load_after'][0]:.1f}.", "", RULE, ""]
+    caches = report.get("shader_caches", {})
+    if caches:
+        lines[2:2] = ["Every device program has a shader cache of its own, in MB: " +
+                      ", ".join(f"{name} {size / 1e6:.1f}" for name, size in sorted(caches.items())) + ".", ""]
     sections = [("Not measured", rejections(report) + gaps(report)),
                 (f"Measured while the load average was above {facts['cores']}", disturbances(report)),
                 ("What ran on the device", places(report)),
@@ -398,6 +524,9 @@ def render(report, subjects=("vela-gpu", "vela-auto")):
                 sections.append((f"{text}, {ours}", lines_of))
                 sections.append((f"{text}, first size from which {ours} always wins", crossings(report, kind, ours)))
     sections.append(("Device time per repetition", device_table(report)))
+    sections.append(("The default mode waited for a shader and then used the CPU", waiting(report)))
+    clocks_of = clock_table(report)
+    sections.append(("Clock of the CPU", [CLOCK_TEXT, "", *clocks_of] if clocks_of else []))
     for title, body in sections:
         if body:
             lines += [f"## {title}", "", *body, ""]
@@ -432,12 +561,14 @@ def combine(reports):
     """Join the parts of one plan. Refuse parts that do not belong together."""
     first = reports[0]
     for other in reports:
-        for key in ("kind", "format", "machine", "revision", "rounds", "large_rounds"):
+        for key in ("kind", "format", "machine", "revision", "rounds", "large_rounds", "rest_for_all"):
             if other[key] != first[key]:
                 raise ValueError(f"the parts differ in {key}")
     joined = {**first, "domains": {}, "load_before": max(r["load_before"] for r in reports),
-              "load_after": max(r["load_after"] for r in reports)}
+              "load_after": max(r["load_after"] for r in reports), "shader_caches": {}}
     for report in reports:
+        for name, size in report["shader_caches"].items():
+            joined["shader_caches"][name] = max(size, joined["shader_caches"].get(name, 0))
         for domain, entry in report["domains"].items():
             kept = joined["domains"].setdefault(domain, {**entry, "workloads": []})
             if {k: v for k, v in kept.items() if k != "workloads"} != {k: v for k, v in entry.items() if k != "workloads"}:
@@ -451,6 +582,11 @@ def combine(reports):
                     same[0]["rows"] = joined_rows(same[0]["rows"] + result["rows"])
                 except ValueError as error:
                     raise ValueError(f"{domain}/{result['workload']} {error}") from None
+    for _, result in workloads(joined):
+        for row in result["rows"]:
+            # The rounds of one size can lie in several parts, so judge them together.
+            if "rejected" not in row and (reason := unequal(row)):
+                row["rejected"] = reason
     return joined
 
 
