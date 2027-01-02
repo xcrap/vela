@@ -72,6 +72,11 @@ fn byRemainder(a: u64[], mut out: u64[]) {
     for i in 0..out.len { out[i] = u64(i64(a[i]) % (i64(a[i]) % 256)) }
 }
 
+// The least that this divisor can be is zero.
+fn byMasked(a: u64[], mut out: u64[]) {
+    for i in 0..out.len { out[i] = u64(i64(a[i] & 1023) / i64(a[i] & 7)) }
+}
+
 // The kernel calls halved with a small number, and only raised gives it one of
 // more than 32 bits. That shows after both functions were written once.
 fn halved(x: u64) -> u64 { return (x >> 1) + 1 }
