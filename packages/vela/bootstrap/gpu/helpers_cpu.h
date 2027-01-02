@@ -6,6 +6,8 @@ typedef unsigned char uchar;
 typedef uint atomic_uint;
 #define device
 #define thread
+// For numbers outside of functions. helpers_test.py replaces it in parameters.
+#define constant static const
 #define INFINITY __builtin_inff()
 enum { memory_order_relaxed };
 #define atomic_store_explicit(at, value, order) (*(at) = (value))
@@ -20,6 +22,7 @@ template <typename T, typename S> static T as_type(S from) {
     __builtin_memcpy(&to, &from, sizeof to);
     return to;
 }
+template <typename T> static T min(T a, T b) { return b < a ? b : a; }
 template <typename T> static T subsat(T a, T b) { return a < b ? 0 : a - b; }
 static uint clz(uint n) { return n ? uint(__builtin_clz(n)) : 32; }
 static ulong clz(ulong n) { return n ? ulong(__builtin_clzl(n)) : 64; }
