@@ -85,6 +85,24 @@ def speeds(before, now):
     return grid(["Document", "Program", *(f"{what}, {when}" for when in (THEN, "now") for what in ("Slow processes", "Median cycles"))], rows)
 
 
+def moved(before, now):
+    """Return {single value: how much the CPU time of the unchanged Vela program differs from that in the third runs}."""
+    old, new = before["values"], now["values"]
+    if old[0]["binaries_sha256"]["vela-small"] != new[0]["binaries_sha256"][BEFORE]:
+        raise ValueError("the older Vela program is not the one of the third runs")
+    return {file: statistics.mean(medians(new, file, BEFORE, "cpu_ns")) / statistics.mean(medians(old, file, "vela-small", "cpu_ns")) - 1
+            for file in new[0]["rows"]}
+
+
+def pointer(before, now):
+    """Correct what the page says about the rivals' times, right below it. Written after the runs at MEASURED."""
+    if not now["small"][0]["revision"].startswith(MEASURED):
+        return ""
+    most = max(moved(before, now).values(), key=abs)
+    return (f"\n\n**Added after the runs:** This limit does not hold for Vela. The unchanged Vela program of the third runs differs by up to {abs(most):.0%}, and we do "
+            "not know why. [Two speeds](#two-speeds) has the details.")
+
+
 def hindsight(before, now):
     """Say what the runs at MEASURED showed about the two speeds. Written after them, with every number from the reports."""
     if not now["small"][0]["revision"].startswith(MEASURED):
@@ -102,8 +120,7 @@ def hindsight(before, now):
 
     old, new, small = before["values"], now["values"], (before["small"], now["small"])
     least, most = min(c for r in new for c in cycles(r, whole, ours)), max(c for r in old for c in cycles(r, whole, ours))
-    moved = {file: statistics.mean(medians(new, file, BEFORE, "cpu_ns")) / statistics.mean(medians(old, file, ours, "cpu_ns")) - 1 for file in new[0]["rows"]}
-    if (least <= most or min(middle(new, whole, BEFORE)) <= most or old[0]["binaries_sha256"][ours] != new[0]["binaries_sha256"][BEFORE]
+    if (least <= most or min(middle(new, whole, BEFORE)) <= most
             or any(counts(new, whole, n) != [0, 0] for n in (ours, BEFORE)) or any(counts(new, tenth, ours)) or min(counts(new, tenth, BEFORE)) < OFTEN
             or any(counts(small[1], array, ours)) or max(middle(small[1], array, ours)) > min(middle(small[0], array, ours))):
         raise ValueError("the paragraph about the two speeds describes other samples")
@@ -114,7 +131,7 @@ def hindsight(before, now):
         f"{pair(middle(old, whole, ours), 0)} to {pair(middle(new, whole, ours), 0)} cycles, or from {time(old, whole, ours)} to {time(new, whole, ours)} ns.",
         "The program of the third runs, byte for byte the same, took part in the same turns. It is slower on `48213` as well, with "
         f"{pair(middle(new, whole, BEFORE), 0)} cycles. We do not know why. Over both runs, its CPU time differs from that in the third runs by "
-        + listed([f"{change:+.0%} for {short.VALUES[file]}" for file, change in moved.items()]) +
+        + listed([f"{change:+.0%} for {short.VALUES[file]}" for file, change in moved(before, now).items()]) +
         ". At the top, we take the largest difference of the rivals as the most that a time can change while the program stays the same. This program shows that it "
         "can be far more.",
         "Before the runs, we wrote at the top that the wait for the position of a number was the cause of Vela's two speeds. The runs support that for only one of the "
@@ -155,6 +172,7 @@ def fill(before, now, text, broken, search, folder, transform):
         published_revision=before["small"][0]["revision"][:7],
         speeds=speeds(before, now),
         hindsight=hindsight(before, now),
+        pointer=pointer(before, now),
         files=listed([f"`{kind}`" for kind in now if kind != "public"]),
         transforms="Their Vela program is byte for byte that of the third runs." if broken["binaries_sha256"]["minify"]["vela"] == transform else
         "Their Vela program has changed as well, because it shares code with the others. So the results of the third runs are those of an older program.",

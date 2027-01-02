@@ -24,6 +24,8 @@ These runs use Vela at `5f321be`, and the third ones used `a1dc84c`. The builds 
 
 The rivals are the same programs as before. Their CPU time differs between the two sets by 0.5% in the median and by at most 1.9%. That is how much the Mac alone can change a time.
 
+**Added after the runs:** This limit does not hold for Vela. The unchanged Vela program of the third runs differs by up to 27%, and we do not know why. [Two speeds](#two-speeds) has the details.
+
 Verdicts that differ from the published runs, which are the third ones here:
 
 - **Worse:** none

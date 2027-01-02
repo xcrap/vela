@@ -1384,15 +1384,18 @@ class Fourth(Invented, unittest.TestCase):
         def other(now):
             now["values"][0]["binaries_sha256"][third.BEFORE] = "x"
 
-        for change in (faster, fitted, other):
+        for change, error in ((faster, "describes other samples"), (fitted, "describes other samples"), (other, "not the one of the third runs")):
             before, now = sets()
             change(now)
-            with self.assertRaisesRegex(ValueError, "describes other samples"):
+            with self.assertRaisesRegex(ValueError, error):
                 fourth.hindsight(before, now)
+        # The top of the page points there, right below the sentence that it corrects.
+        self.assertIn("The unchanged Vela program of the third runs differs by up to 27%", fourth.pointer(*sets()))
+        self.assertRegex((here / "v0.9-mac-json-fourth/README.md").read_text(), r"how much the Mac alone can change a time\.\n\n\*\*Added after the runs:\*\* This limit does not")
         # Later runs with the same plan get no such paragraph.
         before, now = sets()
         now["small"][0]["revision"] = "c" * 40
-        self.assertEqual(fourth.hindsight(before, now), "")
+        self.assertEqual((fourth.hindsight(before, now), fourth.pointer(before, now)), ("", ""))
 
     def test_rules(self):
         """Only the groups differ from the third runs."""

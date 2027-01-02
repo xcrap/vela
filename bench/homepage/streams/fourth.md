@@ -10,7 +10,7 @@ These runs use Vela at `{{revision}}`, and the third ones used `{{published_revi
 
 {{summary}}
 
-{{missing}}{{drift}}
+{{missing}}{{drift}}{{pointer}}
 
 Verdicts that differ from the published runs, which are the third ones here:
 
