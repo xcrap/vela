@@ -50,7 +50,8 @@
 //   120   first token of the newest container
 //   128   spilled x10 and x30, 144 return address and sign of slow paths
 //   160   token bitmaps of 32 blocks
-//   416   offsets: 8 left over, 2048 of a full window, 16 spare
+//   416   offsets: 8 left over, 2048 of a full window, 16 spare. The copy
+//         of the last bytes lies among them from 4096 on
 //   8704  nonzero while windows hold escapes
 //   8712  bytes classified so far, 8720 end of those that can be classified
 //   8728  copy of x1
@@ -63,7 +64,6 @@
 //   8912  \uXXXX in the last windows, without surrogates
 //   8920  what x0 is, the document or the copy of its end less the offset
 //   8928  the length of the text once x0 is the copy, or zero
-//   8936  spilled position while the copy is classified
 //
 // hook user_9600_json_portableStream .Njson_portableStream
 // hook user_9600_json_portableStreamBytes .Njson_portableStreamBytes
@@ -105,10 +105,6 @@
     .byte 0, 0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .zero 128
 
-.p2align 4
-.Njson_stream_behind:
-    .word 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
-
 .text
 .p2align 4
 
@@ -126,8 +122,8 @@
 .Njson_stream_\name\()_ready:
 .endm
 
-// The out-of-line part: classify more text, or leave the last few tokens to
-// the body at the given position.
+// The out-of-line part: classify more text, or read the last few tokens from
+// a copy, starting at the given position.
 .macro stream_ready_rest name, phase
 .Njson_stream_\name\()_refill:
     bl .Njson_stream_refill
@@ -168,7 +164,7 @@
     add x28, x28, :lo12:.Njson_stream_pairs
 .endm
 
-// Leave the innermost container. The body handles the end of the document.
+// Leave the innermost container. That of the document has an end of its own.
 .macro stream_pop
     sub x23, x23, #1
     extr x21, x22, x21, #1
@@ -681,8 +677,9 @@
     b.lo .Njson_stream_copy
     sub x15, x9, #112
 // Classify from x10 on, up to the block at x15, and start at position w13.
-// Directly after a value a separator has no offset of its own, except at the
-// end of the document.
+// The list is empty, so the first stream_ready does that and sets the
+// constants. Directly after a value a separator has no offset of its own,
+// except at the end of the document.
 .Njson_stream_begin:
     str x10, [x29, #8712]
     str x15, [x29, #8720]
@@ -697,9 +694,6 @@
     str xzr, [x29, #8912]
     add x19, x29, #416
     sub x20, x19, #32
-    ldr x14, [x29, #8928]
-    cbnz x14, .Njson_stream_copy_tokens
-.Njson_stream_dispatch:
     cbz w13, .Njson_stream_start_value
     cmp w13, #2
     b.lo .Njson_stream_first
@@ -1317,7 +1311,8 @@
 // Read the last x14 bytes from a copy in the upper part of the offsets, with
 // space behind it. Only bytes of the text are read. x0 moves with the copy,
 // so each offset stays what it is in the document of x9 bytes. 1 to 512 bytes
-// need 2048 bytes of offsets at most.
+// are classified in one window and need at most 2112 bytes of offsets, those
+// of the space included. Keep w13.
 .Njson_stream_copy:
     add x11, x0, x10
     add x12, x11, x14           // ends of the text and of the copy
@@ -1382,28 +1377,6 @@
     and x15, x15, #-64
     add x15, x15, x10
     b .Njson_stream_begin
-
-// Behind the tokens of the copy follow sixteen offsets of spaces. No position
-// takes a space, so whoever runs out of tokens leaves with the cursor at the
-// end of the text or before. stream_ready always holds.
-.Njson_stream_copy_tokens:
-    str x13, [x29, #8936]
-    bl .Njson_stream_refill
-    ldr w14, [x29, #8928]
-    ldr x13, [x29, #8936]
-    adrp x15, .Njson_stream_behind
-    add x15, x15, :lo12:.Njson_stream_behind
-    ldp q0, q1, [x15]
-    ldp q2, q3, [x15, #32]
-    dup v4.4s, w14
-    add v0.4s, v0.4s, v4.4s
-    add v1.4s, v1.4s, v4.4s
-    add v2.4s, v2.4s, v4.4s
-    add v3.4s, v3.4s, v4.4s
-    stp q0, q1, [x20, #32]
-    stp q2, q3, [x20, #64]
-    add x20, x20, #64
-    b .Njson_stream_dispatch
 
 // Store position w13 with the cursor x10 and continue in the body.
 .Njson_stream_leave:
@@ -1581,7 +1554,19 @@
 .Njson_stream_refilled:
     str x26, [x29, #8712]
     add x19, x29, #416
-    sub x20, x28, #32
+    // Behind the tokens of the copy follow sixteen times the offset of the
+    // first space. No position takes a space, so whoever runs out of tokens
+    // leaves with the cursor at the end of the text or before. stream_ready
+    // then always holds, and the copy is never classified again. A number
+    // between two of these offsets would end before it starts, which the
+    // conversion of pairs refuses. Larger offsets could pass 32 bits.
+    ldr x14, [x29, #8928]
+    cbz x14, 1f
+    dup v0.4s, w14
+    stp q0, q0, [x28]
+    stp q0, q0, [x28, #32]
+    add x28, x28, #64
+1:  sub x20, x28, #32
     ldp x2, x3, [x29, #64]
     ldp x4, x5, [x29, #80]
     ldp x6, x7, [x29, #96]
