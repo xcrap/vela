@@ -123,7 +123,7 @@ def main(arguments=None):
         parser.error(f"{options.json} exists, use a fresh path")
     if options.rounds < report.ROUNDS:
         parser.error(f"use at least {report.ROUNDS} rounds")
-    turn, found = measure.Turn(measure.LOCK, held=[]), {}
+    turn, found, late = measure.Turn(measure.LOCK, held=[]), {}, False
     try:
         compare.KEPT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="first-", dir=compare.KEPT) as folder:
@@ -135,20 +135,20 @@ def main(arguments=None):
                     turn.close()
                     print("\n".join(summary(title, found[title])), flush=True)
     except measure.Busy as error:
-        # Keep the cases that are done.
+        # Keep the finished cases, but under a name that says so.
         print(f"{error}, {len(found)} cases are done", file=sys.stderr)
-        if not found:
-            return 1
+        late = True
     except (Rejected, FileNotFoundError) as error:
         print(error, file=sys.stderr)
         return 1
     finally:
         turn.close()
     if options.json:
-        options.json.write_text(json.dumps({"kind": "vela-gpu-first-runs", "machine": build.machine(),
+        target = options.json.with_suffix(".partial.json") if late else options.json
+        target.write_text(json.dumps({"kind": "vela-gpu-first-runs", "machine": build.machine(),
                                             "revision": build.revision(), "load_after": os.getloadavg(),
                                             "runs": found}, indent=1) + "\n")
-    return 0
+    return int(late)
 
 
 if __name__ == "__main__":

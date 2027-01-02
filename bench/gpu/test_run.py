@@ -626,6 +626,24 @@ class FirstChanges(Workers):
         self.assertIn("middle half of the rounds 1.00 to 1.20", lines[1])
         self.assertIn("was not read", lines[3])
 
+    def test_an_interrupted_run_does_not_look_complete(self):
+        program = lambda side: self.fake(side, "device", 800, "vela-gpu")
+        for patch in (mock.patch.object(compare, "KEPT", self.tmp / "kept"),
+                      mock.patch.object(compare, "worker", lambda revision, worker, side, folder: program(side)),
+                      mock.patch.object(first_change, "CASES", [("image/first", "card", (8, 16))]),
+                      mock.patch.object(first_change, "summary", lambda *_: ({"verdict": "LESS"}, ["a case"])),
+                      mock.patch.object(build, "machine", lambda: {})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        def run_main(name, cases):
+            done = [[{"load": 1.0}]] * cases + [measure.Busy("the time is over")]
+            with mock.patch.object(first_change, "measured", side_effect=done), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = first_change.main(["a", "b", "--json", str(self.tmp / name)])
+            return code, sorted(p.name for p in self.tmp.glob("*.json"))
+        self.assertEqual(run_main("one.json", 1), (1, ["one.partial.json"]))
+        self.assertEqual(run_main("two.json", 2), (0, ["one.partial.json", "two.json"]))
+
     def test_every_case_has_a_worker(self):
         cases = first_change.CASES + list(first_change.ordinary())
         self.assertEqual(len({(worker, name) for worker, name, _ in cases}), len(cases))

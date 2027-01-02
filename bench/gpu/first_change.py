@@ -107,7 +107,7 @@ def main(arguments=None):
              if not options.only or case[1] in options.only]
     if not cases:
         parser.error("no such workload")
-    turn, found, names = measure.Turn(measure.LOCK, held=[]), {}, []
+    turn, found, names, late = measure.Turn(measure.LOCK, held=[]), {}, [], False
     try:
         compare.KEPT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="change-", dir=compare.KEPT) as folder:
@@ -127,10 +127,9 @@ def main(arguments=None):
                     found[f"{worker} {title}"] = {**verdict, "runs": runs}
                     print("\n".join(lines), flush=True)
     except measure.Busy as error:
-        # Keep the cases that are done.
+        # Keep the finished cases, but under a name that says so.
         print(f"{error}, {len(found)} cases are done", file=sys.stderr)
-        if not found:
-            return 1
+        late = True
     except (Rejected, FileNotFoundError) as error:
         print(error, file=sys.stderr)
         return 1
@@ -141,10 +140,11 @@ def main(arguments=None):
     print(f"{len(found)} first runs, {len(over)} more than {options.limit:.0%} longer, {len(open_)} undecided, "
           f"lock held for {sum(turn.held):.0f} s")
     if options.json:
-        options.json.write_text(json.dumps({"kind": "vela-gpu-first-run-change", "machine": build.machine(),
+        target = options.json.with_suffix(".partial.json") if late else options.json
+        target.write_text(json.dumps({"kind": "vela-gpu-first-run-change", "machine": build.machine(),
                                             "programs": names, "limit": options.limit, "load_after": os.getloadavg(),
                                             "cases": found}, indent=1) + "\n")
-    return 0
+    return int(late)
 
 
 if __name__ == "__main__":
