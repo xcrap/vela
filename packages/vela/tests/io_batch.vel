@@ -86,6 +86,10 @@ fn make(item: string) -> Result<Blob> {
 }
 
 fn write(item: string) -> Result {
+    if item[0] == 'w' {
+        pause(number(item, 2))
+        return success(text(linuxsys.osPid()))
+    }
     made = make(item)?
     if item[0] == 't' { return success(rest(item)) }
     return success("binary " + text(made.len))
@@ -316,6 +320,20 @@ fn main() {
                 push(mut items, slice(list, start, i)?)
                 start = i + 1
             }
+        }
+    }
+    if mode == "cores" { print(batch.cores()) }
+    if mode == "samples" {
+        // Test the scheduling choices with a synthetic clock and workers,
+        // even on CI machines that have fewer than five cores.
+        state = array(16)
+        batch.pool(mut state, workers, number(arg(5), 0), shared)
+        print(state[batch.slots])
+        for i in 0..items.len {
+            if state[batch.slots] < workers {
+                batch.sample(mut state, workers, number(items[i], 0), (i + 1) * 4)
+            }
+            print(state[batch.slots])
         }
     }
     totals = array(4)

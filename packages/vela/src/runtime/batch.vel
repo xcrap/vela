@@ -44,6 +44,15 @@ const chunk = 8        // items in the next range
 const since = 9        // when the current range became the oldest
 const owed = 10        // one past an item that a lost worker still owes
 
+// The parent can open more slots without moving a queue. These words
+// belong to the parent, including when workers claim through the window.
+const slots = 3
+const sampleTime = 4
+const sampleCursor = 5
+const sampleRate = 6
+const probeAt = 7
+const interval = 4     // milliseconds
+
 // The shared window starts with the claim cursor and, on a line of its
 // own, one past the item that the parent sleeps for. Each worker has two
 // lines from 256. It writes the end of its queue, a flag while it waits
@@ -119,6 +128,67 @@ fn hostCores() -> u64 {
 }
 
 fn cores() -> u64 { return hostCores() }
+
+// Start with a small pool unless the caller gave a count, or there are
+// only enough items for the two initial ranges per channel.
+fn pool(mut state: u64[], width: u64, count: u64, automatic: bool) {
+    state[1] = count
+    state[slots] = width
+    if automatic && width > 4 && count > 2 * width {
+        state[slots] = 4
+        state[probeAt] = 1
+    }
+}
+
+// Use claims, not deliveries. One slow item can hold up delivery while
+// other workers are busy. With channels the parent assigns small ranges
+// ahead, so only compare their progress over several milliseconds.
+fn sample(mut state: u64[], width: u64, cursor: u64, now: u64) {
+    if cursor >= state[1] {
+        // No more starts. Keep polling normally for the last replies.
+        state[slots] = width
+        return
+    }
+    elapsed = now - state[sampleTime]
+    if elapsed < interval { return }
+    taken = cursor - state[sampleCursor]
+    state[sampleCursor] = cursor
+    state[sampleTime] = now
+    n = state[slots]
+    // At half a millisecond per item or more, fill the machine at once.
+    // This also covers a first set of expensive items still in progress.
+    if taken <= 2 * elapsed * n {
+        state[slots] = width
+        return
+    }
+    // Many very short tasks can contend more than they benefit from
+    // extra processes. Require two slower samples before expanding, then
+    // require at least 1/8 more throughput to justify each further step.
+    if taken > 16 * elapsed * n {
+        state[sampleRate] = 0
+        return
+    }
+    if state[sampleRate] == 0 {
+        state[sampleRate] = 1
+        return
+    }
+    rate = 1000 * taken / elapsed
+    if rate * 8 < state[sampleRate] * 9 { return }
+    state[sampleRate] = rate
+    more = n + n / 2
+    if more > width { more = width }
+    state[slots] = more
+}
+
+fn probe(mut state: u64[], width: u64, window: u64, i: u64) {
+    // Look early enough to expand on a short list of expensive items.
+    // Once replies flow, check the clock only every 32 deliveries.
+    state[probeAt] = i + 32
+    if i < 32 { state[probeAt] = i * 2 + 1 }
+    cursor = state[0]
+    if window != 0 { cursor = windowLoad(window, 0) }
+    sample(mut state, width, cursor, net.now())
+}
 
 // Native kernels serve these operations on memory shared with workers.
 // Without one there are no windows and every window number is invalid.
@@ -398,6 +468,10 @@ fn start(mut q: Reactor, mut state: u64[], window: u64, base: u64, w: u64, items
     state[at + channel] = fd + 1
     state[at + chunk] = 1
     state[at + since] = net.now()
+    // Leave fork time out of the sampling interval.
+    state[sampleTime] = state[at + since]
+    state[sampleCursor] = state[0]
+    if window != 0 { state[sampleCursor] = windowLoad(window, 0) }
     if state[at + from] != state[at + to] { request(fd, state[at + from], state[at + to]) }
     if state[at + nextFrom] != state[at + nextTo] { request(fd, state[at + nextFrom], state[at + nextTo]) }
     return true
@@ -509,9 +583,14 @@ fn pump(mut q: Reactor, mut state: u64[], mut buffer: u8[], mut owner: u8[], wid
         polled[w * 8 + 4] = 1
     }
     while true {
-        sockets.socketStore(mut delay, 0, 1_000_000)
+        if direct == width && state[slots] < width { sockets.socketStore(mut delay, 8, interval * 1_000_000) }
+        else { sockets.socketStore(mut delay, 0, 1_000_000) }
         status = linuxsys.osPollMany(mut polled, width, mut delay)
-        if status == 0 || status == 0 - 4 { continue }
+        if status == 0 {
+            state[probeAt] = 0
+            return success(0)
+        }
+        if status == 0 - 4 { continue }
         if status > width { return failure(sockets.socketError(status)) }
         break
     }
@@ -567,8 +646,9 @@ fn local(i: u64, item: string, asText: bool, make: scoped fn(string) -> Result<B
 fn await(mut q: Reactor, mut state: u64[], mut buffer: u8[], mut owner: u8[], width: u64, i: u64,
          items: stringVector, asText: bool, make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result) -> Result<Reply> {
     while true {
+        if state[slots] < width && i >= state[probeAt] { probe(mut state, width, 0, i) }
         alive = 0
-        for w in 0..width {
+        for w in 0..state[slots] {
             at = 16 + w * 16
             // Replace a lost worker while it still owes items or items remain.
             if state[at + channel] == 0 && (state[at + from] != state[at + to] || state[0] < state[1]) {
@@ -691,8 +771,10 @@ fn nap(mut q: Reactor, mut state: u64[], width: u64) -> Result<u64> {
         sockets.socketStore(mut polled, w * 8, fd)
         polled[w * 8 + 4] = 1
     }
-    sockets.socketStore(mut delay, 0, 1)
+    if state[slots] < width { sockets.socketStore(mut delay, 8, interval * 1_000_000) }
+    else { sockets.socketStore(mut delay, 0, 1) }
     status = linuxsys.osPollMany(mut polled, width, mut delay)
+    if status == 0 { state[probeAt] = 0 }
     if status == 0 || status == 0 - 4 { return success(0) }
     if status > width { return failure(sockets.socketError(status)) }
     signals = bytes(64)
@@ -710,8 +792,9 @@ fn nap(mut q: Reactor, mut state: u64[], width: u64) -> Result<u64> {
 fn collect(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64, i: u64, items: stringVector,
            asText: bool, make: scoped fn(string) -> Result<Blob>, write: scoped fn(string) -> Result) -> Result<Reply> {
     while true {
+        if state[slots] < width && i >= state[probeAt] { probe(mut state, width, window, i) }
         alive = 0
-        for w in 0..width {
+        for w in 0..state[slots] {
             if state[16 + w * 16 + channel] == 0 && windowLoad(window, 0) < items.len {
                 revive(mut q, mut state, window, base, w, i, items, asText, make, write)
             }
@@ -807,12 +890,13 @@ fn gather(mut q: Reactor, mut state: u64[], window: u64, base: u64, width: u64, 
     return success(true)
 }
 
-fn runShared(window: u64, base: u64, width: u64, items: stringVector, asText: bool, make: scoped fn(string) -> Result<Blob>,
+fn runShared(window: u64, base: u64, width: u64, automatic: bool, items: stringVector, asText: bool, make: scoped fn(string) -> Result<Blob>,
              write: scoped fn(string) -> Result, fold: bool, mut totals: u64[], eachBlob: scoped fn(u64, Result<Blob>),
              eachText: scoped fn(u64, Result), addBlob: scoped fn(mut u64[], u64, Result<Blob>),
              addText: scoped fn(mut u64[], u64, Result)) -> Result<u64> {
     q = net.reactor()
     state = array(16 + width * 16)
+    pool(mut state, width, items.len, automatic)
     failed = 0
     for i in 0..items.len {
         reply = collect(mut q, mut state, window, base, width, i, items, asText, make, write)?
@@ -901,14 +985,14 @@ fn run(items: stringVector, workers: u64, shared: bool, asText: bool, make: scop
         base = (claims + items.len + 16383) & ~16383
         window = openQueues(base, width)
         if window != 0 {
-            result = runShared(window, base, width, items, asText, make, write, fold, mut totals, eachBlob, eachText, addBlob, addText)
+            result = runShared(window, base, width, workers == 0, items, asText, make, write, fold, mut totals, eachBlob, eachText, addBlob, addText)
             windowClose(window)
             return result
         }
     }
     q = net.reactor()
     state = array(16 + width * 16)
-    state[1] = items.len
+    pool(mut state, width, items.len, workers == 0)
     owner = heap(items.len)
     buffer = heap(width * stride)
     for i in 0..items.len {

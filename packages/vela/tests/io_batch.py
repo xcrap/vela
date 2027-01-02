@@ -91,6 +91,39 @@ class Batch(unittest.TestCase):
                         self.check(mixed[:count], path, workers)
                     self.check(mixed * 40, path, workers)
 
+    def test_automatic_schedule(self):
+        def schedule(cursors, width=12, count=5000, auto=True):
+            result = self.drive("samples", str(int(auto)), width, cursors, count)
+            return list(map(int, result.stdout.split()))
+
+        # One sample every 4 ms. Fast claims keep a small pool. A single
+        # slow interval should not make more processes permanent.
+        self.assertEqual(schedule([480, 600, 1080]), [4, 4, 4, 4])
+        self.assertEqual(schedule([0]), [4, 12])
+        self.assertEqual(schedule([480, 488], width=16), [4, 4, 16])
+        # Grow while claims per second improve, then hold steady.
+        self.assertEqual(schedule([128, 256, 448, 640]), [4, 4, 6, 9, 9])
+        self.assertEqual(schedule([128, 256, 448, 704]), [4, 4, 6, 9, 12])
+        self.assertEqual(schedule([], count=24), [12])
+        self.assertEqual(schedule([], width=3), [3])
+        self.assertEqual(schedule([480, 960], auto=False), [12, 12, 12])
+
+    def test_slow_workers_expand_and_recover(self):
+        cores = int(self.drive("cores", "1", 0, []).stdout)
+        for path in PATHS:
+            # Even without a first reply, work taking several milliseconds
+            # per item should use all available slots.
+            items = ["w:25"] * 64
+            rows = self.drive("texts", path, 0, items).stdout.splitlines()
+            self.assertEqual(rows[-1], "failed 0")
+            self.assertEqual(len(rows), len(items) + 1)
+            pids = {int(row.split()[-1]) for row in rows[:-1]}
+            self.assertEqual(len(pids), min(16, cores))
+            if cores > 1:
+                self.check(["p:10"] * 32 + ["f", "b:2", "x", "e:bad", "b:1"] * 10, path, 0)
+                self.drive("stop", path, 0, ["p:10"] * 64, 12, status=1)
+                self.assertEqual(self.remaining(), {})
+
     def test_ten_thousand_items(self):
         items = ["b:%d" % (i * i % 3000) if i % 13 else "e:item %d" % i for i in range(10_000)]
         for path in PATHS:

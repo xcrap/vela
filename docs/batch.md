@@ -44,15 +44,17 @@ All four calls take the items, a worker count and a `work` function that receive
 
 Pass the number of worker processes, up to 16.
 
-- `0` starts up to one worker per core, but no more than there are items. A single item runs in the caller.
+- `0` chooses the number of workers as the batch runs. It uses at most one per core, up to 16, and no more than there are items. A single item runs in the caller.
 - `1` runs everything in the caller without starting a process.
 - `2` to `16` always use separate processes. Choose this when `work` might crash on a bad input.
 
 Worker processes start one after another and stop being added once every item is taken. Each worker takes the next item when it is free, so a large file occupies one worker while the others continue with small ones.
 
-Starting processes has a cost. On a busy M4 Pro, hashing 100 files of about 2 KB was faster with one worker, 200 to 300 files took about the same time either way, and 600 files were a little faster with the default. As a rule of thumb, pass `1` when all the items together need less than about 15 ms. Also pass `1` when the results are about as large as the inputs and cost little to make. Copying them back takes longer than reading the files directly.
+Starting processes has a cost. On a busy M4 Pro, hashing 100 files of about 2 KB was faster with one worker, 200 to 300 files took about the same time either way, and 600 files were a little faster with the previous default of one worker per core. As a rule of thumb, pass `1` when all the items together need less than about 15 ms. Also pass `1` when the results are about as large as the inputs and cost little to make. Copying them back takes longer than reading the files directly.
 
-For thousands of tiny files on a Mac, pass `4` instead of `0`. On a quiet M4 Pro, hashing 10,000 of them took 167 ms with one worker, 86 ms with four and 219 ms with the default of ten. Ten workers also used six times the CPU time of four. Rust and Blood slowed down in the same way, so this does not come from Vela's pool. Files that need more work each do gain from the default. The [results](../bench/results/v0.9-mac-io/README.md) list 1, 4, 6 and 10 workers for all three languages.
+For thousands of tiny files, start with `0`. When there are more than two items per available worker, the pool starts with up to four workers. It checks how fast workers take new items over intervals of at least four milliseconds. If each item keeps a worker busy for half a millisecond or more, the pool can grow to its limit even while waiting for the first reply. For shorter tasks it adds workers in steps and checks whether throughput improves. Very fast batches stay small. The pool never drops a worker to adjust its size.
+
+The best count depends on the machine and the files. To tune it by hand, try several explicit counts and compare both elapsed time and total CPU time. The [earlier measurements](../bench/results/v0.9-mac-io/README.md) show how adding workers can slow down a batch of small files. They used fixed counts throughout.
 
 macOS gives worker processes much less time than threads when the program itself runs at a lower priority on a busy machine. In zsh that includes every command started with `&`. Run `setopt no_bg_nice` before you time a batch that way.
 
