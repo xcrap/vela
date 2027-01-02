@@ -831,6 +831,64 @@ class ScalarLoops(unittest.TestCase):
                 signature = bytes.fromhex(f"4d {opcode} e1 4c 89 cb")
                 self.assertEqual(signature in image, not (extra or branch))
 
+    def test_adjusted_difference_reuses_sign_only_on_fallthrough(self):
+        for a, b in [(5, 9), (MASK, 5), (9, 2), (1 << 63, 1), ((1 << 63) - 1, MASK)]:
+            for jump in ("", "b .bias"):
+                interim = a if jump else (a - b) & MASK
+                adjusted = interim + (7 if interim >> 63 else 0)
+                check = load(4, adjusted & MASK) + ["cmp x2, x4", "b.ne vc_trap"]
+                init = load(0, a) + load(1, b)
+                image = self.counted(f"""
+    {jump}
+    sub x0, x0, x1
+.bias:
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #61
+""", "\n".join(init), "\n".join(check), 1)
+                self.assertEqual(bytes.fromhex("48 29 f3 48 8d 7b 07 48 0f 49 fb") in image, not jump)
+
+    def test_bias_follows_conditional_negation(self):
+        for val in [-5, 5]:
+            check = "cmp x2, #5\nb.ne vc_trap"
+            self.counted("""
+    cmp x0, #0
+    b.ge .positive
+    neg x0, x0
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #61
+    b .done
+.positive:
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #61
+.done:
+""", "\n".join(load(0, val & MASK)), check, 1)
+
+
+    def test_masked_divisor_proof(self):
+        for delta, jump in [(1, ""), (0, ""), (37, "b .divide"), (37, "b .add")]:
+            for seed in [0, MASK, 257]:
+                init = load(0, seed) + load(1, 0) + load(19, MASK - 2)
+                denom = (seed if jump else seed & 255) + delta
+                denom = 0 if jump == "b .divide" else denom & MASK
+                dividend = seed if jump == "b .divide" else MASK - 2
+                q, r = divmod(dividend, denom) if denom else (0, dividend)
+                check = load(4, r) + ["cmp x0, x4", "b.ne vc_trap"]
+                check += load(4, q) + ["cmp x2, x4", "b.ne vc_trap"]
+                image = self.counted(f"""
+    {jump}
+    and x0, x0, #255
+.add:
+    add x0, x0, #{delta}
+    mov x1, x0
+    mov x0, x19
+.divide:
+    udiv x2, x0, x1
+    msub x0, x2, x1, x0
+""", "\n".join(init), "\n".join(check), 1)
+                self.assertIn(DIV, image)
+                self.assertEqual(bytes.fromhex("48 31 ff 48 85 f6 0f 84") in image, bool(jump or not delta))
+
+
     def test_signed_bias_retains_adjusted_word(self):
         for bits in (1, 3, 31, 32, 63):
             for value in (0, 7, -1, -8, -(1 << 63), (1 << 63)-1):
