@@ -155,6 +155,12 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-971b207" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/971b2075683ff49ee2b1d8b2c6d78e67775fd1d3">971b207 ↗</a></div>
+     <h4><a href="#change-971b207">Keep loops on the CPU that it does many steps at a time</a></h4>
+     <p>Vela does an inner loop such as <code>t = t * 5 + p</code> up to 64 steps at a time on the CPU. A program built with <code>--with-gpu</code> did not count on that and gave such loops to the GPU, which does every step. Now it does count on it. In the worst case measured on an M4 Pro, a loop took 0.08 instead of 8.5 ms.</p>
+     <p>A loop of this kind with 4,096 elements and 10 repeated steps now stays on the CPU, too, and takes 1.0 instead of 0.4 to 0.8 ms. <code>VELA_GPU=force</code> still runs all of them on the GPU.</p><a href="../docs/gpu.html" class="under">Read how Vela chooses between CPU and GPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-3b87e0c" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3b87e0c7a29279f18282f08f7c926a5f82e4cd2c">3b87e0c ↗</a></div>
      <h4><a href="#change-3b87e0c">Count pixels and other values much faster on the GPU</a></h4>
