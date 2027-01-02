@@ -155,11 +155,15 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-cd3e4dd" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/cd3e4dd5577c8b75a770c11c2aec09e71cd6d890">cd3e4dd ↗</a></div>
+     <h4><a href="#change-cd3e4dd">Say which limit was reached when a program runs out of memory</a></h4>
+     <p>A program that runs out of memory used to end with status 70 and print nothing. Now it prints, for example, <code>out of memory: arrays, vectors and small values share 224 MiB</code>. Buffers of 1 MiB or more have their own memory of 4 GiB in all and their own message. Asking for a single buffer above 1 GiB prints <code>byte length 1073741825, limit 1073741824</code>.</p><a href="../docs/tooling.html#failed-runtime-checks" class="under">See every message <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-18291cf" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/18291cfff887cecf09fdf603bcf6c1cb11899428">18291cf ↗</a></div>
      <h4><a href="#change-18291cf">Say why a program stopped when an array is too large</a></h4>
-     <p>A program that asked for an array of more than 8,388,607 words used to end with status 70 and print nothing. Now it prints <code>array length 8388608, limit 8388607</code>. Vectors that cannot grow any further, divisions by zero, bytes over 255, numbers without an enum case and output that cannot be written have a message, too. Valid programs run the same checks as before.</p>
-     <p>Running out of memory still ends a program without a message. Arrays of 64-bit numbers and vectors of words share 224 MiB with all small values.</p><a href="../docs/tooling.html#failed-runtime-checks" class="under">See every message <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>A program that asked for an array of more than 8,388,607 words used to end with status 70 and print nothing. Now it prints <code>array length 8388608, limit 8388607</code>. Vectors that cannot grow any further, divisions by zero, bytes over 255, numbers without an enum case and output that cannot be written have a message, too. Valid programs run the same checks as before.</p><a href="../docs/tooling.html#failed-runtime-checks" class="under">See every message <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-1f33d6f" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/1f33d6feb32479106c0b5b5d0e22c45722970874">1f33d6f ↗</a></div>
