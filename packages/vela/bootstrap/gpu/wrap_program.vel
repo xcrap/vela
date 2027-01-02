@@ -887,4 +887,104 @@ fn differenceInOrder(a: u32[], w: u64[], b: u64[], mut out: u32[]) {
     }
 }
 
+fn changedCeiling(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        top = x[i]
+        if i < top {
+            top = 3
+            s = s + w[i]
+        }
+        out[i] = s + top
+    }
+}
+
+fn changedCeilingInside(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        top = x[i]
+        if i < top && i < w.len {
+            top = 3
+            s = s + w[i]
+        }
+        out[i] = s + top
+    }
+}
+
+fn changedCeilingTurned(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        top = x[i]
+        if top > i {
+            top = 3
+            s = s + w[i]
+        }
+        out[i] = s + top
+    }
+}
+
+fn changedCeilingOtherwise(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        top = x[i]
+        if i >= top {
+            s = s + 1
+        } else {
+            top = 3
+            s = s + w[i]
+        }
+        out[i] = s + top
+    }
+}
+
+fn changedCeilingInASum(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        top = x[i]
+        if i < top + 1 {
+            top = 2
+            s = s + w[i]
+        }
+        out[i] = s + top
+    }
+}
+
+fn changedCeilingOrEqual(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        top = x[i]
+        if i <= top {
+            top = 2
+            s = s + w[i]
+        }
+        out[i] = s + top
+    }
+}
+
+fn changedFloor(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        y = i & 7
+        low = x[i] & 7
+        if low <= y {
+            low = low + 5
+            s = s + w[y - low]
+        }
+        out[i] = s + low
+    }
+}
+
+fn changedUpperEnd(w: u64[], x: u64[], mut out: u64[]) {
+    for i in 0..out.len {
+        s = w[2]
+        y = i & 7
+        top = x[i] & 7
+        if y <= top {
+            top = 2
+            s = s + w[top - y]
+        }
+        out[i] = s + top
+    }
+}
+
 fn main() {}
