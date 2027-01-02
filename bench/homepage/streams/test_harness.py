@@ -1268,6 +1268,10 @@ class Third(Invented, unittest.TestCase):
             (Path(d) / "new").mkdir()
             (Path(d) / "new/small-one.json").write_text("{}")
             self.assertIn("**[Later runs](../new/README.md)", results.newer(Path(d) / "old", "new", "x", "y"))
+            self.assertNotIn("fourth", results.newer(Path(d) / "old", "new", "x", "y", "last"))
+            (Path(d) / "last").mkdir()
+            (Path(d) / "last/small-one.json").write_text("{}")
+            self.assertIn("The [fourth runs](../last/README.md) did that again. This page", results.newer(Path(d) / "old", "new", "x", "y", "last"))
 
 
 class Fourth(Invented, unittest.TestCase):
@@ -1347,15 +1351,48 @@ class Fourth(Invented, unittest.TestCase):
         """The published samples show the two speeds that the third page names, and even samples show none."""
         args = self.sets()
         page = self.page(*args)
-        self.assertIn("| `0.1` | Vela | 10 / 11, +31% cycles | 0 / 0 |", page)
-        self.assertIn("| `48213` | Vela | 8 / 11, +20% cycles | 0 / 0 |", page)
-        self.assertIn("| `[0.1]` | Vela | 7 / 5, +27% cycles | 0 / 0 |", page)
+        self.assertRegex(page, r"\| `0\.1` \| Vela \| 10 / 11, \+31% cycles \| 161 / 164 \| 0 / 0 \| \d+ / \d+ \|")
+        self.assertRegex(page, r"\| `48213` \| Vela \| 8 / 11, \+20% cycles \| 125 / 125 \| 0 / 0 \| \d+ / \d+ \|")
+        self.assertRegex(page, r"\| `\[0\.1\]` \| Vela \| 7 / 5, \+27% cycles \| 167 / 161 \| 0 / 0 \| \d+ / \d+ \|")
+        self.assertNotIn("Added after the runs", page)
         self.assertRegex(page, r"\| `\[6\.02214076e23\]` \| Rust \| 7 / 3, ")
         for turn, much in ((0, 1.3), (9, 1.3), (20, 1.3), (25, 1.11)):
             args[1]["values"][1]["rows"]["value-true.json"]["counters"][third.BEFORE]["cycles"][turn] *= much
-        self.assertIn("| `true` | Vela of the third runs, in the same turns |  | 0 / 3, +30% cycles |", self.page(*args))
+        self.assertRegex(self.page(*args), r"\| `true` \| Vela of the third runs, in the same turns \|  \|  \| 0 / 3, \+30% cycles \| \d+ / \d+ \|")
         even = [{"rows": {"small-empty.json": {"bytes": 2, "counters": {n: {"cycles": [1.0] * 30} for n in ("vela-small", *results.RIVALS)}}}}] * 2
         self.assertEqual(fourth.speeds({"small": even}, {"small": even}), "No program ran at two speeds, in either set.")
+
+    def test_hindsight(self):
+        """The paragraph added after the runs takes its numbers from them, and refuses samples that do not fit."""
+        here = build.ROOT / "bench/results"
+
+        def sets():
+            return third.published(here, fourth.PREVIOUS), third.load(here / "v0.9-mac-json-fourth", fourth.TURNS)
+
+        text = fourth.hindsight(*sets())
+        for part in ("Its fastest process needed 154 cycles, and the slowest one of the third runs 151.", "from 125 / 125 to 157 / 157 cycles, or from 30.8 / 30.9 to 38.9 / 38.9 ns",
+                     "with 159 / 159 cycles. We do not know why.", "+27% for `48213`", "had 4 / 4 in the same turns"):
+            self.assertIn(part, text)
+
+        def faster(now):
+            now["values"][0]["rows"]["value-integer.json"]["counters"]["vela-small"]["cycles"][3] *= 0.8
+
+        def fitted(now):
+            for r in now["values"]:
+                r["rows"]["value-decimal.json"]["counters"][third.BEFORE]["cycles"] = [172.0] * 30
+
+        def other(now):
+            now["values"][0]["binaries_sha256"][third.BEFORE] = "x"
+
+        for change in (faster, fitted, other):
+            before, now = sets()
+            change(now)
+            with self.assertRaisesRegex(ValueError, "describes other samples"):
+                fourth.hindsight(before, now)
+        # Later runs with the same plan get no such paragraph.
+        before, now = sets()
+        now["small"][0]["revision"] = "c" * 40
+        self.assertEqual(fourth.hindsight(before, now), "")
 
     def test_rules(self):
         """Only the groups differ from the third runs."""

@@ -551,11 +551,13 @@ def render(values, template="report.md"):
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m[1], m[0]), (HERE / template).read_text())
 
 
-def newer(folder, later, rivals, these):
-    """Point from an older page to later runs, once these exist."""
-    if not (folder.resolve().parent / later / "small-one.json").exists():
+def newer(folder, later, rivals, these, last=""):
+    """Point from an older page to later runs, and to the last ones as well, once these exist."""
+    beside = folder.resolve().parent
+    if not (beside / later / "small-one.json").exists():
         return ""
-    return f"**[Later runs](../{later}/README.md) measured a newer Vela against {rivals}.** This page keeps the results of {these}.\n\n"
+    again = f" The [fourth runs](../{last}/README.md) did that again." if last and (beside / last / "small-one.json").exists() else ""
+    return f"**[Later runs](../{later}/README.md) measured a newer Vela against {rivals}.**{again} This page keeps the results of {these}.\n\n"
 
 
 def finish(folder, page, check):
