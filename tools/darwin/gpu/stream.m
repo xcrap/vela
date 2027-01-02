@@ -24,11 +24,13 @@ static const double THREAD_NS = 5;
 // take as long as they possibly can: the first pieces, and those that follow a
 // measured one. Most threads need a small part of that time, but the next ones
 // can need a thousand times as much as the last, for example behind the masked
-// half of an image. Loops with a known length hardly notice the limit. For the
-// others 5 seconds are a compromise, since each further piece took up to 2 ms
-// on a busy machine: the first run of a Mandelbrot of 4,095 by 4,095 took 100
-// ms without a limit, 150 to 290 with this one and 1,450 with half a second.
-static const double EARLY_NS = 500e6, LATE_NS = 5e9;
+// half of an image. Where all lengths are known, the longest time is often near
+// the real one, and ordinary loops such as a matrix product of 2,048 by 2,048
+// stay far below one second. For the others 5 seconds are a compromise, since
+// each further piece took up to 2 ms on a busy machine: the first run of a
+// Mandelbrot of 4,095 by 4,095 took 100 ms without a limit, 150 to 290 with
+// this one and 1,450 with half a second.
+static const double EARLY_NS = 500e6, LATE_NS = 1e9, LATE_UNKNOWN_NS = 5e9;
 // A grid with fewer rows than this is cut across its columns.
 enum { FEW_ROWS = 64 };
 // Device time for one estimated operation before any was measured. The
@@ -92,6 +94,10 @@ static double worst_ns(uint64_t index, uint64_t work, MTLSize grid) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
     if (kernel->flags & VELA_GPU_BOUNDED) return vela_gpu_hold_ns(index, work, grid);
     return rates[index] > 0 ? 0 : turns(index) * kernel->fixed_ns + VELA_GPU_THREAD_NS;
+}
+
+static double late_ns(uint64_t index) {
+    return vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED ? LATE_NS : LATE_UNKNOWN_NS;
 }
 
 // How many threads cannot exceed a limit, in full rounds of the device.
@@ -204,7 +210,7 @@ static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipe
     // The rows of a piece are iterations of the outer range, or of the inner
     // one where the outer one has too few. The shader adds the start of each.
     // So is one with rows that could take too long.
-    double worst = worst_ns(index, work, grid), early = crowd(worst, EARLY_NS), late = crowd(worst, LATE_NS);
+    double worst = worst_ns(index, work, grid), early = crowd(worst, EARLY_NS), late = crowd(worst, late_ns(index));
     bool across = two && grid.width > grid.height && (grid.height < FEW_ROWS || grid.width > early);
     uint64_t rows = two && !across ? grid.height : grid.width;
     uint64_t breadth = across ? grid.height : two ? grid.width : 1;
@@ -262,7 +268,7 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     bool lone = slow(index, work, grid);
     bool small = threads <= (lone ? FULL : MIN(2 * fewest - 1, early));
     bool quick = guess ? bounded && threads <= harmless(worst) : expected <= PATIENCE * target;
-    bool whole = small || (quick && threads <= crowd(worst, LATE_NS));
+    bool whole = small || (quick && threads <= crowd(worst, late_ns(index)));
     // Several loops without a measured rate could add up to too much, even
     // small ones if their length is unknown. Alone, this one also gets its
     // rate for the next time.
@@ -270,7 +276,7 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     worst *= ceil(threads / FULL);
     @autoreleasepool {
         stream.done.loops++;
-        if (current && (alone || lone || stream.worst_ns + worst > LATE_NS)) submit(false);
+        if (current && (alone || lone || stream.worst_ns + worst > late_ns(index))) submit(false);
         if (!whole) split(index, grid, pipeline, call, MAX(work, 1), rate, fewest, guess);
         else if (record(index, grid, pipeline, call, MAX(work, 1))) {
             stream.done.pieces++;

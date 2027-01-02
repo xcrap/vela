@@ -263,22 +263,23 @@ class Bridge(unittest.TestCase):
             self.run_case("later", n, mode="require")
             self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
         self.run_case("crowd", 1 << 22, mode="require")
-        self.assertGreaterEqual(int(self.of("dispatch")[0]["pieces"]), 34)
+        # One second, as for known lengths, would make 170 pieces and more.
+        self.assertIn(int(self.of("dispatch")[0]["pieces"]), range(34, 120))
         # Small loops of a batch do not share a command before one was measured.
         self.run_case("few", mode="force", program="failing", VELA_GPU_FAIL="command:3")
         self.one_fallback("command")
 
     def test_iterations_that_turn_out_short_do_not_lift_the_limit(self):
         # The next ones may take as long as the estimate says, here 60 ms. So
-        # no more than 339,968 run at once, in the first run and in the next.
+        # no more than 65,536 run at once, in the first run and in the next.
         self.run_case("masked", 1 << 22, mode="force")
         self.assertEqual(len(self.of("dispatch")), 2)
         for line in self.of("dispatch"):
-            self.assertGreaterEqual(int(line.get("pieces", 1)), 13)
-        # Nor do more than five seconds of them share the command of a batch.
+            self.assertGreaterEqual(int(line.get("pieces", 1)), 64)
+        # Nor does more than one second of them share the command of a batch.
         self.run_case("harmless", mode="force")
         self.assertEqual(len(self.of("batch")), 1)
-        self.run_case("harmless", mode="force", program="failing", VELA_GPU_FAIL="command:35")
+        self.run_case("harmless", mode="force", program="failing", VELA_GPU_FAIL="command:190")
         self.one_fallback("command")
 
     def test_long_rows_are_cut(self):
