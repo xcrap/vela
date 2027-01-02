@@ -1467,7 +1467,24 @@ fn main() {
                         low += x + 1
                     low = top
 
+        def bounded_middles():
+            # The first 19 digits bracket the midpoint. The remaining
+            # 1..64 significant digits fit a binary remainder of that width.
+            for places in (5, 6, 24, 53, 61, 93, 94, 95):
+                for odd in (2**53 + 1, 2**53 + 3, 2**54 - 1):
+                    mid = odd * 5**places
+                    for pad in (0, 6, 19, 80):
+                        for side in (-1, 0, 1):
+                            digits = str(mid * 10**pad + side)
+                            yield f"{digits}e-{places + pad}"
+                            for cut in (1, 18, 19, 20, len(digits) - 1):
+                                if cut < len(digits):
+                                    q = len(digits) - cut - places - pad
+                                    yield f"{digits[:cut]}.{digits[cut:]}E{q:+d}"
+                            yield f"0.000{digits}e{len(digits) + 3 - places - pad}"
+
         groups = {
+            "bounded middles": list(bounded_middles()),
             "closest to a middle": list(closest()),
             "the limits": smallest + largest,
             "written ties": list(written_ties()),
@@ -1487,7 +1504,7 @@ fn main() {
                 self.assertEqual((count, wrong), (len(tokens), 0), (name, output[:5]))
                 # A 19-digit coefficient and the next one are about 2^-62
                 # apart, so a middle rarely lies between them by chance.
-                if name == "written ties":
+                if name in ("written ties", "bounded middles"):
                     self.assertEqual(undecided, 0)
                 elif name not in ("halves", "the limits", "closest to a middle"):
                     self.assertLess(undecided, count / 100, name)

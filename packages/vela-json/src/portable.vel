@@ -1891,6 +1891,41 @@ fn portableScaled(value: u64, scale: u64, tie: u64) -> u64 {
     return bits
 }
 
+// The two inward-rounded endpoints are adjacent. Their midpoint, scaled
+// by 10^k, must lie strictly between the prefix and the next integer.
+// For a normal lower value with significand m and exponent field e this
+// midpoint is (2*m+1)*5^k / 2^(1076-e-k). If the denominator fits 64
+// fractional bits, wrapping multiplication discards just the integer part.
+fn portableMiddle(s: string, start: u64, stop: u64, lower: u64, k: u64) -> u64 {
+    e = lower >> 52
+    if e == 0 || e + k >= 1076 || e + k < 1076 - 64 { return ~0 }
+    shift = 1076 - e - k
+    m = (1 << 52) | (lower & ((1 << 52) - 1))
+    rest = (2 * m + 1) << (64 - shift)
+    for j in 0..k { rest = rest * 5 }
+
+    // Generate up to 19 digits per product. The high word holds the
+    // digits and the low word the next remainder, still in units of 2^-64.
+    i = start
+    while i < stop {
+        group = 0
+        factor = 1
+        while i < stop && factor <= 1000000000000000000 {
+            c = s[i]
+            i = i + 1
+            if c == '.' { continue }
+            group = group * 10 + c - '0'
+            factor = factor * 10
+        }
+        want = portableHigh(rest, factor)
+        if group < want { return lower }
+        if group > want { return lower + 1 }
+        rest = rest * factor
+    }
+    if rest != 0 { return lower }
+    return lower + (lower & 1)
+}
+
 // Round the token of portableExact from its first 19 significant digits, or
 // return ~0. If more digits follow, the value lies strictly between that
 // coefficient and the next one. The result stands if both round to the same.
@@ -1902,6 +1937,7 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
     down = 0
     dot = false
     more = false
+    tail = 0
     i = start
     while i < stop && (s[i] | 32) != 'e' {
         c = s[i]
@@ -1911,6 +1947,7 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
             continue
         }
         if digits == 19 {
+            if tail == 0 { tail = i - 1 }
             more = more || c != '0'
             if !dot { up = up + 1 }
             continue
@@ -1920,6 +1957,7 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
         if dot { down = down + 1 }
     }
     if n == 0 { return 0 }
+    end = i
     if i < stop {
         i = i + 1
         negative = s[i] == '-'
@@ -1938,8 +1976,10 @@ fn portableNear(s: string, start: u64, stop: u64) -> u64 {
     if scale > 432 + 309 { return 0x7ff0000000000000 }
     if !more { return portableScaled(n, scale, 0) }
     near = portableScaled(n, scale, 1)
-    if near != portableScaled(n + 1, scale, 2) { return ~0 }
-    return near
+    far = portableScaled(n + 1, scale, 2)
+    if near == far { return near }
+    if near == ~0 || far != near + 1 || scale > 432 { return ~0 }
+    return portableMiddle(s, tail, end, near, 432 - scale)
 }
 
 // Read an unsigned JSON number of any length. Zero end means it is
