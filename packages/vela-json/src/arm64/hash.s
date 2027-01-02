@@ -589,17 +589,19 @@
     ret
 
 // Hash the x15 blocks in SHORT. Empty places hold zeros, whose differences
-// are zero whatever their lanes start from.
+// are zero whatever their lanes start from. Fill up the last group of 16.
 .Njson_hash_short:
     hash_constants
     movi v0.16b, #0
 .Njson_hash_short_clear:
-    cmp x15, #64
-    b.hs .Njson_hash_short_full
+    tst x15, #15
+    b.eq .Njson_hash_short_filled
     str q0, [sp, x15, lsl #4]
     add x15, x15, #1
     b .Njson_hash_short_clear
-.Njson_hash_short_full:
+.Njson_hash_short_filled:
+    cmp x15, #64
+    b.ne .Njson_hash_short_groups
     add x12, sp, #.Njson_hash_SIZES
     add x13, sp, #.Njson_hash_STARTS
     ld1 {v0.16b, v1.16b, v2.16b, v3.16b}, [x12]
@@ -642,6 +644,39 @@
     hash_row
     .endr
     madd x27, x5, x24, x27
+    ret
+
+// Up to three groups, one after the other. The 16 rows of a group stay in
+// registers. Four groups take less together. x15 = places left.
+.Njson_hash_short_groups:
+    add x12, sp, #.Njson_hash_SIZES
+    add x13, sp, #.Njson_hash_STARTS
+    mov x14, sp
+.Njson_hash_short_group:
+    ldr q0, [x12], #16
+    ldp q16, q17, [x13]
+    movi v4.16b, #16
+    sub v0.16b, v4.16b, v0.16b
+    tbl v20.16b, {v16.16b, v17.16b}, v0.16b
+    ldp q0, q1, [x14]
+    ldp q2, q3, [x14, #32]
+    ldp q4, q5, [x14, #64]
+    ldp q6, q7, [x14, #96]
+    ldp q8, q9, [x14, #128]
+    ldp q10, q11, [x14, #160]
+    ldp q12, q13, [x14, #192]
+    ldp q14, q15, [x14, #224]
+    add x14, x14, #256
+    hash_transpose
+    mov x5, #0
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    movi v19.16b, #0
+    hash_lanes \n, 20
+    hash_row
+    .endr
+    madd x27, x5, x24, x27
+    subs x15, x15, #16
+    b.ne .Njson_hash_short_group
     ret
 
 // Hash the x16 strings in LONG, 32 at a time by falling block count. All

@@ -506,6 +506,19 @@ int main(void) {
             reject(spans, used, PRIME, tiny, 1);
         }
     }
+    // Every number of short strings, in one run and mixed with longer ones, so
+    // that a queue of each size is hashed. Text and spans end at a page.
+    for (u64 i = 0; i < 3000; ++i) bytes[i] = (u8)(1 + rnd(255));
+    for (u64 count = 8; count <= 200; ++count)
+        for (int round = 0; round < 12; ++round) {
+            document(bytes + rnd(100), 300 + rnd(1000), round & 1);
+            for (u64 i = 0; i < count; ++i) {
+                u64 n = round % 3 && !rnd(5) ? 17 + rnd(200) : rnd(round % 4 ? 17 : 9);
+                list[2 * i] = length(doc) - n - (rnd(4) ? rnd(length(doc) - n + 1) : 0);
+                list[2 * i + 1] = 2 * n;
+            }
+            check(list, count, round % 5 ? BASIS : rnd(~0ull), round % 6 ? PRIME : 2 * rnd(~0ull >> 1) + 1);
+        }
     // Most work must not reach the body.
     document(bytes, 20000, 0);
     for (u64 i = 0; i < 1000; ++i) {
