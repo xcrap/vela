@@ -608,4 +608,139 @@ fn nearThenUsed(a: u32[], w: u64[], mut out: u32[]) {
     }
 }
 
+fn knownEnd(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x < a.len { t = t + a[x] }
+        out[i] = t
+    }
+}
+
+fn knownEndOrEqual(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x <= a.len { t = t + a[x] }
+        out[i] = t
+    }
+}
+
+fn knownEndTurned(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if a.len >= x { t = t + a[x] }
+        out[i] = t
+    }
+}
+
+fn knownEndOtherwise(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x > a.len {
+            t = t + u32(1)
+        } else {
+            t = t + a[x]
+        }
+        if a.len < x {
+            t = t + u32(2)
+        } else {
+            t = t * u32(3) + a[x]
+        }
+        out[i] = t
+    }
+}
+
+fn sumWithKnownEnd(a: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x + p < a.len { t = t + a[x + p] * u32(3) + a[x] }
+        out[i] = t
+    }
+}
+
+fn lessWithKnownEnd(a: u32[], w: u64[], p: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x - p < a.len { t = t + a[x - p] * u32(3) + a[x] }
+        out[i] = t
+    }
+}
+
+fn productWithKnownEnd(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x * 8 < a.len { t = t + a[x * 8] * u32(3) + a[x] }
+        out[i] = t
+    }
+}
+
+fn shiftWithKnownEnd(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = u32(0)
+        for j in 0..a.len { t = t + a[j] }
+        x = w[i]
+        if x << 3 < a.len { t = t + a[x << 3] * u32(3) + a[x] }
+        out[i] = t
+    }
+}
+
+fn stepsWithKnownEnd(a: u32[], w: u64[], n: u64, mut out: u32[]) {
+    for i in 0..w.len {
+        s = u32(0)
+        for j in 0..a.len { s = s + a[j] }
+        t = 3
+        for j in 0..n & 7 { t = t + w[i] }
+        if t < a.len { s = s + a[t] * u32(3) + a[t - 3] }
+        out[i] = s
+    }
+}
+
+fn signedWithKnownEnd(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..w.len {
+        t = a[8]
+        x = i64(w[i])
+        if x < i64(9) { t = t + a[u64(x)] }
+        if x < i64(9) && x >= i64(0) { t = t * u32(3) + a[u64(x)] }
+        y = x - i64(3)
+        if y < i64(9) && y > i64(0) { t = t * u32(3) + a[u64(y)] + a[u64(y - i64(1))] + a[u64(y - i64(2))] }
+        out[i] = t
+    }
+}
+
+fn quotientWithKnownEnd(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len {
+        s = a[(i + 100) / 2]
+        if i & 1 == 0 { s = s + a[(i + 100) / k] }
+        out[i] = s
+    }
+}
+
+fn shiftByWholeWidth(a: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i >> 64] + a[i >> 65] }
+}
+
+fn climbed(x: u64, n: u64) -> u64 {
+    for j in 0..n {
+        if j == x { return j + 5 }
+    }
+    return x
+}
+
+fn loopInFunction(a: u32[], n: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[climbed(i, n)] }
+}
+
 fn main() {}
