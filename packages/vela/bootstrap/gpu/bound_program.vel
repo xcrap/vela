@@ -753,4 +753,24 @@ fn valueLarge(a: u32[], w: u64[], mut out: u32[]) {
     }
 }
 
+fn maskOnTheLeft(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[11 & w[i]] }
+}
+
+fn maskByArgument(a: u32[], w: u64[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[w[i] & k] }
+}
+
+fn lessLength(a: u32[], w: u64[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i + w.len - w.len] }
+}
+
+fn lessSum(a: u32[], k: u64, mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i + k + 9 - (k + 3)] }
+}
+
+fn strideAlone(a: u32[], mut out: u32[]) {
+    for i in 0..out.len { out[i] = a[i * 3] }
+}
+
 fn main() {}
