@@ -723,7 +723,7 @@ fn doubles(src: u8[], symbols: dict, scans: u64[], byte: bool) -> bool {
         trap = x86row.word(src,grow+10)
         call = x86row.word(src,grow+21)
         if (trap & 0xff00001f) != 0xb5000009 ||
-           4*(grow+10+x86control.signedBits(trap >> 5, 19)) != symbols["vc_trap"] ||
+           4*(grow+10+x86control.signedBits(trap >> 5, 19)) != symbols[".Kvector_limit"] ||
            (call >> 26) != 37 || 4*(grow+21+x86control.signedBits(call,26)) != symbols["vc_array"] {
             return false
         }

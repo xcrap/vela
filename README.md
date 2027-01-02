@@ -282,7 +282,7 @@ fn main() {
 }
 ```
 
-`array(n)` allocates a zeroed `u64[]` of runtime length. `dict()` maps strings to unsigned words. `wordMap()` maps unsigned words to unsigned words. Either map accepts an optional initial capacity, starts empty and grows as needed. A missing key reads as zero. Use `hasKey(counts, word)` to distinguish missing from present. Arrays and maps support `.len`, moves and checked borrows. For example, a function taking `mut counts: dict` requires `mut counts` at the call site.
+`array(n)` allocates a zeroed `u64[]` of runtime length. An array holds up to 8,388,607 words (2²³ − 1). A larger count stops the program with a message such as `array length 8388608, limit 8388607`. Use several arrays for more, or `heap(n)` for bytes. `dict()` maps strings to unsigned words. `wordMap()` maps unsigned words to unsigned words. Either map accepts an optional initial capacity, starts empty and grows as needed. A missing key reads as zero. Use `hasKey(counts, word)` to distinguish missing from present. Arrays and maps support `.len`, moves and checked borrows. For example, a function taking `mut counts: dict` requires `mut counts` at the call site.
 
 For a string dictionary, `internKey(mut labels, text)` returns a zero-based insertion index. New keys get value zero and existing values stay unchanged. `keyAt(labels, i)` and `valueAt(labels, i)` read the key and value in insertion order. Invalid indices stop the program with status 70. Numeric maps have no iteration order. Try [maps.vel](examples/maps.vel) with `./vela run examples/maps.vel`.
 

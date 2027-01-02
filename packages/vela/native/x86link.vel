@@ -377,8 +377,8 @@ fn managedCalls(src: u8[], symbols: dict, mut scans: u64[]) {
     popWords = symbols["vc_pop"]
     popBytes = symbols["vc_pop_byte"]
     vectors = hasKey(symbols, ".Kgrow_vector") && words >= 320 && bytes >= 320 && bytes != words
-    slot = slotTarget(src, symbols["vc_vector_slot"], symbols["vc_trap"], scans.len-1, false)
-    byteSlot = slotTarget(src, symbols["vc_byte_slot"], symbols["vc_trap"], scans.len-1, true)
+    slot = slotTarget(src, symbols["vc_vector_slot"], symbols[".Kbad_slot"], scans.len-1, false)
+    byteSlot = slotTarget(src, symbols["vc_byte_slot"], symbols[".Kbad_slot"], scans.len-1, true)
     swap = swapTarget(src, symbols["vc_swap_row"], scans)
     if !vectors && little == 0 && get == 0 && slot == 0 && byteSlot == 0 && swap == 0 { return }
     for i in 80..scans.len - 2 {

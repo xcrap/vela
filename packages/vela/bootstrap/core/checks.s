@@ -61,7 +61,7 @@ vc_byte_at:
 
 vc_check_byte:
     cmp x0, #255
-    b.hi vc_trap
+    b.hi .Vpush_invalid
     ret
 
 vc_check_u32:
@@ -74,34 +74,11 @@ vc_check_u32:
     b .Kdiagnostic
 
 vc_nonzero1:
-    cbz x1, vc_trap
+    cbz x1, .Kzero_divisor
     ret
 vc_nonzero2:
-    cbz x2, vc_trap
+    cbz x2, .Kzero_divisor
     ret
-
-.Kbad_index:
-    adrp x0, .Kindex_msg
-    add x0, x0, :lo12:.Kindex_msg
-// x0 holds the source location and "index ", x1 the index, x2 its limit.
-.Klocated_index:
-    stp x0, x2, [sp, #-16]!
-    mov x0, x1
-    bl vc_number
-    mov x1, x0
-    ldr x0, [sp]
-    bl vc_plus
-    adrp x1, .Klength_msg
-    add x1, x1, :lo12:.Klength_msg
-    bl vc_plus
-    str x0, [sp]
-    ldr x0, [sp, #8]
-    bl vc_number
-    mov x1, x0
-    ldr x0, [sp]
-    bl vc_plus
-    mov x1, x0
-    b .Kdiagnostic
 
 // Append immutable text with one capacity check and a bounded copy.
 // On growth preserve the old count until its bytes have been copied.
@@ -154,12 +131,4 @@ vc_push_text:
 .Ku32_msg:
     .ascii "u32 out of range"
 .Ku32_msg_end:
-.p2align 3
-    .quad 6
-.Kindex_msg:
-    .ascii "index "
-.p2align 3
-    .quad 9
-.Klength_msg:
-    .ascii ", length "
 .text

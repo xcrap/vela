@@ -341,7 +341,8 @@ vc_main:
                            status=70, error=b"64-bit read out of bounds\n")
         self.probe("bl vc_vector\nmov x1, #256\nbl vc_push_byte\n", status=70,
                    error=b"byte exceeds 255\n")
-        self.probe("bl vc_vector\nmov x1, #0\nbl vc_byte_slot\n", status=70)
+        self.probe("bl vc_vector\nmov x1, #0\nbl vc_byte_slot\n", status=70,
+                   error=b"index 0, length 0\n")
 
 
 if __name__ == "__main__":

@@ -190,7 +190,7 @@ fn main() {
 
 - `Result<T>` carries a string, number, `bool`, `Blob`, enum, struct or vector of words, strings or bytes. `Result` means `Result<string>`. Return `success(value)`, `success("")` or `failure("message")`.
 - `f()?` unwraps or propagates errors from a Result function. In `main` errors print to stderr and exit 1. Otherwise bind `r = f()` and check `r.ok`, `r.value`, `r.error`. Never ignore results.
-- `fail("message")` exits 1 anywhere. Bad indices, bytes over 255 and division by zero exit 70.
+- `fail("message")` exits 1 anywhere. Bad indices, bytes over 255, division by zero and arrays over 8388607 words (`u32s`, `f32s`: 16777215) print one line and exit 70.
 
 ## Built-ins
 

@@ -107,6 +107,24 @@ A misspelled name is corrected only if it has at least six letters, occurs once 
 
 A failed runtime check stops the program with status 70. The standalone `./vela run` command reports the source file, line and column for direct index checks, for example `other.vel:5:11 index 4, length 3`. Use `VELA_RUNTIME_LOCATIONS=1 ./vela build app.vel -o app` to keep these locations in a saved executable. Plain `build` and `VELA_RUNTIME_LOCATIONS=0 ./vela run app.vel` keep compact messages. Helper calls such as borrowed byte views can fail without a location. Freestanding and GPU builds omit this table.
 
+These are the messages of the standalone compiler. Only a bad index can also show its place.
+
+| Message | Cause |
+| --- | --- |
+| `index 7, length 4` | An index at or above the length of an array or vector |
+| `array length 8388608, limit 8388607` | `array(n)` or `floats(n)` with too many elements. For `u32s(n)` and `f32s(n)` the limit is 16777215. |
+| `vector length 4194305, limit 4194304` | A `push` to a vector of words that cannot double its room again |
+| `enum number 3, length 3` | A number without a case, such as `Loan(3)` for an enum with three cases |
+| `byte exceeds 255` | Storing a larger number in a byte buffer or byte vector |
+| `u32 out of range` | `u32(n)` of 4294967296 or more |
+| `division by zero` | `/` or `%` by zero, for floats also by negative zero |
+| `cannot pop an empty vector` | `pop` when `v.len` is 0 |
+| `array view out of bounds`, `byte view out of bounds` | A `view` that does not fit its source |
+| `allocation failed` | A starting capacity or a growing map that is too large |
+| `cannot write output` | Standard output is closed or its disk is full |
+
+Running out of memory and `heap(n)` above 1 GiB also stop a program with status 70, but without a message. Byte buffers and arrays from `u32s` or `f32s` have their own memory from 1 MiB on. Everything else in a program, including `array(n)`, `floats(n)` and vectors of words, shares 224 MiB. The legacy compiler has no fixed limit for arrays and vectors.
+
 The legacy runtime also reports the value of a byte that does not fit. Its index errors look like this.
 
 ```text

@@ -9,7 +9,7 @@ vc_vector:
 vc_vector_slot:
     ldr x9, [x0]
     cmp x1, x9
-    b.hs vc_trap
+    b.hs .Kbad_slot
     ldr x0, [x0, #16]
     add x0, x0, x1, lsl #3
     ret
@@ -43,7 +43,7 @@ vc_push:
     // Preserve vc_array's word limit and vc_bytes' mapping threshold.
     cbz x3, .Kresize_bytes
     lsr x9, x0, #23
-    cbnz x9, vc_trap
+    cbnz x9, .Kvector_limit
     b .Ktry_extend
 .Kresize_bytes:
     cmp x0, #256, lsl #12
@@ -769,7 +769,7 @@ vc_dict_capacity:
 // fields in the backing block are integers, never managed pointers.
 .Kword_reserve:
     lsr x9, x1, #23
-    cbnz x9, vc_trap
+    cbnz x9, .Kallocation_error
     stp x0, x1, [sp, #-32]!
     str x30, [sp, #16]
     add x2, x1, x1, lsl #1
@@ -1036,3 +1036,104 @@ vc_byte_vector_clone:
     ldr x30, [sp, #8]
     add sp, sp, #32
     ret
+
+// The cold ends of the checks. Each prints one line to stderr and exits
+// with status 70. The checks themselves only branch here on a failure.
+.Kbad_slot:                       // x1 = index, x9 = length of a vector
+    mov x2, x9
+.Kbad_index:                      // x1 = index, x2 = length
+    adrp x0, .Kindex_msg
+    add x0, x0, :lo12:.Kindex_msg
+// x0 holds the source location and "index ", x1 the index, x2 its limit.
+.Klocated_index:
+    adrp x3, .Klength_msg
+    add x3, x3, :lo12:.Klength_msg
+// Print the texts x0 and x3 with the numbers x1 and x2 after them. The
+// stack keeps both texts and the finished part rooted in a collection.
+.Ktwo_numbers:
+    stp x1, x2, [sp, #-32]!
+    stp x0, x3, [sp, #16]
+    mov x0, x1
+    bl vc_number
+    mov x1, x0
+    ldr x0, [sp, #16]
+    bl vc_plus
+    ldr x1, [sp, #24]
+    bl vc_plus
+    str x0, [sp, #16]
+    ldr x0, [sp, #8]
+    bl vc_number
+    mov x1, x0
+    ldr x0, [sp, #16]
+    bl vc_plus
+    mov x1, x0
+    b .Kdiagnostic
+
+// x0 is the requested count, and the limit is the largest count that the
+// check lets through.
+.Karray_limit:
+    mov x2, #8388608
+    b .Karray_length
+.Karray32_limit:
+    mov x2, #16777216
+.Karray_length:
+    sub x2, x2, #1
+    mov x1, x0
+    adrp x0, .Karray_msg
+    add x0, x0, :lo12:.Karray_msg
+.Kwith_limit:
+    adrp x3, .Klimit_msg
+    add x3, x3, :lo12:.Klimit_msg
+    b .Ktwo_numbers
+// A full vector of words cannot double its capacity to x0 again.
+.Kvector_limit:
+    lsr x2, x0, #1
+    add x1, x2, #1
+    adrp x0, .Kvector_msg
+    add x0, x0, :lo12:.Kvector_msg
+    b .Kwith_limit
+// x0 is the number and x1 the count of the enum's cases.
+vc_enum_range:
+    mov x2, x1
+    mov x1, x0
+    adrp x0, .Kenum_msg
+    add x0, x0, :lo12:.Kenum_msg
+    b .Klocated_index
+.Kzero_divisor:
+    adrp x1, .Kzero_msg
+    add x1, x1, :lo12:.Kzero_msg
+    b .Kdiagnostic
+.section .rodata
+.p2align 3
+    .quad 6
+.Kindex_msg:
+    .ascii "index "
+.p2align 3
+    .quad 9
+.Klength_msg:
+    .ascii ", length "
+.p2align 3
+    .quad 8
+.Klimit_msg:
+    .ascii ", limit "
+.p2align 3
+    .quad 13
+.Karray_msg:
+    .ascii "array length "
+.p2align 3
+    .quad 14
+.Kvector_msg:
+    .ascii "vector length "
+.p2align 3
+    .quad 12
+.Kenum_msg:
+    .ascii "enum number "
+.p2align 3
+    .quad 16
+.Kzero_msg:
+    .ascii "division by zero"
+.p2align 3
+    .quad 19
+.Kwrite_msg:
+    .ascii "cannot write output"
+.text

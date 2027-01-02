@@ -2062,7 +2062,8 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         pass = label(mut p)
         print("cmp x0, #" + text(p[record + 1]))
         print("b.lo " + pass)
-        print("b vc_trap")
+        print("mov x1, #" + text(p[record + 1]))
+        print("b vc_enum_range")
         print(pass + ":")
         return record
     }

@@ -40,7 +40,7 @@ This prints `8` and `3`. Save the example as `mesh.vel` and run `./vela run mesh
 
 ## Buffers and views
 
-`u32s(n)` and `f32s(n)` allocate zero-filled fixed arrays. The `u64` count can range from zero to 16,777,215 (2²⁴ − 1), subject to available memory. Lengths, bounds and view offsets count elements.
+`u32s(n)` and `f32s(n)` allocate zero-filled fixed arrays. The `u64` count can range from zero to 16,777,215 (2²⁴ − 1), subject to available memory. A larger count stops the program with a message such as `array length 16777216, limit 16777215`. Lengths, bounds and view offsets count elements.
 
 Pass `view(data, start, count)` directly to a shared parameter of the same element type to read a range without copying it. A view cannot outlive the call or overlap a mutable argument. Pass the original array with `mut` to update it.
 

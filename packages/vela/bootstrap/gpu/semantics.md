@@ -51,14 +51,14 @@ A trap exits with status 70. The message goes to stderr. A case without a messag
 | `trap_index` | An index at or above the length | `index 3, length 3` |
 | `trap_index_before_value` | In `a[i] = value` the index is checked before the value is evaluated. | `index 3, length 3` |
 | `trap_index_wrapped` | `a[0 - 1]` | `index 18446744073709551615, length 3` |
-| `trap_byte` | Storing more than 255 in `u8[]` | none |
+| `trap_byte` | Storing more than 255 in `u8[]` | `byte exceeds 255` |
 | `trap_u32` | `u32(n)` of 2^32 or more | `u32 out of range` |
-| `trap_divide` | `u64` division by zero | none |
-| `trap_remainder` | `%` by zero | none |
-| `trap_divide_signed` | `i64` division by zero | none |
-| `trap_divide_u32` | `u32` division by zero | none |
-| `trap_divide_float` | `f32` or `f64` division by `+0` | none |
-| `trap_divide_minus_zero` | Division by `-0` | none |
+| `trap_divide` | `u64` division by zero | `division by zero` |
+| `trap_remainder` | `%` by zero | `division by zero` |
+| `trap_divide_signed` | `i64` division by zero | `division by zero` |
+| `trap_divide_u32` | `u32` division by zero | `division by zero` |
+| `trap_divide_float` | `f32` or `f64` division by `+0` | `division by zero` |
+| `trap_divide_minus_zero` | Division by `-0` | `division by zero` |
 | `trap_view` | A view that does not fit its array, before the call | `array view out of bounds` |
 
 ## Loops

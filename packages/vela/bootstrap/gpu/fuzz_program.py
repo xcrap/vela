@@ -1761,10 +1761,10 @@ C_RUNTIME = """
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static void trap(void) { fflush(stdout); _Exit(70); }
-static void bad_index(uint64_t i, uint64_t n) { fprintf(stderr, "index %" PRIu64 ", length %" PRIu64 "\\n", i, n); trap(); }
+static void trap(const char *why) { fflush(stdout); fprintf(stderr, "%s\\n", why); _Exit(70); }
+static void bad_index(uint64_t i, uint64_t n) { char why[64]; snprintf(why, sizeof why, "index %" PRIu64 ", length %" PRIu64, i, n); trap(why); }
 static void check(uint64_t i, uint64_t n) { if (i >= n) bad_index(i, n); }
-static uint32_t narrow(uint64_t x) { if (x >> 32) { fprintf(stderr, "u32 out of range\\n"); trap(); } return (uint32_t)x; }
+static uint32_t narrow(uint64_t x) { if (x >> 32) trap("u32 out of range"); return (uint32_t)x; }
 static uint32_t bits(float x) { uint32_t u; memcpy(&u, &x, 4); return u; }
 static float unbits(uint32_t u) { float x; memcpy(&x, &u, 4); return x; }
 static uint64_t to_u64(float x) { return !(x > 0) ? 0 : x >= 0x1p64f ? UINT64_MAX : (uint64_t)x; }
@@ -1847,7 +1847,7 @@ class C:
         if kind == "bin":
             op, a, b = e[2], self.expr(e[3]), self.expr(e[4])
             if op in ("/", "%"):
-                self.line(f"if ({b} == 0) trap();")
+                self.line(f"if ({b} == 0) trap(\"division by zero\");")
                 if t == "i64":
                     return self.temp(t, f"{'divide' if op == '/' else 'rest'}({a}, {b})")
             if op in ("<<", ">>"):
@@ -1900,7 +1900,7 @@ class C:
         if kind == "widened":
             a, b = self.expr(e[3]), self.expr(e[4])
             if e[2] == "/":
-                self.line(f"if ({b} == 0) trap();")
+                self.line(f"if ({b} == 0) trap(\"division by zero\");")
             return self.temp(t, f"(float)((double){a} {e[2]} (double){b})")
         if kind == "cast":
             a, source = self.expr(e[2]), e[2][1]
@@ -1923,7 +1923,7 @@ class C:
                 if s[1] in self.elements:
                     place, element = self.elements[s[1]]
                     if element == "u8":
-                        self.line(f"if ({s[1]} > 255) trap();")
+                        self.line(f"if ({s[1]} > 255) trap(\"byte exceeds 255\");")
                     self.line(f"{place} = {s[1]};")
             elif kind == "each":
                 element, at = elements[s[2]], f"at_{s[1]}"
@@ -1938,7 +1938,7 @@ class C:
                 self.line(f"check({i}, {s[1]}_n);")
                 value = self.expr(s[3])
                 if elements[s[1]] == "u8":
-                    self.line(f"if ({value} > 255) trap();")
+                    self.line(f"if ({value} > 255) trap(\"byte exceeds 255\");")
                 self.line(f"{s[1]}[{i}] = {value};")
             elif kind == "if":
                 self.line(f"if ({self.expr(s[1])}) {{")

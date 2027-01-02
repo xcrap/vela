@@ -27,16 +27,16 @@ vc_bytes:
 .Kwords_allocate:
 .Kallocate:
     adds x9, x0, #16
-    b.cs vc_trap
+    b.cs .Kallocation_error
     and x9, x9, #-8
     adrp x10, .Kused
     ldr x11, [x10, :lo12:.Kused]
     adds x9, x9, x11
-    b.cs vc_trap
+    b.cs .Kallocation_error
     adrp x12, .Kcapacity
     ldr x12, [x12, :lo12:.Kcapacity]
     cmp x9, x12
-    b.hi vc_trap
+    b.hi .Kallocation_error
     str x9, [x10, :lo12:.Kused]
     adrp x12, .Karena
     add x12, x12, :lo12:.Karena

@@ -123,15 +123,17 @@ fn arrayBody(src: u8[], symbols: dict, scans: u64[], entry: u64, packed: bool) -
     limit = 0xd357fc09 // lsr x9,x0,23
     scale = 0xd37df000 // lsl x0,x0,3
     target = symbols[".Kwords_allocate"]
+    bound = symbols[".Karray_limit"]
     if packed {
         limit = 0xd358fc09 // lsr x9,x0,24
         scale = 0xd37ef400 // lsl x0,x0,2
         target = symbols["vc_bytes"]
+        bound = symbols[".Karray32_limit"]
     }
     guard = x86row.word(src, entry+1)
     call = x86row.word(src, entry+4)
     return x86row.word(src, entry) == limit && (guard & 0xff00001f) == 0xb5000009 &&
-           4*(entry+1+x86control.signedBits(guard >> 5, 19)) == symbols["vc_trap"] &&
+           4*(entry+1+x86control.signedBits(guard >> 5, 19)) == bound &&
            x86row.word(src, entry+2) == 0xa9bf7be0 && x86row.word(src, entry+3) == scale &&
            (call & 0xfc000000) == 0x94000000 &&
            4*(entry+4+x86control.signedBits(call, 26)) == target &&

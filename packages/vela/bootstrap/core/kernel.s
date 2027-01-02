@@ -43,7 +43,7 @@ vc_trap:
 
 vc_array:
     lsr x9, x0, #23
-    cbnz x9, vc_trap
+    cbnz x9, .Karray_limit
     stp x0, x30, [sp, #-16]!
     lsl x0, x0, #3
     bl .Kwords_allocate
@@ -55,7 +55,7 @@ vc_array:
 // length word. Limit the payload to less than 64 MiB before scaling.
 vc_array32:
     lsr x9, x0, #24
-    cbnz x9, vc_trap
+    cbnz x9, .Karray32_limit
     stp x0, x30, [sp, #-16]!
     lsl x0, x0, #2
     bl vc_bytes
@@ -311,7 +311,9 @@ vc_fail:
 .Kwrite_failed:
     cmp x9, #2
     b.eq .Kwritten
-    b vc_trap
+    adrp x1, .Kwrite_msg
+    add x1, x1, :lo12:.Kwrite_msg
+    b .Kdiagnostic
 
 // Keep the kernel argv block read-only. Copy each argument to the
 // arena with the same UTF-8 validation used by readFile.

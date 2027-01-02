@@ -61,9 +61,9 @@ WRONG = {
     "fadeInline": (0, "", {FLOAT}), "fadeCall": (0, "", {FLOAT}),
     # The subnormal number comes first, but it is no error. The check is.
     "fadeStopInline": (FAIL, "stopped", {FLOAT, GUARD}), "fadeStopCall": (FAIL, "stopped in call", {FLOAT, GUARD}),
-    "trapInline": (TRAP, "", {DIVIDE}), "trapCall": (TRAP, "", {DIVIDE}),
+    "trapInline": (TRAP, "division by zero", {DIVIDE}), "trapCall": (TRAP, "division by zero", {DIVIDE}),
     # The division by zero comes one step before the check would fail.
-    "trapStopInline": (TRAP, "", {DIVIDE, GUARD}), "trapStopCall": (TRAP, "", {DIVIDE, GUARD}),
+    "trapStopInline": (TRAP, "division by zero", {DIVIDE, GUARD}), "trapStopCall": (TRAP, "division by zero", {DIVIDE, GUARD}),
     # No device fault at all. A second run of finished steps would trap.
     "stopInline": (FAIL, "stopped", {GUARD}), "stopCall": (FAIL, "stopped in call", {GUARD}),
     "splitCheck": (FAIL, "stopped between loops", {GUARD}),

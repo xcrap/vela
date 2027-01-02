@@ -241,13 +241,12 @@ fn main() {
                 ("a = f32s(2)\nprint(a[2])", "index 2, length 2"),
                 ("a = u32s(0)\na[0] = u32(1)", "index 0, length 0"),
                 ("n = 4294967296\nprint(u32(n))", "u32 out of range"),
-                ("print(f32(1.0) / -f32(0.0))", ""),
-                ("print(u32(1) / u32(0))", ""),
-                ("a = f32s(1 << 62)", "")):
+                ("print(f32(1.0) / -f32(0.0))", "division by zero"),
+                ("print(u32(1) / u32(0))", "division by zero"),
+                ("a = f32s(1 << 62)", "array length 4611686018427387904, limit 16777215")):
             with self.subTest(body=body):
                 result = self.invoke("fn main() {\n" + body + "\n}", status=70)
-                if message:
-                    self.assertIn(message, result.stderr)
+                self.assertIn(message, result.stderr)
 
 
 if __name__ == "__main__":

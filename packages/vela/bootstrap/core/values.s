@@ -450,7 +450,7 @@ vc_byte_vector:
 vc_byte_slot:
     ldr x9, [x0]
     cmp x1, x9
-    b.hs vc_trap
+    b.hs .Kbad_slot
     ldr x0, [x0, #16]
     add x0, x0, x1
     ret
