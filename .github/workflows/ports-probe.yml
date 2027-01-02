@@ -1,0 +1,44 @@
+name: App port verification
+on:
+  push:
+    branches: [lang/app-ports]
+    paths: ['.github/workflows/ports-probe.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VELA_DRIVER: self-hosted
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Prepare the pinned Blood rival
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl --retry 3 -fLsS https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz -o compiler.tar.gz
+          echo 'e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  compiler.tar.gz' | sha256sum --check
+          tar -xzf compiler.tar.gz
+          compiler=$(find "$PWD" -type f -name blood -print -quit)
+          test -x "$compiler"
+          dirname "$compiler" >> "$GITHUB_PATH"
+      - name: Run the full Linux test suite and the unmodified strict gate
+        run: |
+          status=0
+          ./vela verify --json .build/candidate.json > "$RUNNER_TEMP/verify.out" 2>&1 || status=$?
+          if test -f .build/candidate.json; then
+            python3 -B - <<'PY'
+          import json
+          cases = json.load(open(".build/candidate.json"))["cases"]
+          results = [name + ' ' + ' '.join(k + " " + v["verdict"] for k, v in result["vs"].items())
+                     for name, result in cases.items()]
+          print("::notice::" + " | ".join(results))
+          PY
+          else
+            tail -15 "$RUNNER_TEMP/verify.out" | while read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
