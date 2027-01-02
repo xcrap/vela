@@ -22,7 +22,7 @@ import subprocess
 import tempfile
 import unittest
 
-from library_test import Image
+from library_test import Image, RECORD
 from metal import environment, needs_device
 from plan_test import ROOT
 from shader_test import DIVIDE, Comparison, Program
@@ -132,7 +132,7 @@ class Divisions(unittest.TestCase):
         table, shapes = image.offset(image.symbols["_vela_gpu_kernels"]), set()
         for i, (name, place) in enumerate(kernels):
             # The fourth and fifth word of a record, see vela_gpu.h.
-            count, dims = struct.unpack_from("<2Q", image.data, table + 64 * i + 24)
+            count, dims = struct.unpack_from("<2Q", image.data, table + RECORD * i + 24)
             versions = re.findall(rf"^(?:kernel void vela|static bool quick)_{name.removeprefix('vela_')}\(.*?^}}", text, re.M | re.S)
             self.assertIn(len(versions), (1, 2), place)
             shapes.add((dims, len(versions)))

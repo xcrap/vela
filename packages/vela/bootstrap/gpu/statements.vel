@@ -6,6 +6,7 @@ import facts
 import prelude
 import scatter
 import spelling
+import tables
 import tree
 
 // Leave a thread. Inside a function the caller still has to see the trap.
@@ -95,6 +96,10 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     }
     if !fits { byteCheck(mut p, mut out, held) }
     testTrap(mut p, mut out)
+    if update != 0 && p[15] != 0 {
+        tables.hold(words, mut p, mut out, target, at, held, update, kinds[item] & 255 != 24)
+        return
+    }
     if update != 0 {
         wide = 0
         if kinds[item] & 255 != 24 { wide = 8 }

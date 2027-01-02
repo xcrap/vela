@@ -14,6 +14,7 @@ enum {
     VELA_GPU_READ_WRITE = 3, // loads and stores only at the same index
     VELA_GPU_ACCESS = 3,
     VELA_GPU_SIZE_SHIFT = 2,
+    VELA_GPU_SHARED = 16, // iterations change elements of it together
 };
 
 // Kernel flags.
@@ -66,6 +67,13 @@ struct vela_gpu_kernel {
     // BOUNDED an iteration can therefore take longer, by VELA_GPU_THREAD_NS at
     // most, because then its thread has used up its budget.
     uint64_t fixed_ns, operation_ns;
+    // Zero, or the index of a version that first counts in the memory of each
+    // thread group and has room there for every array with VELA_GPU_SHARED. The
+    // record of that version holds its own index. It takes the same arguments,
+    // but each thread runs several iterations, and the grid consists of whole
+    // groups. So the version itself compares with the ends of the ranges. The
+    // memory for the arrays follows in the order of their roles.
+    uint64_t table;
 };
 enum { VELA_GPU_THREAD_NS = 160000000 };
 
@@ -97,7 +105,8 @@ extern const uint64_t vela_gpu_piece_count;
 // of an array. The bridge adds one more behind the last: args[count] is zero.
 // No program can ask for it, so Metal's compiler never learns what it is. The
 // divisions of prelude.vel need such a number. It is not an argument of the
-// call and has no role.
+// call and has no role. A version with tables finds its iterations for each
+// thread behind that zero, in args[count + 1].
 //
 // Return 1 after the device wrote every result. Return 0 to have the caller
 // run the loop on the CPU. All arrays then hold what the loop must see.

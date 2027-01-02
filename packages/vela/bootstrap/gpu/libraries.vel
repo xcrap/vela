@@ -21,7 +21,8 @@ fn share() -> u64 { return 6000 }
 
 fn kernelMark() -> u64 { return 1 << 63 }
 
-fn room(d: u64[], plans: u64[]) -> u64 { return 3 * (plans[0] + d.len) + 8 }
+// A plan has up to two kernels, see tables.vel.
+fn room(d: u64[], plans: u64[]) -> u64 { return 3 * (2*plans[0] + d.len) + 8 }
 
 fn cut(mut pieces: u64[], start: u64, holds: u64) {
     at = 2 + 3*pieces[0]

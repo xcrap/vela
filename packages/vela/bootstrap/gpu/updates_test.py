@@ -62,6 +62,8 @@ LOOPS = {
     "u64 and": "for i in 0..n { j = u64(a[i]) % m\n wide[j] = wide[j] & (w[i] | w[(i + 1) % n] | 16777215) }",
     "set of bits": "for i in 0..n { x = w[i] % (m * 64)\n wide[x >> 6] = wide[x >> 6] | (1 << (x & 63)) }",
 }
+# The number of steps of their inner loops is not known, so they get no tables.
+UNKNOWN = ("inner loop", "read in an inner loop")
 SIZES = (300007, 1, 2, 31, 32, 33, 64, 1000, 4103)
 ELEMENTS = (1, 2, 3, 5, 16, 256, 5003)
 
@@ -164,14 +166,22 @@ TRAPS = (
 @needs_device()
 class Updated(combine_test.Programs):
     def test_every_form(self):
-        trace = self.same(self.build("forms", program()))
-        self.assertNotIn("reason=", trace)
-        for at, name in enumerate(LOOPS):
-            # Less than 50 elements make no row.
-            runs = sum(size >= (50 if name in ("grid", "before an inner loop") else 1) for size in SIZES) * len(ELEMENTS)
-            with self.subTest(name):
-                self.assertEqual(len(re.findall(rf"^vela-gpu: dispatch .* place=work{at} ", trace, re.M)), runs)
-        self.assertRegex(trace, r"n=300007 .* pieces=([2-9]|\d\d)")
+        programs = self.build("forms", program(), VELA_GPU_TEST="1")
+        # Without tables, with all that fit, and as the bridge decides.
+        for tables in ("no", "yes", ""):
+            trace = self.same(programs, VELA_GPU_TABLES=tables)
+            self.assertNotIn("reason=", trace)
+            for at, name in enumerate(LOOPS):
+                # Less than 50 elements make no row. Only the longest loop is worth
+                # tables, and not if it is one over 6,000 rows.
+                sizes = [size for size in SIZES if size >= (50 if name in ("grid", "before an inner loop") else 1)]
+                bytes = 8 if name == "two arrays" or "wide" in LOOPS[name] else 4
+                fitting = 0 if tables == "no" or name in UNKNOWN else sum(m * bytes <= 32768 for m in ELEMENTS)
+                with self.subTest(name, tables=tables):
+                    ran = re.findall(rf"^vela-gpu: dispatch kernel=vela_k\d+(\w*) place=work{at} ", trace, re.M)
+                    self.assertEqual((len(ran), ran.count("_table")),
+                                     (len(sizes) * len(ELEMENTS), fitting * (len(sizes) if tables else name != "before an inner loop")))
+            self.assertRegex(trace, r"n=300007 .* pieces=([2-9]|\d\d)")
 
     def spoiled(self, name, loop, spoil, **variables):
         return self.build(name, "import scan\n" + SPOILED.replace("LOOP", loop).replace("SPOIL", spoil), **variables)

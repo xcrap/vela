@@ -73,26 +73,30 @@ double vela_gpu_thread_ns(uint64_t work, MTLSize grid) {
 // the longest time of a loop and not for the usual one.
 static double turns(uint64_t index) { return vela_gpu_kernels[index].flags & VELA_GPU_TWICE ? 2 : 1; }
 
-double vela_gpu_hold_ns(uint64_t index, uint64_t work, MTLSize grid) {
+// What it takes longer to clear the tables of a group and add them to the array.
+static const double TABLE_NS = 20000;
+
+double vela_gpu_hold_ns(uint64_t index, uint64_t work, MTLSize grid, uint64_t share) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
     double each = work / ((double)grid.width * grid.height);
-    return turns(index) * (kernel->fixed_ns + each * kernel->operation_ns);
+    double tables = index && kernel->table == index ? TABLE_NS : 0;
+    return tables + turns(index) * ((double)share * kernel->fixed_ns + each * kernel->operation_ns);
 }
 
 // Iterations that may take long by themselves do not share a command buffer
 // with other loops, nor with more of their own than run at once, unless a
 // measurement showed that they are faster than that.
-static bool slow(uint64_t index, uint64_t work, MTLSize grid) {
-    return vela_gpu_hold_ns(index, work, grid) > PATIENCE * TARGET_NS;
+static bool slow(uint64_t index, uint64_t work, MTLSize grid, uint64_t share) {
+    return vela_gpu_hold_ns(index, work, grid, share) > PATIENCE * TARGET_NS;
 }
 
 // The longest that a thread can take, with a whole budget on top where the
 // estimate is no upper bound. A loop of unknown length that was fast in its
 // last run counts as harmless, because even the limit of 5 seconds made later
 // runs take up to three times as long. Its data may have changed.
-static double worst_ns(uint64_t index, uint64_t work, MTLSize grid) {
+static double worst_ns(uint64_t index, uint64_t work, MTLSize grid, uint64_t share) {
     const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
-    if (kernel->flags & VELA_GPU_BOUNDED) return vela_gpu_hold_ns(index, work, grid);
+    if (kernel->flags & VELA_GPU_BOUNDED) return vela_gpu_hold_ns(index, work, grid, share);
     return rates[index] > 0 ? 0 : turns(index) * kernel->fixed_ns + VELA_GPU_THREAD_NS;
 }
 
@@ -210,15 +214,17 @@ static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipe
     // The rows of a piece are iterations of the outer range, or of the inner
     // one where the outer one has too few. The shader adds the start of each.
     // So is one with rows that could take too long.
-    double worst = worst_ns(index, work, grid), early = crowd(worst, EARLY_NS), late = crowd(worst, late_ns(index));
+    double worst = worst_ns(index, work, grid, call->share), early = crowd(worst, EARLY_NS), late = crowd(worst, late_ns(index));
     bool across = two && grid.width > grid.height && (grid.height < FEW_ROWS || grid.width > early);
     uint64_t rows = two && !across ? grid.height : grid.width;
     uint64_t breadth = across ? grid.height : two ? grid.width : 1;
-    uint64_t *first = &call->words[across ? 3 : 1], start = *first;
+    uint64_t *first = &call->words[across ? 3 : 1], start = *first, end = first[1];
+    // Only the columns of a version with tables hold several iterations.
+    uint64_t share = two && !across ? 1 : call->share;
     double row = work / rows, target = target_ns(), average = guess ? 0 : rate;
     double least = fewest / breadth;
     double most = guess ? MAX(work / 64, harmless(worst) / breadth * row) : target / 2 / rate;
-    if (guess && (!bounded || slow(index, work, grid))) most = least * row;
+    if (guess && (!bounded || slow(index, work, grid, call->share))) most = least * row;
     most = MIN(most, early / breadth * row);
     double largest = MIN(guess && !bounded ? work / 4 : work, late / breadth * row);
     double quick = guess && bounded ? 8 : 4;
@@ -227,7 +233,8 @@ static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipe
     for (uint64_t at = 0; at < rows && !stream.broken.reason;) {
         uint64_t count = (uint64_t)MIN(MAX(MAX(most / row, least), 1), rows - at);
         MTLSize piece = two && !across ? MTLSizeMake(breadth, count, 1) : MTLSizeMake(count, breadth, 1);
-        *first = start + at;
+        *first = start + at * share;
+        if (call->share > 1 || vela_gpu_kernels[index].table == index) first[1] = MIN(end, start + (at + count) * share);
         if (!record(index, piece, pipeline, call, count * row)) return;
         submit(true);
         stream.done.pieces++;
@@ -263,9 +270,9 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     double expected = MAX(work, 1) * rate, target = target_ns();
     bool guess = !(rates[index] > 0), bounded = vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED;
     double threads = grid.width * (double)grid.height;
-    double worst = worst_ns(index, work, grid), early = crowd(worst, EARLY_NS);
+    double worst = worst_ns(index, work, grid, call->share), early = crowd(worst, EARLY_NS);
     double fewest = MIN(expected > PATIENCE * target ? FULL : THREADS, early);
-    bool lone = slow(index, work, grid);
+    bool lone = slow(index, work, grid, call->share);
     bool small = threads <= (lone ? FULL : MIN(2 * fewest - 1, early));
     bool quick = guess ? bounded && threads <= harmless(worst) : expected <= PATIENCE * target;
     bool whole = small || (quick && threads <= crowd(worst, late_ns(index)));

@@ -22,7 +22,7 @@ GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
 MODULES = ["scanner", "declarations", "types", "syntax", "literals", "tree", "core/decimal",
            "gpu/program", "gpu/typing", "gpu/indices", "gpu/spelling", "gpu/budget", "gpu/facts",
-           "gpu/expressions", "gpu/statements", "gpu/reduce", "gpu/combine", "gpu/scatter", "gpu/updates", "gpu/weights",
+           "gpu/expressions", "gpu/statements", "gpu/reduce", "gpu/combine", "gpu/scatter", "gpu/tables", "gpu/updates", "gpu/weights",
            "gpu/ranges", "gpu/bounds", "gpu/values", "gpu/quick", "gpu/libraries", "gpu/shader", "gpu/prelude", "gpu/table", "gpu/testing/fixture"]
 BOUNDS, DIVIDE, RANGE, FLOAT, LONG = 1, 2, 3, 4, 5
 TOP = 2**64 - 1
