@@ -53,7 +53,7 @@ Vela's own side is Vela code plus hand-written ARM64 kernels for some functions 
 
 ## How the programs are matched
 
-Rust and Blood are built at their highest optimization level for this CPU, and Rust with fat LTO. No program brings its own allocator. Every build runs in one fixed environment without `SDKROOT`, `RUSTFLAGS` or `VELA_` variables. Sizes, flags and worker counts are the best ones for each program, where we measured a difference. The numbers below come from short paired runs on a busy M4 Pro in January 2027. They were good enough to choose settings and should not be quoted as results.
+Rust and Blood are built at their highest optimization level for this CPU, and Rust with fat LTO. No program brings its own allocator. Every build runs in one fixed environment without `SDKROOT`, `RUSTFLAGS` or `VELA_` variables. Sizes, flags and worker counts are the best ones for each program, where we measured a difference. The numbers below come from short paired runs on an M4 Pro in January 2027, mostly with a load average above 40. They were good enough to choose settings and should not be quoted as results.
 
 | Regex program | Reads | Why |
 | --- | --- | --- |
@@ -67,8 +67,8 @@ Earlier versions of these programs favored Vela. This is what changed, with the 
 - **NUL bytes:** `bgrep` and ripgrep looked for binary files in every block, which the Vela and Rust programs do not. They now run with `-a`, which saves up to 8%.
 - **Homepage regex:** Rust mapped the file and now reads blocks, which saves 10%.
 - **Homepage tree search:** These rows now have the faster of our two Rust programs, which saves 8 to 15%.
-- **Workers:** rayon and Blood used all 14 cores by default, and Vela the 10 performance cores. All three now get 10, also in the tree search with several workers, which has the number in its name. rayon saves 16 to 19% on many small files.
-- **Copies with workers:** Rust and Blood held every file in memory until the end. Now they also run with 64 files at a time. On many small files that cut Rust's CPU time by more than 40% and took more than three times the wall time, so both forms are rivals.
+- **Workers:** rayon and Blood used all 14 cores by default, and Vela the 10 performance cores. All three now get 10, also in the tree search with several workers, which has the number in its name. On many small files and a fairly quiet Mac, 14 workers took each of them about a quarter to a third more CPU time and 13 to 17% more wall time. In the tree search, Rust took 21% less CPU time with 10 workers than with 14. Six workers were better still for Rust, with half the CPU time and 25% less wall time. We did not try six with the other two, so everyone keeps Vela's default of 10. The rows named "scale" show 1, 4 and 10 workers.
+- **Copies with workers:** Rust and Blood held every file in memory until the end. Now they also run with 64 files at a time. On many small files and a fairly quiet Mac, Rust then needed about 16% less CPU time and 10% more wall time. With a load average above 100 it was more than 40% less CPU time, but three times the wall time. Neither form is best at both, so both are rivals.
 - **Ignore files:** `bgrep` looked for `.gitignore` files, which the other programs do not. With `-uu` it lists a folder with 6 to 10% less, which is close to the noise. Searching did not change measurably.
 - **Numbers as text:** Rust uses the `itoa` crate, which saves 7% when it writes short lines.
 - **Streams from memory:** Rust's gzip decoder gets its pieces without a copy, which saves 2%.

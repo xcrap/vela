@@ -4,8 +4,8 @@ Every implementation does the same work per file, so the differences come from
 file access, scheduling and moving results. All of them get as many workers as
 there are performance cores, which is Vela's default. rayon and Blood would use
 every core, which cost rayon more CPU time and saved no wall time. Copies also
-run in windows of 64 files. On many small files that cut Rust's CPU time by more
-than 40% and took more than three times the wall time, so both forms are rivals."""
+run in windows of 64 files, which needs less CPU time and more wall time on many
+small files, so both forms are rivals."""
 import os
 from pathlib import Path
 import random
