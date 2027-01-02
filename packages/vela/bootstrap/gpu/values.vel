@@ -293,13 +293,18 @@ fn divides(
     return kinds[n] >> 33 & 1 == 1 || r.lo != 0 || (spelling.isNumber(nodes, fixed) && nodes[5*fixed+2] != 0)
 }
 
-fn quotient(mut q: u64[], op: u64, x: string, y: string, direct: bool) -> string {
-    if direct { return "(" + x + operatorText(op) + y + ")" }
+// As in the checked version, only a literal divides without a helper. The
+// helpers hide both numbers from the faults of Metal's compiler.
+fn quotient(mut q: u64[], op: u64, x: string, y: string, direct: bool, literal: bool) -> string {
+    if direct && literal { return "(" + x + operatorText(op) + y + ")" }
     id = prelude.divide()
     if op == '%' { id = prelude.remainder() }
     helper(mut q, id)
+    q[9] = q[9] | 8
+    code = prelude.called(id) + "(" + bare(x) + ", " + bare(y) + ", zero"
+    if direct { return code + ")" }
     touch(mut q, 1)
-    return prelude.called(id) + "(" + bare(x) + ", " + bare(y) + ", trap)"
+    return code + ", trap)"
 }
 
 fn short(
@@ -363,9 +368,10 @@ fn short(
         if op != '/' && op != '%' { return "(" + x + operatorText(op) + y + ")" }
         direct = divides(words, nodes, kinds, links, b, v, m, fast, q, n)
         r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, left)
-        if direct || t != 2 || r.lo != 0 - (1 << 31) { return quotient(mut q, op, x, y, direct) }
+        literal = spelling.isNumber(nodes, spelling.literal(words, nodes, right))
+        if direct || t != 2 || r.lo != 0 - (1 << 31) { return quotient(mut q, op, x, y, direct, literal) }
         // The smallest int divided by -1 is not an int.
-        return cast(2, quotient(mut q, op, "long(" + bare(x) + ")", "long(" + bare(y) + ")", false))
+        return cast(2, quotient(mut q, op, "long(" + bare(x) + ")", "long(" + bare(y) + ")", false, literal))
     }
     if op == typing.shiftRight() && small {
         fixed = spelling.literal(words, nodes, right)
@@ -537,7 +543,10 @@ fn wide64(
         return "(" + x + operatorText(op) + y + ")"
     }
     y = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
-    if op == '/' || op == '%' { return quotient(mut q, op, x, y, divides(words, nodes, kinds, links, b, v, m, fast, q, n)) }
+    if op == '/' || op == '%' {
+        literal = spelling.isNumber(nodes, spelling.literal(words, nodes, right))
+        return quotient(mut q, op, x, y, divides(words, nodes, kinds, links, b, v, m, fast, q, n), literal)
+    }
     if t == 2 && (op == '+' || op == '-' || op == '*') {
         // Signed overflow is undefined in Metal and wraps in Vela.
         r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n)
@@ -821,6 +830,10 @@ fn call(
     }
     if fast[f+5] & 1 != 0 { out = out + separator(out) + "trap" }
     if fast[f+5] & 2 != 0 { out = out + separator(out) + "low" }
+    if fast[f+5] & 8 != 0 {
+        out = out + separator(out) + "zero"
+        q[9] = q[9] | 8
+    }
     touch(mut q, fast[f+5] & 3)
     return out + ")"
 }

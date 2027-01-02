@@ -29,7 +29,8 @@
 // q[6]   depth of loops
 // q[7]   helpers used, see prelude.vel
 // q[8]   one once an element may have been stored
-// q[9]   the words of q[2] that the text mentions, and bit 2 for the budget
+// q[9]   the words of q[2] that the text mentions, bit 2 for the budget and bit
+//        3 for the zero that divisions take, see prelude.vel
 // q[10]  more than zero where a condition decides whether the text runs
 // q[11]  known orders, see ranges.vel
 // q[12]  one if there is no quick version
@@ -1047,6 +1048,10 @@ fn function(
         if w == 0 { inputs = inputs + "thread uint &trap" }
         else { inputs = inputs + "thread uint &low" }
     }
+    if q[9] & 8 != 0 {
+        if inputs != "" { inputs = inputs + ", " }
+        inputs = inputs + "uint zero"
+    }
     fast[f+5] = q[9]
     fast[f+1] = 1
     form = ranges.isFloat()
@@ -1250,6 +1255,11 @@ fn kernel(
         spelling.append(mut out, conditions)
         if q[9] & 1 != 0 { spelling.add(mut out, "\n    uint trap = 0;") }
         if q[9] & 2 != 0 { spelling.add(mut out, "\n    uint low = ~0u;") }
+        if q[9] & 8 != 0 {
+            // The same as in the checked version. The tests above limit the
+            // end, but none of them says that the loop starts before it.
+            spelling.add(mut out, "\n    const uint zero = uint(subsat(args[1], args[2]));")
+        }
         spelling.append(mut out, body)
         spelling.add(mut out, "\n}\n")
         return true

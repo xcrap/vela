@@ -114,12 +114,14 @@ class Divisions(unittest.TestCase):
         self.assertGreater(len(calls), 2 * MANY)
         for name, sign in (("vela_divide", "/"), ("vela_remainder", "%")):
             helper = text[text.index(f"T {name}("):text.index("\n// ")]
+            self.assertIn(f"(a ^ T(zero)) {sign} (b ^ T(zero))", helper)
             self.assertIn(f"(a ^ zero) {sign} (b ^ zero)", helper)
         # A program can ask for a length or an argument, but not for these words.
         self.assertEqual(set(re.findall(r"uint zero = (.*?);", body)), {"uint(subsat(args[1], args[2]))"})
         # Nothing else in a kernel compares them either.
         self.assertEqual(set(re.findall(r"^.*args\[[12]\].*$", body, re.M)),
-                         {"    const uint zero = uint(subsat(args[1], args[2]));", "    const ulong v_i = args[1] + at;"})
+                         {"    const uint zero = uint(subsat(args[1], args[2]));", "    const ulong v_i = args[1] + at;",
+                          "    const ulong end_i = args[2];", "    const uint v_i = uint(args[1]) + at;"})
 
     @needs_device()
     def test_constants_just_below_32_bits(self):

@@ -61,9 +61,10 @@ fn operation(name: string, symbol: string, lost: string) -> string {
 // forget a test of its divisor for zero. So a division sees neither of the
 // numbers that the rest of the kernel knows. zero comes from the arguments of
 // the kernel, and only they know that it is zero. It has 32 bits. The compiler
-// still sees when a u64 fits in 32 bits and then divides faster.
+// still sees when a u64 fits in 32 bits and then divides faster. T may be int
+// in the quick version, and int ^ uint would be a uint.
 fn integers(name: string, symbol: string, negative: string) -> string {
-    return "\ntemplate <typename T> static T " + name + "(T a, T b, uint zero) { return (a ^ zero) " + symbol + " (b ^ zero); }\n" +
+    return "\ntemplate <typename T> static T " + name + "(T a, T b, uint zero) { return (a ^ T(zero)) " + symbol + " (b ^ T(zero)); }\n" +
         "static long " + name + "(long a, long b, uint zero) {\n" +
         "    return b == -1 ? " + negative + " : (a ^ zero) " + symbol + " (b ^ zero);\n}\n" +
         "template <typename T> static T " + name + "(T a, T b, uint zero, thread uint &trap) {\n" +
