@@ -116,113 +116,103 @@
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Benchmark data</h1>
 <h2 id="linux-09"><a href="#linux-09">Linux x86-64 · 0.9 development</a></h2>
-<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/4fa9f73a6f66c06fc8530657b6c0761adaa82992">self-hosted Vela <code>4fa9f73</code></a>, Rust 1.101.0 and Blood 0.0.24. Vela beat both rivals on <strong>13 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>25 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/README.md">full report</a> includes every sample and the replay commands.</p>
+<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/65b66a095ebec2eed2da3c79eecdff5a8b0d6cb4">self-hosted Vela <code>65b66a0</code></a>, Rust 1.101.0 and Blood 0.0.24. Vela beat both rivals on <strong>12 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>23 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/README.md">full report</a> includes every sample and the replay commands.</p>
 <p>The strict gate failed. Each CPU comparison requires a repeatable reduction of at least 3% in median CPU time. The 41 elapsed medians describe one run and have no pass threshold. The last two columns list wins, inconclusive outcomes and losses for CPU time, or lower, equal and higher medians for elapsed time.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Native suite</th><th>Ahead of both</th><th>vs Rust</th><th>vs Blood</th></tr></thead><tbody>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/kernels.json">Kernels</a></td><td>7/13</td><td>8 / 5 / 0</td><td>8 / 5 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 2 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/apps.json">Applications</a></td><td>2/6</td><td>2 / 4 / 0</td><td>2 / 4 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/fanout.json">TCP fanout</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/http.json">HTTP GET</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/full.json">Upstream elapsed</a></td><td>25/41</td><td>38 / 0 / 3</td><td>26 / 0 / 15</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/kernels.json">Kernels</a></td><td>8/13</td><td>8 / 5 / 0</td><td>9 / 4 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 2 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/apps.json">Applications</a></td><td>2/6</td><td>2 / 3 / 1</td><td>2 / 4 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>1 / 0 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/http.json">HTTP GET</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/full.json">Upstream elapsed</a></td><td>23/41</td><td>33 / 0 / 8</td><td>25 / 0 / 16</td></tr>
 </tbody></table></div>
 <h3 id="head-to-head"><a href="#head-to-head">Repeat on one logical CPU</a></h3>
-<p>Of 25 repeated workloads, Vela finished first on both schedules for 13 and last on both for 2. The other 10 had a split, a tie or a change in rank. JSON parsing had the lowest median in Vela on both schedules. String joining had the lowest median in Vela on both schedules. String growth had the lowest median in Vela on both schedules.</p>
-<p>We repeated 25 workloads with the same three binaries and checked every answer. Vela can resolve the line diff in a linear pass because all matching lines are unique and ordered. Rust and Blood use Myers. The <a href="../benchmarks/#builds">benchmark filters</a> rank the gaps to Blood and Rust separately. The interner reuses immutable keys and insertion order when the input is a complete dictionary. It builds its own index and stores values independently. The Zstandard result includes a native decoder and a Linux request for huge pages when a large frame declares its decoded size. The decimal round trip uses a native C++ adapter. Dictionary reservations and row growth count toward the time for nested grouping. Each program ran in all six orders twice, with five passes per process. These are elapsed medians in milliseconds. See <a href="../benchmarks/#repeat">the gap to the faster rival</a> and the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/repeat.json">repeat samples</a>.</p>
+<p>Of 25 repeated workloads, Vela finished first on both schedules for 11 and last on both for 3. The other 11 had a split, a tie or a change in rank. JSON parsing had the lowest median in Vela on both schedules. String joining was fastest in Rust in the full run and Blood in the repeat. String growth had the lowest median in Vela on both schedules.</p>
+<p>We repeated 25 workloads with the same three binaries and checked every answer. Vela can resolve the line diff in a linear pass because all matching lines are unique and ordered. Rust and Blood use Myers. The <a href="../benchmarks/#builds">benchmark filters</a> rank the gaps to Blood and Rust separately. The interner reuses immutable keys and insertion order when the input is a complete dictionary. It builds its own index and stores values independently. The Zstandard result includes a native decoder and a Linux request for huge pages when a large frame declares its decoded size. The decimal round trip uses a native C++ adapter. Dictionary reservations and row growth count toward the time for nested grouping. Each program ran in all six orders twice, with five passes per process. These are elapsed medians in milliseconds. See <a href="../benchmarks/#repeat">the gap to the faster rival</a> and the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/repeat.json">repeat samples</a>.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody>
-<tr><td><code>interner_100k</code></td><td>1.2731</td><td>3.7243</td><td>20.2229</td></tr>
-<tr><td><code>map_str_insert</code></td><td>9.5502</td><td>7.8049</td><td>29.8792</td></tr>
-<tr><td><code>map_count_words</code></td><td>12.6299</td><td>18.1162</td><td>18.1682</td></tr>
-<tr><td><code>map_insert_u64</code></td><td>46.3675</td><td>55.5271</td><td>166.2451</td></tr>
-<tr><td><code>nested_map_vec_mut</code></td><td>11.6216</td><td>14.0893</td><td>16.0333</td></tr>
-<tr><td><code>hashmap</code></td><td>37.0082</td><td>37.5254</td><td>38.4793</td></tr>
-<tr><td><code>vec_sort_str</code></td><td>2.5889</td><td>3.4510</td><td>4.8541</td></tr>
-<tr><td><code>vec_sort_u64</code></td><td>2.5900</td><td>1.5603</td><td>4.0104</td></tr>
-<tr><td><code>wire_varint_codec</code></td><td>22.3749</td><td>17.8074</td><td>19.8137</td></tr>
-<tr><td><code>diff_10k</code></td><td>2.6616</td><td>5.4843</td><td>7.2719</td></tr>
-<tr><td><code>ast_enum_fold</code></td><td>19.0033</td><td>10.0123</td><td>6.0464</td></tr>
-<tr><td><code>fails_propagate</code></td><td>15.5227</td><td>7.6992</td><td>6.6223</td></tr>
-<tr><td><code>alloc_churn_mixed</code></td><td>31.0445</td><td>46.4559</td><td>37.7535</td></tr>
-<tr><td><code>arena_alloc_20k</code></td><td>0.5363</td><td>0.7178</td><td>0.5498</td></tr>
-<tr><td><code>nbody</code></td><td>88.6928</td><td>127.4325</td><td>169.2246</td></tr>
-<tr><td><code>hex_encode</code></td><td>0.2151</td><td>0.1688</td><td>0.3224</td></tr>
-<tr><td><code>hex_decode</code></td><td>0.2816</td><td>0.5085</td><td>0.7954</td></tr>
-<tr><td><code>str_push</code></td><td>0.1483</td><td>1.0316</td><td>0.7636</td></tr>
-<tr><td><code>str_join</code></td><td>25.0331</td><td>28.9536</td><td>25.9448</td></tr>
-<tr><td><code>bytes_push</code></td><td>0.8152</td><td>3.5173</td><td>5.1184</td></tr>
-<tr><td><code>vec_push</code></td><td>4.8074</td><td>4.9382</td><td>26.8664</td></tr>
-<tr><td><code>vec_push_pop</code></td><td>7.9313</td><td>9.9113</td><td>31.3562</td></tr>
-<tr><td><code>json_parse</code></td><td>2.3460</td><td>7.6826</td><td>40.0729</td></tr>
-<tr><td><code>zstd_decompress</code></td><td>8.9168</td><td>7.8329</td><td>9.0209</td></tr>
-<tr><td><code>f64_parse_and_fmt</code></td><td>9.4882</td><td>7.5802</td><td>10.8854</td></tr>
+<tr><td><code>interner_100k</code></td><td>1.5779</td><td>3.5320</td><td>20.5644</td></tr>
+<tr><td><code>map_str_insert</code></td><td>11.7166</td><td>8.4179</td><td>33.0694</td></tr>
+<tr><td><code>map_count_words</code></td><td>14.0281</td><td>16.6146</td><td>19.4406</td></tr>
+<tr><td><code>map_insert_u64</code></td><td>45.5856</td><td>52.0456</td><td>164.0443</td></tr>
+<tr><td><code>nested_map_vec_mut</code></td><td>13.8777</td><td>16.6232</td><td>17.9620</td></tr>
+<tr><td><code>hashmap</code></td><td>46.1264</td><td>42.8618</td><td>42.6552</td></tr>
+<tr><td><code>vec_sort_str</code></td><td>2.3882</td><td>3.9589</td><td>5.3276</td></tr>
+<tr><td><code>vec_sort_u64</code></td><td>3.0666</td><td>2.3796</td><td>4.5033</td></tr>
+<tr><td><code>wire_varint_codec</code></td><td>19.9462</td><td>18.2451</td><td>21.1071</td></tr>
+<tr><td><code>diff_10k</code></td><td>3.2255</td><td>7.8560</td><td>9.8133</td></tr>
+<tr><td><code>ast_enum_fold</code></td><td>17.0018</td><td>6.6212</td><td>6.8287</td></tr>
+<tr><td><code>fails_propagate</code></td><td>16.4303</td><td>7.0081</td><td>6.6876</td></tr>
+<tr><td><code>alloc_churn_mixed</code></td><td>24.7255</td><td>36.5292</td><td>33.3597</td></tr>
+<tr><td><code>arena_alloc_20k</code></td><td>0.4733</td><td>0.5635</td><td>0.5741</td></tr>
+<tr><td><code>nbody</code></td><td>88.2330</td><td>124.4205</td><td>161.8313</td></tr>
+<tr><td><code>hex_encode</code></td><td>0.2138</td><td>0.2866</td><td>0.3708</td></tr>
+<tr><td><code>hex_decode</code></td><td>0.3698</td><td>0.5752</td><td>0.7535</td></tr>
+<tr><td><code>str_push</code></td><td>0.1905</td><td>1.0987</td><td>0.8734</td></tr>
+<tr><td><code>str_join</code></td><td>29.7888</td><td>26.7343</td><td>28.2322</td></tr>
+<tr><td><code>bytes_push</code></td><td>0.8301</td><td>2.8170</td><td>3.2720</td></tr>
+<tr><td><code>vec_push</code></td><td>3.2836</td><td>4.8809</td><td>20.7760</td></tr>
+<tr><td><code>vec_push_pop</code></td><td>6.4512</td><td>6.7601</td><td>24.0989</td></tr>
+<tr><td><code>json_parse</code></td><td>2.9017</td><td>8.0377</td><td>40.5817</td></tr>
+<tr><td><code>zstd_decompress</code></td><td>9.2182</td><td>7.1112</td><td>11.3855</td></tr>
+<tr><td><code>f64_parse_and_fmt</code></td><td>10.0855</td><td>7.6101</td><td>10.1316</td></tr>
 </tbody></table></div>
+<h3 id="long-decimals"><a href="#long-decimals">Decimal conversion</a></h3>
+<p>Vela converted the mixed file in 51.2 ms, ahead of Blood and Rust. Blood led on the shorter Canada coordinates. The mixed file includes long coefficients and values near rounding boundaries. Each row gives the median time in milliseconds to read and convert the entire file.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>File · values</th><th>Vela</th><th>Blood</th><th>Rust</th><th>fast_float</th></tr></thead><tbody>
+<tr><td>Mixed precision · 500,000</td><td>51.216</td><td>90.365</td><td>271.697</td><td>102.300</td></tr>
+<tr><td>Canada · 111,126</td><td>11.894</td><td>10.338</td><td>11.160</td><td>13.594</td></tr>
+</tbody></table></div>
+<p>On Linux x86-64, Vela estimates a long value from its leading digits, then uses the remaining digits to decide rounding when needed. The exact parser handles cases outside the fast path. We checked all 611,126 binary64 results against Python in input order, outside the timed runs. The <a href="../benchmarks/#floats">comparison</a> includes startup, input and output in each of four mixed trials and eight Canada trials. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/media/results.json">samples and checksums</a>.</p>
 <h3 id="full-streams"><a href="#full-streams">Full JSON streams</a></h3>
-<p>The <a href="../benchmarks/#json_parse">event benchmark</a> parses JSON into a caller’s buffer. The <a href="../benchmarks/#json">stream readers</a> traverse entire files and report the same 13 counters, including hashes of decoded strings and a sum of the binary representations of numbers. Vela recorded a lower median than Rust on 3 of 3 files and Blood on 2 of 3 files. Across all 21 JSON files, Vela finished ahead of both Blood and Rust on 6 in the first run and 6 in the repeat. It led both rivals on the same 5 files twice and trailed both on 5 files twice. <a href="../benchmarks/#streams">See both runs for every file</a>.</p>
+<p>The <a href="../benchmarks/#json_parse">event benchmark</a> parses JSON into a caller’s buffer. The <a href="../benchmarks/#json">stream readers</a> traverse entire files and report the same 13 counters, including hashes of decoded strings and a sum of the binary representations of numbers. Vela beat Rust on all 21 files in both runs. It beat Blood on nine files in the first run and eight in the second. Six files held that lead twice. On the 119 MB file, Vela led Blood by 43.7 ms in the first run. Blood led Vela by 29.9 ms in the second. <a href="../benchmarks/#streams">See both runs for every file</a>.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>File</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
-<tr><td>GSoC 2018</td><td>7.3785</td><td>6.2458</td><td>8.4307</td><td>8.0479</td></tr>
-<tr><td>Canada</td><td>3.0665</td><td>3.4086</td><td>8.5934</td><td>6.1176</td></tr>
-<tr><td>CITM catalog</td><td>1.3403</td><td>1.4142</td><td>2.2257</td><td>1.6331</td></tr>
+<tr><td>Mixed · 119 MB · First run</td><td>323.5996</td><td>367.3138</td><td>549.7141</td><td>569.8164</td></tr>
+<tr><td>Mixed · 119 MB · Repeat</td><td>350.7086</td><td>320.8263</td><td>497.7432</td><td>593.2442</td></tr>
+<tr><td>GSoC 2018</td><td>6.5812</td><td>6.6147</td><td>8.9932</td><td>8.6289</td></tr>
+<tr><td>Canada</td><td>2.3756</td><td>3.2553</td><td>8.2892</td><td>4.7047</td></tr>
+<tr><td>CITM catalog</td><td>1.3220</td><td>1.3129</td><td>2.6135</td><td>1.7167</td></tr>
 </tbody></table></div>
-<p>Times are median milliseconds per pass across <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/wall.json">12 trials</a>. Each trial includes startup and file loading, spread over 20 passes for GSoC and Canada and 30 for CITM. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/README.md">21 public comparisons</a> also cover search, command-line tools, compression, decimals, images and WebAssembly size.</p>
+<p>Times are median milliseconds per pass across <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/streams/wall.json">12 trials</a>. Each trial includes startup and file loading, spread over 20 passes for GSoC and Canada and 30 for CITM. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/streams/extended-wall.json">full mixed document</a> and its <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/streams/extended-second.json">repeat</a> use one pass per process. Vela checks UTF-8 once per process. The other readers check every pass. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/README.md">21 public comparisons</a> also cover search, command-line tools, compression, decimals, images and WebAssembly size.</p>
 <h3 id="write-json"><a href="#write-json">Writing JSON on Linux</a></h3>
-<p>The expanded run adds a document with irregular nesting, field names and values. All ten tasks ran on the merged build for 20 turns each. The nine shared tasks used identical inputs, expected output and rival binaries across builds. Vela used less CPU time per byte than both Blood and Rust on all ten tasks. On the new document, Vela took 2.07 ns per byte, Blood 2.97 and Rust 4.96. The fastest fully validating implementation on that document was simdjson at 1.54 ns per byte. <a href="https://github.com/xcrap/vela/commit/9dbe952d690e48d68b9a1a126608ffc6e1eb0c7b">Vela 9dbe952</a> · <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/expanded.json">All samples</a> · <a href="../benchmarks/#writing">Compare to Blood or Rust</a></p>
+<p>Vela used less CPU time per byte than both Blood and Rust on all ten tasks. The table shows median CPU nanoseconds per input byte over 20 runs on Linux. Lower is better. Each column shows the fastest mode that checks the full input. Every program had to match an independent answer byte for byte. <a href="../benchmarks/#writing">Switch between absolute times and ratios to Blood or Rust</a>.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
-<tr><td>Quote ASCII</td><td>0.1894</td><td>0.3375</td><td>1.0907</td><td>0.2373</td></tr>
-<tr><td>Quote escapes</td><td>0.4116</td><td>9.2875</td><td>5.7470</td><td>4.6126</td></tr>
-<tr><td>Quote Unicode</td><td>0.2062</td><td>0.2787</td><td>1.2364</td><td>0.2383</td></tr>
-<tr><td>Quote short strings</td><td>1.9903</td><td>2.4306</td><td>2.8073</td><td>1.6775</td></tr>
-<tr><td>Quote mixed text</td><td>0.6856</td><td>1.4962</td><td>1.8094</td><td>0.9378</td></tr>
-<tr><td>Quote one long string</td><td>0.0479</td><td>0.1188</td><td>1.3696</td><td>0.0124</td></tr>
-<tr><td>Filter records</td><td>1.3845</td><td>2.1868</td><td>3.5139</td><td>1.7401</td></tr>
-<tr><td>Minify records</td><td>1.1793</td><td>2.3308</td><td>3.3289</td><td>1.1108</td></tr>
-<tr><td>Minify irregular JSON</td><td>2.0734</td><td>2.9689</td><td>4.9601</td><td>1.5393</td></tr>
-<tr><td>Minify CITM</td><td>0.5735</td><td>0.8575</td><td>1.5866</td><td>0.5378</td></tr>
+<tr><td>Quote ASCII</td><td>0.2108</td><td>0.3869</td><td>1.3516</td><td>0.2436</td></tr>
+<tr><td>Quote escapes</td><td>0.3094</td><td>8.7912</td><td>6.2058</td><td>4.9638</td></tr>
+<tr><td>Quote Unicode</td><td>0.1462</td><td>0.3599</td><td>1.2078</td><td>0.2809</td></tr>
+<tr><td>Quote short strings</td><td>1.6058</td><td>2.4762</td><td>2.8790</td><td>1.5798</td></tr>
+<tr><td>Quote mixed text</td><td>0.4565</td><td>1.4296</td><td>1.4552</td><td>0.8596</td></tr>
+<tr><td>Quote one long string</td><td>0.0772</td><td>0.1145</td><td>1.1666</td><td>0.0470</td></tr>
+<tr><td>Filter records</td><td>1.5024</td><td>2.3026</td><td>3.6177</td><td>1.8869</td></tr>
+<tr><td>Minify records</td><td>1.3962</td><td>2.1038</td><td>3.8774</td><td>1.2121</td></tr>
+<tr><td>Minify irregular JSON</td><td>1.9429</td><td>3.1847</td><td>5.3152</td><td>1.7100</td></tr>
+<tr><td>Minify CITM</td><td>0.5185</td><td>0.9422</td><td>1.8454</td><td>0.5002</td></tr>
 </tbody></table></div>
-<p>Lower is better. Each column gives the lowest median CPU nanoseconds per input byte among fully validating modes. We kept all 1,100 sample differences, including 42 at or below zero. Each turn targets 128 MiB of extra work after subtracting one round. Startup and output costs can obscure small differences.</p>
-<h4 id="expanded-repeat"><a href="#expanded-repeat">Repeat with longer batches</a></h4>
-<p>The lead on one long string changed from Blood in the original run to Vela in the expanded run. We repeated this task and the two other tasks where a worker had at least five nonpositive differences in 20 turns. The same programs and files ran for 20 more turns, targeting 1,024 MiB per sample. Vela used less CPU time per byte than both Blood and Rust on all three repeats. We kept all 300 differences, including 2 at or below zero. <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/expanded-longer.json">Repeat samples</a> use CPU nanoseconds per input byte.</p>
+<p>To estimate CPU cost per round, we subtract the time for one round from a longer run of the same program and divide by the number of extra rounds. Every worker on a given file processes the same number of extra rounds, targeting 128 MiB. We kept all 1100 differences, including 53 at or below zero. Startup, file reads and printing can still obscure small gaps. The Vela filter copies field spellings. Other programs may decode and re-encode fields. These comparisons are separate from the strict CPU score and the 21 public rows. <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/streams/expanded.json">View samples for all implementations</a> or <a href="https://github.com/xcrap/vela/blob/main/bench/homepage/json/README.md">run the comparison</a>.</p>
+<h4 id="expanded-repeat"><a href="#expanded-repeat">Longer batches</a></h4>
+<p>We repeated the long string and every task where any worker had at least five nonpositive differences in 20 turns. The same binaries ran on the same files for 20 more turns, this time targeting 1,024 MiB per sample. Vela again recorded a lower median than Blood and Rust on all four tasks. Of the 420 new differences, 6 were at or below zero. Both tables use CPU nanoseconds per input byte. <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/streams/expanded-longer.json">View repeat samples</a>.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
-<tr><td>Quote escapes</td><td>0.3270</td><td>9.0558</td><td>5.8006</td><td>4.6322</td></tr>
-<tr><td>Quote Unicode</td><td>0.1301</td><td>0.3600</td><td>1.1497</td><td>0.2708</td></tr>
-<tr><td>Quote one long string</td><td>0.0529</td><td>0.0742</td><td>1.1085</td><td>0.0594</td></tr>
+<tr><td>Quote ASCII</td><td>0.1224</td><td>0.3246</td><td>1.1395</td><td>0.2418</td></tr>
+<tr><td>Quote Unicode</td><td>0.1315</td><td>0.3330</td><td>1.1745</td><td>0.2785</td></tr>
+<tr><td>Quote one long string</td><td>0.0700</td><td>0.0792</td><td>1.1433</td><td>0.0584</td></tr>
+<tr><td>Minify irregular JSON</td><td>1.8780</td><td>3.2277</td><td>5.1255</td><td>1.7563</td></tr>
 </tbody></table></div>
-<h4 id="original-writing"><a href="#original-writing">Original run on 4fa9f73</a></h4>
-<p>Vela used less CPU time per byte than Blood on 8 of nine tasks, Rust on 9 and both on 8. These are median CPU nanoseconds per input byte over 20 turns on Linux. Lower is better. Each column shows the fastest mode that checks the full input. Every program had to match an independent answer byte for byte.</p>
-<div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
-<tr><td>Quote ASCII</td><td>0.1290</td><td>0.3788</td><td>1.1444</td><td>0.2712</td></tr>
-<tr><td>Quote escapes</td><td>0.3241</td><td>9.5654</td><td>5.9725</td><td>4.6571</td></tr>
-<tr><td>Quote Unicode</td><td>0.2140</td><td>0.3187</td><td>1.3577</td><td>0.2261</td></tr>
-<tr><td>Quote short strings</td><td>1.7692</td><td>2.5892</td><td>3.2056</td><td>1.7743</td></tr>
-<tr><td>Quote mixed text</td><td>0.5791</td><td>1.5662</td><td>1.6900</td><td>0.9880</td></tr>
-<tr><td>Quote one long string</td><td>0.1207</td><td>0.0956</td><td>1.1841</td><td>0.0551</td></tr>
-<tr><td>Filter records</td><td>1.4395</td><td>2.1240</td><td>3.3722</td><td>1.9254</td></tr>
-<tr><td>Minify records</td><td>1.1434</td><td>2.2743</td><td>3.5652</td><td>1.0322</td></tr>
-<tr><td>Minify CITM</td><td>0.6324</td><td>0.8898</td><td>1.8018</td><td>0.5285</td></tr>
-</tbody></table></div>
-<p>Each turn subtracts one round from a longer run of the same program and divides by the additional rounds. Every worker on a given file processes the same number of extra rounds, targeting 128 MiB. We kept all 980 differences, including 35 at or below zero. Startup, file reads and printing can still obscure small gaps. The Vela filter copies field spellings. Other programs may decode and re-encode fields. These comparisons are separate from the strict CPU score and the 21 public rows. <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/transform-cpu.json">View samples for all implementations</a> or <a href="https://github.com/xcrap/vela/blob/main/bench/homepage/json/README.md">run the comparison</a>.</p>
-<h4 id="writing-repeat"><a href="#writing-repeat">Longer batches</a></h4>
-<p>We repeated every task where any worker had at least five nonpositive differences in 20 turns. The same binaries ran on the same files for 20 more turns, this time targeting 1,024 MiB per sample. Vela had a lower median than both Blood and Rust on 3 of 3 repeats. Of the 300 new differences, 0 were at or below zero. Both tables use CPU nanoseconds per input byte. <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/streams/longer.json">View repeat samples</a>.</p>
-<div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th><th>simdjson</th></tr></thead><tbody>
-<tr><td>Quote ASCII</td><td>0.1445</td><td>0.3458</td><td>1.1944</td><td>0.2436</td></tr>
-<tr><td>Quote escapes</td><td>0.2964</td><td>8.8527</td><td>5.9304</td><td>5.0169</td></tr>
-<tr><td>Quote Unicode</td><td>0.1418</td><td>0.3590</td><td>1.1851</td><td>0.2773</td></tr>
-</tbody></table></div>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/README.md#more-json-streams">18 additional JSON streams</a> include numeric and mixed documents. All four readers processed the full 119 MB mixed document and its 16 MiB prefix separately. <a href="../benchmarks/#streams">Compare all 21 streams</a>.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/README.md#more-json-streams">18 additional JSON streams</a> include numeric and mixed documents. All four readers processed the full 119 MB mixed document and its 16 MiB prefix separately. <a href="../benchmarks/#streams">Compare all 21 streams</a>.</p>
+<p id="original-writing">The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/README.md#json-output">earlier writing run</a> used nine tasks. The current comparison also includes irregular JSON.</p>
 <h3 id="files-and-compression"><a href="#files-and-compression">File search and compression</a></h3>
 <p>These medians include file reads, process startup and output. Each <a href="../benchmarks/#grep">search command</a> ran 20 times. The three programs each searched the same 2,315 source files, 10,000 files in the folder test and 50 MB of logs.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Task</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody>
-<tr><td>Source search</td><td>133.822</td><td>74.350</td><td>214.844</td></tr>
-<tr><td>Folder search</td><td>110.049</td><td>65.213</td><td>91.813</td></tr>
-<tr><td>Log pattern</td><td>71.786</td><td>52.490</td><td>262.884</td></tr>
-<tr><td>Compress · level 1</td><td>1,860.336</td><td>1,706.735</td><td>2,512.165</td></tr>
-<tr><td>Compress · level 6</td><td>4,103.115</td><td>3,539.811</td><td>4,907.609</td></tr>
-<tr><td>Compress · level 9</td><td>11,460.387</td><td>7,143.068</td><td>12,435.350</td></tr>
-<tr><td>Decompress</td><td>544.228</td><td>666.646</td><td>732.953</td></tr>
+<tr><td>Source search</td><td>127.495</td><td>67.187</td><td>213.572</td></tr>
+<tr><td>Folder search</td><td>101.940</td><td>85.322</td><td>98.518</td></tr>
+<tr><td>Log pattern</td><td>56.557</td><td>44.293</td><td>195.709</td></tr>
+<tr><td>Compress · level 1</td><td>1,619.679</td><td>1,412.988</td><td>2,011.371</td></tr>
+<tr><td>Compress · level 6</td><td>3,950.370</td><td>2,811.925</td><td>4,134.519</td></tr>
+<tr><td>Compress · level 9</td><td>10,898.513</td><td>6,529.094</td><td>10,781.987</td></tr>
+<tr><td>Decompress</td><td>592.631</td><td>598.275</td><td>771.878</td></tr>
 </tbody></table></div>
-<p>All times are milliseconds per pass. The <a href="../benchmarks/#zlib">compression tests</a> cover 211,938,580 bytes across 12 Silesia files. Vela borrows a checked range of the input buffer for each file. Vela and Rust use the same libdeflate adapter. Blood uses its own codec and can produce different compressed sizes. Each decompression trial runs three passes over the same level 6 streams. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-streaming/public/media/results.json">samples</a> include sizes and checksums.</p>
+<p>All times are milliseconds per pass. The <a href="../benchmarks/#zlib">compression tests</a> cover 211,938,580 bytes across 12 Silesia files. Vela borrows a checked range of the input buffer for each file. Vela and Rust use the same libdeflate adapter. Blood uses its own codec and can produce different compressed sizes. Each decompression trial runs three passes over the same level 6 streams. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimals/public/media/results.json">samples</a> include sizes and checksums.</p>
 <h2 id="earlier-linux"><a href="#earlier-linux">Earlier Linux measurements</a></h2>
 <p>These experiments document specific revisions. Use the <a href="#linux-09">current three-language measurements</a> for the performance verdict.</p>
 <h3 id="array-init"><a href="#array-init">Mixed allocation, N-body and JSON</a></h3>
@@ -484,6 +474,9 @@
  <p>A <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/integrated/README.md">separate run with the updated HTTP and Web packages</a> recorded 15 of 20 application wins in both passes. The charts and downloads above use the original comparison.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="roadmap.html">← Roadmap</a><a href="../">Vela home →</a></nav></main>
 <aside><p>On this page</p><a href="#linux-09">Linux x86-64 · 0.9</a>
+<a href="#long-decimals">Decimal conversion</a>
+<a href="#full-streams">Full JSON streams</a>
+<a href="#write-json">Writing JSON</a>
 <a href="#paired-cpu">Paired Vela builds</a>
 <a href="#linux-comparisons">Vela, Blood and Rust</a>
 <a href="#apple-archive">Apple Silicon · 0.6</a>

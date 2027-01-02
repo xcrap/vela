@@ -18,6 +18,11 @@ class Dashboard(unittest.TestCase):
                    for name in ("primary-second.json", "numbers-second.json", "extended-second.json")]
         board = charts.home_json.stream_table(reports, repeats)
         self.assertEqual(board.count("data-cost="), 168)
+        for samples, block in zip((reports, repeats), board.split('<details'), strict=True):
+            rows = [r for report in samples for r in report["rows"].values()]
+            for rival in ("blood", "rust"):
+                leads = sum(median(row["ns"]["vela"]) < median(row["ns"][rival]) for row in rows)
+                self.assertIn(f"{rival.title()} on <strong>{leads} of 21</strong>", block)
         repeats[1]["rows"]["science.json"]["passes"] += 1
         with self.assertRaisesRegex(ValueError, "Incomplete JSON stream"):
             charts.home_json.stream_table(reports, repeats)

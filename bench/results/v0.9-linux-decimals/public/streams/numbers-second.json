@@ -1,0 +1,412 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "revision": "65b66a095ebec2eed2da3c79eecdff5a8b0d6cb4",
+  "benchmark": "510e46f8465c8fdc10e6c19ef990510a5fadd637",
+  "simdjson_data": "4197c425e857f0ec38e89822fdd0bd9ea21f4daf",
+  "simdjson": "v5.4.1",
+  "tools": {
+    "vela": "vela 0.9.0-dev (x86_64 Linux)",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "blood": "blood 0.0.24 (store vintage #e480e909)",
+    "cxx": "clang version 19.1.7 (https://github.com/conda-forge/clangdev-feedstock 2b73c0859f161a352bad4e1d5129f33f29b0c374)",
+    "simdjson": "active=icelake builtin=haswell"
+  },
+  "inputs_sha256": {
+    "canada.json": "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78",
+    "gsoc-2018.json": "72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f",
+    "citm_catalog.json": "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059",
+    "simdjson.h": "c2bd73e053456b3095dfa583c599ae223c17a5c980932ba3ab9b2ff8ddf48560",
+    "simdjson.cpp": "f22871a7a0205bceb721620015e616bfad571f110f1b35e4bc1c65d459c55302",
+    "simdjson_bench.cpp": "7b4f7f4251984712910ff7976d49dd1d5030d4f520a43d178d773fdf723cf8ea",
+    "main.blood": "7b8ca97762e05a3490a0d8c83e2b45dee85359a32476c91257abd67df3475411",
+    "doubles.json": "c667d6d52653a3728e6979b26b5f85293d074d4a4f607b04190e6ccd8d32fa20",
+    "exponents.json": "0adb0f3b4956407e1a583f3b0d4f6987b51705a6692cb487388dbd89a909a2e4",
+    "science.json": "85b212b0a498f37d3d371ecc2ab5f2af517b20553e53c3e4846c3592da5a80ab",
+    "integers.json": "75ed9a1d7bc9686860ed07b6d111f9381deae732459d5773d34b78c467a8cd3e"
+  },
+  "source_sha256": {
+    "stream.vel": "63315ce9b1d18712301aae493ba8591fa7895c6dc69ebf65a10e98875368623c",
+    "stream.rs": "642b2533070d88104bb19f6e25cf32b33f91fd56ce585ae59d0adad6a5e17078",
+    "Cargo.toml": "eea8609dc25550d9daefe6853374f2c88e96796f7c1211f007b28002745689e3",
+    "Cargo.lock": "531bd7e6b2340ae33a65a2c63c58979226cf1949cd0e3cf4fa10431fe6d99215"
+  },
+  "binaries_sha256": {
+    "vela": "75dd532421e601dbff0f034c6a25842eacb21e221bff7cd8fce9672c44de9b30",
+    "blood": "8c32a08c2bde08dba7d8823b5ead73c1644e8d8101c4a0c6c5730ff2e4b888ce",
+    "rust": "a0d4796a05df9a77615a078afe4c4184b23873995d6077cb1caeaf32c1de9055",
+    "simdjson": "51908ee60a689673d3844206870f0b058b6e8594c105445272dd8a5877441e4a"
+  },
+  "commands": {
+    "vela": [
+      "vela-json"
+    ],
+    "blood": [
+      "blood-json",
+      "pull"
+    ],
+    "rust": [
+      "rust-json"
+    ],
+    "simdjson": [
+      "simdjson-bench",
+      "ondemand-reuse"
+    ]
+  },
+  "rounds": 12,
+  "priority": {
+    "nice": 0
+  },
+  "rows": {
+    "doubles.json": {
+      "passes": 10,
+      "bytes": 2000131,
+      "stdout": "iters=10 objs=10 arrs=124210 keys=20 strs=0 nums=993520 trues=0 falses=0 nulls=0 key_bytes=160 str_bytes=0 key_hash=3b7c57667abd840a str_hash=0000000000000000 num_bits_sum=e423ce91e30fe366\n",
+      "ns": {
+        "vela": [
+          41719592,
+          57687023,
+          66769333,
+          55696251,
+          68419110,
+          59726629,
+          110419369,
+          85982270,
+          69201696,
+          62984756,
+          81411493,
+          61845216
+        ],
+        "blood": [
+          34585574,
+          34283897,
+          53055579,
+          57090599,
+          60839197,
+          48898937,
+          51864838,
+          44604742,
+          50777082,
+          49857868,
+          61201563,
+          48723307
+        ],
+        "rust": [
+          60735983,
+          69450772,
+          77695263,
+          95045387,
+          87288360,
+          90579474,
+          69431132,
+          100946433,
+          73905021,
+          93652748,
+          92683309,
+          83468258
+        ],
+        "simdjson": [
+          46620964,
+          65379665,
+          52048944,
+          62724985,
+          71458477,
+          59938673,
+          67832316,
+          319025865,
+          94716828,
+          57469128,
+          68046659,
+          81321148
+        ]
+      },
+      "median_ns": {
+        "vela": 64877044.5,
+        "blood": 50317475.0,
+        "rust": 85378309.0,
+        "simdjson": 66605990.5
+      }
+    },
+    "exponents.json": {
+      "passes": 10,
+      "bytes": 2000018,
+      "stdout": "iters=10 objs=0 arrs=10 keys=0 strs=0 nums=854150 trues=0 falses=0 nulls=0 key_bytes=0 str_bytes=0 key_hash=0000000000000000 str_hash=0000000000000000 num_bits_sum=e3dc1c26d649584c\n",
+      "ns": {
+        "vela": [
+          39306572,
+          31090979,
+          213139065,
+          50008766,
+          29923882,
+          31932906,
+          27000265,
+          25895593,
+          29074726,
+          24803816,
+          56717719,
+          111578537
+        ],
+        "blood": [
+          39255080,
+          33918857,
+          39150011,
+          40659793,
+          33652322,
+          44091005,
+          41790054,
+          28577657,
+          39034258,
+          43047634,
+          82065616,
+          43037048
+        ],
+        "rust": [
+          107963314,
+          87050125,
+          91042030,
+          97470511,
+          118612734,
+          108578790,
+          91139747,
+          136850789,
+          91169091,
+          142987074,
+          128825801,
+          90724523
+        ],
+        "simdjson": [
+          48675455,
+          44868253,
+          60410593,
+          177095611,
+          43822270,
+          42334560,
+          44745108,
+          57342708,
+          43214676,
+          34900730,
+          94028528,
+          201468955
+        ]
+      },
+      "median_ns": {
+        "vela": 31511942.5,
+        "blood": 39957436.5,
+        "rust": 102716912.5,
+        "simdjson": 46771854.0
+      }
+    },
+    "science.json": {
+      "passes": 10,
+      "bytes": 2000108,
+      "stdout": "iters=10 objs=68560 arrs=137130 keys=822720 strs=0 nums=1028400 trues=0 falses=0 nulls=0 key_bytes=3976480 str_bytes=0 key_hash=7802377cc511c2e0 str_hash=0000000000000000 num_bits_sum=c309b5ee631b88c2\n",
+      "ns": {
+        "vela": [
+          52253192,
+          36161596,
+          32567080,
+          34884335,
+          44755223,
+          62200325,
+          43392927,
+          47699758,
+          77610727,
+          39397929,
+          28901039,
+          35958012
+        ],
+        "blood": [
+          41894470,
+          60627368,
+          35011775,
+          35237195,
+          42281882,
+          35494192,
+          45052400,
+          41676481,
+          110626069,
+          38462346,
+          38246968,
+          34501219
+        ],
+        "rust": [
+          76654779,
+          111444651,
+          95984490,
+          63684968,
+          85491100,
+          82033585,
+          84849465,
+          61652382,
+          79384713,
+          64215782,
+          68582385,
+          77426319
+        ],
+        "simdjson": [
+          80281073,
+          59259300,
+          61891241,
+          46549822,
+          64167695,
+          64408903,
+          53388730,
+          56002227,
+          161081354,
+          65387957,
+          51767001,
+          37843089
+        ]
+      },
+      "median_ns": {
+        "vela": 41395428.0,
+        "blood": 40069413.5,
+        "rust": 78405516.0,
+        "simdjson": 60575270.5
+      }
+    },
+    "integers.json": {
+      "passes": 10,
+      "bytes": 2000013,
+      "stdout": "iters=10 objs=0 arrs=10 keys=0 strs=0 nums=1778650 trues=0 falses=0 nulls=0 key_bytes=0 str_bytes=0 key_hash=0000000000000000 str_hash=0000000000000000 num_bits_sum=8f0acf6605bb04ec\n",
+      "ns": {
+        "vela": [
+          29262353,
+          31341633,
+          40568864,
+          37151558,
+          33908341,
+          39528577,
+          33363416,
+          33525200,
+          33903549,
+          43688394,
+          51395292,
+          41504723
+        ],
+        "blood": [
+          44732555,
+          51559009,
+          50101573,
+          62571927,
+          55180715,
+          62654801,
+          51258826,
+          60517854,
+          73493027,
+          59883920,
+          64956857,
+          65638083
+        ],
+        "rust": [
+          111919665,
+          78361256,
+          97807901,
+          75883001,
+          207892851,
+          101362253,
+          81088773,
+          80417141,
+          88415889,
+          84155298,
+          95154477,
+          104195458
+        ],
+        "simdjson": [
+          79363110,
+          88756666,
+          84383122,
+          92384005,
+          371792112,
+          67710612,
+          64110062,
+          101505979,
+          108900321,
+          94329054,
+          96856269,
+          144350127
+        ]
+      },
+      "median_ns": {
+        "vela": 35529949.5,
+        "blood": 60200887.0,
+        "rust": 91785183.0,
+        "simdjson": 93356529.5
+      }
+    }
+  },
+  "clock": "elapsed nanoseconds, process start through exit including file read and stdout",
+  "order": [
+    [
+      "vela",
+      "blood",
+      "simdjson",
+      "rust"
+    ],
+    [
+      "blood",
+      "rust",
+      "vela",
+      "simdjson"
+    ],
+    [
+      "rust",
+      "simdjson",
+      "blood",
+      "vela"
+    ],
+    [
+      "simdjson",
+      "vela",
+      "rust",
+      "blood"
+    ],
+    [
+      "vela",
+      "blood",
+      "simdjson",
+      "rust"
+    ],
+    [
+      "blood",
+      "rust",
+      "vela",
+      "simdjson"
+    ],
+    [
+      "rust",
+      "simdjson",
+      "blood",
+      "vela"
+    ],
+    [
+      "simdjson",
+      "vela",
+      "rust",
+      "blood"
+    ],
+    [
+      "vela",
+      "blood",
+      "simdjson",
+      "rust"
+    ],
+    [
+      "blood",
+      "rust",
+      "vela",
+      "simdjson"
+    ],
+    [
+      "rust",
+      "simdjson",
+      "blood",
+      "vela"
+    ],
+    [
+      "simdjson",
+      "vela",
+      "rust",
+      "blood"
+    ]
+  ]
+}

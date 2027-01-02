@@ -146,11 +146,17 @@ def stream_table(reports, repeats):
     def leads(costs):
         return {name for name, (v, b, r, _) in costs.items() if v < min(b, r)}
 
+    def head_to_head(costs):
+        blood = sum(v < b for v, b, _, _ in costs.values())
+        rust = sum(v < r for v, _, r, _ in costs.values())
+        return (f'Vela had a lower median than Blood on <strong>{blood} of {len(costs)}</strong> files '
+                f'and Rust on <strong>{rust} of {len(costs)}</strong>.')
+
     led, repeated = leads(first), leads(more)
-    summary = (f'Vela read <strong>{len(led)} of {len(first)}</strong> files faster than both Blood and Rust. '
-               f'It led both times on <strong>{len(led & repeated)}</strong>.')
-    confirm = (f'In the second run, Vela had a lower median than both languages on '
-               f'<strong>{len(repeated)} of {len(more)}</strong> files.')
+    summary = (f'{head_to_head(first)} Vela beat both rivals twice on '
+               f'<strong>{len(led & repeated)}</strong> files.')
+    confirm = (f'{head_to_head(more)} Vela led both rivals on '
+               f'<strong>{len(repeated)} of {len(more)}</strong> files in this run.')
     return "\n".join((
         comparison_table("streams", "Full JSON streams", "File", first, summary),
         '<details class="rivals" id="stream-repeat"><summary>Repeat with the same four readers</summary>',
