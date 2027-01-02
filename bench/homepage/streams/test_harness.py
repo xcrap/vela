@@ -14,6 +14,7 @@ import time
 import unittest
 from unittest import mock
 
+import broken
 import build
 import controls
 import corpora
@@ -373,7 +374,7 @@ class Report(unittest.TestCase):
     def test_page(self):
         page = results.render(self.fill())
         self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {
-            "extended", "numbers", "numbers_headline", "number_passes",
+            "broken", "broken_count", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
             "small", "small_cycles", "small_headline", "small_passes", "small_public"})
         self.assertIn(f"- Blood: `BLOOD_CPU={build.DARWIN['blood_cpu']} --release --opt 3 --lto full`", page)
         self.assertIn("do not claim that they are the best", page)
@@ -394,7 +395,9 @@ class Report(unittest.TestCase):
             r["rows"] = {name: r["rows"]["canada.json"] for name in results.NUMBERS}
         tiny = [self.small(14), self.small(15)]
         pairs = [[self.data(hour), self.data(hour + 1)] for hour in (10, 12)]
-        page = results.render(results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny))
+        rest = {"documents": 2, "seconds": 20, "failed": [], "found": {"stream": {"vela": {"refused": [1, 2]}}},
+                "binaries_sha256": {"stream": dict.fromkeys(results.NAMES, "same")}}
+        page = results.render(results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny, rest))
         self.assertNotIn("{{", page)
         self.assertIn("| mixed, 0.0 MB | cannot read it |", page)
         self.assertIn("loses that row to all three", page)
@@ -547,6 +550,50 @@ class Filters(unittest.TestCase):
         for name, document in filters.malformed().items():
             with self.assertRaises(ValueError, msg=name):
                 json.loads(document)
+
+
+class Broken(unittest.TestCase):
+    def test_documents(self):
+        """Python rejects each document, and accepts the records before the open one."""
+        with mock.patch.object(broken, "SIZES", (70, 200)):
+            for head, tail in ((b"[", b"]"), (b'{"rows":[', b"]}")):
+                found = dict(broken.documents(head))
+                self.assertEqual(len(found), 100)
+                for label, document in found.items():
+                    with self.assertRaises(ValueError, msg=label):
+                        json.loads(document)
+        for records in broken.BEFORE.values():
+            rows = json.loads(b"[" + b",".join(records) + b"]")
+            self.assertTrue(all(row["id"] == 7 and row["status"] == 500 and row["age"] == 70 for row in rows))
+        # Two neighbours with one layout would keep the reader for repeated ones going.
+        keys = [list(row) for row in rows]
+        self.assertTrue(all(a != b for a, b in zip(keys, keys[1:])))
+
+    def test_outcomes(self):
+        ends = {"exit 0": ("accepted", 0), "exit 3": ("refused", 3), "echo 7; exit 1": ("refused after output", 1),
+                "kill -ABRT $$": ("aborted", -6), "kill -SEGV $$": ("crashed with SIGSEGV", -11), "kill -BUS $$": ("crashed with SIGBUS", -10)}
+        for script, want in ends.items():
+            self.assertEqual(broken.outcome(["/bin/sh", "-c", script]), want, script)
+        with mock.patch.object(broken, "SECONDS", 0.2):
+            self.assertEqual(broken.outcome(["/bin/sleep", "20"]), ("unfinished", None))
+
+    def test_vela_has_to_refuse(self):
+        """A crash, a runtime error, output or an accepted document fails for Vela alone."""
+        ends = {"good": "exit 1", "crash": "kill -BUS $$", "fault": "exit 70", "output": "echo 7; exit 1", "accepts": "exit 0"}
+        table = {f"{maker}-{name}": ["/bin/sh", "-c", script, "{file}"] for maker in ("vela", "rust") for name, script in ends.items()}
+        one = [(("an open array", "0x01", "like records", 5), b"[")]
+        with mock.patch.object(broken, "documents", lambda head: one):
+            found, failed = broken.check({"stream": (b"[", table)})
+        self.assertEqual([line.split(":")[0] for line in failed], [f"stream vela-{name}" for name in list(ends)[1:]])
+        self.assertEqual(found["stream"]["rust-crash"], {"crashed with SIGBUS": [one[0][0]]})
+        report = {"documents": 1, "seconds": 20, "found": found, "failed": failed}
+        with self.assertRaisesRegex(ValueError, "has to refuse"):
+            results.long_documents(report)
+        text = results.long_documents({**report, "failed": []})
+        self.assertIn("| Read all values | Rust, crash | 0 | 0 | 0 | 1 | 0 |", text)
+        self.assertIn("- Read all values, Rust, crash, crashed with SIGBUS: an open array with 0x01.", text)
+        with self.assertRaisesRegex(ValueError, "did not get every"):
+            results.long_documents({**report, "failed": [], "documents": 2})
 
 
 class Pages(unittest.TestCase):
@@ -742,6 +789,14 @@ class Lock(unittest.TestCase):
                     with lock.exclusive(path):
                         pass
             self.assertEqual(subprocess.run([sys.executable, "-c", code, path]).returncode, 0)
+            # A process that measures says how long others kept it waiting.
+            code = ("import sys\nsys.path.insert(0, sys.argv[2])\nimport lock\nlock.held_back = lambda: ''\n"
+                    "lock.refuse_held_back()\nprint('up', flush=True)\nwith lock.exclusive(sys.argv[1]): pass\n")
+            with subprocess.Popen([sys.executable, "-B", "-c", code, path, str(Path(lock.__file__).parent)], stdout=subprocess.PIPE, text=True) as waiting:
+                with lock.exclusive(path):
+                    self.assertEqual(waiting.stdout.readline(), "up\n")
+                    time.sleep(1.2)
+                self.assertRegex(waiting.stdout.read(), r"^waited [1-9]\d* s for the benchmark lock\n$")
             with self.assertRaises(KeyError), lock.exclusive(path):
                 raise KeyError
             with lock.exclusive(path):

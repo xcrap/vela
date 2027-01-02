@@ -8,6 +8,7 @@ programs that ask for it. An interrupted holder releases it on exit.
 Call `refuse_held_back()` before timing anything. It stops a program that was
 started with a lowered priority.
 """
+import atexit
 import contextlib
 import ctypes
 import fcntl
@@ -18,6 +19,8 @@ import time
 
 PATH = "/tmp/vela-benchmark.lock"
 _held = set()
+# Seconds that this process has waited for others.
+waited = 0.0
 
 
 @contextlib.contextmanager
@@ -27,8 +30,11 @@ def exclusive(path=None):
     if path in _held:
         # A second descriptor in this process would wait for itself forever.
         raise RuntimeError("the benchmark lock is already held by this process")
+    global waited
     with open(path, "a") as f:
+        before = time.monotonic()
         fcntl.flock(f, fcntl.LOCK_EX)
+        waited += time.monotonic() - before
         _held.add(path)
         try:
             yield
@@ -93,10 +99,14 @@ def held_back():
 
 
 def refuse_held_back():
-    """Leave with status 3 instead of timing anything at a lowered priority."""
+    """Leave with status 3 instead of timing anything at a lowered priority.
+
+    Otherwise the program says at its end how long it waited for the lock.
+    """
     if reason := held_back():
         print("not timing anything: " + reason, file=sys.stderr)
         raise SystemExit(3)
+    atexit.register(lambda: print(f"waited {waited:.0f} s for the benchmark lock", flush=True))
 
 
 if __name__ == "__main__":

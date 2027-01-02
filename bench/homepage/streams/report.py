@@ -275,6 +275,34 @@ def options(flags, lang):
     return " ".join(words)
 
 
+def long_documents(found):
+    """Show what every program does with the documents of broken.py."""
+    if found["failed"]:
+        raise ValueError("Vela has to refuse every malformed document")
+    tasks = {"stream": "Read all values", "records": "Record filter", "filter": "Transform, filter", "minify": "Transform, minify"}
+    makers = {"vela": "Vela", **RIVALS}
+    rows, notes = [], []
+    for group, programs in found["found"].items():
+        for name, ends in programs.items():
+            maker, rest = re.fullmatch(r"(\w+)[ -]?(.*)", name).groups()
+            title = NAMES.get(name) if group == "stream" and name in NAMES else makers[maker] + (f", {rest}" if rest else "")
+            crashed = [end for end in ends if end.startswith("crashed")]
+            counts = [sum(len(ends.get(end, ())) for end in kinds)
+                      for kinds in (("refused", "refused after output"), ("aborted",), ("accepted",), crashed, ("unfinished",))]
+            if sum(counts) != found["documents"]:
+                raise ValueError(f"{name} did not get every malformed document")
+            rows.append([tasks[group], title, *map(str, counts)])
+            for end in ("accepted", *crashed, "unfinished"):
+                if end in ends:
+                    cases = {}
+                    for opening, byte, *_ in ends[end]:
+                        cases.setdefault(opening, {})[byte] = None
+                    notes.append(f"- {tasks[group]}, {title}, {end if end != 'unfinished' else 'not finished'}: "
+                                 + "; ".join(f"{opening} with {listed(list(names))}" for opening, names in cases.items()) + ".")
+    return "\n\n".join(filter(None, [grid(["Work", "Program", "Refused", "Aborted", "Accepted", "Crashed", "Not finished"], rows),
+                                     "\n".join(notes)]))
+
+
 def compilers(report):
     """Name what built each program, with the flags of the rivals."""
     tools, flags = report["tools"], report["machine"]["flags"]
@@ -287,7 +315,7 @@ def compilers(report):
         f"Apple's assembler, {tools['assembler']}, and Apple's linker finish the program. It contains no compiled C."])
 
 
-def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, controls=None, small=None):
+def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, controls=None, small=None, broken=None):
     """Return the value of every placeholder."""
     reports = [one, two]
     every = [*reports, *(numbers or ()), *(small or ()), *(more or ()), *(controls or ())]
@@ -337,6 +365,10 @@ def fill(one, two, more=None, search=None, folder="FOLDER", numbers=None, contro
         values.update(small_rows(small, judge))
     if more:
         values["extended"] = extended(more, judge)
+    if broken:
+        if any(broken["binaries_sha256"]["stream"][name] != one["binaries_sha256"][name] for name in ("vela", *RIVALS)):
+            raise ValueError("the malformed documents went to other programs")
+        values.update(broken=long_documents(broken), broken_count=str(broken["documents"]), broken_seconds=str(broken["seconds"]))
     if search:
         values["search"] = searched(search, used)
     else:
@@ -379,5 +411,6 @@ if __name__ == "__main__":
         return found if all(found) else None
 
     page = render(fill(load("one.json"), load("two.json"), both("extended"), load("variants.json"),
-                       f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small")))
+                       f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small"),
+                       load("broken.json")))
     finish(args.folder, page, args.check)

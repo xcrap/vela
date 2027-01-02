@@ -78,6 +78,16 @@ These twelve documents and two generated streams were not used to choose any bui
 
 {{extended}}
 
+## Long malformed documents
+
+A reader with a loop that does not stop at the end of its text can crash, and short test files hide that. So every program also gets {{broken_count}} malformed documents of one and two megabytes. Each holds 40 correct records, then a record, value, string, number or array that stays open, and then one byte up to the end: 0x01, a space, a quote, a backslash or a digit. The table also has the programs of the [record filter](../v0.9-mac-json-filter/README.md) and the [transforms](../v0.9-mac-json-transforms/README.md).
+
+{{broken}}
+
+We added this check after Vela itself had failed it. At commit `10aef477`, six of these documents crashed its record filter and its filter transform: 0x01 after varied records and an open record, a missing value or an open array. A loop in the kernel for records read past the end of the text. Commit `e118d88e` fixed it.
+
+Vela has to refuse all of them with its own message, or we publish nothing. "Aborted" means that the program stopped itself on an error, which is what Rust does after a panic in these builds. A program is not finished if it needs more than {{broken_seconds}} seconds.
+
 ## Compilers and rival build settings
 
 {{compilers}}
@@ -102,5 +112,6 @@ Profile-guided builds were not tried.
 - [numbers-one.json](numbers-one.json) and [numbers-two.json](numbers-two.json) hold the number files.
 - [small-one.json](small-one.json) and [small-two.json](small-two.json) hold the small documents.
 - [extended-one.json](extended-one.json) and [extended-two.json](extended-two.json) hold the other documents.
+- [broken.json](broken.json) holds what every program did with each malformed document.
 {{variants_file}}
 Check this page against the samples with `python3 -B bench/homepage/streams/report.py {{folder}} --check`. The [harness guide](../../homepage/streams/README.md) explains how to repeat the runs.

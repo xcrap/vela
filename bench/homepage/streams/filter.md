@@ -20,6 +20,8 @@ Median cycles in millions:
 
 Losses to a program that checks less still count as losses.
 
+These documents are short. The stream page shows what the same programs do with [malformed documents of one and two megabytes](../v0.9-mac-json-streams/README.md#long-malformed-documents).
+
 ## Documents
 
 `array` is the pinned input of the public comparison. Its 100,000 records have the same fields in the same order. The others show what happens when records differ.
@@ -34,7 +36,7 @@ Losses to a program that checks less still count as losses.
 
 - Vela runs the [homepage program](../../homepage/cli.vel).
 - Rust runs the [port with the standard library](../../homepage/cli.rs), with the flags of the public comparison and again with fat LTO and one codegen unit.
-- Blood runs its own `bjq` from the [pinned archive](../../homepage/build_blood.sh), with the flags of the public comparison and again with full LTO. Both builds name the chip for `BLOOD_CPU`. That setting came first in the [build search](../v0.9-mac-json-streams/README.md) on the stream files, where the public comparison uses `native`.
+- Blood runs its own `bjq` from the [pinned archive](../../homepage/build_blood.sh), with the flags of the public comparison and again with full LTO. Both builds name the chip for `BLOOD_CPU`. That setting came first in the [build search](../v0.9-mac-json-streams/README.md) on the stream files. The public comparison uses `native`, which gives byte-identical programs on this Mac.
 
 {{programs}}
 

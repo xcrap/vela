@@ -55,6 +55,12 @@ On Linux x86-64, the runtime requests transparent huge pages for private anonymo
 
 The report also lists which of ten malformed documents each program accepts. The Rust port only finds where values end and never checks UTF-8.
 
+[broken.py](broken.py) gives the programs of all three pages long malformed documents, with one and two megabytes of a single byte behind something open. Half of them come after records that repeat a layout and half after varied ones, because different code in Vela reads those. It fails unless every Vela program refuses every document with exit code 1 and no output, and it records refusals, aborts and crashes of the rivals for the stream page.
+
+```sh
+python3 -B "$b/broken.py" "$d" .build/transforms --json "$d/broken.json"
+```
+
 Blood's `bjq` comes from the archive that [build_blood.sh](../build_blood.sh) pins. `--blood DIR` takes the directory that this script made, checks the sources against a pinned hash and builds both programs of each rival. `filter-build.json` records the compiler, settings, source hash and program hash of each one, and the runner refuses a program that does not match it.
 
 ```sh
@@ -109,6 +115,7 @@ python3 -B "$b/controls.py" "$d"
 python3 -B "$b/filters.py" "$d" --blood .build/homepage-blood
 python3 -B "$b/small.py" "$d" --build
 python3 -B "$j/build.py" .build/transforms "$d"
+python3 -B "$b/broken.py" "$d" .build/transforms --json "$s/broken.json"
 for n in one two; do
     python3 -B "$b/controls.py" "$d" --no-build --table --only "$public" --repeat 24 --json "$s/$n.json"
     python3 -B "$b/controls.py" "$d" --no-build --table --numbers --repeat 24 --json "$s/numbers-$n.json"
