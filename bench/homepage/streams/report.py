@@ -325,7 +325,11 @@ def clock(every):
     middle = [statistics.median(n) for n in speeds.values()]
     if max(middle) > 1.01 * min(middle):
         raise ValueError("the clock differed between programs")
-    return (f"The programs ran one after the other without a pause. We recomputed the clock speed from the cycles and the CPU time of every sample. "
+    # The official runs of 2 January 2027 did not store this. Their log shows 0 s for every step.
+    waited = sum(r.get("lock_waited_s", 0) for r in every)
+    flow = ("The programs ran one after the other without a pause." if waited < 1 else
+            f"Between batches of programs, the harness waited {waited:.0f} s in all for other work on the Mac.")
+    return (f"{flow} We recomputed the clock speed from the cycles and the CPU time of every sample. "
             f"Its median was {' to '.join(sorted({f'{n:.2f}' for n in (min(middle), max(middle))}))} GHz for every program, and the slowest "
             f"single sample ran at {min(map(min, speeds.values())):.2f} GHz.")
 

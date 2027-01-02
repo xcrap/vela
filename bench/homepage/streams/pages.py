@@ -135,7 +135,8 @@ def adapt(data):
                       "order": found.get("order") or rotation(list(samples), len(starts)),
                       "load_1m": [max(turn) for turn in loads],
                       "median": {name: {key: statistics.median(n) for key, n in clocks.items()} for name, clocks in samples.items()}}
-    return {"rows": rows, "commands": commands, "revision": data["revision"], "priority": data.get("priority"), "binaries_sha256": data["binaries_sha256"],
+    return {"rows": rows, "commands": commands, "revision": data["revision"], "priority": data.get("priority"),
+            "lock_waited_s": data.get("lock_waited_s", 0), "binaries_sha256": data["binaries_sha256"],
             "inputs_sha256": {case: found["input_sha256"] for case, found in data["cases"].items()},
             "rounds": len(next(iter(rows.values()))["started"])}
 

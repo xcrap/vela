@@ -30,7 +30,19 @@ multi-byte text, strings of 0 to 16 bytes, a mixture, and one string of 4 MB.
 
 `build.py DIR STREAMS --control` builds `vela-transform-utf8`, a control that
 also checks the UTF-8 of the whole document in every round. Add it to a run with
-`--also "vela utf8=DIR/vela-transform-utf8"`.
+`--also "vela utf8=DIR/vela-transform-utf8"`. The
+[transforms page](../../results/v0.9-mac-json-transforms/README.md) shows two
+such runs beside its published figures. To repeat them, write the date, the CPU
+time of fseventsd and the load to `balanced-conditions.txt` before, between and
+after the runs:
+
+```sh
+python3 bench/homepage/json/run.py .build/transform --case filter --case minify \
+    --also "vela utf8=.build/control/vela-transform-utf8" --turns 24 --json balanced-one.json
+```
+
+Every case gets complete cycles of a balanced order. With 24 turns asked for, the
+eight programs of `filter` get 24 and the seven of `minify` get 28.
 
 ## What is timed
 

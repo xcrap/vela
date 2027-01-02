@@ -276,6 +276,8 @@ class Report(unittest.TestCase):
             results.clock([one, two])
         one["rows"]["canada.json"]["counters"]["rust"]["cycles"][3] /= 2
         self.assertIn("Its median was 4.00 GHz for every program, and the slowest single sample ran at 2.00 GHz.", results.clock([one]))
+        self.assertIn("without a pause", results.clock([one]))
+        self.assertTrue(results.clock([{**one, "lock_waited_s": 40.2}]).startswith("Between batches of programs, the harness waited 40 s in all"))
         first = one["rows"]["canada.json"]["counters"]["rust"]["cpu_ns"]
         first[0] *= 1.5
         self.assertRegex(results.warmup([one]), r"^no uncounted run came first\. .* and 50\.0% more in the worst$")

@@ -220,5 +220,7 @@ if __name__ == "__main__":
                                  "rounds": {name: rounds[case, name] for name in samples}, "notes": notes[case],
                                  "input_sha256": streams.digest(Path(work[case][0]["vela"][2])),
                                  "summary": report(case, sizes[case], samples)}
+    # A program that starts after a wait can find a slower clock.
+    result["lock_waited_s"] = round(lock.waited, 1)
     if args.json:
         args.json.write_text(json.dumps(result, indent=1) + "\n")
