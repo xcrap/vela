@@ -18,6 +18,14 @@ the type of every expression and looks for the guard itself:
 - A variable has a value from the start, and a function returns one on every way
   through it. Metal's compiler takes both for granted.
 
+The quick version of a kernel does calculate with signed numbers of 32 bits,
+after tests at its start that keep them small. So the reader follows the limits
+from there through constants and conversions, and such an operation has to fit.
+Where a variable changes, or a function gets or returns a value, only the planner
+knows the limits. It also knows that a loop ends before such a divisor is zero.
+The reader lists these operations as proofs, and sanitizer_test.py runs them.
+Anything else without a limit is refused.
+
 The bodies of the helpers, whose names start with vela_, are not read here.
 undefined_test.py runs them. A form that the reader does not know is an error,
 because skipping it could hide an operation.
@@ -35,6 +43,12 @@ SPACES = {"const", "device", "thread", "constant", "static", "kernel"}
 LEVEL = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, ">": 7, "<=": 7, ">=": 7, "<<": 8, ">>": 8,
          "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
 # What the functions of Metal itself return. None stands for the type of the argument.
+# What a helper returns at most and at least. undefined_test.py checks it.
+LIMITS = {"vela_near": (-2**16, 2**16)}
+# The tests at the start of a quick version. Behind them a word is at most b,
+# or x + a is, which leaves a signed number between -a and b - a. Others say
+# what a word is at least.
+START = re.compile(r"if \((args\[\d+\]|\w+)(?: \+ (?P<a>\d+)ul)? (?P<op>[<>]) (?P<b>\d+)ul\) return false;")
 BUILTIN = {"popcount": None, "min": None, "max": None, "subsat": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
 
 
@@ -45,7 +59,10 @@ class Unknown(Exception):
 class Value(NamedTuple):
     type: str
     literal: Optional[int] = None  # of an integer
-    most: Optional[int] = None     # a limit that the expression itself shows
+    # The least and the greatest integer that it can be. For an unsigned type
+    # this leaves out multiples of 2^32 or 2^64, so -1 stands for the largest.
+    range: Optional[tuple] = None
+    changes: bool = False  # whether it comes from a variable, a parameter or a function
 
 
 class Function(NamedTuple):
@@ -69,6 +86,43 @@ def promoted(kind):
     return "int" if kind in ("bool", "uchar") else kind
 
 
+def whole(kind):
+    """The limits of a type."""
+    low = -(1 << WIDTH[kind] - 1) if kind in SIGNED else 0
+    return low, low + (1 << WIDTH[kind]) - 1
+
+
+def holds(kind, limits):
+    """Whether a type has room for every number between the limits."""
+    return whole(kind)[0] <= limits[0] and limits[1] <= whole(kind)[1]
+
+
+def actual(value, kind):
+    """The limits of a number in this type, without the other form of range."""
+    known = converted(value, kind)
+    return whole(kind) if known is None or not holds(kind, known) else known
+
+
+def converted(value, kind):
+    """What is known about a number after it became one of another type."""
+    known = value.range
+    if known is None or kind not in WIDTH or value.type not in WIDTH:
+        return None
+    if value.type not in SIGNED and WIDTH[kind] > WIDTH[value.type] and known[0] < 0:
+        return None
+    if kind in SIGNED or kind in ("bool", "uchar"):
+        return known if holds(kind, known) else None
+    return known if known[1] - known[0] < 1 << WIDTH[kind] else None
+
+
+def calculated(op, a, b):
+    """The limits of a sum, a difference or a product without regard to its type."""
+    if a is None or b is None:
+        return None
+    ends = [x + y if op == "+" else x - y if op == "-" else x * y for x in a for y in b]
+    return min(ends), max(ends)
+
+
 def common(a, b):
     """The type in which Metal calculates with both."""
     a, b = promoted(a), promoted(b)
@@ -82,9 +136,12 @@ def common(a, b):
 class Reader:
     def __init__(self, source):
         self.source, self.tokens, self.at = source, tokens(source), 0
-        self.functions, self.problems, self.name = {}, [], ""
+        self.functions, self.problems, self.proofs, self.name = {}, [], [], ""
+        self.constants = {}  # outside of functions
+        self.known = {}      # limits of arguments from the start of a quick version
+        self.fixed = set()   # the constants that a function declares outside of its blocks
         self.seen = {}  # a Counter of the operations in each function
-        self.names = [{}]
+        self.names = [self.constants]
         while self.kind != "end":
             self.item()
 
@@ -131,13 +188,19 @@ class Reader:
         template = False
         result = self.type()
         self.name = self.next()
+        if self.take("="):
+            value = self.value()
+            self.becomes(result, value)
+            self.constants[self.name] = Value(result, range=converted(value, result))
+            self.expect(";")
+            return
         self.seen.setdefault(self.name, Counter())
-        self.names = [{}]
+        self.names, self.known, self.fixed = [self.constants, {}], {}, set()
         self.expect("(")
         inputs = []
         while not self.take(")"):
             inputs.append(self.type())
-            self.names[0][self.next()] = inputs[-1]
+            self.names[1][self.next()] = Value(inputs[-1], changes=True)
             if self.take("["):
                 # An attribute, as in [[buffer(0)]].
                 while not self.take("]"):
@@ -166,6 +229,11 @@ class Reader:
         self.take("&")
         return kind
 
+    @property
+    def quick(self):
+        """The quick version and the functions written for it."""
+        return self.name.startswith("q")
+
     # Statements
 
     def block(self):
@@ -186,11 +254,26 @@ class Reader:
                 self.becomes(self.functions[self.name][-1].result, self.value())
                 self.expect(";")
             return True
+        line, outer = self.line(), len(self.names) == 3
         if self.take("if"):
             self.expect("(")
             self.value()
             self.expect(")")
             over = self.statement()
+            start = START.fullmatch(line)
+            if start and outer and self.quick:
+                word, below = start[1], int(start["a"] or 0)
+                limits = (-below, int(start["b"]) - below)
+                before = self.known.get(word) if word.startswith("args[") else self.names[2][word].range if word in self.fixed else None
+                if start["op"] == "<":
+                    low, high = whole("ulong") if before is None or before[0] < 0 else before
+                    limits = (max(low, int(start["b"])), high) if below == 0 else before
+                elif before is not None and 0 <= before[0] <= limits[1] and below == 0:
+                    limits = (before[0], min(before[1], limits[1]))
+                if word.startswith("args["):
+                    self.known[word] = limits
+                elif word in self.fixed:
+                    self.names[2][word] = self.names[2][word]._replace(range=limits)
             return self.take("else") and self.statement() and over
         if self.take("while"):
             self.expect("(")
@@ -222,12 +305,16 @@ class Reader:
     def simple(self):
         """A declaration or an expression with its semicolon."""
         if self.text == "const" or (self.text in TYPES and self.tokens[self.at + 1][0] == "name"):
+            fixed = self.text == "const"
             kind = self.type()
             while True:
                 name = self.next()
                 self.expect("=")
-                self.becomes(kind, self.value())
-                self.names[-1][name] = kind
+                value = self.value()
+                self.becomes(kind, value)
+                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes) if fixed else Value(kind, changes=True)
+                if fixed and len(self.names) == 3:
+                    self.fixed.add(name)
                 if not self.take(","):
                     break
         else:
@@ -239,7 +326,7 @@ class Reader:
         target = self.unary()
         if self.take("++"):
             if target.type in SIGNED:
-                self.complain("counts with a signed number")
+                self.signed("counts with a signed number", target)
         elif self.take("=") or self.take("|="):
             self.becomes(target.type, self.value())
 
@@ -259,7 +346,9 @@ class Reader:
             a = self.value()
             self.expect(":")
             b = self.value()
-            return Value(common(a.type, b.type))
+            kind = common(a.type, b.type)
+            both = [converted(a, kind), converted(b, kind)]
+            return Value(kind, range=None if None in both else (min(low for low, _ in both), max(high for _, high in both)), changes=a.changes or b.changes)
         return left
 
     def binary(self, op, a, b):
@@ -272,19 +361,28 @@ class Reader:
             return Value(a.type)
         if op in ("<<", ">>"):
             return self.shift(op, a, b)
-        kind = common(a.type, b.type)
+        kind, changes = common(a.type, b.type), a.changes or b.changes
         if LEVEL[op] in (6, 7):
             return Value("bool")
         if op == "&":
-            return Value(kind, most=min((x for x in (a.literal, b.literal) if x is not None), default=None))
+            most = min((x for x in (a.literal, b.literal) if x is not None and x >= 0), default=None)
+            return Value(kind, range=None if most is None else (0, most), changes=changes)
         if op in "|^" or kind == "float":
-            return Value(kind)
+            return Value(kind, changes=changes)
         if op in "/%":
-            return self.divide(op, kind, b)
+            return self.divide(op, kind, a, b)
+        result = Value(kind, range=calculated(op, converted(a, kind), converted(b, kind)), changes=changes)
         if kind in SIGNED:
-            self.complain(f"calculates {op} with signed numbers")
+            self.signed(f"calculates {op} with signed numbers", result)
         self.note(f"{kind} {op}")
-        return Value(kind)
+        return result._replace(range=converted(result, kind))
+
+    def signed(self, what, result):
+        """An operation that must not overflow, and what it gives."""
+        if self.quick and result.range is None and result.changes:
+            self.proofs.append(f"{self.name}: {what}: {self.line()}")
+        elif not self.quick or result.range is None or not holds(result.type, result.range):
+            self.complain(what)
 
     def shift(self, op, a, b):
         kind = promoted(a.type)
@@ -292,17 +390,31 @@ class Reader:
             raise Unknown(f"{self.name}: shifts {a.type} by {b.type}: {self.line()}")
         if kind in SIGNED and op == "<<":
             self.complain("shifts a signed number left")
-        most = b.literal if b.literal is not None else b.most
-        if most is None or not 0 <= most < WIDTH[kind]:
+        if b.range is None or b.range[0] < 0 or b.range[1] >= WIDTH[kind]:
             self.complain(f"shifts {WIDTH[kind]} bits by a count that may be larger")
         self.note(f"{kind} {op} " + ("literal" if b.literal is not None else "count"))
-        return Value(kind)
+        result = Value(kind, changes=a.changes or b.changes)
+        if op == "<<" or b.literal is None:
+            return result
+        low, high = actual(a, kind)
+        return result._replace(range=(low >> b.literal, high >> b.literal))
 
-    def divide(self, op, kind, b):
-        if not b.literal or (kind in SIGNED and b.literal < 0):
-            self.complain("divides by what may be zero" + (" or -1" if kind in SIGNED else ""))
-        self.note(f"{kind} {op} literal")
-        return Value(kind)
+    def divide(self, op, kind, a, b):
+        y = converted(b, kind)
+        self.note(f"{kind} {op} " + ("literal" if b.literal is not None else "number"))
+        result = Value(kind, changes=a.changes or b.changes)
+        if y is None or y[0] < 1:
+            what = "divides by what may be zero" + (" or -1" if kind in SIGNED else "")
+            if self.quick and y is None and b.changes:
+                self.proofs.append(f"{self.name}: {what}: {self.line()}")
+            else:
+                self.complain(what)
+            return result
+        # Both round toward zero, and a remainder has the sign of the first number.
+        low, high = actual(a, kind)
+        if op == "%":
+            return result._replace(range=(max(low, 1 - y[1]) if low < 0 else 0, min(high, y[1] - 1) if high > 0 else 0))
+        return result._replace(range=(-(-low // y[0]) if low < 0 else low // y[1], high // y[0] if high > 0 else -(-high // y[1])))
 
     def unary(self):
         if self.kind == "sign" and self.text in "-~!*":
@@ -318,11 +430,12 @@ class Reader:
                     raise Unknown(f"{self.name}: no address: {self.line()}")
                 return Value(a.type[:-1])
             kind = promoted(a.type)
+            result = Value(kind, range=calculated("-", (0, 0), converted(a, kind)) if op == "-" else None, changes=a.changes)
             if op == "-" and kind in SIGNED:
-                self.complain("negates a signed number")
+                self.signed("negates a signed number", result)
             if kind != "float":
                 self.note(f"{kind} {op}")
-            return Value(kind)
+            return result._replace(range=converted(result, kind))
         return self.postfix(self.primary())
 
     def number(self, negative=False):
@@ -336,7 +449,8 @@ class Reader:
             self.complain(f"has a literal that does not fit {kind}")
         if negative and kind not in SIGNED:
             raise Unknown(f"{self.name}: a negative literal without a sign: {self.line()}")
-        return Value(kind, literal=-word if negative else word)
+        word = -word if negative else word
+        return Value(kind, word, (word, word))
 
     def primary(self):
         if self.kind == "number":
@@ -363,9 +477,13 @@ class Reader:
             return self.reinterpreted(kind, self.arguments())
         if self.text == "(":
             return self.call(name, self.arguments())
+        if name == "args" and self.take("["):
+            place = self.value()
+            self.expect("]")
+            return Value("ulong", range=self.known.get(f"args[{place.literal}]"))
         for names in reversed(self.names):
             if name in names:
-                return Value(names[name])
+                return names[name]
         raise Unknown(f"{self.name}: unknown name {name}: {self.line()}")
 
     def arguments(self):
@@ -383,7 +501,7 @@ class Reader:
                 self.expect("]")
                 if "*" not in a.type or place.type not in WIDTH:
                     raise Unknown(f"{self.name}: no element: {self.line()}")
-                a = Value(a.type[:-1])
+                a = Value(a.type[:-1], range=(0, 255) if a.type == "uchar*" else None)
             elif self.take("."):
                 if a.type != "uint2" or self.next() not in "xy":
                     raise Unknown(f"{self.name}: unknown part: {self.line()}")
@@ -401,9 +519,13 @@ class Reader:
             if len(inputs) != 1:
                 raise Unknown(f"{self.name}: unknown conversion: {self.line()}")
             self.becomes(name, inputs[0])
+            if self.quick and name == "int" and WIDTH.get(inputs[0].type) == 64:
+                # Metal defines this, but the number would be another one.
+                self.signed("cuts a number off", Value(name, range=inputs[0].range, changes=inputs[0].changes))
             # The literal inside ulong(5u), if the type holds it as well.
             word = inputs[0].literal
-            return Value(name, literal=word if word is not None and name in WIDTH and 0 <= word < 1 << (WIDTH[name] - 1) else None)
+            return Value(name, word if word is not None and name in WIDTH and 0 <= word < 1 << (WIDTH[name] - 1) else None,
+                         converted(inputs[0], name), inputs[0].changes)
         if name in BUILTIN:
             return Value(BUILTIN[name] or promoted(inputs[0].type))
         kinds = tuple(value.type for value in inputs)
@@ -415,9 +537,13 @@ class Reader:
                 own = kinds[0].rstrip("*")
                 filled = tuple(own + kind[1:] if kind[0] == "T" else kind for kind in filled)
             # A template and a function for long may both fit. They return the same.
-            if all(a == b or (a in WIDTH and b in WIDTH and "T" not in function.inputs) for a, b in zip(filled, kinds)):
+            # A template takes a literal like 3 for an unsigned parameter.
+            plain = "T" not in function.inputs
+            if all(a == b or (a in WIDTH and b in WIDTH and plain) or (a in ("uint", "ulong") and (-1 if value.literal is None else value.literal) >= 0)
+                   for a, b, value in zip(filled, kinds, inputs)):
                 self.note(f"{name} {kinds[0]}" if kinds else name)
-                return Value(kinds[0].rstrip("*") if function.result == "T" else function.result)
+                changes = not name.startswith("vela_") or any(x.changes for x in inputs)
+                return Value(kinds[0].rstrip("*") if function.result == "T" else function.result, range=LIMITS.get(name), changes=changes)
         raise Unknown(f"{self.name}: unknown call of {name} with {', '.join(kinds)}: {self.line()}")
 
 
