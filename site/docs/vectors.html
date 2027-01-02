@@ -131,6 +131,8 @@
     <span class="call">print</span>(peaks.len)
 }</code></pre></div>
 <p>This prints <code>1103</code> and <code>1</code>. Run <code>./vela run examples/vectors.vel</code> for a <a href="https://github.com/xcrap/vela/blob/main/examples/vectors.vel">byte and word example</a>.</p>
+<h2 id="record-lists"><a href="#record-lists">Lists of records</a></h2>
+<p>Use <code>rows = vector(Draft)</code> and <code>push(mut rows, draft)</code> to store snapshots. Read <code>rows[0].subject</code> or iterate with <code>for row in rows</code>. A function takes <code>rows: Draft[]</code> for reading or <code>mut rows: Draft[]</code> for writing. To update an entry, edit a local copy and assign it back. These lists support <code>pop</code> and <code>clear</code>. Sorting, mutable iteration, record fields of this list type and returning a record list remain unsupported.</p>
 <h2 id="checked-operations"><a href="#checked-operations">Checked operations</a></h2>
 <ul>
 <li><code>push(mut v, x)</code> appends one element. <code>pop(mut v)</code> removes the last element and returns it as a <code>u64</code>. Check <code>v.len &gt; 0</code> before popping if the vector might be empty.</li>
@@ -197,7 +199,8 @@ Both paths write all elements. Additional side effects and unproven ranges
 retain the ordinary checked operations.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="bytes.html">← Owned buffers</a><a href="typed-results.html">Typed results →</a></nav></main>
-<aside><p>On this page</p><a href="#checked-operations">Checked operations</a>
+<aside><p>On this page</p><a href="#record-lists">Lists of records</a>
+<a href="#checked-operations">Checked operations</a>
 <a href="#code-generation">Code generation</a>
 <a href="#sorting-and-sharing-text">Sorting and sharing text</a>
 <a href="#owned-vector-rows">Owned vector rows</a>

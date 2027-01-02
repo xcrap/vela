@@ -26,7 +26,7 @@ On Apple Silicon, `vela app` packages a Vela executable, bundle metadata and res
 
 This archive includes the Vela compiler, optimizer, standard library, package sources and verified starting snapshots. Read `REVISION` for the parent commit and package pins. Run `./vela test` to rebuild the compiler, compare three generations and run Islands. Use `./vela --help` for available commands.
 
-On Apple Silicon, `import sqlite` links the system SQLite library using the Xcode Command Line Tools. Use `./vela run` or `./vela build` as usual. See the [SQLite example](https://github.com/xcrap/vela/blob/main/docs/native.md#sqlite).
+On Apple Silicon, `import sqlite` links the system SQLite library using the Xcode Command Line Tools. The `--with-native` archive also supports trusted C and Objective-C adapters. For example, `./vela build app.vel --package ui --native app.link -o MyApp` combines UI, SQLite and an app’s own code. See [manifest directives](https://github.com/xcrap/vela/blob/main/docs/native.md#explicit-linking). See the [SQLite example](https://github.com/xcrap/vela/blob/main/docs/native.md#sqlite).
 
 Ordinary Linux executables are static. On Linux x86-64 the default archive also supports trusted native objects and archives, including socket readiness adapters, with Python 3, GNU `as` and GNU `ld`. SQLite uses this bridge with the system `libsqlite3.so.0` and glibc. It requires no C compiler or SQLite headers. Use `--no-foreign` to exclude native and database links. Request the `--with-native` archive to include the example C source and its ABI header. Compiling a manifest containing C source requires `cc`.
 
@@ -34,4 +34,4 @@ The [incremental guide](../../docs/incremental.md) covers caller reuse and affec
 
 Use `VELA_DRIVER=reference ./vela bootstrap` to build and compare three generations of the Vela reference host. Select the last one with `VELA_STAGE=2 ./vela run examples/islands/main.vel`. Both compiler profiles support scalar WebAssembly libraries. Diagnostic recovery works on the entry file. `./vela fix FILE` previews exact edits. Python handles the diff, recheck and publication.
 
-See the [full project](https://github.com/xcrap/vela) for native ARM64 links, the Web project CLI and additional development tools.
+See the [full project](https://github.com/xcrap/vela) for Linux ARM64 native links, the Web project CLI and additional development tools.

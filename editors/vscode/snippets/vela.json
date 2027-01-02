@@ -1,4 +1,14 @@
 {
+  "Numeric constant table": {
+    "prefix": "table",
+    "body": "const ${1:limits} = [${2:256}, ${3:4096}]$0",
+    "description": "Declare a nonempty table of u64 or f64 literals."
+  },
+  "List of records": {
+    "prefix": "recordlist",
+    "body": "${1:rows} = vector(${2:Draft})$0",
+    "description": "Use the record type as the element type."
+  },
   "Main function": {
     "prefix": "main",
     "body": ["fn main() {", "\t${1:print(\"Hello, Vela!\")}", "}$0"]

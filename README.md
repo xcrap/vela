@@ -172,9 +172,9 @@ fn main() {
 
 A `string` can be a local, parameter, field or return value. Use `+` to concatenate, `text(n)` to format a `u64`, `==` and `!=` for content equality, and `contains(s, part)` for a substring test. Ordering operators compare UTF-8 bytes lexicographically. A string's `.len`, indexing and iteration operate on UTF-8 **bytes**. String literals support escaped quotes, backslashes, tabs, line feeds and carriage returns. Embedded NUL is unsupported.
 
-Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. The standalone compiler accepts up to 32 words after counting the fields of any nested record. The inner record can contain numbers, booleans and enums. Use `box.point.x` to read or update a nested field.
+Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. A record parameter is read-only unless both its declaration and its call use `mut`. The standalone compiler accepts up to 32 words after counting the fields of any nested record. The inner record can contain numbers, booleans and enums. Use `box.point.x` to read or update a nested field.
 
-An outer field can own an array, `vector`, `stringVector` or `byteVector`. The constructor and field assignment save a private copy. Use `items = row.items` to get an independent buffer for editing, then `row.items = items` to replace the field. Read `row.items.len` without copying. See [record ownership](docs/nested-records.md).
+An outer field can own an array, `vector`, `stringVector` or `byteVector`. The constructor and field assignment save a private copy. Use `push(mut row.items, x)` to append in place or `items = row.items` for an independent copy. Use `rows = vector(User)` for a typed list of records. Read `rows[0].name` or iterate with `for user in rows`. See [the draft example](examples/drafts.vel). See [record ownership](docs/nested-records.md).
 
 Use `u32s(n)` and `f32s(n)` for zero-filled arrays of four-byte elements. Convert explicitly with `u32(x)` or `f32(x)`. In a call such as `total(view(data, 1, 2))`, the callee borrows two elements starting at index one. A numeric view keeps the element type and must go to a read-only parameter. See [32-bit numbers and buffers](docs/packed.md).
 
@@ -200,7 +200,8 @@ fn main() {
 }
 ```
 
-- `const` names a number, boolean, string or enum case known at compile time. Its value can combine literals and earlier constants with numeric operators, comparisons and conversions such as `u64(x)`. It compiles to the same code as the literal. After `import limits`, use `limits.maxDepth`. Copy an imported string constant to a local before indexing or iterating over it.
+- `const` names a number, boolean, string or enum case known at compile time. Its value can combine literals and earlier constants with numeric operators, comparisons and conversions such as `u64(x)`. It compiles to the same code as the literal. After `import limits`, use `limits.maxDepth`. The standalone compiler accepts `limits.letters[0]` and `for b in limits.letters` directly.
+- A constant table like `const sizes = [4, 8, 1024]` stores unsigned words. A table like `const scale = [0.5, -2.0]` stores doubles. Use one type of literal per table. Direct reads and shared arguments borrow the table. Binding it to a local makes a private array.
 - An `enum` has 1 to 256 cases, numbered from zero in order. Cases carry no data. Write `Loan.Shared`, or `ownership.Loan.Shared` for an imported enum. Use `==` and `!=` to compare values of the same enum. `print` and `text` do not accept one. Use `u64(loan)` for its number.
 - `Loan(n)` converts a number to an enum. An unknown number stops the program with status 70, and an unknown literal is a compile error. Test `n < Loan.len` before converting outside input.
 - `match` is a statement that takes an enum and needs one arm for every case. Cases can share an arm, as in `Shared, Mutable { return true }`. A missing case is a compile error. A final `else` arm handles every remaining case. With it, a case added to the enum later is accepted without an error. Prefer listing the cases and use `else` only when any new case would belong there.
@@ -286,6 +287,10 @@ fn main() {
 For a string dictionary, `internKey(mut labels, text)` returns a zero-based insertion index. New keys get value zero and existing values stay unchanged. `keyAt(labels, i)` and `valueAt(labels, i)` read the key and value in insertion order. Invalid indices stop the program with status 70. Numeric maps have no iteration order. Try [maps.vel](examples/maps.vel) with `./vela run examples/maps.vel`.
 
 ### Files, errors and standard modules
+
+Use [file updates](docs/streams.md#updating-files-and-removing-entries) to write at an offset, create private files, inspect or rename entries and remove a single name inside an open folder. Use [system](docs/system.md) for environment variables, standard error, exit status and launching a child with explicit arguments.
+
+On Apple Silicon, combine `--native app.link` with `--package ui` for [C and Objective-C adapters](docs/native.md#explicit-linking). The default compiler links SQLite automatically when used.
 
 ```vela
 import json

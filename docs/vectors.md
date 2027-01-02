@@ -20,6 +20,20 @@ fn main() {
 
 This prints `1103` and `1`. Run `./vela run examples/vectors.vel` for a [byte and word example](../examples/vectors.vel).
 
+## Lists of records
+
+Create a list with `rows = vector(Row)`. Pass it to a parameter of type
+`Row[]` for reading or `mut rows: Row[]` for writing. The standalone
+compiler checks the record name, even if another record has identical
+fields. Indexing, assignment, `push`, `pop`, `clear`, `.len` and
+`for row in rows` use the element type. Indexing an empty list traps.
+
+The list owns a snapshot of each row. To edit an entry, bind it to a
+local, edit the local and assign it back. Use a local before borrowing
+a vector inside the row. Mutable iteration, sorting, record lists as
+fields and returning a record list are unsupported. See
+[the draft example](../examples/drafts.vel).
+
 ## Checked operations
 
 - `push(mut v, x)` appends one element. `pop(mut v)` removes the last element and returns it as a `u64`. Check `v.len > 0` before popping if the vector might be empty.

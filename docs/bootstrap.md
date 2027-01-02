@@ -4,7 +4,7 @@ The default [Vela compiler](../packages/vela/bootstrap/core/compiler.vel) builds
 
 On Linux, Vela's assembler and ELF writer build static executables. The [x86-64 linker](../packages/vela/native/x86link.vel) translates the compiler's ARM64 dialect to native instructions and adapts [Linux calls and signal handling](../packages/vela/native/x86linux.vel) at link time. Apple Silicon uses the system assembler, linker and SDK.
 
-Set `VELA_DRIVER=self-hosted` to forbid a reference build. Alternatively, place `--self-hosted` immediately after the source filename. The launcher never retries a failed standalone compilation with the reference compiler. On Apple Silicon, the standalone tools link [SQLite](native.md#sqlite) from the macOS SDK. Linux x86-64 supports SQLite and [explicit native links](native.md#explicit-linking).
+Set `VELA_DRIVER=self-hosted` to forbid a reference build. Alternatively, place `--self-hosted` immediately after the source filename. The launcher never retries a failed standalone compilation with the reference compiler. On Apple Silicon and Linux x86-64, the standalone tools support [SQLite](native.md#sqlite) and [explicit native links](native.md#explicit-linking). On Apple Silicon, the driver selects SQLite from the macOS SDK and accepts `--native app.link` with `--package ui`.
 
 The [reference host](../packages/vela/bootstrap/reference/host.vel) runs in Vela. It links the 45 reference modules with the native compiler and uses [driver.vel](../packages/vela/bootstrap/driver.vel) to plan compilation. Both compiler profiles share the Vela parser, type checker, code generator, optimizer and native tools. The [legacy host](../tools/legacy.sh) is available explicitly for differential tests and features still awaiting a port.
 
