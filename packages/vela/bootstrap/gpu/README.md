@@ -95,6 +95,8 @@ Both versions take from one budget, and a thread that starts over keeps only wha
 
 `quick_test.py` has a test for each fact that removes its code from the Metal source and fails unless the result is then wrong. It also compares random loops with the checked version and with the CPU.
 
+`random_loops_test.py` runs many small random loops through the whole compiler, all close to an earlier mistake: indices that subtract, signed divisions, elements that iterations share, and quotients. The suite gives it a few seconds. With `--seeds 1-100` it runs as long as you like.
+
 ## Reductions
 
 A loop may combine values into integer variables from outside, as in `total = total + a[i]` or `if x > best { best = x }`, if it names each of them nowhere else. The planner, the rewritten program and the shader follow this form.
