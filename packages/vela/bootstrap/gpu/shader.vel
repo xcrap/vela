@@ -228,12 +228,14 @@ fn kernel(
         spelling.add(mut out, "uint trap = 0;")
     }
     if p[14] != 0 {
-        // No array has 2^63 elements, but Metal's compiler does not know that.
-        // Every kernel stores into some array.
-        i = 0
-        while !isArray(plans[r+10+3*i]) { i = i + 1 }
+        // The start of the loop minus its end, or zero if that is negative.
+        // It always is, because the bridge never dispatches an empty range and
+        // never takes one apart so that a piece starts at the end. Metal's
+        // compiler knows none of that, and the program has no name for these
+        // two words. A length would not do: in a branch such as
+        // if x.len == 100 the compiler knows all of its bits.
         facts.line(mut out, p)
-        spelling.add(mut out, "const uint zero = uint(args[" + text(leading+i) + "] >> 63);")
+        spelling.add(mut out, "const uint zero = uint(subsat(args[1], args[2]));")
     }
     for i in 0..free {
         name = plans[r+9+3*i]

@@ -35,7 +35,7 @@ SPACES = {"const", "device", "thread", "constant", "static", "kernel"}
 LEVEL = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, ">": 7, "<=": 7, ">=": 7, "<<": 8, ">>": 8,
          "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
 # What the functions of Metal itself return. None stands for the type of the argument.
-BUILTIN = {"popcount": None, "min": None, "max": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
+BUILTIN = {"popcount": None, "min": None, "max": None, "subsat": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
 
 
 class Unknown(Exception):

@@ -115,7 +115,11 @@ class Divisions(unittest.TestCase):
         for name, sign in (("vela_divide", "/"), ("vela_remainder", "%")):
             helper = text[text.index(f"T {name}("):text.index("\n// ")]
             self.assertIn(f"(a ^ zero) {sign} (b ^ zero)", helper)
-        self.assertEqual(set(re.findall(r"uint zero = (.*?);", re.sub(r"args\[\d+\]", "args[N]", body))), {"uint(args[N] >> 63)"})
+        # A program can ask for a length or an argument, but not for these words.
+        self.assertEqual(set(re.findall(r"uint zero = (.*?);", body)), {"uint(subsat(args[1], args[2]))"})
+        # Nothing else in a kernel compares them either.
+        self.assertEqual(set(re.findall(r"^.*args\[[12]\].*$", body, re.M)),
+                         {"    const uint zero = uint(subsat(args[1], args[2]));", "    const ulong v_i = args[1] + at;"})
 
     @needs_device()
     def test_constants_just_below_32_bits(self):
@@ -131,14 +135,55 @@ class Divisions(unittest.TestCase):
         self.assertEqual((wrong, len(got)), ([], len(want)))
 
 
+# What a program may ask of the numbers that a kernel gets. In such a branch
+# Metal's compiler knows them, and a zero taken from one of them hides nothing.
+ASKED = ("x.len == 8192", "out.len == 8192", "x.len < 100000", "n == 8192", "from == 0", "from < n", "from + n == 8192", "i == 77", "i < 4096",
+         "i == x.len - 1", "i - from < 4096", "x.len == 8192 && out.len == 8192 && n == 8192 && from == 0 && i < n")
+RANGES = ("from..n", "0..x.len")
+
+
+def asked():
+    """Loops that divide a constant in a branch, as name and text."""
+    for (at, (question, limits)), t, sign in itertools.product(enumerate(itertools.product(ASKED, RANGES)), ("u32", "u64", "i64"), "/%"):
+        name, number = f"k_{at}_{t}_{'over' if sign == '/' else 'rest'}", f"{t}({2**32 - 5})" if t != "u64" else str(2**32 - 5)
+        divisor = {"u32": "x[i] | u32(1)", "u64": "u64(x[i]) | 1", "i64": "i64(u64(x[i]) | 1)"}[t]
+        value = f"{number} {sign} ({divisor})" if t == "u64" else f"u64({number} {sign} ({divisor}))"
+        yield name, (f"fn {name}(x: u32[], from: u64, n: u64, mut out: u64[]) {{\n    for i in {limits} {{\n        t = 7\n"
+                     f"        if {question} {{ t = {value} }}\n        out[i] = t\n    }}\n}}\n")
+
+
+@needs_device()
+class Asked(unittest.TestCase):
+    def test_branches_that_know_the_arguments(self):
+        loops = list(asked())
+        calls = "".join(f'    {name}(x, from, n, mut out)\n    h = 0\n    for v in out {{ h = h * 31 + v }}\n    print("{name} " + text(h))\n' for name, _ in loops)
+        text = "".join(text for _, text in loops) + ("fn main() {\n    x = u32s(8192)\n    for i in 0..x.len { x[i] = u32(i * 2654435761 >> 7 & 4095) }\n"
+                                                     "    out = array(8192)\n    n = x.len\n    from = n - 8192\n" + calls + "}\n")
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work, "asked.vel")
+            path.write_text(text)
+            for flags, output in ((["--with-gpu"], "gpu"), ([], "cpu")):
+                subprocess.run([ROOT / "vela", "build", path, *flags, "-o", Path(work, output)], check=True, capture_output=True, timeout=300, env=environment())
+            want = subprocess.run([Path(work, "cpu")], check=True, capture_output=True, timeout=60, env=environment()).stdout.decode().splitlines()
+            done = subprocess.run([Path(work, "gpu")], capture_output=True, timeout=300, env=environment(VELA_GPU="require", VELA_GPU_TRACE="1"))
+        trace = done.stderr.decode()
+        self.assertEqual(done.returncode, 0, trace[-2000:])
+        self.assertEqual({name for name, _ in loops if not re.search(rf"dispatch kernel=.* place={name} ", trace)}, set())
+        got = done.stdout.decode().splitlines()
+        self.assertEqual(len(got), len(loops))
+        self.assertEqual([line.split()[0] for line, right in zip(got, want) if line != right], [])
+
+
 # Numerators of the inner division. None stands for the outer one.
 INSIDE = (None, 1000, 2**32 - 5)
 
 
 def nested():
     """A division whose divisor is another one, as name, type, signs, inner
-    dividend and whether the program itself asks for zero before it divides."""
-    for t, outer, inner, number, asks in itertools.product(("u32", "u64", "i64"), "/%", "/%", INSIDE, (False, True)):
+    dividend and whether the program itself asks for zero before it divides.
+    The type half is an i64 that cannot be negative. Metal's compiler divides
+    it as a ulong and then also forgets the test."""
+    for t, outer, inner, number, asks in itertools.product(("u32", "u64", "i64", "half"), "/%", "/%", INSIDE, (False, True)):
         name = f"c_{t}_{'over' if outer == '/' else 'rest'}_{'over' if inner == '/' else 'rest'}_{number or 'same'}{'_asked' if asks else ''}"
         yield name, t, outer, inner, number, asks
 
@@ -147,7 +192,8 @@ def nested_source():
     text = ""
     for name, t, outer, inner, number, asks in nested():
         array = "u32" if t == "u32" else "u64"
-        load = "{}[i]" if t != "i64" else "i64({}[i])"
+        load = {"i64": "i64({}[i])", "half": "i64({}[i] >> 1)"}.get(t, "{}[i]")
+        if t == "half": t = "i64"
         over = "a" if number is None else f"{t}({number})" if t != "u64" else str(number)
         none = "0" if t == "u64" else f"{t}(0)"
         keep = "out[i] = {}" if t == "u64" else "out[i] = u64({})"
@@ -173,9 +219,10 @@ class Nested(unittest.TestCase):
         edges = {"u32": (0, 1, 2, 3, 7, 999, 1000, 1001, 2**31, 2**32 - 6, 2**32 - 5, 2**32 - 1)}
         edges["u64"] = edges["u32"] + (2**32, 2**32 + 1, 2**63, 2**64 - 1)
         edges["i64"] = tuple(x % 2**64 for x in (*edges["u32"], *(-x for x in edges["u32"]), 2**63 - 1, -2**63))
+        edges["half"] = tuple(2 * x for x in edges["u32"]) + (1, 2**64 - 1)
         for name, t, outer, inner, number, asks in nested():
             with self.subTest(name):
-                def number_of(x): return x - 2**64 if t == "i64" and x >> 63 else x
+                def number_of(x): return x >> 1 if t == "half" else x - 2**64 if t == "i64" and x >> 63 else x
                 x, y = zip(*itertools.product(edges[t], repeat=2))
                 want, codes = [], []
                 for a, b in zip(map(number_of, x), map(number_of, y)):
