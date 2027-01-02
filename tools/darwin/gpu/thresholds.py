@@ -244,6 +244,8 @@ def shaders():
 def forget_shaders():
     """Make all shaders new again. The folder com.apple.metalfe beside them
     stays. It holds the standard library of Metal, which every user has."""
+    if not os.environ[metal.CACHE].startswith("local.vela.tests."):
+        raise RuntimeError("This is not the shader cache of a test. Nothing was deleted.")
     if shaders().exists():
         shutil.rmtree(shaders())
 

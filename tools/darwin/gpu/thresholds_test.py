@@ -124,6 +124,13 @@ class Shaders(unittest.TestCase):
     def test_the_folder_belongs_to_this_process(self):
         self.assertEqual(thresholds.shaders().parent.name, f"local.vela.tests.{os.getpid()}")
 
+    def test_the_cache_of_other_programs_is_never_emptied(self):
+        for name in ("", ".", "com.example.other"):
+            with mock.patch.dict(os.environ, {thresholds.metal.CACHE: name}), mock.patch.object(thresholds.shutil, "rmtree") as remove:
+                with self.assertRaises(RuntimeError):
+                    thresholds.forget_shaders()
+                remove.assert_not_called()
+
 
 class Launch(unittest.TestCase):
     """The output of a program, here written by a shell script."""
