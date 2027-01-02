@@ -251,7 +251,7 @@ vc_bytes:
     stp x30, x1, [sp, #240]  // word, byte or one of two overwrite requests
 
     adds x20, x0, #32
-    b.cs vc_trap
+    b.cs .Abytes_limit
     and x20, x20, #-16
     adrp x21, .Kused
     add x21, x21, :lo12:.Kused
@@ -273,7 +273,7 @@ vc_bytes:
     // clears the entire cache together with the heads in .Asweep.
     str xzr, [x27, #2200]
     cmp x20, x22
-    b.hi vc_trap
+    b.hi .Aexhausted
 
 // Try matching holes before consuming the contiguous tail. Bins are
 // exact for sizes below 4 KiB to avoid repeatedly searching through
@@ -333,7 +333,7 @@ vc_bytes:
     add x0, x23, x9
     b .Aallocate
 .Afull:
-    cbnz x28, vc_trap
+    cbnz x28, .Aexhausted
 .Aholes:
     mov x9, x19
 .Aword:
@@ -555,7 +555,7 @@ vc_bytes:
     mov x19, #0
     mov x9, #1073741824
     cmp x0, x9
-    b.hi vc_trap
+    b.hi .Abytes_limit
     add x20, x0, #16, lsl #12
     add x20, x20, #16
     and x20, x20, #-65536
@@ -730,7 +730,7 @@ vc_bytes:
     cbz x28, .Acollect
     ldr x9, [sp, #248]
     cmp x9, #3
-    b.ne vc_trap
+    b.ne .Amaps_exhausted
     mov x0, #0
     b .Arestore
 
@@ -1072,3 +1072,50 @@ vc_bytes:
     cmp x9, #128
     b.lo .Azero
     b .Azero_bulk
+
+// The cold ends of the checks above. Each prints one line and ends the
+// program with status 70. When memory is full, the text is a constant,
+// because there is no room left to build one. The remaining vc_trap
+// targets guard against damaged blocks and failed unmapping.
+.Abytes_limit:                    // x0 = requested bytes
+    mov x1, x0
+    mov x2, #1073741824
+    adrp x0, .Abytes_msg
+    add x0, x0, :lo12:.Abytes_msg
+    b .Kwith_limit
+.Aexhausted:
+    adrp x1, .Aexhausted_msg
+    add x1, x1, :lo12:.Aexhausted_msg
+    b .Kdiagnostic
+// x20 is the extent that found no place after a collection. Either the
+// program holds too much or the system refused the mapping.
+.Amaps_exhausted:
+    adrp x9, .Amap_total
+    ldr x9, [x9, :lo12:.Amap_total]
+    add x9, x9, x20
+    mov x10, #4294967296
+    adrp x1, .Amaps_msg
+    add x1, x1, :lo12:.Amaps_msg
+    cmp x9, x10
+    b.hi .Kdiagnostic
+    adrp x1, .Arefused_msg
+    add x1, x1, :lo12:.Arefused_msg
+    b .Kdiagnostic
+.section .rodata
+.p2align 3
+    .quad 12
+.Abytes_msg:
+    .ascii "byte length "
+.p2align 3
+    .quad 61
+.Aexhausted_msg:
+    .ascii "out of memory: arrays, vectors and small values share 224 MiB"
+.p2align 3
+    .quad 51
+.Amaps_msg:
+    .ascii "out of memory: buffers of 1 MiB or more share 4 GiB"
+.p2align 3
+    .quad 42
+.Arefused_msg:
+    .ascii "out of memory: the system refused a buffer"
+.text

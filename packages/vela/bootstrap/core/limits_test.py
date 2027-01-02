@@ -1,12 +1,14 @@
 """Check the limits of arrays and vectors, and the message of each check that ends a program."""
 from pathlib import Path
+import resource
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from toolchain import ROOT
 
-ARRAY, LANES, VECTOR = (1 << 23) - 1, (1 << 24) - 1, 1 << 22
+ARRAY, LANES, VECTOR, BYTES = (1 << 23) - 1, (1 << 24) - 1, 1 << 22, 1 << 30
 TOP = (1 << 64) - 1
 
 
@@ -140,6 +142,82 @@ fn main() {
                 self.expect(program, case, "x", out="start\n5\n", error="cannot pop an empty vector")
         self.expect(program, "fine", "x", out=f"start\n{5 + 5 + 7 + 2 + 5 + 5}\n")
         self.expect(program, "view", "x", out="start\n5\n")
+
+    def test_memory(self):
+        """Full memory has to end the program with a message that needs no memory."""
+        program = self.build("""
+fn main() {
+    n = number(arg(2))
+    if arg(1) == "heap" { a = heap(n)
+        a[n - 1] = 7
+        print(a.len + a[n - 1]) }
+    if arg(1) == "top" { a = heap(0 - n)
+        print(a.len) }
+    if arg(1) == "text" {
+        s = "012345678"
+        for i in 0..n { s = s + s }
+        print(s.len)
+    }
+    if arg(1) == "arrays" {
+        a = array(8388607)
+        b = floats(8388607)
+        c = array(8388607)
+        print(a.len + b.len + c.len)
+        d = array(n)
+        print(a[0] + c[0] + b.len + d.len)
+    }
+    if arg(1) == "dropped" {
+        total = 0
+        for i in 0..n { a = array(8388607)
+            a[i] = 1
+            total = total + a[i] }
+        print(total)
+    }
+    if arg(1) == "strings" {
+        items = stringVector()
+        for i in 0..n { push(mut items, "a rather long text with the number " + text(i)) }
+        print(items.len)
+    }
+    if arg(1) == "table" {
+        seen = dict()
+        for i in 0..n { seen["a rather long key with the number " + text(i)] = i }
+        print(seen.len)
+    }
+    if arg(1) == "buffers" {
+        a = heap(1073741824)
+        b = heap(1073741824)
+        c = heap(1073741824)
+        print(a.len + b.len + c.len)
+        d = heap(n)
+        print(a[0] + b[0] + c[0] + d.len)
+    }
+}
+fn number(s: string) -> u64 {
+    n = 0
+    for c in s { n = n * 10 + c - 48 }
+    return n
+}
+""")
+        small = "out of memory: arrays, vectors and small values share 224 MiB"
+        large = "out of memory: buffers of 1 MiB or more share 4 GiB"
+        over = "byte length {}, limit " + str(BYTES)
+        words, three = f"{3 * ARRAY}\n", f"{3 * BYTES}\n"
+        for case, n, out, error in (
+                ("heap", BYTES, f"{BYTES + 7}\n", None), ("heap", BYTES + 1, "", over.format(BYTES + 1)),
+                ("top", 1, "", over.format(TOP)), ("top", 33, "", over.format(TOP - 32)),
+                ("text", 20, f"{9 << 20}\n", None), ("text", 27, "", over.format(9 << 27)),
+                ("arrays", 1000, words + f"{ARRAY + 1000}\n", None), ("arrays", ARRAY, words, small),
+                ("dropped", 40, "40\n", None),
+                ("strings", 1000, "1000\n", None), ("strings", 4000000, "", small),
+                ("table", 1000, "1000\n", None), ("table", 4000000, "", small),
+                ("buffers", 1 << 20, three + f"{1 << 20}\n", None), ("buffers", BYTES, three, large)):
+            with self.subTest(case=case, n=n):
+                self.expect(program, case, n, out=out, error=error)
+        if sys.platform == "linux":  # macOS does not enforce this limit
+            def limit():
+                resource.setrlimit(resource.RLIMIT_AS, (700 << 20, 700 << 20))
+            self.expect(program, "heap", 1 << 20, out=f"{(1 << 20) + 7}\n", preexec_fn=limit)
+            self.expect(program, "heap", BYTES, error="out of memory: the system refused a buffer", preexec_fn=limit)
 
     def test_output(self):
         """A lost output is an error, but a lost message about it is not another one."""

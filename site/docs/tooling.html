@@ -270,11 +270,27 @@ four.vel:11:11 [unknown_name] undefined name &#x27;totl&#x27;
 <td>A starting capacity or a growing map that is too large</td>
 </tr>
 <tr>
+<td><code>byte length 1073741825, limit 1073741824</code></td>
+<td><code>heap(n)</code> above 1 GiB, or a string that grows beyond it</td>
+</tr>
+<tr>
+<td><code>out of memory: arrays, vectors and small values share 224 MiB</code></td>
+<td>Too many values in use at the same time. Arrays and strings that nothing refers to any more are reused first.</td>
+</tr>
+<tr>
+<td><code>out of memory: buffers of 1 MiB or more share 4 GiB</code></td>
+<td>Too many large byte buffers, strings, <code>u32s</code> or <code>f32s</code> in use at the same time</td>
+</tr>
+<tr>
+<td><code>out of memory: the system refused a buffer</code></td>
+<td>The system has no more memory for a large buffer</td>
+</tr>
+<tr>
 <td><code>cannot write output</code></td>
 <td>Standard output is closed or its disk is full</td>
 </tr>
 </tbody></table></div>
-<p>Running out of memory and <code>heap(n)</code> above 1 GiB also stop a program with status 70, but without a message. Byte buffers and arrays from <code>u32s</code> or <code>f32s</code> have their own memory from 1 MiB on. Everything else in a program, including <code>array(n)</code>, <code>floats(n)</code> and vectors of words, shares 224 MiB. The legacy compiler has no fixed limit for arrays and vectors.</p>
+<p>Byte buffers, strings and arrays from <code>u32s</code> or <code>f32s</code> have their own memory from 1 MiB on. Everything else in a program, including <code>array(n)</code>, <code>floats(n)</code> and vectors of words, shares 224 MiB. The legacy compiler has no fixed limit for arrays and vectors.</p>
 <p>The legacy runtime reports the source location of a failed check and stops with status 70. An index error also shows the index and the length. A byte that does not fit shows its value.</p>
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>runtime error: byte index out of bounds at crash.vel:2:16 (index 40, length 12)</code></pre></div>
 <p>The file is named as you gave it to the compiler, and imported files are relative to it. A sum over a byte range is checked once before the loop, so it shows only the place. Checks inside the runtime, such as a bad <code>keyAt</code> index, vector growth or a failed allocation, print their message without a place. So does <code>pop</code> in a loop that only adds up the popped values.</p>

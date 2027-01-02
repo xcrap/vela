@@ -121,9 +121,13 @@ These are the messages of the standalone compiler. Only a bad index can also sho
 | `cannot pop an empty vector` | `pop` when `v.len` is 0 |
 | `array view out of bounds`, `byte view out of bounds` | A `view` that does not fit its source |
 | `allocation failed` | A starting capacity or a growing map that is too large |
+| `byte length 1073741825, limit 1073741824` | `heap(n)` above 1 GiB, or a string that grows beyond it |
+| `out of memory: arrays, vectors and small values share 224 MiB` | Too many values in use at the same time. Arrays and strings that nothing refers to any more are reused first. |
+| `out of memory: buffers of 1 MiB or more share 4 GiB` | Too many large byte buffers, strings, `u32s` or `f32s` in use at the same time |
+| `out of memory: the system refused a buffer` | The system has no more memory for a large buffer |
 | `cannot write output` | Standard output is closed or its disk is full |
 
-Running out of memory and `heap(n)` above 1 GiB also stop a program with status 70, but without a message. Byte buffers and arrays from `u32s` or `f32s` have their own memory from 1 MiB on. Everything else in a program, including `array(n)`, `floats(n)` and vectors of words, shares 224 MiB. The legacy compiler has no fixed limit for arrays and vectors.
+Byte buffers, strings and arrays from `u32s` or `f32s` have their own memory from 1 MiB on. Everything else in a program, including `array(n)`, `floats(n)` and vectors of words, shares 224 MiB. The legacy compiler has no fixed limit for arrays and vectors.
 
 The legacy runtime also reports the value of a byte that does not fit. Its index errors look like this.
 
