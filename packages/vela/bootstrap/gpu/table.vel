@@ -117,7 +117,7 @@ fn record(plans: u64[], r: u64, k: u64, name: u64, version: u64, mut out: byteVe
     id = text(k)
     add(mut out, "    .quad Lvela_gpu_name" + text(name) + ", Lvela_gpu_place" + id + ", Lvela_gpu_roles" + id + "\n")
     arguments = 1 + 2*plans[r+4] + plans[r+7]
-    add(mut out, "    .quad " + text(arguments) + ", " + text(plans[r+4]) + ", " + text(plans[r+6] & 127) + "\n")
+    add(mut out, "    .quad " + text(arguments) + ", " + text(plans[r+4]) + ", " + text(plans[r+6] & ~128) + "\n")
     // The longest time of an iteration, see vela_gpu.h.
     next = plans[r]
     add(mut out, "    .quad " + text(plans[next-2]) + ", " + text(plans[next-1]) + "\n    .quad " + text(version) + "\n")

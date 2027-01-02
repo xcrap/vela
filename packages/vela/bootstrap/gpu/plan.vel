@@ -49,6 +49,7 @@
 //        of a loop, 8 says that a batch uses it. 16 says that the estimate
 //        of the work is an upper bound, and shader.vel keeps it. 64 says
 //        that threads may change the same element, and shader.vel drops it.
+//        Bits 8 to 31 are those of linear.flags.
 //   r+7  A, the number of arguments after the ranges
 //   r+8  F, the number of functions called, directly or not
 //   r+9  A times a name, a type and a role byte of vela_gpu.h. Types are
@@ -70,6 +71,7 @@ import batch
 import cost
 import indices
 import legal
+import linear
 import program
 import reduce
 import rewrite
@@ -245,6 +247,9 @@ fn attempt(
     plans[record+6] = 0
     if c[48] == 0 && body.fixed < cost.limit() { plans[record+6] = 16 }
     if c[51] != 0 { plans[record+6] = plans[record+6] | 64 }
+    if c[56] == 1 && c[57] != 0 && linear.step(words, data, nodes, kinds, links, b, c[57]) {
+        plans[record+6] = plans[record+6] | linear.flags(c[58], body.fixed - c[59])
+    }
     plans[record+7] = c[7]
     totals = 0
     if c[14] != 0 {

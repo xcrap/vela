@@ -1,0 +1,246 @@
+// The eight kinds of operations of choice.md, with any number of iterations and
+// of turns in each. Every kind is a single loop and a loop in steps.
+//
+//     choice KIND SIZE STEPS REPS REST TURNS
+//
+// See thresholds.vel for what the repetitions and the rest mean.
+import linuxsys
+
+const awake = 100
+
+// The jumping loads stay within this many elements, or 4 MB.
+const wide = 1048576
+
+fn nanos() -> u64 {
+    clock = heap(16)
+    if linuxsys.osTime(mut clock) != 0 { fail("clock unavailable") }
+    seconds = 0
+    rest = 0
+    for i in 0..8 {
+        seconds = seconds | (u64(clock[i]) << (i * 8))
+        rest = rest | (u64(clock[i + 8]) << (i * 8))
+    }
+    return seconds * 1000000000 + rest
+}
+
+fn adds(mut x: f32[], m: u64) {
+    for i in 0..x.len {
+        p = x[i]
+        t = p
+        for j in 0..m { t = (t + p) * f32(0.5) - f32(0.25) }
+        x[i] = t
+    }
+}
+
+fn addsSteps(mut x: f32[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            p = x[i]
+            t = p
+            for j in 0..m { t = (t + p) * f32(0.5) - f32(0.25) }
+            x[i] = t
+        }
+    }
+}
+
+fn quotients(mut x: f32[], m: u64) {
+    for i in 0..x.len {
+        p = x[i]
+        t = p
+        for j in 0..m { t = p / (t + f32(1.5)) }
+        x[i] = t + f32(1.0)
+    }
+}
+
+fn quotientsSteps(mut x: f32[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            p = x[i]
+            t = p
+            for j in 0..m { t = p / (t + f32(1.5)) }
+            x[i] = t + f32(1.0)
+        }
+    }
+}
+
+fn roots(mut x: f32[], m: u64) {
+    for i in 0..x.len {
+        p = x[i]
+        t = p
+        for j in 0..m { t = sqrt(t + p) }
+        x[i] = t
+    }
+}
+
+fn rootsSteps(mut x: f32[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            p = x[i]
+            t = p
+            for j in 0..m { t = sqrt(t + p) }
+            x[i] = t
+        }
+    }
+}
+
+fn bits(mut x: u32[], m: u64) {
+    for i in 0..x.len {
+        p = x[i]
+        t = p
+        for j in 0..m { t = (t ^ (t >> 7)) + p }
+        x[i] = t
+    }
+}
+
+fn bitsSteps(mut x: u32[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            p = x[i]
+            t = p
+            for j in 0..m { t = (t ^ (t >> 7)) + p }
+            x[i] = t
+        }
+    }
+}
+
+fn products(mut x: u64[], m: u64) {
+    for i in 0..x.len {
+        p = x[i]
+        t = p
+        for j in 0..m { t = t * 6364136223846793005 + p }
+        x[i] = t
+    }
+}
+
+fn productsSteps(mut x: u64[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            p = x[i]
+            t = p
+            for j in 0..m { t = t * 6364136223846793005 + p }
+            x[i] = t
+        }
+    }
+}
+
+fn divisions(mut x: u64[], m: u64) {
+    for i in 0..x.len {
+        p = x[i] | 1125899906842624
+        t = p
+        for j in 0..m { t = p / (t + 3) }
+        x[i] = t + p
+    }
+}
+
+fn divisionsSteps(mut x: u64[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            p = x[i] | 1125899906842624
+            t = p
+            for j in 0..m { t = p / (t + 3) }
+            x[i] = t + p
+        }
+    }
+}
+
+fn near(a: u32[], mut x: u32[], m: u64) {
+    for i in 0..x.len {
+        t = x[i]
+        for j in 0..m { t = t + a[i + j] }
+        x[i] = t
+    }
+}
+
+fn nearSteps(a: u32[], mut x: u32[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            t = x[i]
+            for j in 0..m { t = t + a[i + j] }
+            x[i] = t
+        }
+    }
+}
+
+fn jumps(a: u32[], mut x: u32[], m: u64) {
+    for i in 0..x.len {
+        t = x[i]
+        for j in 0..m { t = t + a[u64(t & u32(1048575))] }
+        x[i] = t
+    }
+}
+
+fn jumpsSteps(a: u32[], mut x: u32[], m: u64, steps: u64) {
+    for step in 0..steps {
+        for i in 0..x.len {
+            t = x[i]
+            for j in 0..m { t = t + a[u64(t & u32(1048575))] }
+            x[i] = t
+        }
+    }
+}
+
+fn number(s: string) -> u64 {
+    n = 0
+    for c in s { n = n * 10 + (c - '0') }
+    return n
+}
+
+fn wait(milliseconds: u64) {
+    now = nanos()
+    end = now + milliseconds * 1000000
+    while now < end { now = nanos() }
+}
+
+fn report(run: u64, start: u64) {
+    spent = text(nanos() - start)
+    if run == 0 { print("setup " + spent) } else { print("sample " + spent) }
+}
+
+fn main() {
+    kind = arg(1)
+    n = number(arg(2))
+    steps = number(arg(3))
+    reps = number(arg(4))
+    rest = number(arg(5))
+    m = number(arg(6))
+    f = f32s(n)
+    w = u32s(n)
+    d = array(n)
+    a = u32s(wide + n)
+    for i in 0..n {
+        f[i] = f32(f64(i % 1000)) * f32(0.25) + f32(1.0)
+        w[i] = u32((i * 2654435761 >> 7) & 4294967295)
+        d[i] = i * 2654435761 + 12345
+    }
+    for i in 0..a.len { a[i] = u32((i * 40503 + (i >> 5) * 2654435761) >> 3 & 4294967295) }
+    // Without repetitions this run only shows the estimate.
+    if reps > 0 { wait(awake) }
+    for r in 0..reps + 1 {
+        if r == 1 { wait(rest) }
+        start = nanos()
+        if kind == "adds" { adds(mut f, m) }
+        if kind == "addsSteps" { addsSteps(mut f, m, steps) }
+        if kind == "quotients" { quotients(mut f, m) }
+        if kind == "quotientsSteps" { quotientsSteps(mut f, m, steps) }
+        if kind == "roots" { roots(mut f, m) }
+        if kind == "rootsSteps" { rootsSteps(mut f, m, steps) }
+        if kind == "bits" { bits(mut w, m) }
+        if kind == "bitsSteps" { bitsSteps(mut w, m, steps) }
+        if kind == "products" { products(mut d, m) }
+        if kind == "productsSteps" { productsSteps(mut d, m, steps) }
+        if kind == "divisions" { divisions(mut d, m) }
+        if kind == "divisionsSteps" { divisionsSteps(mut d, m, steps) }
+        if kind == "near" { near(a, mut w, m) }
+        if kind == "nearSteps" { nearSteps(a, mut w, m, steps) }
+        if kind == "jumps" { jumps(a, mut w, m) }
+        if kind == "jumpsSteps" { jumpsSteps(a, mut w, m, steps) }
+        report(r, start)
+    }
+    sum = 0
+    real = 0.0
+    for i in 0..n {
+        sum = sum + u64(w[i]) * (i + 1) + d[i]
+        real = real + f64(f[i])
+    }
+    print(text(sum) + " " + text(real))
+}

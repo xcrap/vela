@@ -10,6 +10,7 @@ import budget
 import combine
 import facts
 import libraries
+import linear
 import prelude
 import quick
 import scatter
@@ -289,7 +290,7 @@ fn kernel(
     spelling.append(mut out, body)
     spelling.add(mut out, "\n}\n")
     if tabled { return }
-    plans[r+6] = plans[r+6] & 16
+    plans[r+6] = plans[r+6] & (16 | linear.flagBits())
     if p[3] != 0 || quickly & 2 != 0 { plans[r+6] = plans[r+6] | 1 }
     if quickly & 8 != 0 { plans[r+6] = plans[r+6] | 32 }
 }

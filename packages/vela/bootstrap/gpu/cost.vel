@@ -489,6 +489,7 @@ fn statement(
         return total
     }
     if kind == tree.kindWhile() {
+        c[56] = c[56] + 1
         outerLoop = c[55]
         entries = c[54]
         c[55] = at
@@ -534,6 +535,10 @@ fn statement(
     turn = collected(mut c, 1)
     each = repeated(h, mut c, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, turn, inner))
     c[54] = entries
+    c[56] = c[56] + 1
+    c[57] = at
+    c[58] = turn.fixed + inner.fixed
+    c[59] = each.fixed
     return sum(h, header, each)
 }
 

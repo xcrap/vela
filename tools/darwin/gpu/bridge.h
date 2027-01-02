@@ -124,7 +124,10 @@ struct vela_gpu_refusal vela_gpu_stream_close(struct vela_gpu_progress *done);
 
 // bridge.m
 // A cautious guess at the time of the same work on the CPU.
-double vela_gpu_cpu_ns(uint64_t work);
+double vela_gpu_cpu_ns(double work);
+// The operations that the CPU really does for a loop with this estimate.
+double vela_gpu_cpu_work(uint64_t index, uint64_t work, MTLSize grid);
+bool vela_gpu_worth_batch(double work, uint64_t steps);
 // Would one iteration hold up the screen for longer than the loop is worth?
 bool vela_gpu_holds_too_long(uint64_t index, uint64_t work, MTLSize grid);
 
