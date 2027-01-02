@@ -1,0 +1,34 @@
+// Updates of elements that iterations share, in every form, with an index that
+// subtracts. Metal's compiler gets some of these addresses wrong if it sees the
+// subtraction, see semantics.md. undefined.py reads the kernels of this program
+// and refuses an index without its guard.
+
+fn sums(a: u32[], w: u64[], m: u64, mut bins: u32[], mut wide: u64[]) {
+    for i in 0..w.len {
+        for k in 0..w[i] & 7 {
+            j = (w[i] % m + m - 1 - k % m) % m
+            bins[j] = bins[j] + a[i]
+            wide[m - 1 - j] = wide[m - 1 - j] + w[i]
+        }
+    }
+}
+
+fn bitsOfWords(w: u64[], m: u64, mut some: u64[], mut odd: u64[], mut all: u64[]) {
+    for i in 0..w.len {
+        j = w[i] % m
+        some[m - 1 - j] = some[m - 1 - j] | w[i]
+        odd[m - 1 - j] = odd[m - 1 - j] ^ w[i]
+        all[m - 1 - j] = all[m - 1 - j] & w[i]
+    }
+}
+
+fn bitsOfHalves(a: u32[], w: u64[], m: u64, mut some: u32[], mut odd: u32[], mut all: u32[]) {
+    for i in 0..w.len {
+        j = w[i] % m
+        some[m - 1 - j] = some[m - 1 - j] | a[i]
+        odd[m - 1 - j] = odd[m - 1 - j] ^ a[i]
+        all[m - 1 - j] = all[m - 1 - j] & a[i]
+    }
+}
+
+fn main() {}

@@ -105,7 +105,9 @@ TABLE = [
     ("x_repeat", "T P{ P{ M", 3),
     ("x_mixed", "T P{ M N", 3),
     ("x_named", "T K P{ M Ol O Oo Oc", 1),
+    ("x_batch", "T K M O O", 1),
     ("x_walk", "T Ot", 1),
+    ("x_utf8", "L P P", 1),
 ]
 # Kernels that take a dictionary. An operation above reaches them instead, and
 # arm64_records.py calls them with hostile arguments.
@@ -114,6 +116,11 @@ HELPERS = """
 fn x_parse(doc: string) -> u64 {
     parsed = json.parse(doc)
     if parsed.ok { return 1 }
+    return 0
+}
+
+fn x_utf8(data: u8[], start: u64, stop: u64) -> u64 {
+    if scan.utf8(data, start, stop) { return 1 }
     return 0
 }
 
@@ -235,6 +242,21 @@ fn x_named(doc: string, names: string, start: u64, count: u64, mut layout: u64[]
     return json.portableMixedRows(doc, start, count, fields, mut layout, mut row, mut out, mut cursor)
 }
 
+// One call of json.streamRows with any state, and any names, one per line.
+fn x_batch(doc: string, names: string, count: u64, mut state: u64[], mut out: u64[]) -> u64 {
+    fields = dict()
+    from = 0
+    if names.len != 0 {
+        for i in 0..names.len + 1 {
+            if i < names.len && names[i] != '\\n' { continue }
+            name = slice(names, from, i)
+            if name.ok { fields[name.value] = 0 }
+            from = i + 1
+        }
+    }
+    return json.streamRows(doc, mut state, count, mut fields, mut out)
+}
+
 fn x_walk(doc: string, mut stats: u64[]) -> u64 {
     walk(doc, mut stats)
     return 1
@@ -265,6 +287,14 @@ PLANTED = [
     ("word_before_a_view", "portableStreamBytes", "and x9, x0, #0x7fffffffffffffff; ldr x9, [x9]; ldur x9, [x9, #-8]", "signal"),
     ("word_of_the_caller", "portableStreamBytes", "ldur x9, [x1, #-8]; cmp x9, #17; b.lo 1f; str xzr, [x1, #128]; 1:", r"state\[16\]"),
 ]
+
+# The end of stream_number_near in stream.s. If a number begins where the kernel
+# expects it, the kernel goes on from there and does not wait for the offset.
+SHORTCUT = """    cmp x10, x14
+    b.ne 9f
+    mov x10, x14
+9:  ldrb w11, [x0, x10]
+"""
 
 # u64 call(fn, args[8], result[2]). The record at sp is the process entry that
 # the collector expects, then the caller's registers. Every register that a
@@ -948,6 +978,90 @@ def middles(seed, count):
                 yield written(n, q), rounded(n, q)
 
 
+# Every n below 10^19 whose product with a power of ten lies so close to the
+# middle of two doubles that 128 bits of the power leave at most 600 units of
+# the last bit between them. From 10^0 to 10^27 and for multiples of a power of
+# five there are exact middles instead, which middles() makes. A reader that
+# decides from 128 bits has to get these right or to pass them on.
+NEAR_MIDDLES = """
+    1671107190569563989e-294 3342214381139127978e-294 6684428762278255956e-294 8118381224613298851e-281
+    9922465941194031929e-281 8016996639253144193e-235 926145344610700019e-225 1852290689221400038e-225
+    3704581378442800076e-225 7409162756885600152e-225 3615290913634952013e-214 7230581827269904026e-214
+    4547754454772996117e-209 9095508909545992234e-209 5506112966335353039e-190 6536997556035455193e-184
+    6764958008109694533e-173 1362942503873065289e-118 2725885007746130578e-118 5451770015492261156e-118
+    5554681572821496849e-113 4118524906071872009e-99 8237049812143744018e-99 5961090311065069271e-94
+    7871042307410919273e-87 4523522568501636717e-81 9047045137003273434e-81 3507665085003296281e-73
+    7015330170006592562e-73 2219510890804279001e-65 4439021781608558002e-65 8878043563217116004e-65
+    5573329417113950893e-43 5446136629611347657e28 7202841595437629673e29 9464705006104218967e36
+    2002187222588123953e40 4004374445176247906e40 8008748890352495812e40 7618860460644046007e70 7322325862592278999e74
+    2377934783557134477e78 3963224639261890795e78 4755869567114268954e78 7926449278523781590e78 9511739134228537908e78
+    792644927852378159e79 1585289855704756318e79 3170579711409512636e79 6341159422819025272e79 7386254617452229213e107
+    9789510569809118153e108 7866905807923607001e110 8643988913946659879e115 5324541270703778315e116
+    1064908254140755663e117 2129816508281511326e117 4259633016563022652e117 8519266033126045304e117
+    7120190517612959703e120 2844904250625471197e124 5689808501250942394e124 5529436763613147623e138
+    8091380584855667499e140 4440296120107365493e150 8880592240214730986e150 6251011455994062891e152
+    9299437776150998265e157 1859887555230199653e158 3719775110460399306e158 7439550220920798612e158
+    8818450791606492727e162 8128592138429072677e163 8680479060971008717e164 8107527480827851081e169
+    4910752227244997517e175 9821504454489995034e175 4645835384460091665e186 9291670768920183330e186
+    929167076892018333e187 1858334153784036666e187 3716668307568073332e187 7433336615136146664e187
+    8531063483820583261e195 6802601037806061975e198 9523641452928486765e198 1360520207561212395e199
+    1904728290585697353e199 2721040415122424790e199 3809456581171394706e199 5442080830244849580e199
+    7618913162342789412e199 272104041512242479e200 544208083024484958e200 1088416166048969916e200
+    2176832332097939832e200 4353664664195879664e200 8707329328391759328e200 4234048706695072077e203
+    7056747844491786795e203 8468097413390144154e203 1411349568898357359e204 2822699137796714718e204
+    5645398275593429436e204 3007273377140036463e209 6014546754280072926e209 5205256810712505345e218
+    1041051362142501069e219 2082102724285002138e219 4164205448570004276e219 8328410897140008552e219
+    3916540893494438105e225 7833081786988876210e225 783308178698887621e226 1566616357397775242e226
+    3133232714795550484e226 6266465429591100968e226 7555784487484408317e227 6496515517405105799e233
+    5092077246936020273e237 5993034052309126131e240 9016755101779431465e244 1803351020355886293e245
+    3606702040711772586e245 7213404081423545172e245 5373990252698096211e263 9723520580679062213e267
+    4499054460863230815e282 8998108921726461630e282 899810892172646163e283 1799621784345292326e283
+    3599243568690584652e283 7198487137381169304e283 8699639273238253451e291 3140220177380599931e307
+    6280440354761199862e307
+"""
+
+
+def limits():
+    """Numbers that the reader of 19 digits has to take or to pass on, as text
+    and bits: next to a middle, and at the ends of its range of powers."""
+    for k, token in enumerate(NEAR_MIDDLES.split()):
+        n, q = map(int, token.split("e"))
+        # Nineteen digits, and more behind them that change little or nothing.
+        zeros = 19 - len(str(n))
+        n, q, more = n * 10 ** zeros, q - zeros, 1 + k % 23
+        yield f"{n}{'0' * more}e{q - more}", rounded(n, q)
+        yield f"{n}.{'0' * more}1e{q}", rounded(n * 10 ** (more + 1) + 1, q - more - 1)
+        yield f"{n - 1}.{'9' * more}e{q}", rounded(n * 10 ** more - 1, q - more)
+    # So many zeros in front that the short reader leaves even one digit alone.
+    for n in (1, 2, 4, 9, 17, 99, 179, 1797693134862315708, 2470328229206232720, 2470328229206232721, 9999999999999999999):
+        size = len(str(n))
+        for q in (*range(-346, -338), *range(-328, -320), *range(300 - size, 312 - size)):
+            if rounded(n, q) != 0x7FF << 52:
+                for zeros in (20, 40, 300):
+                    yield f"0.{'0' * zeros}{n}e{q + zeros + size}", rounded(n, q)
+    # An exponent of 64 bits would begin again at zero behind its end.
+    for wrap in (1 << 32, 1 << 63, 1 << 64, 10 << 64, 10 ** 30):
+        for more in (-1, 0, 1, 17):
+            yield f"1234567890123456789012e-{wrap + more}", 0
+            yield f"0.{'0' * 20}1234e-{wrap + more}", 0
+
+
+def cancelled():
+    """Exponents that only thousands of zeros cancel. Every second number is a
+    middle of more than 19 digits, which only the exact reader decides."""
+    rng = random.Random(3010)
+    for zeros in (300, 999, 1001, 3009, 3011, 9999, 10011, 15000):
+        for more in (0, 1, 18, -18, 300):
+            e = zeros + more
+            for n in (rng.randrange(10 ** 21, 10 ** 23), (rng.randrange(1 << 53, 1 << 54) | 1) << 20):
+                size = len(str(n))
+                # The value is n itself for more = 0 or, in front, more = size.
+                yield f"0.{'0' * zeros}{n}e{e}", rounded(n, more - size)
+                yield f"0.{'0' * zeros}{n}e{zeros + size}", rounded(n, 0)
+                yield f"{n}{'0' * zeros}e-{e}", rounded(n, -more)
+                yield f"{n}{'0' * zeros}.0e-0{e}", rounded(n, -more)
+
+
 def numbers(seed, count):
     rng = random.Random(seed)
     yield from (b"[%s]" % n for n in (b"1.7976931348623157e308", b"1.7976931348623158e308", b"1.7976931348623159e308",
@@ -974,6 +1088,9 @@ REGRESSIONS = [
     ("x_mixed", b" " * 16 + b'{"k":  \x00["a"],"b"],"n":1},{"n":2}' + b" " * 180, (16, 0, 20), "a control byte after spaces stood for an opening bracket"),
     ("x_mixed", b" " * 16 + b"{" + b"\x01" * 191, (16, 2, 5), "control bytes up to the end led past the text"),
     ("x_mixed", b" " * 16 + b'{"k":' + b"\x01" * 187, (16, 2, 5), "the same in front of a value"),
+    # These give the probe a state whose last word counts two or three bytes as checked.
+    ("streamBytes", b'["\xc3\xa9"]', ([0] * 16 + [3], 64, 64, 64), "the count of checked bytes ended inside a character of two bytes"),
+    ("streamBytes", b'"\xe4\xba\xac"', ([0] * 16 + [2], 64, 64, 64), "the same with a single value and a character of three bytes"),
 ]
 
 
@@ -985,11 +1102,13 @@ class Differential(unittest.TestCase):
         if sys.platform != "darwin" or os.uname().machine != "arm64":
             raise unittest.SkipTest("the kernels need Apple Silicon")
         if cls.built:
+            cls.work = cls.built.resolve()
             cls.probe = Probe(cls.built / "probe", *json.loads((cls.built / "names.json").read_text()))
             return
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
-        cls.probe = Probe(*build(cls.root, work.name))
+        cls.work = Path(work.name).resolve()
+        cls.probe = Probe(*build(cls.root, cls.work))
 
     def setUp(self):
         self.problems = []
@@ -1058,10 +1177,19 @@ class Differential(unittest.TestCase):
 
     def test_middles(self):
         """Every number alone and in documents, in both forms."""
-        lines = [f"{text} {bits:016x}\n" for text, bits in middles(self.seed, self.documents // 5)]
+        lines = [f"{text} {bits:016x}\n" for text, bits in (*limits(), *middles(self.seed, self.documents // 5))]
         run = subprocess.run([self.probe.program, "numbers"], input="".join(lines), capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stdout[-4000:] + run.stderr[-1000:])
         self.assertIn(f"numbers={len(lines)} ", run.stdout)
+
+    def test_cancelled_exponents(self):
+        """The numbers mode of probe.c takes no lines of this length."""
+        tokens = list(cancelled())
+        requests = [self.probe.request("portableNumber", text.encode(), 0) for text, _ in tokens]
+        for (text, bits), (kernel, body, reason) in zip(tokens, self.probe.call(requests), strict=True):
+            for form in (kernel, body):
+                if reason or form[1:3] != (bits, len(text)):
+                    self.problems.append(f"{text[:30]}... of {len(text)} bytes: {form[1:3]}, expected {bits, len(text)} {reason or ''}")
 
     def test_planted_defects(self):
         with tempfile.TemporaryDirectory() as work:
@@ -1070,6 +1198,49 @@ class Differential(unittest.TestCase):
                 with self.subTest(name):
                     run = subprocess.run([program, "fuzz", "1", "0", "300", name], capture_output=True, text=True)
                     self.assertRegex(run.stdout, rf"(?m)^FAIL {name} .*\n  .*({report})")
+
+    def beside(self, new=None, *arguments):
+        """Link beside.c to the kernels of the probe and run it. With new text,
+        put that in the place of SHORTCUT first."""
+        clang = ["/usr/bin/clang", "-arch", "arm64"]
+        with tempfile.TemporaryDirectory() as temp:
+            temp, kernels = Path(temp).resolve(), self.work / "k.o"
+            if new:
+                text = (self.work / "k.s").read_text()
+                if text.count(SHORTCUT) != 1:
+                    if self.root != ROOT:
+                        self.skipTest("no stream_number_near in this tree")
+                    self.fail("stream_number_near in stream.s has changed, bring SHORTCUT in line with it")
+                (temp / "k.s").write_text(text.replace(SHORTCUT, new))
+                kernels = temp / "k.o"
+                subprocess.run([*clang, "-c", temp / "k.s", "-o", temp / "k0.o"], check=True)
+                subprocess.run([*clang, "-r", "-nostdlib", f"-Wl,-exported_symbols_list,{self.work / 'k.exports'}",
+                                temp / "k0.o", self.work / "abi.o", "-o", kernels], check=True)
+            subprocess.run([*clang, "-O2", "-Wall", "-Wextra", "-Werror", "-I", self.work, HERE / "beside.c",
+                            kernels, self.work / "v.o", "-o", temp / "beside"], check=True)
+            return subprocess.run([temp / "beside", *arguments], capture_output=True, text=True, errors="replace")
+
+    def test_text_beside_the_stack(self):
+        """Texts next to the stack of a kernel and 2^32 bytes away from it. No
+        other test notices if only 32 bits are compared."""
+        if not {"portableStream", "portableStreamBytes", "streamBytes"} <= set(self.probe.names):
+            self.skipTest("no json.streamBytes in this tree")
+        run = self.beside()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        calls, accepted = map(int, re.search(r"^calls=(\d+) accepted=(\d+)$", run.stdout, re.M).groups())
+        self.assertGreater(accepted, calls // 2)
+        for old, new in ("cmp x10, x14", "cmp w10, w14"), ("[x0, x10]", "[x0, x14]"):
+            with self.subTest(new):
+                run = self.beside(SHORTCUT.replace(old, new))
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, "^different: ")
+
+    def test_first_number_shortcut(self):
+        """The kernel still goes on from where it expects the first number of a
+        short text, as a document and in an array. Otherwise only the time
+        would show it."""
+        run = self.beside(SHORTCUT.replace("    mov x10", "    brk #(1248 + \\skip)\n    mov x10"), "taken")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_stream(self):
         """Columns of one item, and every token as the place to resume.
@@ -1123,8 +1294,50 @@ class Differential(unittest.TestCase):
         self.assertEqual(failures, 0, text[-4000:])
         self.assertGreater(calls, self.calls * 0.8)
 
+    def test_batches_with_any_state(self):
+        """json.streamRows with words that no earlier call left, and with other
+        fields than in the call before. The text, the state and the rows lie
+        between inaccessible pages, and impossible words have to give 0."""
+        if "x_batch" not in self.probe.names:
+            self.skipTest("no json.streamRows in this tree")
+        rng = random.Random(self.seed + 41)
+        rows = ('{"id":%d,"status":5}', '{"status": 7, "id": %d, "x": [{"id": 3}]}', '{"id":%d,"status":"}"}', '{"x":"\\"","id":%d}')
+        names = (b"id\nstatus", b"status\nid", b"id", b"x\nid\nstatus", b"id\nmissing", b"", b"a name of more than thirty-two bytes\nid",
+                 b"a\nb\nc\nd\ne\nf\ng\nh\nid")
+        requests, impossible = [], []
+        for _ in range(30000):
+            form = rng.sample(rows, rng.randrange(1, 4))
+            doc = b"[" + b",".join((rng.choice(form) % rng.randrange(10 ** rng.randrange(1, 9))).encode() for _ in range(rng.randrange(1, 40))) + b"]"
+            if rng.randrange(3) == 0:
+                doc = doc[:rng.randrange(len(doc) + 1)]
+            if rng.randrange(6) == 0:
+                doc = doc[1:]  # Starts with a record, as no running state can.
+            doc += b" " * rng.choice((0, 0, 1, 64, 200))
+            braces = [i for i, byte in enumerate(doc) if byte == 123] or [0]
+            state = [rng.choice((0, 0, rng.randrange(len(doc) + 2), rng.choice(braces), rng.choice(braces), rng.choice(braces), rng.getrandbits(64))),
+                     rng.choice((0, rng.getrandbits(64))), rng.choice((0, 1, 1, 2, 2, 3, rng.getrandbits(rng.randrange(1, 65)))),
+                     rng.choice((0, rng.randrange(11), 10, 11, rng.getrandbits(rng.randrange(1, 65))))]
+            state = (state + [rng.getrandbits(64)] * rng.randrange(3))[:rng.choice((4, 4, 4, 4, 5, 6, rng.randrange(4)))]
+            fields, count, room = rng.choice(names), rng.choice((0, 1, 1, 2, 2, 3, rng.getrandbits(64))), rng.choice((rng.randrange(12), rng.randrange(120)))
+            if rng.randrange(2):
+                # A state that could come from a call before, with any fields.
+                state = [rng.choice(braces[:3]), rng.randrange(9), rng.choice((1, 2)), rng.randrange(11)]
+                fields, count, room = rng.choice(names[:4]), rng.choice((0, 1, 1)), rng.randrange(3, 120)
+            width = len(fields.split(b"\n")) if fields else 0
+            requests.append(self.probe.request("x_batch", doc, fields, count, state, [rng.getrandbits(64) for _ in range(room)], mode=rng.randrange(3)))
+            impossible.append(len(state) < 4 or not 0 < width <= room or count > width or state[0] > len(doc) or state[2] > 2 or
+                              state[3] > 10 or (state[2] > 0 and state[0] == 0))
+        seen = {0: 0, 1: 0, 2: 0}
+        for request, refused, (kernel, portable, reason) in zip(requests, impossible, self.probe.call(requests)):
+            seen[kernel[1]] = seen.get(kernel[1], 0) + 1
+            if reason or kernel[0] != "returned" or kernel[1] > 2 or (refused and kernel[1]):
+                self.problems.append(f"x_batch {request[168:400]!r}: {reason} {kernel[:2]} {portable[:2]}, impossible {refused}")
+        self.assertGreater(min(seen.values()), 1000, seen)
+
     def test_regressions(self):
-        requests = [self.probe.request(name, text, *args) for name, text, args, _ in REGRESSIONS if name in self.probe.names]
+        # Each stream among them starts with the given state and reads to the end.
+        requests = [self.probe.request(name, text, *args, counts=dict.fromkeys((1, 2, 3), 0) if name == "streamBytes" else None)
+                    for name, text, args, _ in REGRESSIONS if name in self.probe.names]
         kept = [row for row in REGRESSIONS if row[0] in self.probe.names]
         for (name, text, args, why), (_, _, reason) in zip(kept, self.probe.call(requests)):
             if reason:

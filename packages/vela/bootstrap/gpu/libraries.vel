@@ -1,0 +1,89 @@
+// Divide the Metal source into libraries, which the bridge compiles at the same
+// time. That shortens the first start of a program with many kernels, because
+// Metal reads the text of one library on a single core. The text stays whole.
+// It consists of pieces, and each piece has one bit for every library that
+// needs it. So a kernel takes the functions along that it calls.
+//
+// Of pieces, word 0 is their number and word 1 that of the libraries. Then each
+// has three words: where it starts in the text, what it holds and its bits. It
+// holds the head, which every library needs, a function or a kernel. The word
+// is zero, the offset of the function in d, or that of the plan with bit 63.
+import spelling
+
+// A Mac has at least four fast cores. With one library for each kernel, the
+// three examples of bench/gpu started 7 ms earlier, 4 ms earlier and 5 later
+// than with four, and needed up to four times as much work on all cores.
+fn most() -> u64 { return 4 }
+
+// An empty library already takes about 25 ms and each 1,000 bytes about one
+// more, so a short text gains nothing.
+fn share() -> u64 { return 6000 }
+
+fn kernelMark() -> u64 { return 1 << 63 }
+
+// A plan has up to two kernels, see tables.vel.
+fn room(d: u64[], plans: u64[]) -> u64 { return 3 * (2*plans[0] + d.len) + 8 }
+
+fn cut(mut pieces: u64[], start: u64, holds: u64) {
+    at = 2 + 3*pieces[0]
+    pieces[at] = start
+    pieces[at+1] = holds
+    pieces[0] = pieces[0] + 1
+}
+
+// The length of a piece. The text ends at total.
+fn size(pieces: u64[], i: u64, total: u64) -> u64 {
+    if i + 1 == pieces[0] { return total - pieces[2+3*i] }
+    return pieces[5+3*i] - pieces[2+3*i]
+}
+
+// What a library grows by if it gets a kernel.
+fn growth(pieces: u64[], plans: u64[], places: u64[], i: u64, library: u64, total: u64) -> u64 {
+    r = pieces[3+3*i] ^ kernelMark()
+    sum = size(pieces, i, total)
+    for j in 0..plans[r+8] {
+        f = places[plans[r+9+3*plans[r+7]+j]]
+        if pieces[4+3*f] >> library & 1 == 0 { sum = sum + size(pieces, f, total) }
+    }
+    return sum
+}
+
+// The largest kernel comes first, each to the library that is smallest with it.
+fn assign(d: u64[], plans: u64[], mut pieces: u64[], total: u64) {
+    places = array(d.len)
+    kernels = 0
+    for i in 0..pieces[0] {
+        if pieces[3+3*i] >> 63 != 0 { kernels = kernels + 1 }
+        else { places[pieces[3+3*i]] = i }
+    }
+    count = spelling.least(spelling.least(most(), kernels), 1 + total / share())
+    pieces[1] = count
+    for i in 0..pieces[0] { if pieces[3+3*i] == 0 { pieces[4+3*i] = (1 << count) - 1 } }
+    sizes = array(count)
+    for turn in 0..kernels {
+        next = 0
+        longest = 0
+        for i in 0..pieces[0] {
+            if pieces[3+3*i] >> 63 != 0 && pieces[4+3*i] == 0 && size(pieces, i, total) > longest {
+                next = i
+                longest = size(pieces, i, total)
+            }
+        }
+        best = 0
+        least = ~0
+        for library in 0..count {
+            grown = sizes[library] + growth(pieces, plans, places, next, library, total)
+            if grown < least {
+                best = library
+                least = grown
+            }
+        }
+        sizes[best] = least
+        pieces[4+3*next] = 1 << best
+        r = pieces[3+3*next] ^ kernelMark()
+        for j in 0..plans[r+8] {
+            f = places[plans[r+9+3*plans[r+7]+j]]
+            pieces[4+3*f] = pieces[4+3*f] | 1 << best
+        }
+    }
+}

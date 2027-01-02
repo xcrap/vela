@@ -1,5 +1,7 @@
 # Filtering JSON records on Apple Silicon
 
+**[Later runs](../v0.9-mac-json-third/README.md) measured a newer Vela against the same rivals.** This page keeps the results of the first official runs.
+
 Each program reads an array of records and prints the `id` of every record with a `status` of at least 500. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of 24 turns, a number fixed beforehand, on an Apple M4 Pro (10 performance and 4 efficiency cores) with macOS 27.2.1, with rustc 1.98.1 and blood 0.0.24 (store vintage #e480e909), at Vela revision `be71a81`.
 
 Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
@@ -86,5 +88,6 @@ All five programs were built from source before the first turn. The source hash 
 - Each program came first in 4 or 5 of the 24 turns, just after the harness had saved its report. In the median, that cost Vela 1.0%, Rust 0.4%, Rust with LTO 0.9%, Blood 0.1% and Blood with LTO 0.5%.
 - The search for the rival builds ran at loads of 42 to 253, and the order it found was not stable for any rival. Profile-guided builds were not tried. The search used the stream documents, not this work.
 - A process includes startup, reading the file and printing.
+- **The Vela program of these runs cannot read a document above 79,691,756 bytes.** It ends with exit code 70 and prints no message, because it reserves room for as many records as a document of that size can hold, and that no longer fits. Rust and Blood read such a document. The largest one on this page has 21,098,059 bytes. We found this after the runs.
 
 [filter-one.json](filter-one.json) and [filter-two.json](filter-two.json) hold every sample, with the order of the programs and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py filter bench/results/v0.9-mac-json-filter --check`. The [harness guide](../../homepage/streams/README.md) explains how to repeat the runs.

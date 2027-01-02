@@ -11,10 +11,14 @@ exactly its length, and lengths, limits, scalars and elements are often at the
 edge of their type. It needs no GPU.
 
 A kernel with a quick version also runs without it on the same values, and both
-must store the same. The quick version trusts one test at its start instead of
-testing each index. So in many runs an array is as short as this test accepts.
-If a bound there is too low by one, the kernel reads behind this array. The
-programs are those of order_test.py.
+must store the same. Only with f32 may the checked one report what the other
+does not, because it stops at every NaN, and the quick one only where a NaN is
+stored or compared.
+
+The quick version trusts one test at its start instead of testing each index.
+So in many runs an array is as short as this test accepts. If a bound there is
+too low by one, the kernel reads behind this array. The programs are those of
+order_test.py.
 """
 from pathlib import Path
 import os
@@ -26,6 +30,8 @@ import unittest
 import order_test
 import undefined_test
 
+# The fault word of a run has one bit for each code that a thread reported.
+ONLY_FLOAT = 1 << 4
 LIBRARY = undefined_test.LIBRARY.replace("#include <cmath>\n", """#include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +40,10 @@ LIBRARY = undefined_test.LIBRARY.replace("#include <cmath>\n", """#include <cmat
 #include <utility>
 """).replace("struct uint2 { uint low, high; uint2(uint a, uint b) : low(a), high(b) {} };", """
 struct uint2 { uint x, y; uint2(uint a, uint b) : x(a), y(b) {} };
+// A thread group has one thread, which gets to each barrier alone.
+#define threadgroup
+enum class mem_flags { mem_threadgroup };
+inline void threadgroup_barrier(mem_flags) {}
 inline uint atomic_load_explicit(atomic_uint *from, std::memory_order) { return *from; }
 inline uint atomic_fetch_add_explicit(atomic_uint *to, uint x, std::memory_order) { return to->fetch_add(x); }
 inline uint atomic_fetch_or_explicit(atomic_uint *to, uint x, std::memory_order) { return to->fetch_or(x); }
@@ -52,7 +62,6 @@ inline uint simd_min(uint x) { return x; }
 inline uint simd_max(uint x) { return x; }
 inline bool simd_is_first() { return true; }
 inline uint simd_broadcast_first(uint x) { return x; }
-inline uint min(uint x, uint y) { return x < y ? x : y; }
 inline uint max(uint x, uint y) { return x > y ? x : y; }
 inline ulong min(ulong x, ulong y) { return x < y ? x : y; }
 inline ulong max(ulong x, ulong y) { return x > y ? x : y; }
@@ -98,15 +107,13 @@ static ulong limit() { return wild && below(8) == 0 ? number(64) : below(3) ? ex
 template <typename T> struct Array {
     ulong count;
     T *data, *kept;
-    Array(ulong n) : count(n), data((T *)malloc(n * sizeof(T))), kept((T *)malloc(n * sizeof(T))) {
-        for (ulong i = 0; i < n; i++) data[i] = element();
+    // Metal sees the bits of an f32 as a uint. Almost every small integer is a
+    // subnormal f32, at which both versions stop before they can differ.
+    Array(ulong n, bool reals = false) : count(n), data((T *)malloc(n * sizeof(T))), kept((T *)malloc(n * sizeof(T))) {
+        for (ulong i = 0; i < n; i++) data[i] = T(reals ? real() : number(sizeof(T) * 8));
         keep();
     }
     ~Array() { free(data); free(kept); }
-    static T element() {
-        if constexpr (std::is_same_v<T, float>) return std::bit_cast<float>(real());
-        else return T(number(sizeof(T) * 8));
-    }
     void keep() { if (count) memcpy(kept, data, count * sizeof(T)); }
     void swap() { std::swap(data, kept); }
     bool same() { return !count || !memcmp(kept, data, count * sizeof(T)); }
@@ -117,7 +124,7 @@ ARRAY = re.compile(r"^ *(const )?device (\w+) \*(v_\w+) \[\[buffer", re.M)
 MANY = 400  # runs for each kernel
 LONGEST = 400  # elements of an array whose shortest length is looked for
 # What a quick version tests before it does anything else.
-QUICK = r"^static bool quick_%s\(.*\)\n\{\n((?:    const ulong \w+ = args\[\d+\];\n|    if \(.*\) return false;\n)+)"
+QUICK = r"^static bool quick_%s\(.*\)\n\{\n((?:    const ulong \w+ = args\[\d+\];\n|    const uint zero = uint\(args\[\d+\]\);\n|    if \(.*\) return false;\n)+)"
 
 
 def scalar(body, n):
@@ -147,6 +154,14 @@ def limits_of(vela, number, grid):
     """What the program passes as the limits of a kernel, in two or four texts."""
     call = re.search(rf"\bvx_gpu_{number}\((?!a0: )", vela)
     return split(vela[call.end():])[1:5 if grid else 3]
+
+
+def holds_reals(metal, v, body):
+    """Whether an array gets f32 numbers, as the second argument of Array."""
+    if metal != "uint" or not re.search(r"\b(float|vela_take|as_type<float>)\b", body):
+        return ""
+    # An element may also reach f32 arithmetic through a name or a function.
+    return ", true" if re.search(rf"\b(vela_take|as_type<float>)\((vela_load\()?{v}\b", body) else ", below(2)"
 
 
 def driver(kernel, vela, source):
@@ -210,18 +225,39 @@ def driver(kernel, vela, source):
                      f"            shortest += args[{at}] != 0 && args[{at}] != {LONGEST};"]
         text += ["        } else {", *(f"            args[{at}] = old{v};" for v, at in measured.items()), "        }"]
         text += [f"        n{v} = args[{at}];" for v, at in measured.items()] + ["    }"]
-    text += [f"    Array<{metal}> {v}({elements[v]});" for metal, v, _ in arrays]
+    text += [f"    Array<{metal}> {v}({elements[v]}{holds_reals(metal, v, body)});" for metal, v, _ in arrays]
     call = f"{name}(args, &fault, {''.join(v + '.data, ' for _, v, _ in arrays)}{'uint2(x, y)' if grid else 'x'});"
     row, column = ("args[2] - args[1]", "args[4] - args[3]") if grid else ("1ul", "args[2] - args[1]")
     text += ["    atomic_uint fault{0}, other{0};", "    const auto all = [&](atomic_uint &fault) {", "        turns = 0;",
              f"        for (ulong y = 0; y < {row} && y < 70; y++) for (ulong x = 0; x < {column} && x < 70; x++) {call}", "    };"]
     written = [v for _, v, stored in arrays if stored]
-    text += ["    try {", "        checked_only = false;", "        all(fault);"]
+    text += ["    try {", "        checked_only = false;", *(tabled(name, source, arrays, grid) or ["        all(fault);"])]
     text += [f"        {v}.swap();" for v in written]
     text += ["        checked_only = true;", "        all(other);", "    } catch (int) { return 1; }"]
-    text += ["    if (bool(fault) != bool(other)) return -1;", "    if (fault) return 2;"]
+    text += [f"    if (bool(fault) != bool(other)) return !fault && other == {ONLY_FLOAT} ? 2 : -1;", "    if (fault) return 2;"]
     text += [f"    if (!{v}.same()) return -1;" for v in written]
     return "\n".join([*text, "    return 3;", "}\n"])
+
+
+def tabled(name, source, arrays, grid):
+    """Run the version with tables, if there is one, for the same iterations.
+    Such a kernel has no quick version, so this takes the place of its run."""
+    found = re.search(rf"^kernel void {name}_table\((.*?)\)\n\{{\n(.*?)^\}}", source, re.M | re.S)
+    if not found:
+        return []
+    types = {v: metal for metal, v, _ in arrays}
+    tables = re.findall(r"threadgroup atomic_uint \*t_(\w+) \[\[threadgroup\(\d+\)\]\]", found[1])
+    share = re.search(r"share = args\[(\d+)\];", found[2])[1]
+    passed = "".join([*(f"{v}.data, " for v in types), *(f"(atomic_uint *)t{v}.data, " for v in tables)])
+    text = ["        turns = 0;", "        const ulong ends[] = {args[2], args[4]};", f"        const ulong share = args[{share}] = below(20) + 1;"]
+    text += [f"        if (args[{k}] - args[{k - 1}] > 70) args[{k}] = args[{k - 1}] + 70;" for k in ((2, 4) if grid else (2,))]
+    # A group may reach behind the end of the range.
+    row, column = ("args[2] - args[1]", "args[4] - args[3]") if grid else ("0ul", "args[2] - args[1]")
+    text += [f"        for (ulong y = 0; y <= {row}; y++) for (ulong x = 0; x * share <= {column} + share; x++) {{"]
+    # Each run starts with a table full of something else.
+    text += [f"            Array<uint> t{v}(nv_{v} * {2 if types['v_' + v] == 'ulong' else 1});" for v in tables]
+    text += [f"            {name}_table(args, &fault, {passed}{'uint2(x, y), 0, uint2(1, 1)' if grid else 'x, 0, 1'});", "        }"]
+    return [*text, "        args[2] = ends[0];", "        args[4] = ends[1];"]
 
 
 def edges(source):
@@ -239,6 +275,10 @@ def program(source, vela):
     text = re.sub(r"(?m)^( *(?:while|for) \(.*\{|do \{)$", r"\1 tick();", source)
     text = re.sub(r"if \((quick_k\d+\(.*\))\) return;", r"if (!checked_only && \1) { quick++; return; }", text)
     text = re.sub(r" \[\[\w+(\(\d+\))?\]\]", "", text).replace("kernel void", "static void")
+    report = "atomic_store_explicit(fault, ctz(trap) + 1, memory_order_relaxed);"
+    if text.count(report) != 1:
+        raise AssertionError("vela_report looks different")
+    text = text.replace(report, "fault->fetch_or(1u << (ctz(trap) + 1));")
     # The frame comes after the library and before the first kernel.
     at = text.index("using namespace metal;\n") + len("using namespace metal;\n")
     main = ["int main() {"]
@@ -259,7 +299,8 @@ def execute(work, source, vela):
         (directory / "metal_stdlib").write_text(LIBRARY)
         text, _ = program(source, vela)
         (directory / "kernels.cpp").write_text(text)
-        made = subprocess.run(["/usr/bin/clang++", "-std=c++20", "-O1", "-w", "-g1", "-fsanitize=address,undefined,float-cast-overflow",
+        # Clang does not know the Metal pragma that keeps a * b + c at two roundings.
+        made = subprocess.run(["/usr/bin/clang++", "-std=c++20", "-O1", "-ffp-contract=off", "-w", "-g1", "-fsanitize=address,undefined,float-cast-overflow",
                                "-fno-sanitize-recover=all", "-I", directory, directory / "kernels.cpp", "-o", directory / "kernels"],
                               capture_output=True, text=True)
         if made.returncode:
@@ -280,8 +321,8 @@ REMOVED = {
     "load": (r"vela_load\((v_a), (.*), len_a, trap\)", r"\1[\2]", "AddressSanitizer"),
     "store": (r"if \(\w+ >= len_out\) trap \|= 1u;", "", "AddressSanitizer"),
     "store in rows": (r"if \(\w+ >= len_big\) trap \|= 1u;", "", "AddressSanitizer"),
-    "product of signed numbers": (r"(v_w\[\w+\]) \* ulong\(v_s\)", r"long(\1) * v_s", "signed integer overflow"),
-    "division": (r"vela_divide\((long\(v_w\[\w+\]\)), v_s, zero, trap\)", r"\1 / v_s", "division by zero"),
+    "product of signed numbers": (r"(v_w\[\w+ \^ zero\]) \* ulong\(v_s\)", r"long(\1) * v_s", "signed integer overflow"),
+    "division": (r"vela_divide\((long\(v_w\[\w+ \^ zero\]\)), v_s, zero, trap\)", r"\1 / v_s", "division by zero"),
     "shift": (r"\(v_k & 63ul\)", "v_k", "shift exponent"),
 }
 # The loops of bound_program.vel whose quick version never finishes. In the
@@ -367,6 +408,25 @@ class Kernels(order_test.Generated):
                 done = execute(self.work, changed, vela)
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn(report, done.stderr)
+
+    def test_a_wrong_quick_version_with_f32_is_noticed(self):
+        path = self.work / "reals.vel"
+        path.write_text("fn scaled(a: f32[], mut out: f32[]) { for i in 0..out.len { out[i] = a[i] * f32(3.0) + f32(1.0) } }\nfn main() {}\n")
+        source = self.source(path)
+        vela = self.programs[source]
+        whole = execute(self.work, source, vela)
+        self.assertEqual((whole.returncode, whole.stderr), (0, ""))
+        _, _, _, complete, *_ = whole.stdout.split()
+        self.assertGreater(int(complete), MANY // 2)
+        start = source.index("static bool quick_k")
+        end = source.index("\n}\n", start)
+        quick = source[start:end]
+        for name, changed in {"another sum": re.sub(r"(\* \S+\)) \+ ", r"\1 - ", quick),
+                              "a fault that is none": quick.replace("    return true;", "    vela_report(fault, 8u);\n    return true;")}.items():
+            with self.subTest(name):
+                self.assertNotEqual(changed, quick)
+                done = execute(self.work, source[:start] + changed + source[end:], vela)
+                self.assertIn("quick version differs", done.stdout)
 
 
 if __name__ == "__main__":

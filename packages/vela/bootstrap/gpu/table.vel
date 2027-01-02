@@ -1,5 +1,7 @@
-// The assembly half of vela_gpu.h: the Metal source as bytes, one record per
-// kernel and the two counts. Apple's assembler reads the result directly.
+// The assembly half of vela_gpu.h: the Metal source as bytes, its pieces, one
+// record per kernel and the counts. Apple's assembler reads the result directly.
+import libraries
+
 fn add(mut out: byteVector, s: string) {
     for c in s { push(mut out, c) }
 }
@@ -32,8 +34,9 @@ fn string0(mut out: byteVector, s: string) {
     add(mut out, "\"\n")
 }
 
-// source is the output of shader.vel, which has also set the flags in plans.
-fn assembly(words: stringVector, plans: u64[], source: byteVector, mut out: byteVector) {
+// source and pieces are the output of shader.vel, which has also set the flags
+// in plans.
+fn assembly(words: stringVector, plans: u64[], source: byteVector, pieces: u64[], mut out: byteVector) {
     add(mut out, ".section __TEXT,__const\n")
     symbol(mut out, "source")
     i = 0
@@ -64,22 +67,58 @@ fn assembly(words: stringVector, plans: u64[], source: byteVector, mut out: byte
         add(mut out, "\n")
         r = plans[r]
     }
+    // Versions with tables follow as kernels of their own, see tables.vel.
+    count = plans[0]
+    r = 8
+    for k in 0..plans[0] {
+        if plans[r+6] & 128 != 0 {
+            label(mut out, "name", count)
+            string0(mut out, "vela_k" + text(plans[r+1]) + "_table")
+            count = count + 1
+        }
+        r = plans[r]
+    }
     add(mut out, ".p2align 3\n")
     symbol(mut out, "source_size")
     add(mut out, "    .quad " + text(source.len) + "\n")
     symbol(mut out, "kernel_count")
-    add(mut out, "    .quad " + text(plans[0]) + "\n")
+    add(mut out, "    .quad " + text(count) + "\n")
+    symbol(mut out, "piece_count")
+    add(mut out, "    .quad " + text(pieces[0]) + "\n")
+    symbol(mut out, "pieces")
+    for k in 0..pieces[0] { add(mut out, "    .quad " + text(libraries.size(pieces, k, source.len)) + ", " + text(pieces[4+3*k]) + "\n") }
     add(mut out, ".section __DATA,__const\n.p2align 3\n")
     symbol(mut out, "kernels")
+    count = plans[0]
     r = 8
     for k in 0..plans[0] {
-        id = text(k)
-        add(mut out, "    .quad Lvela_gpu_name" + id + ", Lvela_gpu_place" + id + ", Lvela_gpu_roles" + id + "\n")
-        arguments = 1 + 2*plans[r+4] + plans[r+7]
-        add(mut out, "    .quad " + text(arguments) + ", " + text(plans[r+4]) + ", " + text(plans[r+6]) + "\n")
-        // The longest time of an iteration, see vela_gpu.h.
-        next = plans[r]
-        add(mut out, "    .quad " + text(plans[next-2]) + ", " + text(plans[next-1]) + "\n")
-        r = next
+        version = 0
+        if plans[r+6] & 128 != 0 {
+            version = count
+            count = count + 1
+        }
+        record(plans, r, k, k, version, mut out)
+        r = plans[r]
     }
+    count = plans[0]
+    r = 8
+    for k in 0..plans[0] {
+        if plans[r+6] & 128 != 0 {
+            record(plans, r, k, count, count, mut out)
+            count = count + 1
+        }
+        r = plans[r]
+    }
+}
+
+// Kernel k under the name of another. version is the number of the one with
+// tables, or zero.
+fn record(plans: u64[], r: u64, k: u64, name: u64, version: u64, mut out: byteVector) {
+    id = text(k)
+    add(mut out, "    .quad Lvela_gpu_name" + text(name) + ", Lvela_gpu_place" + id + ", Lvela_gpu_roles" + id + "\n")
+    arguments = 1 + 2*plans[r+4] + plans[r+7]
+    add(mut out, "    .quad " + text(arguments) + ", " + text(plans[r+4]) + ", " + text(plans[r+6] & ~128) + "\n")
+    // The longest time of an iteration, see vela_gpu.h.
+    next = plans[r]
+    add(mut out, "    .quad " + text(plans[next-2]) + ", " + text(plans[next-1]) + "\n    .quad " + text(version) + "\n")
 }

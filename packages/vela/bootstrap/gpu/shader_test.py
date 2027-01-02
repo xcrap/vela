@@ -6,7 +6,6 @@ function, testing/device.m runs the kernels, and the same source compiled by
 one bad element hides no other.
 """
 import itertools
-import os
 from pathlib import Path
 import random
 import re
@@ -20,14 +19,16 @@ from metal import environment, needs_device, start_again
 
 GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
-MODULES = ["scanner", "declarations", "types", "syntax", "literals", "tree", "core/decimal",
+MODULES = ["scanner", "declarations", "types", "syntax", "literals", "tree", "affine", "core/decimal",
            "gpu/program", "gpu/typing", "gpu/indices", "gpu/spelling", "gpu/budget", "gpu/facts",
-           "gpu/expressions", "gpu/statements", "gpu/reduce", "gpu/combine", "gpu/scatter", "gpu/updates", "gpu/weights",
-           "gpu/ranges", "gpu/bounds", "gpu/values", "gpu/quick", "gpu/shader", "gpu/prelude", "gpu/table", "gpu/testing/fixture"]
+           "gpu/expressions", "gpu/statements", "gpu/reduce", "gpu/combine", "gpu/scatter", "gpu/tables", "gpu/updates", "gpu/weights",
+           "gpu/ranges", "gpu/linear", "gpu/bounds", "gpu/values", "gpu/quick", "gpu/libraries", "gpu/shader", "gpu/prelude", "gpu/table", "gpu/testing/fixture"]
 BOUNDS, DIVIDE, RANGE, FLOAT, LONG = 1, 2, 3, 4, 5
 TOP = 2**64 - 1
 CODES = {"u8[]": ("B", 1), "u32[]": ("I", 4), "f32[]": ("I", 4), "u64[]": ("Q", 8)}
 MAKERS = {"u8[]": "heap", "u32[]": "u32s", "f32[]": "f32s", "u64[]": "array"}
+
+TWICE = 32  # the flag of a kernel whose threads may start over after some work
 
 
 def run(command, **options):
@@ -59,7 +60,6 @@ class Program:
     """One Vela source, built for the CPU and for the device."""
     fixture = None
     work = None
-    floats = False  # whether quick versions may use f32
 
     @classmethod
     def prepare(cls):
@@ -69,12 +69,7 @@ class Program:
             tool.mkdir()
             for name in MODULES:
                 shutil.copy(GPU.parent / f"{name}.vel", tool)
-            # QUICK_FLOATS=1 tests the quick versions of f32 code before they are on.
-            if os.environ.get("QUICK_FLOATS"):
-                values = tool / "values.vel"
-                values.write_text(values.read_text().replace("fn floatsReady() -> bool { return false }", "fn floatsReady() -> bool { return true }"))
             run([ROOT / "vela", "build", tool / "fixture.vel", "-o", tool / "fixture"], env=environment())
-            cls.floats = "fn floatsReady() -> bool { return true }" in (tool / "values.vel").read_text()
             cls.fixture = tool / "fixture"
 
     def __init__(self, source):
@@ -803,7 +798,8 @@ class Control(Comparison):
             plane = name in ("k_product", "k_window")
             self.assertEqual(int(dims), 1 + plane)
             self.assertEqual(int(count), 1 + 2 * int(dims) + len(self.program.kernels[name]))
-            self.assertEqual(int(flags), name not in free, name)
+            # A quick version that tests its f32 numbers may start over after some work.
+            self.assertEqual(int(flags) & ~TWICE, name not in free, name)
         for name in free:
             kernel = text.split(f"// {name}\n")[1].split("\n}\n")[0]
             self.assertNotIn("trap", kernel)

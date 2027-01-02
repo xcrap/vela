@@ -62,6 +62,9 @@ SPARE(few, 5) SPARE(many, 32) SPARE(most, 511)
 );
 #endif
 const uint64_t vela_gpu_source_size = sizeof vela_gpu_source - 1;
+// Both libraries hold every kernel, and the bridge may take any of the two.
+const struct vela_gpu_piece vela_gpu_pieces[] = {{ sizeof vela_gpu_source - 1, 3 }};
+const uint64_t vela_gpu_piece_count = 1;
 
 enum { U8 = 0 << VELA_GPU_SIZE_SHIFT, U32 = 2 << VELA_GPU_SIZE_SHIFT, U64 = 3 << VELA_GPU_SIZE_SHIFT };
 static const uint8_t scale_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_READ, U32 | VELA_GPU_WRITE };
@@ -76,27 +79,29 @@ static const uint8_t few_roles[5] = { [4] = U64 | VELA_GPU_WRITE };
 static const uint8_t many_roles[32] = { [31] = U64 | VELA_GPU_WRITE };
 static const uint8_t most_roles[511] = { [510] = U64 | VELA_GPU_WRITE };
 static const uint8_t over_roles[512] = { [511] = U64 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER, FEW, MANY, MOST, OVER };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER, FEW, MANY, MOST, OVER, LINEAR };
+// A turn of the inner loop of the last one has 3 operations and all else 7.
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
-    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
-    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120 },
-    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
-    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0, 0, 120 },
-    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN, 0, 120 },
-    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END, 0, 120 },
-    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0, 0, 120 },
-    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0, 0, 120 },
-    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED, 0, 120 },
-    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE, 0, 120 },
-    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120 },
-    { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60 },
-    { "spin", "later", spin_roles, sizeof spin_roles, 1, 0, 90000000, 0 },
-    { "few", "spare5", few_roles, sizeof few_roles, 1, 0, 0, 120 },
-    { "many", "spare32", many_roles, sizeof many_roles, 1, 0, 0, 120 },
-    { "most", "spare511", most_roles, sizeof most_roles, 1, 0, 0, 120 },
-    { "most", "spare512", over_roles, sizeof over_roles, 1, 0, 0, 120 },
+    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120, 0 },
+    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120, 0 },
+    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT, 0, 120, 0 },
+    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0, 0, 120, 0 },
+    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN, 0, 120, 0 },
+    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END, 0, 120, 0 },
+    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0, 0, 120, 0 },
+    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0, 0, 120, 0 },
+    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED, 0, 120, 0 },
+    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE, 0, 120, 0 },
+    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120, 0 },
+    { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60, 0 },
+    { "spin", "later", spin_roles, sizeof spin_roles, 1, 0, 90000000, 0, 0 },
+    { "few", "spare5", few_roles, sizeof few_roles, 1, 0, 0, 120, 0 },
+    { "many", "spare32", many_roles, sizeof many_roles, 1, 0, 0, 120, 0 },
+    { "most", "spare511", most_roles, sizeof most_roles, 1, 0, 0, 120, 0 },
+    { "most", "spare512", over_roles, sizeof over_roles, 1, 0, 0, 120, 0 },
+    { "scale", "linear", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED | 3 << VELA_GPU_TURN_SHIFT | 7 << VELA_GPU_OUTSIDE_SHIFT, 0, 120, 0 },
 };
-const uint64_t vela_gpu_kernel_count = 17;
+const uint64_t vela_gpu_kernel_count = 18;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -153,6 +158,19 @@ static void run_scaled(uint64_t kernel, uint64_t n, uint64_t start, uint64_t wor
 }
 
 static void run_scale(uint64_t n, uint64_t start, uint64_t work) { run_scaled(SCALE, n, start, work); }
+
+// Ten steps of a loop whose inner one makes 64 turns, and an ordinary loop.
+static void run_linear_batch(uint64_t n, uint64_t other) {
+    uint32_t *a = array(n, 4), *b = array(n, 4);
+    uint64_t *c = array(n, 8), work = n * (7 + 3 * 64), steps = 10;
+    uint64_t ok = OFFER(BEGIN, steps * (work + other), 0, steps, ADDRESS(a), ADDRESS(b), ADDRESS(c));
+    for (uint64_t i = 0; ok && i < steps; i++) {
+        ok = OFFER(LINEAR, work, 0, n, 3, ADDRESS(a), ADDRESS(b));
+        if (ok && other) ok = OFFER(SCALE, other, 0, n, 3, ADDRESS(a), ADDRESS(b));
+    }
+    OFFER(END, 0, 0, ok);
+    release(a, 4); release(b, 4); release(c, 8);
+}
 
 static void run_fuse(uint64_t n) {
 #pragma clang fp contract(off)
@@ -388,6 +406,24 @@ int main(int argc, char **argv) {
         run_scale(1 << 20, 0, HUGE_WORK);
         uint64_t threads[] = { 1000, 1, 3, 32767, 32768 };
         for (int i = 0; i < 5; i++) run_scale(threads[i], 0, value);
+    } else if (!strcmp(what, "linear")) {
+        // Iterations and turns on both sides of each limit, for a loop that the
+        // CPU shortens and then for one that it does not.
+        static const uint64_t sides[][2] = { { 65536, 63 }, { 65536, 64 }, { 40000, 94 }, { 40000, 93 },
+                                             { 1280, 256000 }, { 1279, 256000 },
+                                             // These hold the device for 101 ms, so they have to gain ten times.
+                                             { 12794, 280000 }, { 12792, 280000 } };
+        run_scale(1 << 20, 0, HUGE_WORK);
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < 8; i++)
+                run_scaled(k ? SCALE : LINEAR, sides[i][0], 0, sides[i][0] * (7 + 3 * sides[i][1]));
+    } else if (!strcmp(what, "steps")) {
+        // The CPU needs 10 of the 199 operations of each iteration. So the
+        // linear loop is enough for a batch, or not, or with the other one.
+        run_scale(1 << 20, 0, HUGE_WORK);
+        run_linear_batch(100000, 0);
+        run_linear_batch(40000, 900000);
+        run_linear_batch(40000, 0);
     } else if (!strcmp(what, "heavy")) {
         // Three threads do most of the work in a batch that looks worthwhile.
         uint32_t *a = array(300, 4), *b = array(300, 4);
@@ -503,11 +539,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(what, "warming")) {
         // Enough work for a warm device and too little to wait for a cold one.
         for (int i = 0; i < 400; i++) { run_scale(SOME, 0, 5000000); usleep(10000); }
-    } else if (!strcmp(what, "hasty")) {
+    } else if (!strcmp(what, "hasty") || !strcmp(what, "hasty linear")) {
         // Offer one loop again and again until its shader is ready.
+        uint64_t kernel = !strcmp(what, "hasty") ? SCALE : LINEAR;
         uint32_t *in = array(SOME, 4), *out = array(SOME, 4);
         uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), waited = 0, refused = 0;
-        while (!OFFER(SCALE, value, 0, SOME, 3, ADDRESS(in), ADDRESS(out)))
+        while (!OFFER(kernel, value, 0, SOME, 3, ADDRESS(in), ADDRESS(out)))
             if (!refused++) waited = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began;
         printf("refused %llu times, first after %llu ns\n", refused, waited);
         release(in, 4); release(out, 4);

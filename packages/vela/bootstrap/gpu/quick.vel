@@ -250,7 +250,12 @@ fn conflicts(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u
 // only the whole loop can start over.
 fn test(mut q: u64[], mut out: byteVector, more: string) {
     condition = more
-    if q[2] & 2 != 0 { condition = anyOf("low < vela_enough", condition) }
+    if q[2] & 2 != 0 {
+        // A small number is no reason to leave the device, so only the checked
+        // version may meet one after a store.
+        if q[8] != 0 { values.refuse(mut q) }
+        condition = anyOf("low < vela_enough", condition)
+    }
     if q[8] == 0 && condition != "" {
         write(mut out, q, "if (" + condition + ") return false;")
         condition = ""
@@ -810,7 +815,7 @@ fn element(words: stringVector, b: u64[], mut v: u64[], mut q: u64[], mut out: b
     r = ranges.whole(t)
     form = narrowForm(t, ranges.holdsBytes(b, g))
     if ranges.holdsBytes(b, g) { r = ranges.Range(0, 255) }
-    code = values.nameOf(words, b, g) + "[" + at + "]"
+    code = values.nameOf(words, b, g) + "[" + values.hidden(mut q, at) + "]"
     if t == 25 && v[2*x+8] & 2 != 0 {
         form = ranges.isFloat()
         code = "vela_kept(" + code + ", low)"
@@ -1253,12 +1258,15 @@ fn kernel(
             if typing.isArray(plans[r+10+3*i]) { declareWide(mut out, body, conditions, "len_" + name, word) }
             else { declareWide(mut out, body, conditions, "wide_" + name, word) }
         }
+        // A bound may divide, which needs the zero and its helper.
+        if mentions(conditions, prelude.called(prelude.divide())) {
+            q[7] = q[7] | 1 << prelude.divide()
+            q[9] = q[9] | 8
+        }
+        if q[9] & 8 != 0 { spelling.add(mut out, "\n    " + prelude.zero(1 + 2*plans[r+4] + free)) }
         spelling.append(mut out, conditions)
         if q[9] & 1 != 0 { spelling.add(mut out, "\n    uint trap = 0;") }
         if q[9] & 2 != 0 { spelling.add(mut out, "\n    uint low = ~0u;") }
-        if q[9] & 8 != 0 {
-            spelling.add(mut out, "\n    " + prelude.zero(1 + 2*plans[r+4] + free))
-        }
         spelling.append(mut out, body)
         spelling.add(mut out, "\n}\n")
         return true

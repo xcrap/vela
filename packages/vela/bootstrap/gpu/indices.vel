@@ -26,6 +26,10 @@
 //   c[52], c[53]  times of the operations that cost.vel is adding up
 //   c[54]       time to reach the first elements of the loop around them
 //   c[55]       that loop, which may be a while
+//   c[56]       number of loops in the body of a kernel
+//   c[57]..     the last range or loop over an array among them, the operations
+//               in one of its turns, and those of all turns if their number is
+//               known. See linear.vel.
 import program
 import tree
 import typing
@@ -431,6 +435,22 @@ fn distinct(
     }
     guard(mut guards, h.times + "(" + major + ", " + rows + ") == ~0")
     return blocks(minor, spread, name, mut guards)
+}
+
+// The larger coefficient of an index that distinct has accepted, and the loop
+// that it belongs to.
+struct Row {
+    size: string
+    loop: u64
+}
+
+fn row(
+    h: Helpers, words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], index: u64
+) -> Row {
+    question(mut c)
+    form = linear(h, words, nodes, kinds, links, b, mut c, index, "1")
+    if c[2] == 2 && form.outer == "1" { return Row(form.inner, c[4]) }
+    return Row(form.outer, c[3])
 }
 
 fn blocks(smaller: string, spread: u64, name: string, mut guards: stringVector) -> string {

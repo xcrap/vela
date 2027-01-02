@@ -6,6 +6,7 @@ import facts
 import prelude
 import scatter
 import spelling
+import tables
 import tree
 
 // Leave a thread. Inside a function the caller still has to see the trap.
@@ -56,7 +57,7 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     proven = kinds[n] >> 32 & 1 == 1
     fits = facts.fitsByte(words, nodes, kinds, p, n, target, item)
     place = byteVector()
-    expressions.value(words, d, nodes, kinds, info, mut p, mut place, index, false)
+    expressions.position(words, d, nodes, kinds, info, mut p, mut place, index)
     content = byteVector()
     if facts.hides(kinds, p, n) {
         facts.helper(mut p, prelude.apart())
@@ -95,6 +96,10 @@ fn setIndex(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64
     }
     if !fits { byteCheck(mut p, mut out, held) }
     testTrap(mut p, mut out)
+    if update != 0 && p[15] != 0 {
+        tables.hold(words, mut p, mut out, target, at, held, update, kinds[item] & 255 != 24)
+        return
+    }
     if update != 0 {
         wide = 0
         if kinds[item] & 255 != 24 { wide = 8 }
@@ -145,7 +150,8 @@ fn assign(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
     testTrap(mut p, mut out)
     if bytes { held = "uchar(" + held + ")" }
     if slot >> 8 & 1 == 1 { held = "as_type<uint>(" + held + ")" }
-    store(words, p, mut out, target, "i" + text(slot >> 16 & 65535), held)
+    p[14] = 1
+    store(words, p, mut out, target, "i" + text(slot >> 16 & 65535) + " ^ zero", held)
 }
 
 // Declare the element variable of a loop over an array. The index is in range.
@@ -173,7 +179,8 @@ fn element(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector,
         spelling.add(mut out, "vela_take(")
     }
     spelling.variable(words, mut out, target)
-    spelling.add(mut out, "[i" + text(index) + "]")
+    spelling.add(mut out, "[i" + text(index) + " ^ zero]")
+    p[14] = 1
     if checked { spelling.add(mut out, ", trap)") }
     spelling.add(mut out, ";")
     facts.bind(mut p, name, slot)

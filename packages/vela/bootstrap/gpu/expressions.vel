@@ -5,6 +5,7 @@ import prelude
 import scatter
 import spelling
 import tree
+import weights
 
 // Signed arithmetic wraps in Vela and is undefined in Metal when it
 // overflows. Compute the same bits with unsigned operands.
@@ -138,6 +139,17 @@ fn binary(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
         // that the helpers avoid, see semantics.md. An unknown number over a
         // literal comes out right, and the compiler divides a known one itself.
         divisor = spelling.literal(words, nodes, b)
+        by = spelling.divisor(words, nodes, n)
+        if t == 2 && weights.byShift(by) {
+            // Metal's compiler would divide, which takes 60 times as long.
+            id = prelude.shiftDivide()
+            if op == '%' { id = prelude.shiftRemainder() }
+            facts.helper(mut p, id)
+            spelling.add(mut out, prelude.called(id) + "(")
+            value(words, d, nodes, kinds, info, mut p, mut out, a, false)
+            spelling.add(mut out, prelude.places(by))
+            return
+        }
         if known && spelling.isNumber(nodes, divisor) && (t != 2 || nodes[5*divisor+2] >> 63 == 0) {
             spelling.openIf(mut out, tight)
             value(words, d, nodes, kinds, info, mut p, mut out, a, true)
@@ -352,6 +364,16 @@ fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     spelling.add(mut out, ", trap)")
 }
 
+// The index of an element. Metal's compiler gets some addresses wrong if it
+// sees how the index was calculated, see semantics.md, so the word that is
+// always zero stands between both.
+fn position(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    value(words, d, nodes, kinds, info, mut p, mut out, n, true)
+    if spelling.isNumber(nodes, n) { return }
+    spelling.add(mut out, " ^ zero")
+    p[14] = 1
+}
+
 fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
     kind = nodes[5*n] & 255
     op = (nodes[5*n] >> 8) & 65535
@@ -378,7 +400,7 @@ fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[],
         if kinds[n] >> 32 & 1 == 1 {
             spelling.variable(words, mut out, a)
             spelling.add(mut out, "[")
-            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            position(words, d, nodes, kinds, info, mut p, mut out, b)
             spelling.add(mut out, "]")
         } else {
             facts.helper(mut p, prelude.load())
@@ -386,7 +408,7 @@ fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[],
             spelling.add(mut out, "vela_load(")
             spelling.variable(words, mut out, a)
             spelling.add(mut out, ", ")
-            value(words, d, nodes, kinds, info, mut p, mut out, b, false)
+            position(words, d, nodes, kinds, info, mut p, mut out, b)
             spelling.add(mut out, ", ")
             facts.lengthOf(words, mut p, mut out, a)
             spelling.add(mut out, ", trap)")

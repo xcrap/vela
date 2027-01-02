@@ -32,10 +32,21 @@
     .byte 255, 255, 255, 255, 255, 255, 255, 255
     .byte 255, 255, 255, 255, 255, 255, 255, 255
     .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+// The places from 0 to 15 that have bit 0, 1, 2 and 3, from offset 32 on.
+    .quad 0xff00ff00ff00ff00, 0xff00ff00ff00ff00
+    .quad 0xffff0000ffff0000, 0xffff0000ffff0000
+    .quad 0xffffffff00000000, 0xffffffff00000000
+    .quad 0, 0xffffffffffffffff
 
 // Cut a single string from this many bytes on. Measured. 78 is the least
 // that leaves every segment a byte and room for a vector.
 .set .Njson_hash_CUT, 142
+
+// Up to this many words of spans, so up to 7 strings, go to a loop over the
+// bytes. It costs less than the tables of the lanes. Measured with strings of
+// random length: one batch again and again would favour the loop, since the
+// end of each string is then predicted.
+.set .Njson_hash_FEW, 14
 
 // Offsets in the frame of .Njson_hashSpans. Strings of up to 16 bytes go
 // to SHORT, already lined up. Longer ones wait in LONG as address and size.
@@ -160,21 +171,6 @@
     ldp x29, x30, [sp], #240
 .endm
 
-// Continue only with arguments that the Vela body accepts, x10 bytes of text
-// and enough strings to repay the tables below. Uses x8 and x9.
-.macro hash_spans_check other
-    ldur x8, [x1, #-8]
-    ldur x9, [x5, #-8]
-    cmp x2, #16
-    ccmp x2, x8, #2, hs
-    b.hi \other
-    cmp x9, #2
-    ccmp x10, #16, #0, hs
-    b.lo \other
-    tbnz x2, #0, \other
-    tbz x4, #0, \other
-.endm
-
 // The Vela function that decodes escapes. This entry adds nothing. It makes
 // the label of the body available to the code below in every program.
 .Njson_hashDecode:
@@ -185,35 +181,123 @@
 // Each span is read once and checked before use. A call that the Vela body
 // would reject goes there as a whole, with the totals still unchanged.
 .Njson_hashSpans:
-    ldur x10, [x0, #-8]
-    hash_spans_check .Njson_hash_spans_other
     mov x6, x0
+    ldur x10, [x0, #-8]
     adr x7, .Njson_hashSpans_body
-    mov x8, #0
-    b .Njson_hash_spans_native
-.Njson_hash_spans_other:
-    b .Njson_hashSpans_body
+    mov x11, #0
+    b .Njson_hash_spans_resolved
 
 // The same for bytes. With bit 63 of x0 set they are a view, whose
 // descriptor holds the address and has the length at -8.
 //
 // Behind both entries x0 is the address of the text, x6 the argument that
-// the Vela body takes, x7 that body and x8 is 1 for bytes. A program can hold
+// the Vela body takes, x7 that body and x11 is 1 for bytes. A program can hold
 // one of the two functions only, so the shared code names neither body.
 .Njson_hashSpansBytes:
     mov x6, x0
     and x0, x0, #0x7fffffffffffffff
     ldur x10, [x0, #-8]
+    adr x7, .Njson_hashSpansBytes_body
+    mov x11, #1
     tbz x6, #63, .Njson_hash_spans_resolved
     ldr x0, [x0]
 .Njson_hash_spans_resolved:
-    hash_spans_check .Njson_hash_spans_bytes_other
-    adr x7, .Njson_hashSpansBytes_body
-    mov x8, #1
-    b .Njson_hash_spans_native
-.Njson_hash_spans_bytes_other:
+    cmp x2, #.Njson_hash_FEW
+    b.ls .Njson_hash_few
+
+// Continue only with arguments that the Vela body accepts, x10 bytes of text
+// and enough strings to repay the tables below.
+.Njson_hash_spans_check:
+    ldur x8, [x1, #-8]
+    ldur x9, [x5, #-8]
+    cmp x2, #16
+    ccmp x2, x8, #2, hs
+    b.hi .Njson_hash_spans_other
+    cmp x9, #2
+    ccmp x10, #16, #0, hs
+    b.lo .Njson_hash_spans_other
+    tbnz x2, #0, .Njson_hash_spans_other
+    tbnz x4, #0, .Njson_hash_spans_native
+.Njson_hash_spans_other:
     mov x0, x6
-    b .Njson_hashSpansBytes_body
+    br x7
+
+// Few strings, byte by byte. Different strings overlap, as their hashes do
+// not wait for each other. Decode the escapes of one letter on the way.
+// Anything else goes to the lanes or to the Vela body, with the arguments and
+// the totals unchanged: a bad span, \u, an escape that is not valid, and for
+// bytes a string with an escape and a byte that may not be text.
+//
+// x8 = next byte, x12 = sum of the hashes, x13 = decoded size, x14 and x15 =
+// spans left, x16 = hash, x17 = raw bytes left.
+.Njson_hash_few:
+    ldur x8, [x1, #-8]
+    ldur x9, [x5, #-8]
+    cmp x2, x8
+    ccmp x9, #2, #0, ls
+    b.lo .Njson_hash_spans_check
+    tbnz x2, #0, .Njson_hash_spans_check
+    mov x12, #0
+    mov x13, #0
+    mov x14, x1
+    add x15, x1, x2, lsl #3
+    cbz x2, .Njson_hash_few_total
+.Njson_hash_few_next:
+    ldp x8, x9, [x14], #16
+    subs x16, x10, x8
+    lsr x17, x9, #1
+    ccmp x16, x17, #0, hs
+    b.lo .Njson_hash_spans_check
+    add x13, x13, x17
+    add x8, x0, x8
+    mov x16, x3
+    cbz x17, .Njson_hash_few_done
+    tbnz x9, #0, .Njson_hash_few_escaped
+.Njson_hash_few_byte:
+    ldrb w9, [x8], #1
+    eor x16, x16, x9
+    subs x17, x17, #1
+    mul x16, x16, x4
+    b.ne .Njson_hash_few_byte
+.Njson_hash_few_done:
+    add x12, x12, x16
+    cmp x14, x15
+    b.ne .Njson_hash_few_next
+.Njson_hash_few_total:
+    ldp x8, x9, [x5]
+    add x8, x8, x12
+    add x9, x9, x13
+    stp x8, x9, [x5]
+    ret
+
+// Bytes other than 1 to 127 stop here as well, unless the argument is text.
+.Njson_hash_few_escaped:
+    ldrb w9, [x8], #1
+    cmp w9, #92
+    b.eq .Njson_hash_few_escape
+    cbz x11, .Njson_hash_few_letter
+    sub w9, w9, #1
+    cmp w9, #126
+    b.hi .Njson_hash_spans_check
+    add w9, w9, #1
+.Njson_hash_few_letter:
+    eor x16, x16, x9
+    subs x17, x17, #1
+    mul x16, x16, x4
+    b.ne .Njson_hash_few_escaped
+    b .Njson_hash_few_done
+.Njson_hash_few_escape:
+    subs x17, x17, #1
+    b.eq .Njson_hash_spans_check
+    ldrb w9, [x8], #1
+    sub x13, x13, #1
+    fmov d0, x10
+    adrp x10, .Njson_hash_escapes
+    add x10, x10, :lo12:.Njson_hash_escapes
+    ldrb w9, [x10, x9]
+    fmov x10, d0
+    cbnz w9, .Njson_hash_few_letter
+    b .Njson_hash_spans_check
 
 // x19 = text, x20 = its length, x21 and x22 = spans left, x23 = seed,
 // x24 = p, x25 = used bytes of TEXT, x26 = sum of p^size, x27 = sum of
@@ -222,7 +306,7 @@
 .Njson_hash_spans_native:
     stp x29, x30, [sp, #-240]!
     mov x29, sp
-    str x8, [sp, #184]
+    str x11, [sp, #184]
     stp x6, x7, [sp, #224]
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
@@ -253,14 +337,17 @@
     adrp x11, .Njson_hash_slide
     add x11, x11, :lo12:.Njson_hash_slide
 
+    // The even and the odd powers, in two chains that do not wait for each other.
     add x12, sp, #.Njson_hash_POWERS
+    mul x10, x24, x24
     mov x8, #1
-    mov x9, #17
-.Njson_hash_spans_powers:
-    str x8, [x12], #8
-    mul x8, x8, x24
-    subs x9, x9, #1
-    b.ne .Njson_hash_spans_powers
+    mov x9, x24
+    .rept 8
+    stp x8, x9, [x12], #16
+    mul x8, x8, x10
+    mul x9, x9, x10
+    .endr
+    str x8, [x12]
     // 1 / p modulo 256. The first guess has five correct bits and a Newton
     // step doubles them.
     add w8, w24, w24, lsl #1
@@ -268,26 +355,24 @@
     mov w9, #2
     msub w9, w24, w8, w9
     mul w8, w8, w9
-    // Starting low bytes, 16 one by one and the rest by vectors.
-    add x12, sp, #.Njson_hash_STARTS
+    // Starting low bytes. Each bit of a place multiplies by one more square
+    // of 1 / p. Four steps give 16 places, and v1 the factor to the next 16.
     eor w9, w23, #128
-    mov x10, #16
-.Njson_hash_spans_starts:
-    strb w9, [x12], #1
-    mul w9, w9, w8
-    subs x10, x10, #1
-    b.ne .Njson_hash_spans_starts
-    mul w8, w8, w8
-    mul w8, w8, w8
-    mul w8, w8, w8
-    mul w8, w8, w8
+    dup v0.16b, w9
     dup v1.16b, w8
-    ldur q0, [x12, #-16]
+    ldp q4, q5, [x11, #32]
+    ldp q6, q7, [x11, #64]
+    .irp bit, 4, 5, 6, 7
+    mul v2.16b, v0.16b, v1.16b
+    mul v1.16b, v1.16b, v1.16b
+    bit v0.16b, v2.16b, v\bit\().16b
+    .endr
+    add x12, sp, #.Njson_hash_STARTS
     mul v2.16b, v0.16b, v1.16b
     mul v3.16b, v2.16b, v1.16b
     mul v4.16b, v3.16b, v1.16b
-    str q2, [x12]
-    stp q3, q4, [x12, #16]
+    stp q0, q2, [x12]
+    stp q3, q4, [x12, #32]
     movi v0.16b, #0
     str q0, [sp, #.Njson_hash_ZERO]
     add x12, sp, #(.Njson_hash_TEXT & 0xfff000)
@@ -589,17 +674,19 @@
     ret
 
 // Hash the x15 blocks in SHORT. Empty places hold zeros, whose differences
-// are zero whatever their lanes start from.
+// are zero whatever their lanes start from. Fill up the last group of 16.
 .Njson_hash_short:
     hash_constants
     movi v0.16b, #0
 .Njson_hash_short_clear:
-    cmp x15, #64
-    b.hs .Njson_hash_short_full
+    tst x15, #15
+    b.eq .Njson_hash_short_filled
     str q0, [sp, x15, lsl #4]
     add x15, x15, #1
     b .Njson_hash_short_clear
-.Njson_hash_short_full:
+.Njson_hash_short_filled:
+    cmp x15, #64
+    b.ne .Njson_hash_short_groups
     add x12, sp, #.Njson_hash_SIZES
     add x13, sp, #.Njson_hash_STARTS
     ld1 {v0.16b, v1.16b, v2.16b, v3.16b}, [x12]
@@ -642,6 +729,39 @@
     hash_row
     .endr
     madd x27, x5, x24, x27
+    ret
+
+// Up to three groups, one after the other. The 16 rows of a group stay in
+// registers. Four groups take less together. x15 = places left.
+.Njson_hash_short_groups:
+    add x12, sp, #.Njson_hash_SIZES
+    add x13, sp, #.Njson_hash_STARTS
+    mov x14, sp
+.Njson_hash_short_group:
+    ldr q0, [x12], #16
+    ldp q16, q17, [x13]
+    movi v4.16b, #16
+    sub v0.16b, v4.16b, v0.16b
+    tbl v20.16b, {v16.16b, v17.16b}, v0.16b
+    ldp q0, q1, [x14]
+    ldp q2, q3, [x14, #32]
+    ldp q4, q5, [x14, #64]
+    ldp q6, q7, [x14, #96]
+    ldp q8, q9, [x14, #128]
+    ldp q10, q11, [x14, #160]
+    ldp q12, q13, [x14, #192]
+    ldp q14, q15, [x14, #224]
+    add x14, x14, #256
+    hash_transpose
+    mov x5, #0
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    movi v19.16b, #0
+    hash_lanes \n, 20
+    hash_row
+    .endr
+    madd x27, x5, x24, x27
+    subs x15, x15, #16
+    b.ne .Njson_hash_short_group
     ret
 
 // Hash the x16 strings in LONG, 32 at a time by falling block count. All

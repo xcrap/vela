@@ -155,6 +155,42 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-d218c8e" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/d218c8e8b4a21af56853f5262040236c5656c240">d218c8e ↗</a></div>
+     <h4><a href="#change-d218c8e">Multiply matrices of f32 numbers up to 4.6 times as fast on the GPU</a></h4>
+     <p>GPU loops over integers already had a quick version that tests most things once at the start. Now loops with <code>f32</code> have one, too. On an M4 Pro, the GPU multiplied two matrices of 1,024 by 1,024 numbers in 5.0 instead of 23.1 ms, and a matrix of 2,048 by 2,048 with a vector in 0.20 instead of 0.41 ms. Loops that only add, scale or copy numbers take about as long as before.</p>
+     <p>The results are still the same bits as on the CPU. If a loop compares or stores a value that is not a number, or meets a very small one, it goes back to the version that tests every step.</p><a href="../docs/gpu.html" class="under">Read how GPU loops keep their results exact <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-971b207" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/971b2075683ff49ee2b1d8b2c6d78e67775fd1d3">971b207 ↗</a></div>
+     <h4><a href="#change-971b207">Keep loops on the CPU that it does many steps at a time</a></h4>
+     <p>Vela does an inner loop such as <code>t = t * 5 + p</code> up to 64 steps at a time on the CPU. A program built with <code>--with-gpu</code> did not count on that and gave such loops to the GPU, which does every step. Now it does count on it. In the worst case measured on an M4 Pro, a loop took 0.08 instead of 8.5 ms.</p>
+     <p>A loop of this kind with 4,096 elements and 10 repeated steps now stays on the CPU, too, and takes 1.0 instead of 0.4 to 0.8 ms. <code>VELA_GPU=force</code> still runs all of them on the GPU.</p><a href="../docs/gpu.html" class="under">Read how Vela chooses between CPU and GPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-3b87e0c" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3b87e0c7a29279f18282f08f7c926a5f82e4cd2c">3b87e0c ↗</a></div>
+     <h4><a href="#change-3b87e0c">Count pixels and other values much faster on the GPU</a></h4>
+     <p>A loop that counts, such as <code>bins[v] = bins[v] + u32(1)</code>, used to change the same few elements from all threads at once. Now each group of threads counts in a small table of its own and adds it to the array at the end. On an M4 Pro, the GPU counted the levels of red, green and blue in our test picture of 1,024 by 1,024 pixels in 0.15 instead of 0.98 ms, and in the one of 4,095 by 4,095 in 0.46 instead of 4.10 ms. Metal written by hand took 0.08 and 0.31 ms.</p>
+     <p>Small pictures of a single color became up to 8 microseconds slower, and the first start of a program that only counts about 4 ms. Matrix products and images written as one flat loop run faster again, too: a product of 1,000 by 1,000 took 4.4 instead of 14.9 ms.</p><a href="../docs/gpu.html" class="under">Read which loops can run on the GPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-6cd06af" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/6cd06af66f685fd6608947a9081ed7732107bc69">6cd06af ↗</a></div>
+     <h4><a href="#change-6cd06af">Start GPU programs sooner the first time, and run more loops there</a></h4>
+     <p>The first time a Mac runs a program built with <code>--with-gpu</code>, it has to compile its shaders. Vela now divides them into up to four parts that compile at the same time. On an M4 Pro the first start of our image program took 99 instead of 140 ms, that of the particles 94 instead of 120 and that of the matrices 91 instead of 106. Later starts take as long as before.</p>
+     <p>Dividing an <code>i64</code> by a power of two no longer costs a real division on the GPU, which took more than 50 times as long in a small test. Iterations may now add to shared elements of a <code>u64[]</code>, and the old or new value of a shared element may have a name.</p><a href="../docs/gpu.html" class="under">Read which loops can run on the GPU <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-066cb34" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/066cb34170939be840469fdd81d3b9ea2e1f2194">066cb34 ↗</a></div>
+     <h4><a href="#change-066cb34">Build --with-gpu programs again: some loops read and wrote bytes at a wrong place</a></h4>
+     <p>A loop on the GPU could read or write an element of an array at a wrong place, and the program continued without an error message. Results could be wrong, and a byte written to the wrong place could overwrite other data of the program. If you built a program with the experimental <code>--with-gpu</code> flag from a version before this commit, update Vela and build it again. Until then, <code>VELA_GPU=off</code> keeps the program on the CPU. Builds without the flag were never affected, and versions up to 0.8 do not have it.</p>
+     <p>Affected were positions that subtract a number known only at run time, such as <code>a[i - u64(a[i])]</code>, <code>a[u64(last) + 400 - i]</code> with a <code>u32</code> named <code>last</code>, or <code>a[i + 7 - j]</code> with the counter <code>j</code> of an inner loop. We saw it only with <code>u8[]</code> in Vela programs, and rarely with larger elements in test shaders of our own. Apple’s Metal compiler calculated the address wrongly on an M4 Pro with macOS 27.2, and the test of the bounds did not notice it. A random test found the fault. Vela now writes these positions in a form that came out right in every test, and the random tests use them much more often.</p><a href="../docs/gpu.html#results-stay-exact" class="under">Read what the GPU guarantees <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-214e0ee" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/214e0ee628aafea80977eebd9348853e5f9d8aca">214e0ee ↗</a></div>
+     <h4><a href="#change-214e0ee">Read single JSON values and very short documents faster on Apple Silicon</a></h4>
+     <p>Values without brackets, such as <code>true</code> or <code>0.1</code>, now use the fast assembly too. They took 55 to 66% less CPU time than in the last version, and documents of 2 to 33 bytes 15 to 38% less. At 602 bytes Vela now beats Blood, Rust and simdjson. It still loses most comparisons below that, and every one on single values.</p>
+     <p>The last version had made a single value with spaces around it slower. It now needs 773 instead of 2,616 instructions for <code> true </code>, but we have not timed that case again.</p><a href="../docs/measurements.html#apple-json-small" class="under">See every size and the losses <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-cf94efb" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/cf94efb8adfc8eba50a13a195b9a9f9906feb659">cf94efb ↗</a></div>
      <h4><a href="#change-cf94efb">Build --with-gpu programs again: some long loops could freeze the screen</a></h4>

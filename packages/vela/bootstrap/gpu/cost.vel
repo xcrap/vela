@@ -37,6 +37,7 @@
 // range ever gets an estimate of its own, it must be the longest.
 import indices
 import program
+import spelling
 import tree
 import typing
 import updates
@@ -338,8 +339,7 @@ fn expression(
         // A comparison has the type of its operands here, not of its result.
         t = kinds[nodes[at+2]] & 255
         if op == '/' || op == '%' {
-            by = indices.literalOf(words, nodes, links, indices.resolved(nodes, links, b, c, nodes[at+3]))
-            if by == ~0 { by = 0 }
+            by = spelling.divisor(words, nodes, n)
             spend(mut c, weights.division(t, by, false), weights.division(t, by, true))
         } else if op == '*' { spend(mut c, weights.product(t, false), weights.product(t, true)) }
         else if op == typing.shiftLeft() || op == typing.shiftRight() { spend(mut c, weights.shift(t), weights.shift(t)) }
@@ -356,6 +356,7 @@ fn expression(
     else if words[nodes[at+2]] == "sqrt" { spend(mut c, weights.root(), weights.root()) }
     else {
         from = kinds[nodes[at+3]] & 255
+        if from == 1 && indices.top(words, nodes, kinds, links, b, c, nodes[at+3], 6) >> 53 == 0 { from = 24 }
         spend(mut c, weights.conversion(from, kinds[n] & 255, false), weights.conversion(from, kinds[n] & 255, true))
     }
     item = nodes[at+3]
@@ -488,6 +489,7 @@ fn statement(
         return total
     }
     if kind == tree.kindWhile() {
+        c[56] = c[56] + 1
         outerLoop = c[55]
         entries = c[54]
         c[55] = at
@@ -533,6 +535,10 @@ fn statement(
     turn = collected(mut c, 1)
     each = repeated(h, mut c, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, turn, inner))
     c[54] = entries
+    c[56] = c[56] + 1
+    c[57] = at
+    c[58] = turn.fixed + inner.fixed
+    c[59] = each.fixed
     return sum(h, header, each)
 }
 

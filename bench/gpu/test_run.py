@@ -144,7 +144,8 @@ class Workers(unittest.TestCase):
         return turn
 
     def options(self, **changes):
-        return types.SimpleNamespace(**{"cold": 0, "rounds": 6, "large_rounds": 6, "reps": None, **changes})
+        return types.SimpleNamespace(**{"cold": 0, "rounds": 6, "large_rounds": 6, "reps": None, "forced_process": True,
+                                        "cold_workload": None, "fewer": None, "spare": False, **changes})
 
     def measure(self, programs, size=8, plan=None, **changes):
         plan = {"sizes": [8], "reps": 3, **(plan or {})}
@@ -483,7 +484,7 @@ class Clocks(Workers):
                     self.fake("vela", "cpu", 10)]
         turn = self.turn(readings=Readings(range(100, 200)))
         turn.ready = mock.Mock(return_value=4.0)
-        with mock.patch.object(measure.Turn, "REST", 0.15), mock.patch.object(measure.Turn, "EVERY", every):
+        with mock.patch.object(measure.Turn, "REST", 0.15 + protocol.Ready.WARM), mock.patch.object(measure.Turn, "EVERY", every):
             runs = measure.rounds(programs, "fill", 8, 1, range(4), measure.Agreement(), turn)
         self.assertEqual([r["samples"][0]["mhz"] for r in runs if r["program"] != "vela"], list(range(100, 108)))
         self.assertFalse(any("mhz" in r["samples"][0] for r in runs if r["program"] == "vela"))
@@ -595,6 +596,27 @@ class EqualStarts(Workers):
         failed["domains"]["matrix"]["workloads"][0]["rows"] = [{"size": 8, "rejected": "crashed"}]
         self.assertRegex(report.render(report.combine([self.case(self.SLOW), failed])), "NOT USABLE: .*The repeat failed: crashed")
 
+    def test_a_program_that_waits_for_the_gpu_is_left_out_alone(self):
+        waits = {"metal": (3.0, 3.0, 2), "rust_1": (4, 4, 9)}
+        old = report.combine([self.case(waits), self.again(waits)])
+        self.assertFalse(report.usable(old["domains"]["matrix"]["workloads"][0]["rows"][0], "complete"), "format 6 keeps its rule")
+        first, second = ({**part, "format": 7} for part in (self.case(waits), self.again(waits)))
+        self.assertEqual([found[:4] for found in report.beyond(report.combine([first]))], [("matrix", "fill", 8, "complete")])
+        joined = report.combine([first, second])
+        row = joined["domains"]["matrix"]["workloads"][0]["rows"][0]
+        self.assertEqual((report.usable(row, "complete"), list(report.left_out(row, "complete"))), (True, ["metal"]))
+        text = report.render(joined)
+        self.assertRegex(text, "fill at 8, complete, only metal LEFT OUT: unequal clock of the CPU, 3.00 GHz in metal and 4.00 GHz "
+                               "in .*The first measurement: ")
+        self.assertRegex(text, r"## Complete process with one repetition, vela-gpu\n\n.*\n.*\n\| matrix/fill .* left out \|")
+        # Without this size a series of wins against Metal ends, and that against the others goes on.
+        self.assertEqual(set(report.fair(row, "complete")[0]), set(row["complete"][0]))
+        self.assertEqual({r["program"] for r in report.fair(row, "complete")}, {"vela-gpu", "vela", "rust-1"})
+        self.assertEqual(report.first_wins({"rows": [row]}, "complete", "metal"), {})
+        # A slow CPU program would flatter the GPU, so it still spoils the whole case.
+        slow = {**self.case(self.SLOW), "format": 7}
+        self.assertFalse(report.usable(report.combine([slow])["domains"]["matrix"]["workloads"][0]["rows"][0], "complete"))
+
     def test_only_an_unequal_case_is_repeated_and_only_once(self):
         for reports, reason in (([self.case(self.FAIR), self.again(self.FAIR)], "complete was repeated without a reason"),
                                 ([self.case(self.SLOW), self.again(self.FAIR, ("warm",))], "warm was repeated without a reason"),
@@ -662,6 +684,23 @@ class WorkBefore(Workers):
         self.assertEqual((code, kept["work_before_ms"], len(kept["tried"])), (1, None, 3))
         self.assertIn("3.00 and 4.00 GHz before the start", out)
         self.assertIn("no length is enough", out)
+
+    def test_the_shortest_rest_that_cools_the_gpu(self):
+        program = self.fake("vela-gpu", "device", 800, "vela-gpu")
+        for high, expected in (((338, 338, 338), 500), ((338, 338, 900), 600), ((338, 900, 900), None), ((None,) * 3, None)):
+            turn = self.turn(readings=Readings([]))
+            def launched(_, program, workload, size, reps, readings=None, timeout=0):
+                if size == 1000:
+                    return {}
+                rest = {0: 1500, 1: 600, 2: 500}[[1.5, 0.6, 0.5].index(round(self.slept + protocol.Ready.WARM, 3))]
+                return {"samples": [{"mhz": dict(zip((1500, 600, 500), high))[rest]}] * 2}
+            turn.ready = lambda: 4.0
+            with mock.patch.object(measure.Agreement, "run", launched), mock.patch.object(protocol.Ready, "WARM", 0.1), \
+                    mock.patch.object(measure, "time", types.SimpleNamespace(
+                        sleep=lambda seconds: setattr(self, "slept", seconds), time=time.time, monotonic=time.monotonic)):
+                found, rest = measure.cooled(program, "fill", 1000, 64, turn)
+            turn.close()
+            self.assertEqual((rest, [len(clocks) for clocks in found.values()]), (expected, [6, 6, 6]))
 
     def test_without_counters_nothing_is_chosen(self):
         with self.assertRaisesRegex(Rejected, "the clock of the CPU cannot be read"):
@@ -1203,6 +1242,49 @@ class Commands(Workers):
         self.assertRegex(again()[1], "2 cases were beyond a limit, 1 of them twice\nmatrix/fill at 8, warm, NOT USABLE: .*3.00 GHz")
         self.assertEqual(self.log.read_text(), kept)
 
+    def test_slow_cpu_programs_do_less(self):
+        # 20 repetitions of 100 ms: four are enough for 0.3 s, and the first one does not count.
+        self.assertEqual(measure.fewer(20, 0.1, 0.2, 9, "warm"), {"reps": 5, "rounds": 6})
+        self.assertEqual(measure.fewer(20, 0.02, 0.1, 9, "warm"), {"reps": 17})
+        self.assertEqual(measure.fewer(20, 0.01, 0.1, 9, "warm"), {})
+        self.assertEqual(measure.fewer(3, 2, 3, 9, "warm"), {"rounds": 6})
+        self.assertEqual(measure.fewer(20, 2, 3, 9, "complete"), {"rounds": 6})
+        self.assertEqual(measure.fewer(20, 2, 3, 6, "complete"), {})
+        programs = [self.fake("vela", "cpu", 1), self.fake("rust-1", "cpu", 1)]
+        row = self.measure(programs, plan={"fewer": {"8 warm": {"vela": {"reps": 2, "rounds": 6}}}}, rounds=8)
+        found = {(r["program"], len(r["samples"])) for r in row["warm"]}
+        self.assertEqual(found, {("vela", 2), ("rust-1", 3)})
+        self.assertEqual([sorted({r["round"] for r in row["warm"] if r["program"] == name}) for name in ("vela", "rust-1")],
+                         [list(range(6)), list(range(8))])
+        self.assertEqual((len(row["complete"]), row["fewer"]), (16, {"warm": {"vela": {"reps": 2, "rounds": 6}}}))
+
+    def test_what_a_short_run_leaves_out(self):
+        takes = lambda kind, forced: [name for name in ("vela", "vela-auto", "vela-gpu", "metal", "metal-batch", "rust-14")
+                                      if measure.takes_part(name, kind, self.options(forced_process=forced))]
+        self.assertEqual(takes("complete", False), ["vela", "vela-auto", "rust-14"])
+        self.assertEqual(len(takes("complete", True)), 6)
+        self.assertEqual(len(takes("warm", False)), 6)
+        with mock.patch.object(run, "listing", lambda _: {"a": {"sizes": [8]}, "b": {"sizes": [8]}}):
+            kinds = lambda name, only: [kind for kind, *_ in measure.pieces(
+                run.described(self.options(cold_workload=only), "matrix", name), 8, self.options(cold=5))]
+            self.assertEqual([kinds("a", None), kinds("a", ["b"]), kinds("b", ["b"])],
+                             [["cold", "complete", "warm"], ["complete", "warm"], ["cold", "complete", "warm"]])
+
+    def test_the_plan_decides_what_slow_programs_leave_out(self):
+        binaries, plan, parts = self.tmp / "bin", self.tmp / "plan.json", self.tmp / "parts"
+        with mock.patch.object(measure, "fewer", lambda reps, sample, process, count, kind: {"rounds": 6}):
+            self.run_main("--binaries", binaries, "--plan", plan, "--rounds", 7, "--cold", 0, "--spare", "--no-forced-process")
+        written = json.loads(plan.read_text())
+        self.assertEqual(written["fewer"]["matrix/fill"]["8 warm"], {"vela": {"rounds": 6}})
+        self.run_main("--binaries", binaries, "--parts", plan, "--json", parts)
+        rows = report.combine([json.loads(p.read_text()) for p in sorted(parts.glob("*.json"))])["domains"]["matrix"]["workloads"][0]["rows"]
+        count = lambda kind: sorted((r["program"], r["round"]) for r in rows[0][kind])
+        self.assertEqual(count("complete"), [("vela", n) for n in range(6)])
+        self.assertEqual(count("warm"), [("vela", n) for n in range(6)] + [("vela-gpu", n) for n in range(7)])
+        for wrong in (("--spare",), ("--rest", 300)):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.run_main(*wrong)
+
     def test_the_estimate_ignores_waiting(self):
         ran = lambda name, cpu, gpu: {"program": name, "process_ns": 80 * 10 ** 9, "process_cpu_ns": cpu * 10 ** 9,
                                       "samples": [{"wall_ns": 40 * 10 ** 9, "gpu_ns": gpu * 10 ** 9}]}
@@ -1212,8 +1294,8 @@ class Commands(Workers):
         row = {"complete": [ran("vela", 2, 0)]}
         # Ten processes of 2 s, and ten with two more repetitions of 1 s.
         self.assertEqual(run.estimate(row, {"sizes": [8], "reps": 3}, 8, options),
-                         [("complete", 10, 2), ("warm", 10, 2 + 2 * 1)])
-        self.assertEqual(run.estimate(row, {"sizes": [8], "large": [64], "reps": 3}, 64, options), [("complete", 6, 2)])
+                         ([("complete", 10, 2), ("warm", 10, 2 + 2 * 1)], {}))
+        self.assertEqual(run.estimate(row, {"sizes": [8], "large": [64], "reps": 3}, 64, options), ([("complete", 6, 2)], {}))
 
     def test_split(self):
         split = lambda costs: [(p["seconds"], [piece[1:] for piece in p["pieces"]]) for p in run.split(

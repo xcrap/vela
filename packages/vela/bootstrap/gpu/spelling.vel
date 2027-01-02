@@ -86,6 +86,14 @@ fn literal(words: stringVector, nodes: u64[], n: u64) -> u64 {
     return n
 }
 
+// The literal divisor of a node, or zero. The shader hides any other divisor
+// from Metal's compiler, also one whose name stands for a fixed number.
+fn divisor(words: stringVector, nodes: u64[], n: u64) -> u64 {
+    by = literal(words, nodes, nodes[5*n+3])
+    if isNumber(nodes, by) { return nodes[5*by+2] }
+    return 0
+}
+
 // The f32 bits of a decimal literal with any number of signs. The ordinary
 // compiler rounds the same f64 bits with the same instruction.
 fn decimalBits(nodes: u64[], n: u64) -> u64 {

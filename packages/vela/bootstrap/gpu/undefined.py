@@ -15,6 +15,11 @@ the type of every expression and looks for the guard itself:
   divided by -1 overflows.
 - No float becomes an integer directly, since it may be out of range.
 - A literal fits its type.
+- An address does not show how its index was calculated, because Metal's
+  compiler gets some of them wrong. The index ends in ^ zero, whether it has 32
+  or 64 bits. Only a literal, or a constant for one, may stand there by itself.
+- The zero is the last word of args, and a function that needs it gets this word
+  and no other. Otherwise Metal's compiler knows it, and it hides nothing.
 - A variable has a value from the start, and a function returns one on every way
   through it. Metal's compiler takes both for granted.
 
@@ -22,15 +27,17 @@ The quick version of a kernel does calculate with signed numbers of 32 bits,
 after tests at its start that keep them small. So the reader follows the limits
 from there through constants and conversions, and such an operation has to fit.
 Where a variable changes, or a function gets or returns a value, only the planner
-knows the limits. It also knows that a loop ends before such a divisor is zero.
+knows the limits. It also knows that a loop ends before such a divisor is zero,
+and which variable is small enough to be a shift count without a mask.
 The reader lists these operations as proofs, and sanitizer_test.py runs them.
 Anything else without a limit is refused.
 
-The bodies of the helpers, whose names start with vela_, are not read here.
-undefined_test.py runs them. A form that the reader does not know is an error,
+Of the helpers, whose names start with vela_, only the addresses are read here.
+undefined_test.py runs them, but a CPU finds every element. A form that the reader does not know is an error,
 because skipping it could hide an operation.
 """
 from collections import Counter
+import itertools
 import re
 from typing import NamedTuple, Optional
 
@@ -38,19 +45,28 @@ TOKEN = re.compile(r"\s+|//[^\n]*|(?P<number>0x[\da-f]+(?:p-?\d+f|[ul]*)|\d+\.\d
                    r"(?P<sign>\+\+|<<|>>|<=|>=|==|!=|&&|\|\||\|=|[-+*/%&|^~!<>=?:;,.(){}\[\]])")
 WIDTH = {"bool": 1, "uchar": 8, "int": 32, "uint": 32, "long": 64, "ulong": 64}
 SIGNED = {"int", "long"}
+ZERO = re.compile(r"const uint zero = uint\(args\[\d+\]\);")
 TYPES = {*WIDTH, "float", "uint2", "atomic_uint", "void", "T"}
-SPACES = {"const", "device", "thread", "constant", "static", "kernel"}
+SPACES = {"const", "device", "thread", "threadgroup", "constant", "static", "kernel"}
 LEVEL = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, ">": 7, "<=": 7, ">=": 7, "<<": 8, ">>": 8,
          "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
 # What the functions of Metal itself return. None stands for the type of the argument.
 # What a helper returns at most and at least. undefined_test.py checks it.
 LIMITS = {"vela_near": (-2**16, 2**16)}
+# These divide a signed number by a power of two.
+SHIFTS = {"vela_shift_divide": "/", "vela_shift_remainder": "%"}
+# These divide any numbers. They test the divisor only if they get a trap word.
+DIVISIONS = {"vela_divide": "/", "vela_remainder": "%"}
 # The tests at the start of a quick version. Behind them a word is at most b,
 # or x + a is, which leaves a signed number between -a and b - a. Others say
 # what a word is at least.
 START = re.compile(r"if \((args\[\d+\]|\w+)(?: \+ (?P<a>\d+)ul)? (?P<op>[<>]) (?P<b>\d+)ul\) return false;")
-# A branch that only runs if an unsigned constant is above a number.
-INSIDE = re.compile(r"if \((\w+) (?P<op>>|!=) (?P<n>\d+)ul?\) ")
+# A condition for an unsigned constant that is above a number.
+ABOVE = re.compile(r"(\w+) (?P<op>>|!=) (?P<n>\d+)ul?")
+# A name for a word of the call, and the index of a range, which has its start
+# in one word and its end in the next one. The bridge runs no thread behind it.
+WORD = re.compile(r"const ulong \w+ = (args\[\d+\]);")
+INDEX = re.compile(r"const uint \w+ = uint\(args\[(1|3)\]\) \+ at(\.[xy])?;")
 # The length of an array or the end of a loop, as the quick version names them.
 SIZE = re.compile(r"(len|end|from)_\w")
 BUILTIN = {"popcount": None, "min": None, "max": None, "abs": None, "fabs": "float", "precise::sqrt": "float"}
@@ -68,11 +84,19 @@ class Value(NamedTuple):
     range: Optional[tuple] = None
     changes: bool = False  # whether it comes from a variable, a parameter or a function
     fixed: bool = False    # whether it is the value of a constant
+    hidden: bool = False   # whether it ends in ^ zero, or is a constant for a literal
+    zero: bool = False     # whether it is the zero itself
 
 
 class Function(NamedTuple):
     result: str
     inputs: tuple
+    names: tuple
+
+
+def hides(name):
+    """Whether the second number for a helper is the index of an element."""
+    return name == "vela_load" or name.startswith(("vela_change_", "vela_table_")) and name != "vela_change_halves"
 
 
 def tokens(source):
@@ -128,6 +152,23 @@ def calculated(op, a, b):
     return min(ends), max(ends)
 
 
+def conditions(text):
+    """The parts of a condition that all hold where it holds."""
+    depth, start, parts, ends = 0, 0, [], []
+    for match in re.finditer(r"[()?]|&&|\|\|", text):
+        depth += {"(": 1, ")": -1}.get(match[0], 0)
+        if depth == 0 and match[0] == ")":
+            ends.append(match.end())
+        elif depth == 0 and match[0] == "&&":
+            parts.append(text[start:match.start()].strip())
+            start = match.end()
+        elif depth == 0:
+            return [text]
+    if parts:
+        return [part for inner in (*parts, text[start:].strip()) for part in conditions(inner)]
+    return conditions(text[1:-1]) if text.startswith("(") and ends == [len(text)] else [text]
+
+
 def common(a, b):
     """The type in which Metal calculates with both."""
     a, b = promoted(a), promoted(b)
@@ -144,6 +185,7 @@ class Reader:
         self.functions, self.problems, self.proofs, self.name = {}, [], [], ""
         self.constants = {}  # outside of functions
         self.known = {}      # limits of arguments from the start of a quick version
+        self.words = {}      # the argument that a constant stands for
         self.fixed = set()   # the constants that a function declares outside of its blocks
         self.seen = {}  # a Counter of the operations in each function
         self.names = [self.constants]
@@ -200,28 +242,44 @@ class Reader:
             self.expect(";")
             return
         self.seen.setdefault(self.name, Counter())
-        self.names, self.known, self.fixed = [self.constants, {}], {}, set()
+        self.names, self.known, self.words, self.fixed = [self.constants, {}], {}, {}, set()
         self.expect("(")
-        inputs = []
+        inputs, names = [], []
         while not self.take(")"):
             inputs.append(self.type())
-            self.names[1][self.next()] = Value(inputs[-1], changes=True)
+            names.append(self.next())
+            self.names[1][names[-1]] = Value(inputs[-1], changes=True, zero=names[-1] == "zero")
             if self.take("["):
                 # An attribute, as in [[buffer(0)]].
                 while not self.take("]"):
                     self.next()
                 self.expect("]")
             self.take(",")
-        self.functions.setdefault(self.name, []).append(Function(result, tuple(inputs)))
+        self.functions.setdefault(self.name, []).append(Function(result, tuple(inputs), tuple(names)))
         self.expect("{")
-        if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_", "vela_change_")):
-            depth = 1
-            while depth:
-                depth += {"{": 1, "}": -1}.get(self.next(), 0)
+        if self.name.startswith("vela_") and result != "void" or self.name.startswith(("vela_report", "vela_join_", "vela_change_", "vela_table_", "vela_hold_")):
+            self.helper({name for name, kind in zip(names, inputs) if "*" in kind}, names[1] if hides(self.name) else None)
         elif not self.block() and result != "void":
             self.at -= 1
             self.complain("may end without a result")
             self.at += 1
+
+    def helper(self, pointers, guarded):
+        """Read a helper up to its end, but only what becomes an address. That
+        is a literal or the index whose calculation every call hides. A table
+        has two words for each number of 64 bits, and those stay within it."""
+        depth, form = 1, rf"\d+[ul]*|(2\*)?{guarded}(\+1)?" if self.name.startswith("vela_table_") else rf"\d+[ul]*|{guarded}"
+        while depth:
+            before, name = self.tokens[self.at - 1][1], self.next()
+            depth += {"{": 1, "}": -1}.get(name, 0)
+            if before == "*" and self.text == "=":
+                pointers.add(name)
+            elif name in pointers and (before in ("+", "-", "*") or self.text not in (",", ")", ";")):
+                place = "".join(token[1] for token in itertools.takewhile(lambda token: token[1] not in ("]", ")", ","), self.tokens[self.at + 1:]))
+                if before in ("+", "-", "*") or self.text not in ("[", "+") or not re.fullmatch(form, place):
+                    self.complain("shows an address how its index was calculated")
+            elif name in pointers and hides(self.tokens[self.at - 3][1]) and self.tokens[self.at + 2][1] != ",":
+                self.complain("shows an address how its index was calculated")
 
     def type(self):
         while self.text in SPACES:
@@ -251,24 +309,31 @@ class Reader:
         self.names.pop()
         return over
 
-    def learned(self, line, truth):
-        """What a branch may take for granted about a constant in its condition."""
-        found = INSIDE.match(line)
-        value = found and next((names[found[1]] for names in reversed(self.names) if found[1] in names), None)
-        if not self.quick or not value or not value.fixed or value.type not in ("uint", "ulong"):
-            return {}
-        low, high = value.range or (-1, 0)
-        if low < 0:
-            low, high = whole(value.type)
-        n = int(found["n"])
-        if found["op"] == "!=" and n != 0:
-            return {}
-        low, high = (max(low, n + 1), high) if truth else (low, min(high, n))
-        # A branch that never runs says nothing.
-        return {found[1]: value._replace(range=(low, high))} if low <= high else {}
+    def learned(self, condition, truth):
+        """What may be taken for granted about constants after a condition."""
+        parts, known = conditions(condition), {}
+        for found in map(ABOVE.fullmatch, parts if truth or len(parts) == 1 else []):
+            value = found and next((names[found[1]] for names in (known, *reversed(self.names)) if found[1] in names), None)
+            if not self.quick or not value or not value.fixed or value.type not in ("uint", "ulong"):
+                continue
+            low, high = value.range or (-1, 0)
+            if low < 0:
+                low, high = whole(value.type)
+            n = int(found["n"])
+            if found["op"] == "!=" and n != 0:
+                continue
+            low, high = (max(low, n + 1), high) if truth else (low, min(high, n))
+            # A branch that never runs says nothing.
+            if low <= high:
+                known[found[1]] = value._replace(range=(low, high))
+        return known
 
-    def branch(self, line, truth):
-        self.names.append(self.learned(line, truth))
+    def since(self, start):
+        """The text from a token up to the current one."""
+        return self.source[self.tokens[start][2]:self.tokens[self.at][2]].strip()
+
+    def branch(self, condition, truth):
+        self.names.append(self.learned(condition, truth))
         over = self.statement()
         self.names.pop()
         return over
@@ -284,9 +349,11 @@ class Reader:
         line, outer = self.line(), len(self.names) == 3
         if self.take("if"):
             self.expect("(")
+            first = self.at
             self.value()
+            condition = self.since(first)
             self.expect(")")
-            over = self.branch(line, True)
+            over = self.branch(condition, True)
             start = START.fullmatch(line)
             if start and outer and self.quick:
                 word, below = start[1], int(start["a"] or 0)
@@ -301,7 +368,9 @@ class Reader:
                     self.known[word] = limits
                 elif word in self.fixed:
                     self.names[2][word] = self.names[2][word]._replace(range=limits)
-            return self.take("else") and self.branch(line, False) and over
+                    if word in self.words:
+                        self.known[self.words[word]] = limits
+            return self.take("else") and self.branch(condition, False) and over
         if self.take("while"):
             self.expect("(")
             self.value()
@@ -339,9 +408,18 @@ class Reader:
                 self.expect("=")
                 value = self.value()
                 self.becomes(kind, value)
-                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True) if fixed else Value(kind, changes=True)
+                index = INDEX.fullmatch(self.line())
+                if index and self.quick and index[2] in (None, ".y" if index[1] == "1" else ".x"):
+                    end = self.known.get(f"args[{int(index[1]) + 1}]")
+                    if end and 0 <= end[0] and 0 < end[1] <= 1 << 32:
+                        value = value._replace(range=(0, end[1] - 1))
+                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, hidden=value.hidden or value.literal is not None, zero=name == "zero") if fixed else Value(kind, changes=True)
+                if name == "zero" and not ZERO.fullmatch(self.line()):
+                    self.complain("lets Metal know the zero")
                 if fixed and len(self.names) == 3:
                     self.fixed.add(name)
+                    if word := WORD.fullmatch(self.line()):
+                        self.words[name] = word[1]
                 if not self.take(","):
                     break
         else:
@@ -365,10 +443,15 @@ class Reader:
 
     def value(self, level=0):
         """An expression whose operators bind at least as tightly as level."""
+        first = self.at
         left = self.unary()
         while LEVEL.get(self.text, 0) > level:
+            # The right side of && only runs if the left one holds.
+            self.names.append(self.learned(self.since(first), True) if self.text == "&&" else {})
             op = self.next()
-            left = self.binary(op, left, self.value(LEVEL[op]))
+            right = self.value(LEVEL[op])
+            self.names.pop()
+            left = self.binary(op, left, right)
         if level == 0 and self.take("?"):
             a = self.value()
             self.expect(":")
@@ -388,6 +471,8 @@ class Reader:
             return Value(a.type)
         if op in ("<<", ">>"):
             return self.shift(op, a, b)
+        if op == "^" and [token[1] for token in self.tokens[self.at - 2:self.at]] == ["^", "zero"]:
+            return Value(common(a.type, b.type), changes=a.changes, hidden=True)
         kind, changes = common(a.type, b.type), a.changes or b.changes
         if LEVEL[op] in (6, 7):
             return Value("bool")
@@ -417,8 +502,12 @@ class Reader:
             raise Unknown(f"{self.name}: shifts {a.type} by {b.type}: {self.line()}")
         if kind in SIGNED and op == "<<":
             self.complain("shifts a signed number left")
-        if b.range is None or b.range[0] < 0 or b.range[1] >= WIDTH[kind]:
-            self.complain(f"shifts {WIDTH[kind]} bits by a count that may be larger")
+        what = f"shifts {WIDTH[kind]} bits by a count that may be larger"
+        # A guard is a mask of 31 or 63. A larger one is part of the program.
+        if self.quick and b.changes and (b.range is None or b.range[1] > 127):
+            self.proofs.append(f"{self.name}: {what}: {self.line()}")
+        elif b.range is None or b.range[0] < 0 or b.range[1] >= WIDTH[kind]:
+            self.complain(what)
         self.note(f"{kind} {op} " + ("literal" if b.literal is not None else "count"))
         result = Value(kind, changes=a.changes or b.changes)
         if op == "<<" or b.literal is None:
@@ -426,12 +515,16 @@ class Reader:
         low, high = actual(a, kind)
         return result._replace(range=(low >> b.literal, high >> b.literal))
 
-    def divide(self, op, kind, a, b):
+    def divide(self, op, kind, a, b, helped=False):
+        """A division, or a helper for one that handles -1 but not zero."""
         y = converted(b, kind)
-        self.note(f"{kind} {op} " + ("literal" if b.literal is not None else "number"))
+        if not helped:
+            self.note(f"{kind} {op} " + ("literal" if b.literal is not None else "number"))
         result = Value(kind, changes=a.changes or b.changes)
+        if helped and y is not None and y[1] < 0:
+            return result
         if y is None or y[0] < 1:
-            what = "divides by what may be zero" + (" or -1" if kind in SIGNED else "")
+            what = "divides by what may be zero" + (" or -1" if kind in SIGNED and not helped else "")
             if self.quick and y is None and b.changes:
                 self.proofs.append(f"{self.name}: {what}: {self.line()}")
             else:
@@ -528,6 +621,7 @@ class Reader:
                 self.expect("]")
                 if "*" not in a.type or place.type not in WIDTH:
                     raise Unknown(f"{self.name}: no element: {self.line()}")
+                self.address(place)
                 a = Value(a.type[:-1], range=(0, 255) if a.type == "uchar*" else None)
             elif self.take("."):
                 if a.type != "uint2" or self.next() not in "xy":
@@ -535,6 +629,10 @@ class Reader:
                 a = Value("uint")
             else:
                 return a
+
+    def address(self, place):
+        if not place.hidden and place.literal is None:
+            self.complain("shows an address how its index was calculated")
 
     def reinterpreted(self, kind, inputs):
         if len(inputs) != 1 or {kind, inputs[0].type} - {"uint", "float", "int"}:
@@ -555,10 +653,13 @@ class Reader:
                 self.complain("cuts a size off")
             # The literal inside ulong(5u), if the type holds it as well.
             word = inputs[0].literal
+            if name == "long" and inputs[0].type == "ulong" and word is not None and word >> 63:
+                # The lowest numbers are written like this.
+                return Value(name, range=(word - (1 << 64), word - (1 << 64)))
             return Value(name, word if word is not None and name in WIDTH and 0 <= word < 1 << (WIDTH[name] - 1) else None,
                          converted(inputs[0], name), inputs[0].changes)
         if name in BUILTIN:
-            return Value(BUILTIN[name] or promoted(inputs[0].type))
+            return Value(BUILTIN[name] or promoted(inputs[0].type), range=(0, 64) if name == "popcount" else None)
         kinds = tuple(value.type for value in inputs)
         for function in self.functions.get(name, []):
             filled = function.inputs
@@ -574,8 +675,32 @@ class Reader:
                    for a, b, value in zip(filled, kinds, inputs)):
                 self.note(f"{name} {kinds[0]}" if kinds else name)
                 changes = not name.startswith("vela_") or any(x.changes for x in inputs)
+                if hides(name):
+                    self.address(inputs[1])
+                if any(wanted == "zero" and not value.zero for wanted, value in zip(function.names, inputs)):
+                    self.complain("gives a function another word than the zero")
+                if name in DIVISIONS and "trap" not in function.names:
+                    return self.divide(DIVISIONS[name], kinds[0], *inputs[:2], helped=True)
+                if name in SHIFTS:
+                    if not 1 <= (inputs[1].literal or 0) <= 62:
+                        self.complain("shifts by a count that does not divide")
+                    elif inputs[0].type not in SIGNED:
+                        self.complain("divides a number without a sign as a signed one")
+                    else:
+                        by = 1 << inputs[1].literal
+                        return self.divide(SHIFTS[name], "long", inputs[0], Value("long", by, (by, by)))
                 return Value(kinds[0].rstrip("*") if function.result == "T" else function.result, range=LIMITS.get(name), changes=changes)
         raise Unknown(f"{self.name}: unknown call of {name} with {', '.join(kinds)}: {self.line()}")
+
+
+def held(source):
+    """Leave out what tables.vel puts around the body of a loop, which takes
+    nothing from the program but the lengths of its arrays. trap_order.py knows
+    its form. In the body, an update that waits counts as one that happens, and
+    its index is cut to 32 bits only after it was hidden."""
+    source = re.sub(r"^struct vela_held\d+ \{\n.*?^\};\n|^// \w+, with tables\nkernel void vela_k\d+_table\(.*?^\}\n", "", source, flags=re.M | re.S)
+    source = re.sub(r"thread vela_held\d+ &held, ", "", source)
+    return re.sub(r"vela_hold_(\w+)\((t_\w+), held\.last\d+, held\.change\d+, uint\((at\d+)\), ", r"vela_table_\1(\2, \3, ", source)
 
 
 def body(source):
@@ -587,7 +712,7 @@ def body(source):
 
 def read(source):
     """A Reader for a Metal source, which is empty if no loop was selected."""
-    reader = Reader(body(source))
+    reader = Reader(body(held(source)))
     if source and not reader.functions:
         raise Unknown("no function")
     return reader

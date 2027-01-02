@@ -10,8 +10,10 @@
 // dimensional kernel gets its own, so that one bad element hides no other.
 // With the argument "quick", a thread reports 99 instead of starting over with
 // the checked version of its kernel. With "checked", it runs only that one.
-// With "reasons", it does too and reports the whole trap word.
-// With "without" and a part of the source, that part is left out.
+// With "reasons", it does too and reports the whole trap word. With "unguarded",
+// it runs only that one and shows Metal how each index was calculated.
+// With "without" and a part of the source, that part is left out. A third
+// argument takes its place.
 // With "failed", an earlier kernel of a batch has set the fault word.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -40,9 +42,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         options:NSRegularExpressionSearch range:NSMakeRange(0, source.length)];
     if (argc > 2 && !strcmp(argv[1], "without")) {
         NSUInteger size = source.length;
-        source = [source stringByReplacingOccurrencesOfString:@(argv[2]) withString:@""];
-        need(source.length < size, "the source has no such part");
+        source = [source stringByReplacingOccurrencesOfString:@(argv[2]) withString:argc > 3 ? @(argv[3]) : @""];
+        need(argc > 3 || source.length < size, "the source has no such part");
     }
+    if (argc > 1 && !strcmp(argv[1], "unguarded")) source = [source stringByReplacingOccurrencesOfString:@" \\^ zero(?=[\\],;])|if \\(quick_k.*\\) return;"
+        withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, source.length)];
     if (argc > 1 && !strcmp(argv[1], "reasons"))
         source = [source stringByReplacingOccurrencesOfString:@"ctz(trap) + 1" withString:@"trap"];
     if (argc > 1 && (!strcmp(argv[1], "checked") || !strcmp(argv[1], "reasons"))) source = [source stringByReplacingOccurrencesOfString:@"    if (quick_k" withString:@"    if (!at_end && quick_k"];

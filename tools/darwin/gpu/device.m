@@ -1,4 +1,4 @@
-// The Metal device, queue, library and one pipeline per kernel. They are
+// The Metal device, queue, libraries and one pipeline per kernel. They are
 // created once, on other threads, and then kept for the process.
 #import "bridge.h"
 #include <pthread.h>
@@ -22,6 +22,7 @@ static id<MTLCommandQueue> queue;
 static char device_name[64] = "none";
 static uint64_t setup_began, setup_ns; // setup_ns is 0 until the last kernel is compiled
 static bool finished;
+static id<MTLLibrary> libraries[VELA_GPU_LIBRARIES]; // only during setup
 
 static struct vela_gpu_refusal refuse(enum vela_gpu_reason reason, NSError *error, const char *detail) {
     if (error) detail = strdup(error.localizedDescription.UTF8String ?: "unknown");
@@ -30,11 +31,22 @@ static struct vela_gpu_refusal refuse(enum vela_gpu_reason reason, NSError *erro
 
 // Safe mode still allows a * b + c to fuse, which rounds once where Vela
 // rounds twice. Keep the line numbers of the generated source in errors.
-static NSString *source(void) {
-    NSString *body = [[NSString alloc] initWithBytes:vela_gpu_source
-        length:vela_gpu_source_size encoding:NSUTF8StringEncoding];
-    if (vela_gpu_fails("library")) body = @"not Metal";
-    return body ? [@"#pragma METAL fp contract(off)\n#line 1\n" stringByAppendingString:body] : nil;
+static NSString *source(uint64_t library) {
+    NSMutableData *text = [NSMutableData new];
+    void (^add)(const char *) = ^(const char *line) { [text appendBytes:line length:strlen(line)]; };
+    add("#pragma METAL fp contract(off)\n");
+    const char *at = vela_gpu_source;
+    uint64_t line = 1;
+    bool inside = false;
+    for (uint64_t i = 0; i < vela_gpu_piece_count; i++) {
+        const struct vela_gpu_piece *piece = &vela_gpu_pieces[i];
+        bool needed = piece->libraries >> library & 1;
+        if (needed && !inside) add([NSString stringWithFormat:@"#line %llu\n", line].UTF8String);
+        if (needed) [text appendBytes:at length:piece->size];
+        inside = needed;
+        for (const char *end = at + piece->size; at < end; at++) line += *at == '\n';
+    }
+    return [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding];
 }
 
 // Exact results were only established for Apple silicon, whose Macs have one
@@ -63,9 +75,12 @@ static id<MTLDevice> find_device(struct vela_gpu_refusal *refusal) {
     return nil;
 }
 
-static struct vela_gpu_refusal open_library(id<MTLLibrary> __strong *library) {
+// Metal reads the text of one library on a single core, which takes most of a
+// first start with many kernels. Several libraries at once take less time. If
+// one of them fails, no kernel runs, as if they were one.
+static struct vela_gpu_refusal open_libraries(void) {
     if (@available(macOS 15.0, *)) {
-        struct vela_gpu_refusal refusal;
+        struct vela_gpu_refusal refusal = { .reason = VELA_GPU_ACCEPTED };
         id<MTLDevice> device = find_device(&refusal);
         if (!device) return refusal;
         id<MTLCommandQueue> created = [device newCommandQueue];
@@ -79,11 +94,24 @@ static struct vela_gpu_refusal open_library(id<MTLLibrary> __strong *library) {
         MTLCompileOptions *options = [MTLCompileOptions new];
         options.mathMode = MTLMathModeSafe;
         options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
-        NSString *text = source();
-        if (!text) return refuse(VELA_GPU_LIBRARY, nil, "the source is not UTF-8");
-        NSError *error = nil;
-        *library = [device newLibraryWithSource:text options:options error:&error];
-        if (!*library) return refuse(VELA_GPU_LIBRARY, error, NULL);
+        uint64_t used = 0, count = 0;
+        for (uint64_t i = 0; i < vela_gpu_piece_count; i++) used |= vela_gpu_pieces[i].libraries;
+        while (count < VELA_GPU_LIBRARIES && used >> count) count++;
+        NSString *instead = vela_gpu_fails("library") ? @"not Metal" : nil;
+        struct vela_gpu_refusal *refusals = calloc(MAX(count, 1), sizeof *refusals);
+        if (!refusals) vela_gpu_stop("out of memory");
+        dispatch_apply(count, DISPATCH_APPLY_AUTO, ^(size_t i) {
+            @autoreleasepool {
+                NSString *text = instead ?: source(i);
+                NSError *error = nil;
+                if (text) libraries[i] = [device newLibraryWithSource:text options:options error:&error];
+                if (!text) refusals[i] = refuse(VELA_GPU_LIBRARY, nil, "the source is not UTF-8");
+                else if (!libraries[i]) refusals[i] = refuse(VELA_GPU_LIBRARY, error, NULL);
+            }
+        });
+        for (uint64_t i = 0; i < count && !refusal.reason; i++) refusal = refusals[i];
+        free(refusals);
+        if (refusal.reason) return refusal;
         vela_gpu_memory_open(device);
         return refuse(VELA_GPU_ACCEPTED, nil, NULL);
     }
@@ -102,18 +130,20 @@ static void settle(uint64_t index, struct entry entry) {
 //
 // Metal remembers each of them as broken and would repeat the error. Another
 // limit for the threads of a group makes it a different pipeline.
-static bool compile(id<MTLLibrary> library, uint64_t index, bool again) {
+static bool compile(uint64_t index, bool again) {
     struct entry entry = { .settled = true };
-    id<MTLFunction> function = [library newFunctionWithName:@(vela_gpu_kernels[index].name)];
+    id<MTLFunction> function = nil;
+    for (uint64_t i = 0; i < VELA_GPU_LIBRARIES && !function; i++)
+        function = [libraries[i] newFunctionWithName:@(vela_gpu_kernels[index].name)];
     NSError *error = nil;
     if (function) {
         MTLComputePipelineDescriptor *wanted = [MTLComputePipelineDescriptor new];
         wanted.computeFunction = function;
         if (again) wanted.maxTotalThreadsPerThreadgroup = 256;
-        entry.pipeline = [library.device newComputePipelineStateWithDescriptor:wanted
-                                                                       options:MTLPipelineOptionNone
-                                                                    reflection:nil
-                                                                         error:&error];
+        entry.pipeline = [function.device newComputePipelineStateWithDescriptor:wanted
+                                                                        options:MTLPipelineOptionNone
+                                                                     reflection:nil
+                                                                          error:&error];
     }
     if (!entry.pipeline)
         entry.refusal = refuse(VELA_GPU_PIPELINE, error, function ? "no pipeline" : "the function is missing");
@@ -128,9 +158,8 @@ static bool compile(id<MTLLibrary> library, uint64_t index, bool again) {
 // little longer than one, and a program tends to need the others soon. After
 // a crash, those that were lost get another chance one by one.
 static void prepare(void) {
-    id<MTLLibrary> library = nil;
     if (vela_gpu_fails("slow")) usleep(200000);
-    struct vela_gpu_refusal broken = open_library(&library);
+    struct vela_gpu_refusal broken = open_libraries();
     bool *lost = calloc(vela_gpu_kernel_count, sizeof *lost);
     if (!lost) vela_gpu_stop("out of memory");
     dispatch_apply(vela_gpu_kernel_count, DISPATCH_APPLY_AUTO, ^(size_t index) {
@@ -138,12 +167,13 @@ static void prepare(void) {
         if (vela_gpu_kernels[index].flags & (VELA_GPU_BEGIN | VELA_GPU_END)) return;
         @autoreleasepool {
             if (broken.reason) settle(index, (struct entry){ .settled = true, .refusal = broken });
-            else lost[index] = !compile(library, index, false);
+            else lost[index] = !compile(index, false);
         }
     });
     for (uint64_t index = 0; index < vela_gpu_kernel_count; index++)
-        if (lost[index]) compile(library, index, true);
+        if (lost[index]) compile(index, true);
     free(lost);
+    for (uint64_t i = 0; i < VELA_GPU_LIBRARIES; i++) libraries[i] = nil;
     for (uint64_t index = 0; index < vela_gpu_kernel_count; index++)
         if (vela_gpu_kernels[index].flags & (VELA_GPU_BEGIN | VELA_GPU_END))
             settle(index, (struct entry){ .settled = true, .refusal = broken });

@@ -21,6 +21,9 @@ GET = 'fn get() {\n    r = http.get("http://localhost:1/")\n    print(r.ok)\n}\n
 NET = (ROOT / "examples/net/workers.vel").read_text()
 
 
+RECORD = 72  # bytes of a record in vela_gpu.h
+
+
 class Image:
     """The symbols and mapped bytes of a 64-bit Mach-O executable."""
 
@@ -58,7 +61,7 @@ class Image:
         count, = struct.unpack_from("<Q", self.data, self.offset(self.symbols["_vela_gpu_kernel_count"]))
         table, found = self.offset(self.symbols["_vela_gpu_kernels"]), []
         for i in range(count):
-            name, place = struct.unpack_from("<2Q", self.data, table + 64 * i)
+            name, place = struct.unpack_from("<2Q", self.data, table + RECORD * i)
             found.append((self.text(self.offset(name)), self.text(self.offset(place))))
         return found, self.text(self.offset(self.symbols["_vela_gpu_source"]))
 

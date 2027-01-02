@@ -131,6 +131,24 @@
     ldrb w\byte, [x0, x\pos]
 .endm
 
+// A number begins at x10, which was just loaded from the offsets. They are
+// known only after their block is classified, and the conversion would wait
+// for that: in a text of a few bytes it is about a fifth of the time. If the
+// number is the given bytes behind the start of the copy, 4096 bytes above
+// x29, go on from there, since a branch does not wait. Any guess is safe: only
+// the same offset in all 64 bits replaces x10. Change x14.
+.macro stream_number_near skip
+    sub x14, x29, x0
+    add x14, x14, #1, lsl #12
+    .if \skip
+    add x14, x14, #\skip
+    .endif
+    cmp x10, x14
+    b.ne 9f
+    mov x10, x14
+9:  ldrb w11, [x0, x10]
+.endm
+
 // Continue only with more than eight offsets left. No path takes more
 // before its next check.
 .macro stream_ready name
@@ -767,6 +785,7 @@
     b.hi .Njson_stream_nested
     cmp x4, x7
     b.hi .Njson_stream_leave
+    stream_number_near 0
     stream_number start
 // Only space may follow a scalar document. The byte directly behind a value
 // has no offset, so look at it here. .Njson_stream_end finds any other. An 'e'
@@ -851,6 +870,7 @@
     sub w12, w11, #45
     cmp w12, #12
     b.ls .Njson_stream_item_number
+.Njson_stream_item_other:
     cmp w11, #34
     b.ne .Njson_stream_nested
     cmp x3, x6
@@ -1062,9 +1082,18 @@
     mov w13, #1
     str x10, [x29, #120]
     cmp w11, #93
-    b.ne .Njson_stream_item_value
+    b.ne .Njson_stream_first_item
     add x10, x10, #1
     b .Njson_stream_close
+.Njson_stream_first_item:
+    sub w12, w11, #45
+    cmp w12, #12
+    b.hi .Njson_stream_item_other
+    cmp x23, #1
+    b.ne .Njson_stream_item_number
+    // The document is an array, and may be short enough for the copy.
+    stream_number_near 1
+    b .Njson_stream_item_number
 
 .Njson_stream_open_object:
     cmp x23, #128

@@ -1,0 +1,228 @@
+// Try the exponent rules of ranges.vel on f32 numbers that fulfil each claim
+// as tightly as possible: the smallest magnitude, the lowest allowed bit and
+// the longest digits. The CPU keeps subnormal numbers, so its result shows
+// what the device would flush. Prints the rules that are wrong. range_test.py
+// runs it on the CPU.
+import gpu/ranges
+
+struct Count {
+    tried: u64
+    wrong: u64
+}
+
+fn magnitude(w: u64) -> u64 { return w & 0x7fffffff }
+fn infinite(w: u64) -> bool { return magnitude(w) >= 0x7f800000 }
+fn subnormal(w: u64) -> bool { return magnitude(w) != 0 && magnitude(w) < 0x00800000 }
+
+// The exponent of the highest and of the lowest digit, with 4096 added. Counts
+// bit by bit, unlike literalFine.
+fn highest(w: u64) -> u64 { return 4096 + (w >> 23 & 255) - 127 }
+
+fn lowest(w: u64) -> u64 {
+    for i in 0..23 {
+        if w >> i & 1 == 1 { return highest(w) - 23 + i }
+    }
+    return highest(w)
+}
+
+// Zero, infinity and NaN fulfil every claim.
+fn holds(w: u64, claim: ranges.Fine) -> bool {
+    if magnitude(w) == 0 || infinite(w) { return true }
+    return !subnormal(w) && highest(w) >= claim.least && lowest(w) >= claim.grid
+}
+
+// Numbers that fulfil a claim, with both signs.
+fn samples(claim: ranges.Fine, mut out: u64[]) -> u64 {
+    out[0] = 0
+    out[1] = 0x80000000
+    out[2] = 0x7f800000
+    out[3] = 0xff800000
+    out[4] = 0x7fc00000
+    count = 5
+    steps = array(9)
+    steps[1] = 1
+    steps[2] = 2
+    steps[3] = 22
+    steps[4] = 23
+    steps[5] = 24
+    steps[6] = 50
+    steps[7] = 51
+    steps[8] = 126
+    digits = array(6)
+    digits[1] = 0x7fffff
+    digits[2] = 0x2aaaaa
+    digits[3] = 0x555555
+    digits[4] = 0x400000
+    digits[5] = 1
+    for step in steps {
+        power = claim.least + step
+        if power > 4096 + 127 { continue }
+        cut = 0
+        if claim.grid + 23 > power { cut = claim.grid + 23 - power }
+        if cut > 23 { continue }
+        for given in digits {
+            kept = given >> cut << cut
+            // The lowest digit that the claim allows.
+            if given == 1 && cut < 23 { kept = 1 << cut }
+            w = (power - 4096 + 127) << 23 | kept
+            out[count] = w
+            out[count+1] = w | 0x80000000
+            count = count + 2
+        }
+    }
+    return count
+}
+
+fn describe(claim: ranges.Fine) -> string { return text(i64(claim.least) - i64(4096)) + " and " + text(i64(claim.grid) - i64(4096)) }
+
+fn report(name: string, wrong: u64, a: u64, c: u64, z: u64, x: ranges.Fine, y: ranges.Fine, r: ranges.Fine) {
+    if wrong != 0 { return }
+    print("wrong: " + name + " of the bits " + text(a) + " and " + text(c) + " gives " + text(z) + ", claims " + describe(x) + ", " + describe(y) + " give " + describe(r))
+}
+
+fn claims() -> u64[] {
+    found = array(200)
+    powers = array(20)
+    for i in 0..3 { powers[i] = 4096 - 126 + i }
+    powers[3] = 4096 - 103
+    powers[4] = 4096 - 102
+    powers[5] = 4096 - 75
+    powers[6] = 4096 - 74
+    for i in 0..3 { powers[7+i] = 4096 - 64 + i }
+    powers[10] = 4096 - 51
+    powers[11] = 4096 - 50
+    powers[12] = 4096 - 24
+    powers[13] = 4096 - 23
+    powers[14] = 4096 - 1
+    powers[15] = 4096
+    powers[16] = 4096 + 1
+    powers[17] = 4096 + 24
+    powers[18] = 4096 + 100
+    powers[19] = 4096 + 127
+    n = 0
+    for power in powers {
+        for below in 0..24 {
+            if below > 1 && below != 12 && below < 22 { continue }
+            found[n] = ranges.packed(ranges.Fine(power, power - below))
+            n = n + 1
+        }
+        // A join can give a lowest digit above the magnitude.
+        found[n] = ranges.packed(ranges.Fine(power, power + 3))
+        n = n + 1
+    }
+    found[n] = ranges.packed(ranges.tested())
+    found[n+1] = ranges.packed(ranges.steady())
+    found[n+2] = ranges.packed(ranges.Fine(8191, 8191))
+    all = array(n + 3)
+    for i in 0..all.len { all[i] = found[i] }
+    return move all
+}
+
+fn pairs(product: bool) -> Count {
+    name = "sum"
+    if product { name = "product" }
+    every = claims()
+    left = array(140)
+    right = array(140)
+    tried = 0
+    wrong = 0
+    for first in every {
+        x = ranges.unpacked(first)
+        m = samples(x, mut left)
+        if x.least == 8191 { m = 2 }
+        for second in every {
+            y = ranges.unpacked(second)
+            n = samples(y, mut right)
+            if y.least == 8191 { n = 2 }
+            r = ranges.plusFine(x, y)
+            // values.vel tests an operand where this does not hold.
+            used = x.grid >= ranges.normal() && y.grid >= ranges.normal()
+            if product {
+                r = ranges.timesFine(x, y)
+                used = r.least >= ranges.normal()
+            }
+            if !used { continue }
+            tried = tried + 1
+            for i in 0..m {
+                for j in 0..n {
+                    a = f32FromBits(u32(left[i]))
+                    c = f32FromBits(u32(right[j]))
+                    z = u64(f32Bits(a + c))
+                    gone = left[i] == right[j] ^ 0x80000000
+                    if product {
+                        z = u64(f32Bits(a * c))
+                        gone = false
+                    }
+                    if magnitude(left[i]) == 0 || magnitude(right[j]) == 0 { gone = true }
+                    // A zero must be exact, or the device cannot tell it from a flushed number.
+                    if holds(z, r) && (magnitude(z) != 0 || gone) { continue }
+                    report(name, wrong, left[i], right[j], z, x, y, r)
+                    wrong = wrong + 1
+                }
+            }
+        }
+    }
+    return Count(tried, wrong)
+}
+
+fn roots() -> Count {
+    left = array(140)
+    tried = 0
+    wrong = 0
+    every = claims()
+    for first in every {
+        x = ranges.unpacked(first)
+        r = ranges.rootFine(x)
+        m = samples(x, mut left)
+        if x.least == 8191 { m = 2 }
+        tried = tried + 1
+        for i in 0..m {
+            z = u64(f32Bits(f32(sqrt(f64(f32FromBits(u32(left[i])))))))
+            if holds(z, r) && (magnitude(z) != 0 || magnitude(left[i]) == 0) { continue }
+            report("root", wrong, left[i], left[i], z, x, x, r)
+            wrong = wrong + 1
+        }
+    }
+    return Count(tried, wrong)
+}
+
+// A join holds what both sides allow, and a literal what its own digits say.
+fn others() -> Count {
+    left = array(140)
+    tried = 0
+    wrong = 0
+    every = claims()
+    for first in every {
+        x = ranges.unpacked(first)
+        m = samples(x, mut left)
+        if x.least == 8191 { m = 2 }
+        tried = tried + 1
+        for second in every {
+            y = ranges.unpacked(second)
+            r = ranges.weaker(x, y)
+            back = ranges.weaker(y, x)
+            for i in 0..m {
+                if holds(left[i], r) && holds(left[i], back) { continue }
+                report("join", wrong, left[i], left[i], left[i], x, y, r)
+                wrong = wrong + 1
+            }
+        }
+        for i in 0..m {
+            if infinite(left[i]) || magnitude(left[i]) == 0 { continue }
+            r = ranges.literalFine(left[i])
+            if r.least == highest(left[i]) && r.grid == lowest(left[i]) { continue }
+            report("literal", wrong, left[i], left[i], left[i], x, x, r)
+            wrong = wrong + 1
+        }
+    }
+    return Count(tried, wrong)
+}
+
+fn show(name: string, found: Count) { print("exponents of " + name + " " + text(found.tried) + " claims, " + text(found.wrong) + " wrong") }
+
+fn main() {
+    show("product", pairs(true))
+    show("sum", pairs(false))
+    show("root", roots())
+    show("join", others())
+}

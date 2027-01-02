@@ -43,11 +43,11 @@ fn main() {
 
 ## Hash strings in batches
 
-`json.hashSpans(doc, mut spans, used, seed, factor, mut out)` hashes many strings of one document. Each string takes two words in `spans`: the source offset after its opening quote, then twice the length of its raw text, plus one if it contains escapes. `used` counts words. Every string starts from `seed` and applies `h = (h ^ byte) * factor` to its decoded bytes. The call adds the wrapping sum of all hashes to `out[0]` and the decoded size to `out[1]`. It returns no hash of a single string. Validate the document first, since the call trusts escapes. A span outside the document fails before `out` changes.
+`json.hashSpans(doc, mut spans, used, seed, factor, mut out)` hashes many strings of one document. Each string takes two words in `spans`: the source offset after its opening quote, then twice the length of its raw text, plus one if it contains escapes. `used` counts words. Every string starts from `seed` and applies `h = (h ^ byte) * factor` to its decoded bytes. The call adds the wrapping sum of all hashes to `out[0]` and the decoded size to `out[1]`. It returns no hash of a single string. Every span has to be a whole string of a document that `json.stream` accepted: with other escapes the sum is unspecified or the program stops, but the call never reads outside of the text. A span outside the document fails before `out` changes.
 
 A hash of this kind takes several cycles per byte when strings are folded one after another. Collect up to 1,024 spans before each call, so that the [Apple Silicon kernel](src/arm64/hash.s) can work on up to 64 strings at once. It needs an odd factor and at least eight spans. Other calls and other targets fold each string in turn.
 
-After changing it, run `python3.12 packages/vela-json/tests/hash_kernels.py`. Run `key_kernels.py` in the same folder after changing how keys are compared.
+After changing it, run `python3.12 packages/vela-json/tests/hash_kernels.py` and `span_check.py` in the same folder. Run `key_kernels.py` after changing how keys are compared.
 
 ## Single lookups
 
@@ -55,11 +55,11 @@ After changing it, run `python3.12 packages/vela-json/tests/hash_kernels.py`. Ru
 
 Run `python3 packages/vela-json/tests/json_api.py` from the workspace root. After changing how strings are scanned or decoded, also run `python3 packages/vela-json/tests/string_kernels.py`. It compares the [Apple Silicon kernels](src/arm64/string.s) with scalar references next to protected pages, and the compiled functions with Python on every `\uXXXX` escape.
 
-After changing integers or repeated rows, run `arm64_numbers.py`, `arm64_rows.py`, `arm64_records.py` and `numeric_rows_test.py` in the same folder. The first three check the kernels for [integers](src/arm64/number.s), [records of one layout](src/arm64/row.s) and [records of any layout](src/arm64/record.s) against C models next to protected pages. The last compares whole projections with Python, with the kernels and without them.
+After changing integers or repeated rows, run `arm64_numbers.py`, `arm64_rows.py`, `arm64_records.py` and `numeric_rows_test.py` in the same folder. The first three check the kernels for [integers](src/arm64/number.s), [records of one layout](src/arm64/row.s) and [records of any layout](src/arm64/record.s) against C models next to protected pages. The last compares whole projections with Python, with the kernels and without them. `stream_rows_test.py` does the same for every call of `json.streamRows`, in batches of 1 to 70 and more rows.
 
 `json.scan`, `json.get`, `json.at`, `json.index` and the projections step over arrays and objects with one [validation kernel](src/arm64/value.s) on Apple Silicon. It walks a value directly when its brackets close within 64 bytes, and first builds an index of its tokens when they do not. Near the end of the text, flat values of up to 16 bytes stay in the Vela code. Run `python3.12 -B packages/vela-json/tests/value_test.py` after changing it. That test checks every rule of `stream_rules.py`, each depth and every truncated text, with unrelated bytes around the value.
 
-On Apple Silicon, `python3.12 -B packages/vela-json/tests/differential.py` compares every native kernel with its portable Vela body. Expect it to take one to three minutes, and more on a busy Mac. Add names such as `test_sweep` to run only those tests. It places text and buffers against inaccessible pages, passes offsets, sizes and state words outside their contract, and checks results against two readers written from RFC 8259 alone. It also plants known defects and fails if it misses one. For a new kernel, add one line to `TABLE`. Use `--long CALLS --seed N` for a longer random run and `--root CHECKOUT` to test another checkout.
+On Apple Silicon, `python3.12 -B packages/vela-json/tests/differential.py` compares every native kernel with its portable Vela body. Expect it to take one to three minutes, and more on a busy Mac. Add names such as `test_sweep` to run only those tests. It places text and buffers against inaccessible pages, passes offsets, sizes and state words outside their contract, and checks results against two readers written from RFC 8259 alone. It also plants known defects and fails if it misses one. `beside.c` places texts next to the stack of the stream kernels and 2^32 bytes away from it, and checks that they still take their shortcut to the first number of a short text. For a new kernel, add one line to `TABLE`. Use `--long CALLS --seed N` for a longer random run and `--root CHECKOUT` to test another checkout.
 
 After changing a function inside a kernel, run `python3 packages/vela-json/tests/live_registers.py FILE LABEL`. It lists the registers that are still needed after each call of that function, and which of them the function changes.
 
@@ -142,6 +142,42 @@ The [row scanner](src/layout.h) compares the opening brace or preceding separato
 The portable scanner compares each key prefix, including whitespace and separators, against an earlier record. It learns the layout from the first record and again after two consecutive records differ. If layouts keep changing, it tries less and less often. It packs prefixes of up to six bytes into one word with their width and column number. For longer prefixes it compares up to three eight-byte words per key. It discards any bytes that follow a short prefix before comparing it. A changed prefix or a value outside the fast path sends the entire current row back through the ordinary parser.
 
 The scanner validates the entire document, including ignored fields. For repeated layouts it scans consecutive digits and decodes counters up to 19 digits directly. Longer counters return to the ordinary parser for a full unsigned 64-bit range check when the row ends. If a key repeats, the last value wins. An earlier value may have the wrong type but must still be valid JSON. Failed counter conversion clears the projected output and returns zero. See the [token export reader](https://github.com/xcrap/vela-tokens/blob/main/main.vel) for an example.
+
+## Read an array of records in batches
+
+`json.numericRows` needs room for every row. `json.streamRows` reads the same kind of records into a buffer of any size, from one row up. This program prints the ID of every record with status 500:
+
+```vela
+import json
+
+fn main() {
+    doc = readFile(arg(1))?
+    fields = dict()
+    fields["id"] = 0
+    fields["status"] = 0
+    rows = array(2 * 4096)
+    state = array(4)
+    found = vector()
+    result = 2
+    while result == 2 {
+        result = json.streamRows(doc, mut state, 2, mut fields, mut rows)
+        for i in 0..state[1] {
+            if rows[2 * i + 1] == 500 { push(mut found, rows[2 * i]) }
+        }
+    }
+    if result == 0 { fail("invalid record near byte " + text(state[0])) }
+    for i in 0..found.len { print(text(found[i])) }
+}
+```
+
+- **Result:** 2 means that the buffer is full and another record follows, 1 that the array is complete and valid, and 0 that the document or an argument is wrong. After each call `state[1]` is the number of rows in the buffer, also with a 1. It is 0 after a 0.
+- **Rows are provisional until the result is 1.** The array can still turn out to be invalid at its last byte. Collect what you need, as above, and print or store it only after the 1. Beyond the document itself, memory then grows with the matches and not with the number of records.
+- **Records:** fields, `count`, repeated keys and the limits of a number follow `json.numericRows`. A record that lacks one of the first `count` fields, or has no unsigned integer there, makes the document invalid. With a count of zero every column is an offset.
+- **Place of the array:** the array has to be the whole document if `state[0]` starts at 0. To read an array inside a document, set `state[0]` to its offset, for example from `json.index`. `state[0]` ends up right behind that array, and nothing after it is checked.
+- **Errors:** after a 0, `state[0]` is the start of the wrong record, or the wrong byte between two records. A finished state gives 0 on every further call.
+- **State:** start with four zero words and leave them alone between calls. Impossible words give 0. Pass the same document, fields and `count` to every call. With others the rows mean nothing, but no call reads or writes outside of its arguments.
+
+Each call learns the layout of the records again, so very small buffers are slow. On an M4 Pro, batches of 256 rows took the [homepage filter](../../bench/homepage/cli.vel) 2 to 6% more cycles than batches of 4,096, and batches of 1,024 up to 16,384 rows were within 3%.
 
 ## Traverse a source-backed document
 

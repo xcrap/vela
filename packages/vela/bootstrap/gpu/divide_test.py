@@ -3,6 +3,9 @@ numbers from it.
 
     python3 -B packages/vela/bootstrap/gpu/divide_test.py
 
+It also divides signed numbers by every power of two, which the shader writes as
+shifts, because Metal's compiler would really divide.
+
 It makes two mistakes, see semantics.md. C / x and C % x are wrong if it knows
 C and divides in 32 bits, for each C from 2^32 - 1 down to about 2^32 - 129.
 And in a / (a / b) it forgets the test of b for zero. A shape that happens to
@@ -12,16 +15,17 @@ without a device.
 """
 import itertools
 from pathlib import Path
+import random
 import re
 import struct
 import subprocess
 import tempfile
 import unittest
 
-from library_test import Image
+from library_test import Image, RECORD
 from metal import environment, needs_device
 from plan_test import ROOT
-from shader_test import DIVIDE, Program
+from shader_test import DIVIDE, Comparison, Program
 
 TOP = 2**32 - 1
 MANY = 300  # constants below 2^32
@@ -128,7 +132,7 @@ class Divisions(unittest.TestCase):
         table, shapes = image.offset(image.symbols["_vela_gpu_kernels"]), set()
         for i, (name, place) in enumerate(kernels):
             # The fourth and fifth word of a record, see vela_gpu.h.
-            count, dims = struct.unpack_from("<2Q", image.data, table + 64 * i + 24)
+            count, dims = struct.unpack_from("<2Q", image.data, table + RECORD * i + 24)
             versions = re.findall(rf"^(?:kernel void vela|static bool quick)_{name.removeprefix('vela_')}\(.*?^}}", text, re.M | re.S)
             self.assertIn(len(versions), (1, 2), place)
             shapes.add((dims, len(versions)))
@@ -255,6 +259,179 @@ class Nested(unittest.TestCase):
                 faults, (got,) = program.on_device(name, [x, y, [9] * len(x)], len(x))
                 self.assertEqual(faults, codes)
                 self.assertEqual(got, want)
+
+
+def powers():
+    """A kernel for each power of two with either sign. The dividend is any
+    element, a number that the quick version cannot keep in 32 bits, and one
+    that always fits."""
+    dividends = ("i64(x[i])", "i64(x[i] ^ k)", "i64(x[i] & 65535) - 32768")
+    for power in range(64):
+        plus = f"{1 << power}" if power % 2 else f"i64({1 << power})"
+        # The lowest number is its own negative.
+        divisors = [plus, f"-{1 << power}"] if power < 63 else [f"i64({1 << power})"]
+        body, outputs = "", []
+        for a, dividend in enumerate(dividends):
+            body += f"        z{a} = {dividend}\n"
+            for divisor in divisors:
+                for sign in "/%":
+                    outputs.append(f"o{len(outputs)}")
+                    body += f"        {outputs[-1]}[i] = u64(z{a} {sign} {divisor})\n"
+        yield power, len(divisors), (f"fn k_power{power}(x: u64[], k: u64, {', '.join(f'mut {o}: u64[]' for o in outputs)}) {{\n"
+                                     f"    for i in 0..x.len {{\n{body}    }}\n}}\n")
+
+
+class Powers(Comparison):
+    @classmethod
+    def setUpClass(cls):
+        # The compiler limits the length of main, which reads all the arrays.
+        known = list(powers())
+        cls.parts = [(part, Program("".join(source for _, _, source in part))) for part in (known[at:at+8] for at in range(0, 64, 8))]
+
+    def test_the_shader_shifts(self):
+        """Nothing but a one may follow a plain division sign of a long."""
+        kernels = "".join("".join(re.findall(r"^kernel void .*?^}", program.metal.read_text(), re.M | re.S)) for _, program in self.parts)
+        for name in "divide", "remainder":
+            shifts = re.findall(rf"vela_shift_{name}\([^;]*?, (\d+)u\)", kernels)
+            self.assertEqual(sorted(map(int, shifts)), sorted(3 * [*range(1, 63)]))
+        self.assertEqual(re.findall(r" [/%] (\S+?)[);]", kernels), 6 * ["1l"])
+        # The quick version divides small numbers as an int. Any other division
+        # would take far longer than weights.vel says.
+        quick = "".join("".join(re.findall(r"^static bool quick_.*?^}", program.metal.read_text(), re.M | re.S)) for _, program in self.parts)
+        for name in "divide", "remainder":
+            shifts = re.findall(rf"vela_shift_{name}\([^;]*?, (\d+)u\)", quick)
+            self.assertEqual(set(map(int, shifts)), {*range(1, 63)})
+        self.assertLessEqual(set(re.findall(r" [/%] (\d+u?l)\b", quick)), {"1l"})
+
+    def test_no_other_divisor_shifts(self):
+        """Both versions would be wrong in the same way, so only the text shows it
+        without a device."""
+        others = sorted({d for power in range(1, 62) for d in ((2 << power) - 1, (2 << power) + 1, 3 << power)})
+        lines = "".join(f"        s = s + i64(x[i]) / {d} + i64(x[i]) % i64({d})\n" for d in others)
+        text = Program(f"fn k_others(x: u64[], mut out: u64[]) {{\n    for i in 0..x.len {{\n        s = i64(0)\n{lines}        out[i] = u64(s)\n    }}\n}}\n").metal.read_text()
+        self.assertNotIn("vela_shift_", text)
+        for version in "kernel void vela_k0", "static bool quick_k0":
+            kernel = re.search(rf"^{re.escape(version)}\(.*?^}}", text, re.M | re.S)[0]
+            for sign in "/%":
+                self.assertEqual(sorted(map(int, re.findall(rf" {sign} (\d+)l", kernel))), others)
+
+    @needs_device()
+    def test_every_power_of_two(self):
+        near = [c * (1 << power) + d for power in range(64) for c in (-3, -2, -1, 1, 2, 3) for d in (-1, 0, 1)]
+        dice = random.Random(20270102)
+        many = [dice.getrandbits(64) >> dice.choice((0, 0, 1, 11, 32, 33, 48, 60)) for _ in range(2000)]
+        x = [n % 2**64 for n in near + [0, 2**63 - 1, -2**63, 1 - 2**63] + many + [-n for n in many]]
+        def signed(n): return n - 2**64 if n >> 63 else n
+        finished = 0
+        for program, (power, signs, source) in ((program, one) for part, program in self.parts for one in part):
+            name = f"k_power{power}"
+            outputs = source.count("mut ")
+            values = [x, 0, *([7] * len(x) for _ in range(outputs))]
+            cpu = program.on_cpu(name, values)
+            want = []
+            for dividend in (signed, signed, lambda n: (n & 65535) - 32768):
+                for by in ((1 << power, -(1 << power)) if signs == 2 else (-(1 << power),)):
+                    want += [[divided(dividend(n), by, sign) % 2**64 for n in x] for sign in "/%"]
+            self.assertEqual(cpu, want)
+            for version in (None, "checked"):
+                with self.subTest(power=power, version=version):
+                    faults, got = program.on_device(name, values, len(x), version=version)
+                    self.assertEqual(faults, [0] * len(x))
+                    self.assertEqual(got, want)
+            finished += len(x) - program.unfinished(name, values, len(x))
+        # Large elements start over, and small ones must not.
+        self.assertGreater(finished, 64 * len(x) // 10)
+
+
+# Numbers of which Metal's compiler knows something: a range, a sign or bits.
+# With that it may write a shift in another way.
+KNOWN = ("i64(x[i] % 5000) - 2500", "i64(x[i] & 255)", "-i64(x[i] & 255)", "i64(b[i])", "i64(b[i]) - 128", "-i64(b[i])", "i64(x[i] >> 1)", "i64(x[i] >> 63)",
+         f"i64(x[i] | {1 << 63})", f"i64(x[i] | {2**64 - 256})", "i64(x[i] << 8)", "i64(x[i] << 8 | 255)", "i64(x[i] & 4294967295)", "-i64(x[i] >> 32)",
+         "i64(i)", "i64(7) - i64(i)", "i64(x[i]) / 65536", "i64(x[i]) % 65536", "i64(x[i] / 3)", "i64(x[i] * 2) - 1")
+BY = (1, 2, 8, 31, 32, 33, 62)
+# What a kernel does with the results. a is any number, c one from 0 to 255.
+USED = ("t = a / 256 / 16", "t = a - a / 256 * 256", "t = a / 256 * 256", "t = a % 256 % 16", "t = (a % 256 + 256) % 256", "t = (a / 4 + c) / 8 - (a - c) / 2",
+        "if a > 0 { t = a / 4 } else { t = a % 4 }", "if a < 0 { t = (a + 1) / 2 } else { t = -a / 2 }", "if a / 256 == 0 { t = a } else { t = a / 256 }",
+        "if a % 2 == 0 { t = a / 2 } else { t = a * 3 + 1 }", "t = i64(b[u64(a % 16 + 16)])", "t = i64(b[u64(i64(15) - a % 16)])", "t = i64(b[u64((a / 4611686018427387904) + 2)])",
+        "if a / 65536 != 0 { t = i64(1000000) / (a / 65536) }", "for j in 0..9 { t = t * 3 + (a + i64(j)) / 8 + (i64(j) - 4) / 2 + (i64(4) - i64(j)) % 4 }",
+        "for j in 0..9 { t = t / 2 + (t ^ c) % 32 - a }", "t = a\n n = i & 31\n while n > 0 { t = (t + c) / 2\n n = n - 1 }")
+LEFT = (0, 1, -1, 7, -7, 255, 256, -256, 257, 2**31, -2**31, -2**31 - 1, 2**62, -2**62, 2**63 - 1, 1 - 2**63, -2**63)
+
+
+def known():
+    """Kernels by name: each dividend of KNOWN, each line of USED, and constants
+    divided as a literal, by name and in a function."""
+    for at, dividend in enumerate(KNOWN):
+        lines = [f"u64(a {sign} {1 << power})" for power in BY for sign in "/%"]
+        yield f"range{at}", [f"a = {dividend}"], lines
+    yield "used", ["a = i64(x[i])", "c = i64(b[i])"], list(USED)
+    for shape in "literal", "name", "function":
+        for sign in "/%":
+            lines = []
+            for power in (1, 8, 31, 32, 62):
+                for value in LEFT:
+                    spelled = f"i64({value % 2**64})"
+                    if shape == "name": lines.append(f"m = {spelled}")
+                    over = {"literal": spelled, "name": "m", "function": f"fixed({spelled})"}[shape]
+                    lines.append(f"h = h * 31 + u64({over} {sign} {1 << power})")
+            yield f"left_{shape}_{'over' if sign == '/' else 'rest'}", ["h = i", "m = i64(0)", *lines], ["h"]
+
+
+def known_source(name, before, values):
+    outputs, body = [], "".join(f"        {line}\n" for line in before)
+    for at, value in enumerate(values):
+        outputs.append(f"mut o{at}: u64[]")
+        if name == "used":
+            body += f"        t = i64(0)\n        {value}\n        o{at}[i] = u64(t)\n"
+        else:
+            body += f"        o{at}[i] = {value}\n"
+    return f"fn k_{name}(x: u64[], b: u8[], {', '.join(outputs)}) {{\n    for i in 0..x.len {{\n{body}    }}\n}}\n", len(outputs)
+
+
+@needs_device()
+class Known(Comparison):
+    """Shifts of numbers that Metal's compiler knows something about."""
+    def test_against_the_cpu(self):
+        kernels = [(name, *known_source(name, before, values)) for name, before, values in known()]
+        dice = random.Random(3)
+        x = [0, 1, 2, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 1, 2**64 - 2, 255, 256, 257, 2**64 - 255, 2**64 - 256, 2**64 - 257]
+        x += [dice.getrandbits(64) >> dice.choice((0, 0, 1, 32, 33, 48, 60)) for _ in range(1500)]
+        x += [-n % 2**64 for n in x]
+        b = [dice.randrange(256) for _ in x]
+        for at in range(0, len(kernels), 6):
+            part = kernels[at:at+6]
+            program = Program("fn fixed(n: i64) -> i64 { return n }\n" + "".join(source for _, source, _ in part))
+            self.assertIn("vela_shift_", program.metal.read_text())
+            for name, _, count in part:
+                values = [x, b, *([7] * len(x) for _ in range(count))]
+                want = program.on_cpu(f"k_{name}", values)
+                for version in (None, "checked"):
+                    with self.subTest(name, version=version):
+                        faults, got = program.on_device(f"k_{name}", values, len(x), version=version)
+                        self.assertEqual(faults, [0] * len(x))
+                        for at_output, (one, right) in enumerate(zip(got, want)):
+                            self.assertEqual(one, right, f"o{at_output}")
+
+    def test_a_quotient_of_zero_still_traps(self):
+        """Metal's compiler forgets a test for zero in front of some divisions."""
+        forms = {"over": ("i64(x[i]) / (i64(x[i]) / 256)", lambda a: divided(a, 256, "/"), "/"), "rest": ("i64(x[i]) % (i64(x[i]) % 256)", lambda a: divided(a, 256, "%"), "%"),
+                 "bytes": ("i64(x[i]) / (i64(b[i]) / 16)", None, "/")}
+        program = Program("".join(f"fn k_zero_{name}(x: u64[], b: u8[], mut out: u64[]) {{\n    for i in 0..x.len {{ out[i] = u64({text}) }}\n}}\n" for name, (text, _, _) in forms.items()))
+        x = [n % 2**64 for n in (*range(-600, 600), 2**63 - 1, -2**63, 2**40 + 5, -2**40)]
+        b = [i * 7 & 255 for i in range(len(x))]
+        for name, (_, divisor, sign) in forms.items():
+            want, codes = [], []
+            for n, byte in zip(x, b):
+                a = n - 2**64 if n >> 63 else n
+                c = divisor(a) if divisor else byte // 16
+                want.append(divided(a, c, sign) % 2**64 if c else 9)
+                codes.append(0 if c else DIVIDE)
+            self.assertIn(DIVIDE, codes)
+            for version in (None, "checked"):
+                with self.subTest(name, version=version):
+                    faults, (got,) = program.on_device(f"k_zero_{name}", [x, b, [9] * len(x)], len(x), version=version)
+                    self.assertEqual(faults, codes)
+                    self.assertEqual(got, want)
 
 
 if __name__ == "__main__":

@@ -56,5 +56,6 @@ All five programs were built from source before the first turn. The source hash 
 - {{places}}
 - {{doubts}} The search used the stream documents, not this work.
 - A process includes startup, reading the file and printing.
+- **The Vela program of these runs cannot read a document above 79,691,756 bytes.** It ends with exit code 70 and prints no message, because it reserves room for as many records as a document of that size can hold, and that no longer fits. Rust and Blood read such a document. The largest one on this page has 21,098,059 bytes. We found this after the runs.
 
 [filter-one.json](filter-one.json) and [filter-two.json](filter-two.json) hold every sample, with the order of the programs and the hashes of inputs and binaries. Check this page against them with `python3 -B bench/homepage/streams/pages.py filter {{folder}} --check`. The [harness guide](../../homepage/streams/README.md) explains how to repeat the runs.

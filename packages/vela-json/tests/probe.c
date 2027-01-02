@@ -1406,6 +1406,15 @@ static int wrong(const Case *c) {
     if (isStream[c->entry]) return stream_wrong(c);
     if (tok[c->entry][0][0] == 'Y') return append_wrong(c);
     if (!strcmp(name, "x_named")) return named_wrong(c);
+    if (!strcmp(name, "x_utf8")) {
+        // A zero byte is valid here, and a range outside of the data is not.
+        u64 good = p <= c->value[2] && c->value[2] <= n;
+        for (u64 i = p, k; good && i < c->value[2]; i += k) {
+            k = s[i] ? character(s + i, c->value[2] - i) : 1;
+            if (!k) good = 0;
+        }
+        return good == a->result[0] ? 0 : BECAUSE("both forms say %" PRIu64 ", the definition %" PRIu64, a->result[0], good);
+    }
     if (!strcmp(name, "portableScan")) {
         // One value of any kind with value[2] containers around it.
         static u64 discard[2 * TEXT + 8];
@@ -1801,7 +1810,7 @@ static void fuzz_document(u64 seed, u64 index, int only) {
         c.entry = only >= 0 ? only : (int)below(COUNT);
         if (only < 0 && chance(50)) for (int i = 0; i < COUNT && !entries[c.entry].hooked; i++) c.entry = (c.entry + 1) % COUNT;
         const char *layout = entries[c.entry].layout;
-        if (entryFailures[c.entry] > 200 || (binary && layout[0] != 'B' && strcmp(entries[c.entry].name, "streamBytes") && strcmp(entries[c.entry].name, "hashSpansBytes"))) continue;
+        if (entryFailures[c.entry] > 200 || (binary && layout[0] != 'B' && strcmp(entries[c.entry].name, "streamBytes") && strcmp(entries[c.entry].name, "hashSpansBytes") && strcmp(entries[c.entry].name, "x_utf8"))) continue;
         if (strstr(layout, "Oe") && c.n > WORDS - 16) continue;
         // Whole-document functions need only one call for each text.
         if (strstr(layout, "Oe") || entries[c.entry].name[0] == 'x') if (only < 0 && k > 8 && !chance(15)) continue;
@@ -2552,8 +2561,124 @@ static void stream_distances(int entry) {
         onOwnStack = 0;
     }
 }
+// Documents of one value, with any state around them. Outside of containers a
+// kernel reads the byte behind the value itself, takes such a document only up
+// to a certain length, and has to leave a full column to the body.
+static size_t text_of(size_t k, size_t most, int broken) {
+    static const char *const pieces[] = {"a", "a", "abc", " ", "\xc3\xa9", "\xe4\xba\xac", "\xf0\x9f\x8c\x8a", "\\n", "\\\"", "\\\\", "\\u00e9", "\\ud83d\\ude00", "]", ",", ":", "{", "1"};
+    static const char *const bad[] = {"\x01", "\\x", "\\u12", "\\ud800", "\n", "\\", "\"", "\x7f"};
+    u64 only = below(4);
+    size_t end = k + most;
+    while (k < end) {
+        const char *piece = broken && !below(most + 1) ? bad[below(8)] : only ? pieces[only == 1 ? 0 : below(17)] : pieces[7 + below(5)];
+        k += (size_t)sprintf((char *)doc + k, "%s", piece);
+    }
+    return k;
+}
+static void stream_scalars(int entry, u64 count) {
+    static const char *const values[] = {"1", "0", "-0", "-1", "12.5", "1e5", "1E+5", "-2.5e-3", "1e22", "1e23", "123456789012345678", "0.1", "1e308", "1e309", "-1e999", "5e-324", "1e-400", "9007199254740993", "true", "false", "null", "\"\"", "[]", "{}", "[1]",
+        "-", "01", "1.", ".5", "1e", "1e+", "1ee5", "1e5e5", "1.5.5", "1e5.5", "+1", "-a", "tru", "fals", "nul", "truee", "nulll", "True", "t", "f", "n", "\"", "\"a", "\\", ",", ":", "]", "}", "\"a\"e5", "truee5", "1 e5", "\"\\n\"e5"};
+    static const char *const behind[] = {",", ":", "]", "}", "[", "{", "1", "\"", "\"a\"", "true", "e", "E5", "e5e5", ".", ".5", "-", "\x01", "\x1f", "\x0b", "\x7f", "\\", "\xc3\xa9", "x", ", 1", "]]", "1 2 3 4 5 6 7 8 9 10"};
+    for (u64 i = 0; i < count; i++) {
+        state = mix(i + 0x5ca1a);
+        size_t start = chance(70) ? 0 : 1 + below(90), k = start;
+        memset(doc, chance(50) ? ' ' : 'x', k);
+        size_t space = chance(50) ? 0 : chance(70) ? below(8) : chance(80) ? below(140) : below(700);
+        memset(doc + k, ' ', space);
+        k += space;
+        u64 kind = below(10);
+        if (kind < 6) k += (size_t)sprintf((char *)doc + k, "%s", values[i % (sizeof values / sizeof *values)]);
+        else if (kind < 9) {
+            doc[k++] = '"';
+            k = text_of(k, chance(60) ? below(40) : below(560), chance(30));
+            if (chance(95)) doc[k++] = '"';
+        } else {
+            size_t digits = 1 + below(chance(70) ? 30 : 560), point = below(digits + 1), e = chance(30);
+            if (chance(30)) doc[k++] = '-';
+            for (size_t d = 0; d < digits; d++) { if (d == point && d) doc[k++] = '.'; doc[k++] = (u8)('0' + (d ? below(10) : 1 + below(9))); }
+            if (e) k += (size_t)sprintf((char *)doc + k, "e%d", (int)below(700) - 350);
+        }
+        if (chance(50)) {
+            size_t gap = chance(50) ? 0 : chance(60) ? 1 : below(140);
+            memset(doc + k, chance(50) ? ' ' : '\n', gap);
+            k += gap;
+            if (chance(50)) k += (size_t)sprintf((char *)doc + k, "%s", behind[below(sizeof behind / sizeof *behind)]);
+            else if (chance(50)) doc[k++] = (u8)below(256);
+        }
+        // So much space that the rest has a length near one of the limits.
+        size_t rest = k - start, want = chance(40) ? rest : (size_t[]){176, 512, 128, 64}[below(4)] - 3 + below(7);
+        if (want > rest) { memset(doc + k, ' ', want - rest); k += want - rest; }
+        docLen = k;
+        if (tok[entry][0][0] != 'L') sanitize();
+        if (docLen < start) start = docLen;
+        Case c = {.entry = entry, .text = doc, .n = docLen, .mode = chance(70) ? AT_END : (int)below(3), .salt = rnd()};
+        c.value[1] = tok[entry][1][1] == 'b' ? 17 : 16;
+        u64 room_ = (u64[]){2, 3, 16, 300}[below(4)];
+        c.value[2] = c.value[3] = room_;
+        c.value[4] = room_ / 2 + (room_ & 1);
+        memset(contents[1], 0, 17 * 8);
+        contents[1][0] = start;
+        if (chance(30)) for (int w = 5; w < 10; w++) contents[1][w] = rnd() >> below(64);
+        if (chance(30)) for (int w = 0; w < 3; w++) { u64 left = below(4); contents[1][10 + w] = c.value[2 + w] > left ? c.value[2 + w] - left : 0; }
+        if (chance(10)) { contents[1][14] = 1; contents[1][15] = chance(50) ? 0 : docLen - start + below(4) - 1; }
+        if (chance(4)) contents[1][(int[]){1, 2, 3, 4, 13, 15}[below(6)]] = 1 + below(6);
+        if (chance(5)) c.value[1] = 14 + below(5);
+        if (c.value[1] > 16 && !strcmp(entries[entry].name, "streamBytes") && chance(50)) contents[1][16] = chance(10) ? hostile(docLen - start) : below(docLen - start + 2);
+        put_text(&c);
+        openText = strcmp(entries[entry].name, "streamBytes") && !is_text(doc, docLen);
+        if (fails(&c, 0)) report(&c, 0, i);
+        openText = 0;
+    }
+}
+// Short and middle texts with characters of every size, whole and broken, and a
+// count in state[16] that ends at any byte, also inside a character. Nothing
+// in front of the cursor matters.
+static void stream_counts(int entry, u64 count) {
+    if (strcmp(entries[entry].name, "streamBytes")) return;
+    static const char *const fronts[] = {"[\"", "{\"", "\"", "[1,\"", "[[],{\"k\":\"", " [ \"", "[null,\""};
+    static const char *const closes[] = {"\"]", "\":1}", "\"", "\",2]", "\"}]", "\" ] ", "\"]"};
+    static const char *const bad[] = {"\x80", "\xbf", "\xc0\x80", "\xc1\xbf", "\xc3", "\xe0\x9f\xbf", "\xe4\xba", "\xed\xa0\x80", "\xf0\x8f\xbf\xbf", "\xf0\x9f\x8c", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xff", "\xe4\xc3\xa9"};
+    for (u64 i = 0; i < count; i++) {
+        state = mix(i + 0xc0147);
+        size_t start = chance(60) ? 0 : 1 + below(90), k = start, shape = i % 7;
+        for (size_t z = 0; z < k; z++) doc[z] = (u8)rnd();
+        k += (size_t)sprintf((char *)doc + k, "%s", fronts[shape]);
+        size_t want = chance(50) ? below(24) : chance(60) ? below(190) : chance(50) ? 160 + below(30) : below(900);
+        k = text_of(k, want, 0);
+        k += (size_t)sprintf((char *)doc + k, "%s", closes[shape]);
+        docLen = k;
+        if (chance(50)) {
+            // Put something broken over a part of it, or cut it off.
+            size_t at = start + below(docLen - start);
+            if (chance(15)) docLen = at;
+            else if (chance(20)) doc[at] = 0;
+            else if (chance(30)) doc[at] = (u8)rnd();
+            else { const char *b = bad[below(14)]; for (size_t z = 0; b[z] && at + z < docLen; z++) doc[at + z] = (u8)b[z]; }
+        }
+        size_t rest = docLen - start;
+        Case c = {.entry = entry, .text = doc, .n = docLen, .mode = chance(70) ? AT_END : (int)below(3), .salt = rnd()};
+        c.value[1] = 17;
+        c.value[2] = c.value[3] = c.value[4] = chance(80) ? 300 : 2;
+        memset(contents[1], 0, 17 * 8);
+        contents[1][0] = start;
+        contents[1][16] = chance(30) ? 0 : chance(95) ? below(rest + 2) : hostile(rest);
+        // A window that more text follows may end inside a character.
+        if (chance(20)) { contents[1][14] = 1; contents[1][15] = chance(80) ? 0 : rest + below(4) - 1; if (chance(50) && rest > 180) c.n = docLen -= below(rest - 176); }
+        if (chance(3)) c.value[1] = 14 + below(5);
+        put_text(&c);
+        // With the whole rest counted as checked a kernel may believe it.
+        u64 counted = contents[1][16];
+        rest = docLen - start;
+        if (counted && counted <= rest && !is_text(doc + start, counted)) continue;
+        if (fails(&c, 0)) report(&c, 0, i);
+    }
+}
 static void stream_sweep(int entry) {
     u64 junk = getenv("PROBE_JUNK") ? strtoull(getenv("PROBE_JUNK"), 0, 10) : 60000;
+    u64 scalars = getenv("PROBE_SCALARS") ? strtoull(getenv("PROBE_SCALARS"), 0, 10) : 400000;
+    stream_scalars(entry, scalars);
+    stream_counts(entry, scalars);
+    if (getenv("PROBE_SCALARS")) return;
     stream_junk(entry, junk);
     if (getenv("PROBE_JUNK")) return;
     stream_small(entry);
@@ -2654,7 +2779,7 @@ static void run_case(int only, int opening, int a, int b, size_t n, u64 index) {
             if (where < 8 && at < docLen) c.value[i] = at;
         }
         if (isStream[e] && chance(70)) { memset(contents[1], 0, 16 * 8); c.count[1] = c.count[3] = 0; c.value[2] = c.value[3] = c.value[4] = 300; }
-        openText = !words && tok[e][0][0] != 'B' && strcmp(entries[e].name, "streamBytes") && strcmp(entries[e].name, "hashSpansBytes");
+        openText = !words && tok[e][0][0] != 'B' && strcmp(entries[e].name, "streamBytes") && strcmp(entries[e].name, "hashSpansBytes") && strcmp(entries[e].name, "x_utf8");
         if (fails(&c, 0)) report(&c, 0, index);
         openText = 0;
     }
@@ -2699,7 +2824,7 @@ static int find(const char *name);
 // takes its random numbers from a state of its own.
 static int swept(int e) {
     static const char *const more[] = {"numberEnd", "portableDigits", "portableFixed", "portableBinary", "portableNumber", "portableNumberRows",
-        "portableHashRun", "portableHashSimple", "hashSpans", "hashSpansBytes", "portableRepeats", "portableRepeat", "portableUnescape", "hashDecode", "portableScan", "x_rows", "x_mixed", "x_named"};
+        "portableHashRun", "portableHashSimple", "hashSpans", "hashSpansBytes", "portableRepeats", "portableRepeat", "portableUnescape", "hashDecode", "portableScan", "x_rows", "x_mixed", "x_named", "x_utf8"};
     for (size_t i = 0; i < sizeof more / sizeof *more; i++) if (!strcmp(entries[e].name, more[i])) return 1;
     return entries[e].hooked;
 }
@@ -2898,6 +3023,71 @@ static size_t some_value(size_t k, int deep) {
         return k;
     }
     return k + (size_t)sprintf((char *)doc + k, "%s", plain[below(sizeof plain / sizeof *plain)]);
+}
+// scan.utf8 reads a range of bytes that may touch the page behind it or in front
+// of it. What lies around it must not matter: often that is the rest of a cut
+// character. Put a sequence at a random place of a range of up to 40 bytes,
+// mostly below 19, where the kernel has a path of its own.
+static void range_case(int e, const u8 *seq, size_t k, u64 index) {
+    static const u8 *const pieces[] = {(const u8 *)"a", (const u8 *)"\xc3\xa9", (const u8 *)"\xe4\xba\xac", (const u8 *)"\xf0\x9f\x8c\x8a", (const u8 *)"\x7f", (const u8 *)" "};
+    size_t n = chance(80) ? below(19) : below(41), front = chance(50) ? 0 : 1 + below(20), behind = chance(50) ? 0 : 1 + below(20), at = front;
+    if (n < k) n = k;
+    size_t place = front + below(n - k + 1), end = front + n;
+    for (size_t i = 0; i < front + n + behind; i++) doc[i] = (u8)(0x80 + below(64));
+    int plain = chance(50);
+    for (int half = 0; half < 2; half++) {
+        size_t stop = half ? end : place;
+        if (half) at = place + k;
+        while (at < stop) {
+            const u8 *piece = pieces[plain ? 0 : below(6)];
+            size_t size = strlen((const char *)piece);
+            if (at + size > stop) { doc[at++] = 'z'; continue; }
+            memcpy(doc + at, piece, size);
+            at += size;
+        }
+    }
+    memcpy(doc + place, seq, k);
+    if (chance(20) && front) doc[front - 1] = (u8[]){0xc3, 0xe4, 0xf0, 0xff, 0}[below(5)];
+    docLen = front + n + behind;
+    Case c = {.entry = e, .text = doc, .n = docLen, .mode = behind ? front ? (int)below(3) : AT_START : chance(80) ? AT_END : (int)below(3), .salt = rnd()};
+    c.value[1] = front;
+    c.value[2] = end;
+    put_text(&c);
+    if (fails(&c, 0)) report(&c, 0, index);
+    if (index % 16) return;
+    // Ranges that are empty, turned around or end outside.
+    const u64 far[] = {0, 1, front, end, docLen - 1, docLen, docLen + 1, docLen + 18, 1ull << 32, 1ull << 63, ~0ull, ~0ull - 7};
+    c.value[1] = far[below(12)];
+    c.value[2] = far[below(12)];
+    if (fails(&c, 0)) report(&c, 0, index);
+}
+static void range_sweep(int only) {
+    int e = chosen("x_utf8", only);
+    if (e < 0) return;
+    static const u8 edges[] = {0, 1, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xe1, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf3, 0xf4, 0xf5, 0xf8, 0xff, 'a'};
+    // PROBE_RANGES asks for the longer run: every three bytes, and more of four.
+    const char *more = getenv("PROBE_RANGES");
+    u64 rounds2 = more ? 40 : 6, count4 = more ? 20000000 : 400000, index = 0;
+    u8 seq[4];
+    state = mix(0x0f8 + (more ? strtoull(more, 0, 10) : 0));
+    for (u64 r = 0; r < rounds2; r++) for (u64 v = 0; v < 1 << 16; v++) {
+        seq[0] = (u8)(v >> 8);
+        seq[1] = (u8)v;
+        range_case(e, seq, r % 3 ? 2 : 1, index++);
+    }
+    for (u64 v = 0; more && v < 1 << 24; v++) {
+        seq[0] = (u8)(v >> 16);
+        seq[1] = (u8)(v >> 8);
+        seq[2] = (u8)v;
+        range_case(e, seq, 3, index++);
+    }
+    for (u64 v = 0; v < count4; v++) {
+        u64 z = rnd();
+        // Any four edges, or a start that needs three or four bytes and any others.
+        for (int i = 0; i < 4; i++) seq[i] = z & 1 ? edges[(z >> (8 * i + 8)) % sizeof edges] : (u8)(z >> (8 * i + 8));
+        if (!(z & 1)) { seq[0] = (u8)(0xe0 + seq[0] % 0x15); if (z & 2) { seq[2] = 0x80 | (seq[2] & 63); seq[3] = 0x80 | (seq[3] & 63); } }
+        range_case(e, seq, z & 1 && z & 4 ? 3 : 4, index++);
+    }
 }
 static void named_sweep(int only) {
     int entry = chosen("x_named", only);
@@ -3453,6 +3643,7 @@ static int sweep(int only) {
     named_sweep(only);
     long_member_sweep(only, 20000);
     odd_member_sweep(only, 60000);
+    range_sweep(only);
     window_edge_sweep(only);
     escape_sweep(only);
     scan_sweep(only);

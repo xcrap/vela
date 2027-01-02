@@ -77,7 +77,7 @@ The comparison used an Apple M4 Pro with macOS 27.2, `MTLMathModeSafe` and contr
 
 - Loads, stores and bit casts keep every pattern, including subnormals and NaN payloads.
 - `+ - * /` and `precise::sqrt` are correctly rounded whenever no operand or result is subnormal or NaN. `sqrt` without `precise` is not.
-- An operation with a NaN operand gives a NaN, and comparisons treat it as the CPU does. Only its sign and payload are lost, so a test is needed just where those bits become visible, in a store or `f32Bits`.
+- An operation with a NaN operand gives a NaN. Its sign and payload are lost. A single comparison treats it as the CPU does, but two combined ones may not: `x < y || x > y` becomes `x != y`. We saw this only where the decision picks between two stores and no operand has a test for NaN. So a store, `f32Bits` and every comparison need a test.
 - Subnormal operands count as zero in arithmetic and comparisons. Subnormal results become zero. Nothing in the result reveals this, so the helper functions in [numeric_prelude.metal](numeric_prelude.metal) compare each tiny result with its operands.
 - The Metal compiler folds constants without flushing them. A test of `r == 0` misses that case. `fabs(r) < 0x1p-126f` catches both.
 - Without the contraction pragma, `x * y + z` becomes one fused operation even in safe mode. In three separate samples, 18% to 24% of the results then differed, and no check in the shader can see it.
@@ -139,7 +139,7 @@ The last line is above the budget, because [weights.vel](weights.vel) gives thes
 
 ## Bounds in the quick version
 
-The quick version of a kernel leaves out the test of an index if it knows a bound for it. Numbers of 64 bits wrap in Vela, so a bound is only worth something if a wrapped value cannot lie above it. This is each place in [bounds.vel](bounds.vel) and [ranges.vel](ranges.vel) where a bound comes from arithmetic. *New* marks a rule that `top` in [indices.vel](indices.vel), which the checked version uses, does not have. The loops are in [bound_program.vel](bound_program.vel) and [wrap_program.vel](wrap_program.vel), and [sanitizer_test.py](sanitizer_test.py) runs them on the CPU with values at the ends of each type. Those named here read at least one element without a test of its own, unless the line says otherwise.
+The quick version of a kernel leaves out the test of an index if it knows a bound for it. Numbers of 64 bits wrap in Vela, so a bound is only worth something if a wrapped value cannot lie above it. This is each place in [bounds.vel](bounds.vel) and [ranges.vel](ranges.vel) where a bound comes from arithmetic. *New* marks a rule that `top` in [indices.vel](indices.vel), which the checked version uses, does not have. The loops are in [bound_program.vel](bound_program.vel) and [wrap_program.vel](wrap_program.vel), and [sanitizer_test.py](sanitizer_test.py) runs them on the CPU with values at the ends of each type. It also runs [width_program.vel](width_program.vel), whose numbers just fit into 32 bits or a byte, or are too large by one. Those named here read at least one element without a test of its own, unless the line says otherwise.
 
 Four things hold for all of them:
 
@@ -158,7 +158,7 @@ Four things hold for all of them:
 | Name that is never assigned again | Bound of its value. No name in that value may change either | Yes | `remainder`, `changedEnd` |
 | `x + y`, `x * y`, `x << literal` | Sum or product of the bounds. Wrapping only makes the result smaller | `<<` | `stride`, `strideFixed`, `sumAsIndex`. The numbers in `productWithLargeNumber` and `shiftAsIndex` could wrap, so these keep their tests |
 | `x - y` | Bound of `x`, less a lower bound of `y`. A difference that wraps is large, so this needs `x >= y`. Either the ranges show it, or a test at the start compares a lower bound of `x` with the bound of `y`. Under a condition there is no such test and no bound | Yes | `away`, `fromEnd`, `beforeStart`. `window` and `lessThenSum` keep their tests |
-| `x / y` | Bound of `x`, divided by `y` if that is a literal | Variable `y` | `halves` |
+| `x / y` | Bound of `x`, divided by `y` if that is a literal, or else by a lower bound of `y`. A test at the start refuses a lower bound of zero before anything is divided by it. The division itself uses `vela_divide` with the hidden zero, like all others. Under a condition there is no such test, and the bound is that of `x` | Variable `y` | `halves`, `flatRows`, `flatProduct`, `rowsByCall`, `rowsOfLength`, `rowsOfNumber`. `rowsOfSum` and `rowsInBranch` are not divided |
 | `x % y` | Bound of `y`, less one. If `y` may be zero, `max(y, 1) - 1`, see below | Variable `y` | `rest`, `restOfLength`, `zeroDivisor` |
 | `x & y` | Bound of either side | No | `mask`, `maskOnTheLeft` |
 | `popcount(x)` | 64 | No | `ones` |
@@ -167,7 +167,7 @@ Four things hold for all of them:
 | `x` after `x < y` | Bound of `y`, less one. `x` is the same expression over names that do not change, so a wrapped sum has the same value in the comparison and in the index | Yes | `limits`, `changedName`. `sumThenParts` keeps its tests |
 | Call of a function | The highest bound of all values that it returns. A function with a loop has none | Yes | `edge`, `picked`, `sumInFunction` |
 
-**Lower bounds**, which only differences need
+**Lower bounds**, which differences and quotients need
 
 | Expression | Bound, and why a wrapped value cannot lie below it | New | Loops |
 | --- | --- | --- | --- |
@@ -216,6 +216,64 @@ A thread only reports a trap at the next store or loop. Until then it goes on wi
 
 Stores at the top level of a loop wait for the last test, and a later read of the same element gets the value directly. If the newest waiting store into the array has the same index expression, without variables that change, its value is the right one. Any other expression may name the same element, as `i` and `i + 0` do, or another one. Then all waiting stores happen first and the thread reads the array. The loops in [alias_program.vel](alias_program.vel) store to one element under two spellings.
 
+## `f32` in the quick version
+
+The quick version does the same `f32` operations as the checked one, in the same order. Only the tests differ. The checked version looks at every operand and result for a subnormal number or a NaN. The quick version needs this much:
+
+- **Subnormal numbers.** A number from an array, an argument or a division has to be zero or at least 2^-51 in magnitude. `low` collects the smallest one, and the thread reads it before its first store. From there [ranges.vel](ranges.vel) follows two exponents through the arithmetic at compile time: a value that is not zero has at least the magnitude 2^least, and every value is a multiple of 2^grid. While no operand and no result lies below 2^-126, the device rounds as the CPU does. Where the exponents do not show this, the operand is tested at that place, against the same 2^-51.
+- **NaN.** Its sign and payload differ on the device, so a store and `f32Bits` test for it. So does every comparison. Metal's compiler turns `x < y || x > y` into `x != y`, also in its safe mode, and a NaN makes only the second one true. Between these places a NaN stays a NaN and needs no test.
+
+A thread whose numbers fail a test runs the checked version, which decides between the device and the CPU as before. After a store it can no longer start over, and a small number alone is no reason to leave the device. So a kernel that would have to test a number after a store has no quick version. Only the NaN in a later store sends the loop to the CPU, as it would in the checked version. Infinity fulfils every claim about exponents. It comes from the same operations as on the CPU.
+
+| Operation | Why it needs no test of its own | Least and grid of the result | Kernels |
+| --- | --- | --- | --- |
+| Element or argument that is calculated with | It is the tested number | -51 and -74 | `load`, `widened` |
+| Element that is only copied, `f32FromBits` | It stays a `uint`. No `f32` operation sees it | None | `copy`, `copyNegated` |
+| `-x` | Changes only the sign, also of zero | Those of `x` | `negate` |
+| `x * y` | The exact product is zero only if a factor is, and at least the product of both magnitudes. This has to be 2^-126 or more, so two tested numbers are enough and a third factor is tested again | Least: sum of both. Grid: sum of both, or least - 23 if that is higher, because 24 digits are left | `multiply`, `threeFactors` |
+| `x + y`, `x - y` | Both are multiples of 2^grid, so the exact sum is too. It is zero or at least 2^grid, which has to be 2^-126 or more. Rounding drops lower digits only | The lower grid, twice | `add`, `subtract`, `squareOfDifference`, `productOfSums` |
+| `x / y` | `y` is not subnormal, so `y == 0` finds exactly the zeros. The quotient is tested itself. A zero from an `x` that is not zero fails, because a flushed result looks the same | -51 and -74 | `divide` |
+| `sqrt(x)` | Half the exponent, rounded down | Least: half. Grid: least - 23 | `root` |
+| Number from an integer | Zero or at least 1, and a whole number | 0 and 0 | `integers` |
+| Literal | Known. A kernel with a subnormal one has no quick version | Those of its digits | `literals` |
+| One `f64` operation between `f32` numbers | The `f32` operation, see `float_through_f64`. Only the tests reach it so far, because [legal.vel](legal.vel) still refuses such a loop | As above | `throughDoubles` |
+| Comparison | No operand is subnormal. An operand that is not a literal is tested for NaN | | `less`, `lessEqual`, `greater`, `greaterEqual`, `equal`, `notEqual`, `notLess`, `apart`, `notApart` |
+| `u64(f64(x))`, `i64(f64(x))` | As in the table of values. A NaN gives 0 | | `toWord`, `toSigned` |
+| `f32Bits(x)`, store | Tests for NaN, unless it is a copy | | `bits`, `square` |
+| Variable that changes, result of a function | Each assignment has to keep 2^-126 for both, and is tested if the exponents do not show it. So every turn of a loop begins with that | -126 and -126 | `steps`, `fading` |
+| Both ways of an `if` | The lower of both | The lower of both | `either` |
+
+[range_test.py](range_test.py) runs the functions of `ranges.vel` on numbers that fulfil each pair of claims as tightly as possible, looks for a result outside on the CPU, and has to notice ten planted mistakes. `Reals` in [quick_test.py](quick_test.py) runs the kernels named here on the device with all pairs of numbers at an edge and compares the bits with the CPU. It does the same with formulas that a compiler likes to rewrite, such as `x < y || x > y` or `x - x`, and puts a mistake into at least one kernel of each row, for example `0 - x` for `-x`, and fails unless the result then differs.
+
+## What the quick version of `f32` gains
+
+That depends on how much of its time a loop waits for memory. These are the kernels of [bench/gpu/matrix](../../../../bench/gpu/matrix) on an M4 Pro with macOS 27.2, as device time in milliseconds without and with the quick version. Each number is the median of 4 to 12 processes, which ran in turns, and of the second half of their 50 to 800 repetitions:
+
+| Kernel | Size | Checked | Quick | Gain |
+| --- | --- | --- | --- | --- |
+| `product` | 256 | 0.382 | 0.089 | 4.29 |
+| `product` | 512 | 2.906 | 0.636 | 4.57 |
+| `product` | 1,024 | 23.126 | 5.029 | 4.60 |
+| `timesVector` | 1,024 | 0.204 | 0.093 | 2.21 |
+| `timesVector` | 2,048 | 0.412 | 0.196 | 2.11 |
+| `scaleAdd` | 1,048,576 | 0.058 | 0.052 | 1.11 |
+| `scaleAdd` | 8,388,608 | 0.477 | 0.479 | 0.99 |
+| `multiply` | 1,048,576 | 0.025 | 0.023 | 1.08 |
+| `multiply` | 8,388,608 | 0.416 | 0.420 | 0.99 |
+| `transpose` | 1,024 | 0.022 | 0.021 | 1.08 |
+| `transpose` | 2,048 | 0.132 | 0.133 | 0.99 |
+
+Short processes swing much more, because the GPU changes its clock. In one series of 30 pairs with 30 repetitions each, `multiply` with 8,388,608 elements took a third longer with the quick version, although the fastest runs of both were equal. So 100 new pairs of `multiply` and 36 of `scaleAdd` recorded the clock. For `multiply`, the slowest process of each version ran at 681 and 536 MHz on average and the fastest one at 908 and 789 MHz:
+
+| Kernel | Size | Checked | Quick | Quick / checked, time | Time and clock multiplied |
+| --- | --- | --- | --- | --- | --- |
+| `multiply` | 8,388,608 | 0.422 | 0.426 | 1.009 | 1.004 |
+| `scaleAdd` | 8,388,608 | 0.450 | 0.449 | 0.999 | 0.990 |
+
+An earlier series does not count, because random kernels ran on the same GPU meanwhile. It gave 1.170 for `multiply`, and 0.983 with the clock.
+
+The longer source costs nothing that could be measured. The first start of the matrix example took 95 instead of 97 ms with an empty shader cache, and 39 instead of 40 ms with a filled one, as the median of 20 starts.
+
 ## Divisions that Metal's compiler gets wrong
 
 Metal's compiler makes two mistakes with `/` and `%` of integers. All numbers here are from an M4 Pro with macOS 27.2.
@@ -243,16 +301,54 @@ The same happens in these shapes, where `j` counts a loop and `k` does not chang
 
 A sum cannot be in a field of a record, because the planner refuses kernels that assign one. A field can be a factor. The class `Sums` in [shader_test.py](shader_test.py) runs every shape on the device and compares it with the CPU.
 
-## Two measured ideas that nobody has built
+## Subtractions in an address
 
-**Signed divisions by a power of two as shifts.** Metal's compiler leaves `t / 256l` as a real division. In chains of 4,096 threads on an M4 Pro, one took about 2,970 ns with large numbers and 1,230 with small ones, and one by 2 took 3,300 and 2,010. The same quotient written as `(t + ((t >> 63) & 255)) >> 8` took 53 in both cases, each with an addition. An unsigned division by 256 took 13. So [expressions.vel](expressions.vel) could write the shift itself. [weights.vel](weights.vel) would then need a time for it, and the remainder a form of its own.
+Metal's compiler gets some addresses wrong if the index subtracts something. In a loop, `w[(n - 1ul) - ulong(j)]` with `uint j` loads another element or zero. The value alone, without the access, is always right. On an M4 Pro with macOS 27.2, two thirds of 100,000 threads were wrong in one small kernel, and stores of bytes missed their place. No bounds check notices that, because the test sees the right index. In our own kernels, only elements of one byte went wrong. In some written by hand, atomic additions to `uint` and `ulong` did too. Misplaced bytes land exactly 4 GiB too far, possibly outside of the array. So the compiler probably adds `0u - j` as 32 bits without a sign. Nobody has looked at the machine code.
 
-**Several Metal libraries instead of one.** The bridge compiles the whole source at once and only then the kernels side by side. Metal also compiles libraries side by side. A small program of its own, not the bridge, compiled the sources of the three benchmark programs twelve times each with an empty shader cache, and these are the medians of the whole process in milliseconds:
+The counter need not have 32 bits, and no loop is necessary. Of 292 small kernels with bytes, 63 were wrong. Among them were some with `ulong j`, and `w[(len - 1ul) - ulong(at)]` with the position of the thread, if an early `return` tested the length before. Negations, `~j + 1` and products with 2^64 - 1 failed as well. All 24 forward indices were right.
 
-| Source | One library | Four at once | One for each kernel |
+It does not help to put `vela_apart` around the index, to give it a name or to calculate it as an `int`. Writing `^ zero` behind it does help, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
+
+- Both versions write `^ zero` behind every index except a literal, also in loops over arrays and for updates of shared elements.
+- This includes the indices that the quick version calculates in 32 bits. In an inner loop, `x[(a[i] & 7) + ((a[i] & 4095) + 500 - (i % 9 ^ 1))]` loaded the wrong byte where `a[i] & 4095` was less than `i % 9 ^ 1`. Nothing wraps there. The compiler probably adds the 500 last, and what it has before that is below zero.
+- Cutting an index to 32 bits after its check is not enough. In `w[i] % 5000 - (90 - i % 9) + 900` the compiler knows that the cut changes nothing, drops it, and loads from the wrong address again.
+
+The guard has a price, and only indices in 32 bits pay it. At a size of 1,024 on an M4 Pro, `sobel` became 9% slower, `productWords` 7% and `convolve` 6%. `blurColumns` lost 2 to 3%, and the other loops of the benchmarks at most 1%. Two ways to save it are not safe:
+
+- **No guard for a counter, or a counter plus a literal.** Such an index subtracts nothing. But the compiler knows how the counter runs and may count from the end of the loop, and then a part of the address is below zero after all. Nobody has seen that happen to such an index, but nothing rules it out, and a test that finds no mistake is no proof.
+- **`a[int(i)]` instead of `a[i ^ zero]`.** Every index of the quick version is below 2^30, so a part below zero would do no harm in an `int`. But the complete program of [address_test.py](address_test.py) gave wrong results with it.
+
+[undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fifteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
+
+## Signed divisions by a power of two
+
+Metal's compiler leaves `t / 256l` as a real division, while it makes a shift of `t / 256ul`. So the shader writes shifts itself for `/` and `%` of `i64` by the literals from 2 to 2^62. `vela_shift_divide` adds the divisor less one to a negative number and shifts, which rounds towards zero like the CPU. `vela_shift_remainder` takes the low bits of the same sum and subtracts what was added. The sum cannot overflow, because only negative numbers get one.
+
+Each row is one operation and an addition on an M4 Pro, in nanoseconds, in chains of 4,096 threads with numbers of 64 bits:
+
+| Operation | Real division | Shifts |
+| --- | --- | --- |
+| `t / 2` | 3,300 | 43 |
+| `t / 256` | 2,970 | 54 |
+| `t % 256` | 2,930 | 32 |
+
+A division by 1 or -1 costs nothing. Negative powers stay real divisions, and so does a divisor with a name, as in `m = 4096`, because the helpers hide it. File constants are literals here. In the quick version, a dividend and a divisor that fit in 32 bits are divided as `int`. [divide_test.py](divide_test.py) compares every power of both signs with the CPU in both versions. It does the same for dividends of which the compiler knows a range, a sign or some bits, for constants on the left, and for results that go into an index, a branch or another division.
+
+## Several Metal libraries
+
+Metal reads the text of a library on a single core, and it compiles several libraries side by side. So [libraries.vel](libraries.vel) divides the source of a program into up to four, one for each 6,000 bytes, and the bridge compiles them at the same time and then all kernels side by side as before. Each library has the helpers and one or more kernels, with the functions that they call. This shortens the first start of a program on a Mac, before Metal's shader cache knows it.
+
+Whole processes through the bridge on an M4 Pro, in milliseconds, as the median of 12 starts with the lowest and the highest:
+
+| Program | Cache | One library | Up to four |
 | --- | --- | --- | --- |
-| Image, 17 kernels | 140 | 108 | 101 |
-| Particles, 9 kernels | 115 | 88 | 84 |
-| Matrix, 15 kernels | 89 | 79 | 84 |
+| Image, `sobel` | empty | 139.8 (132.4 to 153.4) | 99.1 (95.8 to 112.5) |
+| Particles, `tumble` | empty | 119.5 (114.3 to 123.6) | 93.7 (91.4 to 96.2) |
+| Matrix, `product` | empty | 106.3 (102.0 to 111.7) | 91.3 (88.4 to 93.3) |
+| Image, `sobel` | filled | 23.7 (21.1 to 28.5) | 23.0 (21.4 to 26.7) |
+| Particles, `tumble` | filled | 23.8 (20.6 to 706.6) | 23.1 (21.5 to 25.5) |
+| Matrix, `product` | filled | 32.4 (30.9 to 38.5) | 33.2 (30.9 to 37.8) |
 
-Each library repeats the helpers that its kernels need. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing. This only helps the first start of a program on a Mac. Nobody has measured it with a filled cache or on busy cores.
+With a filled cache, the differences are smaller than the spread. A small program without the bridge also tried one library for each kernel. That was 7 ms faster than four for the image program, 4 ms faster for the particles and 5 ms slower for the matrices, and it needs up to four times as much work on all cores. Four in a row took 43 to 71 ms longer than one. `shouldMaximizeConcurrentCompilation` changed nothing.
+
+An error in one library refuses every kernel, as with a single one, and names the line of the whole source. [libraries_test.py](libraries_test.py) checks that, and that each library has all that its kernels need.

@@ -134,12 +134,13 @@ def groups_of(picked):
     return [picked[i:i + BRANCHES] for i in range(0, len(picked), BRANCHES)]
 
 
-def source_of(groups):
-    """One function for each group, whose loop runs the statement of its own i."""
+def source_of(groups, apart=False):
+    """One function for each group, whose loop runs the statement of its own i.
+    With apart, the compiler can see that no statement comes after another."""
     source = FUNCTIONS
     for k, group in enumerate(groups):
         source += f"fn c_{k}(data: u64[], b: u8[], w: u32[], x: f32[], few: u64[], at: u64[], t: u64, mut out: u64[], mut z: u8[]) {{\n for i in 0..at.len {{\n"
-        source += "".join(f" if i == {i} {{\n {line}\n }}\n" for i, (line, _) in enumerate(group)) + " }\n}\n"
+        source += (" else" if apart else "\n").join(f" if i == {i} {{\n {line}\n }}" for i, (line, _) in enumerate(group)) + "\n }\n}\n"
     return source
 
 
@@ -159,8 +160,11 @@ class Operands(unittest.TestCase):
         self.assertGreater(trapped, len(picked) * 3 // 4)
 
     def compare(self, picked, quick=False):
-        groups = groups_of(picked)
-        program = Program(source_of(groups))
+        # Where one statement tests an f32 and another one stores, a kernel has
+        # no quick version, because a thread cannot start over after a store.
+        alone = [s for s in picked if quick and re.search(r"\bx\[|f32|f64", s[0]) and not re.search(r"\b(out|z)\[", s[0])]
+        groups = groups_of([s for s in picked if s not in alone]) + [[s] for s in alone]
+        program = Program(source_of(groups, quick))
         if quick:
             text = program.metal.read_text()
             self.assertEqual([k for k in range(len(groups)) if f"static bool quick_k{k}(" not in text], [])

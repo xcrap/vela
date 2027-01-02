@@ -6,7 +6,9 @@
 static struct {
     bool open;
     uint64_t index, steps, began;
-    double cpu_ns; // of the whole step loop, estimated
+    double work;           // of the whole step loop, estimated
+    double saved;          // by the CPU in the step now recorded
+    uint64_t first, loops; // of that step
     struct vela_gpu_use use;
 } batch;
 
@@ -21,13 +23,25 @@ struct vela_gpu_refusal vela_gpu_batch_begin(uint64_t index, const uint64_t *arg
     if (!vela_gpu_fault_word() || vela_gpu_fails("buffer") || !vela_gpu_memory_begin(arrays, count, &use))
         return (struct vela_gpu_refusal){ .reason = VELA_GPU_MEMORY };
     vela_gpu_stream_open();
-    batch = (typeof(batch)){ true, index, steps, began, vela_gpu_cpu_ns(args[0]), use };
+    batch = (typeof(batch)){ .open = true, .index = index, .steps = steps, .began = began, .work = args[0], .use = use };
     return (struct vela_gpu_refusal){ .reason = VELA_GPU_ACCEPTED };
 }
 
 static uint64_t abandon(struct vela_gpu_refusal refusal) {
     vela_gpu_stream_break(refusal);
     return 0;
+}
+
+// The estimate of the batch counts every turn of an inner loop, also where the
+// CPU takes many at once. What the loops of this step save there, every step
+// saves. The next one begins when the first loop comes again.
+static double cpu_work(uint64_t index, uint64_t work, MTLSize grid) {
+    if (!batch.loops++ || index == batch.first) {
+        batch.first = index;
+        batch.saved = 0;
+    }
+    batch.saved += work - vela_gpu_cpu_work(index, work, grid);
+    return batch.work - batch.steps * batch.saved;
 }
 
 uint64_t vela_gpu_batch_record(uint64_t index, const uint64_t *args, MTLSize grid) {
@@ -39,9 +53,13 @@ uint64_t vela_gpu_batch_record(uint64_t index, const uint64_t *args, MTLSize gri
         return abandon((struct vela_gpu_refusal){ .reason = VELA_GPU_EXTENT });
     // The estimate of the batch does not tell how many threads share the work
     // of each loop. One with long iterations can cost more than all the rest.
-    double thread = vela_gpu_thread_ns(args[0], grid);
-    if (vela_gpu_mode == VELA_GPU_AUTO && (vela_gpu_holds_too_long(index, args[0], grid) || thread * batch.steps >= batch.cpu_ns))
-        return abandon((struct vela_gpu_refusal){ .reason = VELA_GPU_COST, .detail = "long iterations in a batch" });
+    if (vela_gpu_mode == VELA_GPU_AUTO) {
+        double thread = vela_gpu_thread_ns(args[0], grid), cpu = cpu_work(index, args[0], grid);
+        if (!vela_gpu_worth_batch(cpu, batch.steps))
+            return abandon((struct vela_gpu_refusal){ .reason = VELA_GPU_COST, .detail = "linear steps in a batch" });
+        if (vela_gpu_holds_too_long(index, args[0], grid) || thread * batch.steps >= vela_gpu_cpu_ns(cpu))
+            return abandon((struct vela_gpu_refusal){ .reason = VELA_GPU_COST, .detail = "long iterations in a batch" });
+    }
     struct vela_gpu_refusal refusal;
     id<MTLComputePipelineState> pipeline = vela_gpu_pipeline(index, UINT64_MAX, &refusal);
     if (!pipeline) return abandon(refusal);
