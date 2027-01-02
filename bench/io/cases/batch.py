@@ -1,10 +1,12 @@
 """Parallel work over many files: scheduling, ordered delivery and large results.
 
 Every implementation does the same work per file, so the differences come from
-file access, scheduling and moving results. All of them get as many workers as
-there are performance cores, which is Vela's default. rayon and Blood would use
-every core, which took more CPU time and more wall time. Lists with many small
-files also run with FEW workers, which was better for Rust. Copies also
+file access, scheduling and moving results. Vela uses its adaptive default
+and also runs with one worker and with one per performance core. The latter was
+its old default. rayon and Blood still use the performance core count, since
+using every core took more CPU time and more wall time. On lists with many
+small files, keep the six-worker comparisons and include the four-worker
+rivals that were fastest on tiny files. Copies also
 run in windows of 64 files, which needs less CPU time and more wall time on many
 small files, so both forms are rivals."""
 import os
@@ -125,7 +127,9 @@ def cases(ctx):
     workers = performance_cores()
     vela, rust, blood = (ctx.bin / f"batch_{n}" for n in ("vela", "rust", "blood"))
     fewer = {f"{name} {FEW} workers": program for name, program in (("vela", vela), ("rust", rust), ("blood", blood))}
-    native = ("vela", "vela one", "blood pool", "blood windows", "rust one", "rust rayon", "rust windows", *fewer)
+    four = {"rust 4 workers": rust, "blood 4 workers": blood}
+    native = ("vela", "vela one", "vela per core", "blood pool", "blood windows",
+              "rust one", "rust rayon", "rust windows", *fewer, *four)
     found = []
     lists = fixtures(ctx)
     for mode, name in (("hash", "few"), ("hash", "tiny"), ("hash", "mixed"), ("copy", "tiny"), ("copy", "large")):
@@ -134,11 +138,15 @@ def cases(ctx):
         size = sum(os.path.getsize(p) for p in file.read_text().splitlines())
         windows = {} if mode == "hash" else {
             "rust windows": [rust, mode, file, workers, WINDOW], "blood windows": [blood, mode, file, workers, WINDOW]}
-        found.append(Case(f"{mode} {name}", {
-            "vela": [vela, mode, file, workers], "rust rayon": [rust, mode, file, workers],
+        commands = {
+            "vela": [vela, mode, file, 0], "vela per core": [vela, mode, file, workers],
+            "rust rayon": [rust, mode, file, workers],
             "blood pool": [blood, mode, file, workers], "vela one": [vela, mode, file, "1"],
-            "rust one": [rust, mode, file, "1"]} | windows | (
-            {n: [program, mode, file, FEW] for n, program in fewer.items()} if name in ("tiny", "mixed") else {}), want, size, native))
+            "rust one": [rust, mode, file, "1"]} | windows
+        if name in ("tiny", "mixed"):
+            commands.update({n: [program, mode, file, FEW] for n, program in fewer.items()})
+            commands.update({n: [program, mode, file, 4] for n, program in four.items()})
+        found.append(Case(f"{mode} {name}", commands, want, size, native))
     for name in ("tiny", "mixed"):
         file = lists[name]
         want = expected(ctx, "hash", file)
@@ -150,7 +158,7 @@ def cases(ctx):
     folder = ctx.data / "batch" / ctx.scale / "mixed"
     word = needle(max(folder.rglob("*.txt"), key=lambda p: p.stat().st_size))
     search = [ctx.bin / "batch_search", word.decode(), folder]
-    commands = {"vela": search + [workers], "vela one": search + ["1"]}
+    commands = {"vela": search + [0], "vela per core": search + [workers], "vela one": search + ["1"]}
     if rg:
         commands["ripgrep"] = [rg, "-uu", "-a", f"-j{workers}", "--no-heading", "--color=never", "-nF", "-e", word.decode(), folder]
     found.append(Case("search mixed", commands, same_lines(folder, word), 0, native))

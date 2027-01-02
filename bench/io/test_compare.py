@@ -87,6 +87,36 @@ class Base(unittest.TestCase):
 FAST, SLOW = [1 + i % 5 / 1000 for i in range(24)], [2 + i % 5 / 1000 for i in range(24)]
 
 
+class Workers(unittest.TestCase):
+    def test_only_the_default_can_win_outside_scale_rows(self):
+        batch = harness.load("batch")
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(batch, "performance_cores", return_value=10):
+            ctx = harness.Context(work, "small")
+            # A single file is enough to check which worker counts get timed.
+            folder = ctx.data / "batch/small/mixed"
+            folder.mkdir(parents=True)
+            path = folder / "data.txt"
+            path.write_bytes(b"a" * 4096)
+            listing = ctx.data / "list"
+            listing.write_text(str(path) + "\n")
+            lists = dict.fromkeys(("few", "tiny", "mixed", "large"), listing)
+            with mock.patch.object(batch, "fixtures", return_value=lists):
+                cases = batch.cases(ctx)
+        for case in cases:
+            with self.subTest(case=case.name):
+                if case.name.startswith("scale "):
+                    self.assertEqual({cmd[-1] for cmd in case.commands.values()}, {int(case.name.split()[-1])})
+                    continue
+                self.assertEqual(case.commands["vela"][-1], 0)
+                self.assertEqual(case.commands["vela per core"][-1], 10)
+                ours = {name for name in case.commands if name.startswith("vela")}
+                self.assertEqual(ours - compare.OPTIONS, {"vela"})
+                if case.name in ("hash tiny", "hash mixed", "copy tiny"):
+                    for rival in ("rust", "blood"):
+                        counts = {int(cmd[3]) for name, cmd in case.commands.items() if name.startswith(rival)}
+                        self.assertTrue({4, 6, 10} <= counts)
+
+
 class Verdicts(Base):
     def verdicts(self, first, second):
         self.write([row(*first)], [row(*second)])

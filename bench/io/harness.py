@@ -545,7 +545,7 @@ def standalone(found):
 
 
 def performance_cores():
-    """Vela's default number of workers. With efficiency cores as well, all three
+    """Upper bound for Vela's automatic worker count. With efficiency cores as well, all three
     languages took more CPU time and more wall time on small files."""
     return int(text_of("sysctl", "-n", "hw.perflevel0.physicalcpu") or os.cpu_count())
 

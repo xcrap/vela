@@ -70,7 +70,7 @@ TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_fin
          "blood bawk2", "blood bjq"}
 # The same Vela program as "vela" with another number of workers. The tables show
 # these forms, but they win no case. Otherwise Vela would get one try per form.
-OPTIONS = {"vela one", "vela 6 workers"}
+OPTIONS = {"vela one", "vela per core", "vela 6 workers"}
 KINDS = {"native": "Native programs", "library": "Libraries in another language", "tool": "Whole tools"}
 # What cannot be measured on this machine, and how to tell.
 MISSING = (
@@ -368,9 +368,12 @@ def summary(report, wrong, missing, noted=None):
     out += ["- Every input had been read before the clocks started, so files came from the page cache. Nothing here describes a cold disk.",
             "- Blood's rows for regular expressions, source search and the homepage tasks run its own command-line tools, such as bgrep, and not programs written for the task.",
             "- These results say nothing about Linux or other processors.", ""]
+    power = host["power"] or "unknown power source"
+    if "'" in power:
+        power = power.split("'")[1]
     out += ["## Machine and versions", "", f"- {tree['vela']}, commit {tree['commit']}",
             f"- Compiler driver: {tree['driver']['setting']}, which is {'the standalone compiler, written in Vela' if harness.standalone(tree['driver']) else tree['driver']['help']}. The raw files have the hashes of its programs.",
-            f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, on {host['power'].split(chr(39))[1] if chr(39) in host['power'] else host['power']}",
+            f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, on {power}",
             "- Priority of the harness and every program: " + ", ".join(f"{k} {'yes' if v is True else 'no' if v is False else v}" for k, v in host["priority"].items()),
             *[f"- {name}: {version}" for name, version in host["tools"].items() if version],
             f"- Load average in {len(loads):,} rounds: median {statistics.median(loads):.1f}, highest {max(loads):.1f}. The raw files have it for each round.",
