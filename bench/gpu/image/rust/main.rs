@@ -150,6 +150,97 @@ fn mandelbrot(out: &mut [u32], width: usize, height: usize, first: usize, center
     }
 }
 
+type Bins = [u32; 768];
+
+fn count(pixels: &[u32]) -> Bins {
+    let mut bins = [0; 768];
+    for &p in pixels {
+        bins[(p & 255) as usize] += 1;
+        bins[(p >> 8 & 255) as usize + 256] += 1;
+        bins[(p >> 16 & 255) as usize + 512] += 1;
+    }
+    bins
+}
+
+fn merge(all: &[Bins]) -> Bins {
+    let mut bins = [0; 768];
+    for part in all {
+        bins.iter_mut().zip(part).for_each(|(b, p)| *b += p);
+    }
+    bins
+}
+
+// Four tables in turn, so that equal neighbors do not wait for one counter.
+fn count_split(pixels: &[u32]) -> Bins {
+    let groups = pixels.chunks_exact(4);
+    let mut tables = [count(groups.remainder()), [0; 768], [0; 768], [0; 768]];
+    for group in groups {
+        for (bins, &p) in tables.iter_mut().zip(group) {
+            bins[(p & 255) as usize] += 1;
+            bins[(p >> 8 & 255) as usize + 256] += 1;
+            bins[(p >> 16 & 255) as usize + 512] += 1;
+        }
+    }
+    merge(&tables)
+}
+
+// One histogram per thread, added up at the end.
+fn histogram(pixels: &[u32], threads: usize, count: fn(&[u32]) -> Bins) -> Bins {
+    if threads == 1 {
+        return count(pixels);
+    }
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = pixels.chunks(pixels.len().div_ceil(threads))
+            .map(|part| scope.spawn(move || count(part))).collect();
+        merge(&parts.into_iter().map(|part| part.join().unwrap()).collect::<Vec<_>>())
+    })
+}
+
+fn levels(bins: &[u32]) -> (u32, u32) {
+    let skip = bins.iter().map(|&n| n as u64).sum::<u64>() / 200;
+    let (mut low, mut seen) = (0, bins[0] as u64);
+    while low < 255 && seen <= skip {
+        low += 1;
+        seen += bins[low] as u64;
+    }
+    let (mut high, mut seen) = (255, bins[255] as u64);
+    while high > low && seen <= skip {
+        high -= 1;
+        seen += bins[high] as u64;
+    }
+    (low as u32, high as u32)
+}
+
+fn stretch_curve(bins: &Bins) -> Bins {
+    let mut curve = [0; 768];
+    for (new, bins) in curve.chunks_exact_mut(256).zip(bins.chunks_exact(256)) {
+        let (low, high) = levels(bins);
+        let span = high - low;
+        for (v, level) in (0u32..).zip(new) {
+            *level = if span == 0 { v } else { ((v.clamp(low, high) - low) * 255 + span / 2) / span };
+        }
+    }
+    curve
+}
+
+fn recolor(pixels: &[u32], curve: &Bins, out: &mut [u32]) {
+    for (o, &p) in out.iter_mut().zip(pixels) {
+        let r = curve[(p & 255) as usize];
+        let g = curve[(p >> 8 & 255) as usize + 256];
+        let b = curve[(p >> 16 & 255) as usize + 512];
+        *o = r | g << 8 | b << 16 | p & 0xff000000;
+    }
+}
+
+// An image of `colors` different pixels in random order.
+fn palette(count: usize, colors: u64) -> Vec<u32> {
+    let mut state = 777u64;
+    (0..count).map(|_| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((state >> 33) % colors + 1).wrapping_mul(2654435761) as u32
+    }).collect()
+}
+
 fn mixed(x: u32, y: u32, seed: u32) -> u32 {
     let mut h = x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663) ^ seed;
     h = (h ^ h >> 15).wrapping_mul(2246822519);
@@ -248,7 +339,33 @@ fn main() {
         });
         return println!("checksum {h}");
     }
-    match args[0].as_str() {
+    let (kind, colors) = args[0].split_once(':').map_or((args[0].as_str(), None), |(k, n)| (k, Some(n)));
+    // The Split workloads use the better order for one thread.
+    let (kind, count) = match kind {
+        "histogramSplit" => ("histogram", count_split as fn(&[u32]) -> Bins),
+        "stretchSplit" => ("stretch", count_split as _),
+        _ => (kind, count as _),
+    };
+    if kind == "histogram" {
+        let image = match colors.map(|n| n.parse::<u64>().ok().filter(|&n| n > 0)) {
+            None => image,
+            Some(Some(n)) => palette(side * side, n),
+            Some(None) => usage(),
+        };
+        let mut bins = [0; 768];
+        measure(reps, || bins = black_box(histogram(black_box(&image), threads, count)));
+        return println!("checksum {}", checksum(&bins));
+    }
+    match if colors.is_some() { "" } else { kind } {
+        "stretch" => {
+            let mut pale = vec![0u32; side * side];
+            adjust(&image, &mut pale, 30, 96);
+            measure(reps, || {
+                let curve = stretch_curve(&histogram(black_box(&pale), threads, count));
+                rows(&mut out, side, threads, |y, o| recolor(&pale[y * side..][..o.len()], &curve, o));
+                black_box(&mut out);
+            })
+        }
         "premultiply" => measure(reps, || {
             rows(&mut out, side, threads, |y, o| premultiply(&black_box(&image)[y * side..][..o.len()], o));
             black_box(&mut out);

@@ -213,6 +213,78 @@ fn mandelbrot(mut out: [u32], width: u64, height: u64, center_x: f32, center_y: 
 }
 
 @overflow(wrap)
+fn histogram(pixels: [u32]) -> Vec<u32> {
+    let bins = Vec.filled<u32>(768, 0)
+    for p in pixels {
+        let r = (p & 255).to_u64()
+        let g = ((p >> 8) & 255).to_u64() + 256
+        let b = ((p >> 16) & 255).to_u64() + 512
+        bins[r] = bins[r] + 1
+        bins[g] = bins[g] + 1
+        bins[b] = bins[b] + 1
+    }
+    bins
+}
+
+// The new level of every level, so that the used range fills 0 to 255.
+@overflow(wrap)
+fn stretch_curve(bins: [u32]) -> Vec<u32> {
+    let curve = Vec.filled<u32>(768, 0)
+    for color in 0..3 {
+        let first = color * 256
+        let count: u64 = 0
+        for v in 0..256 { count = count + bins[first + v].to_u64() }
+        let skip = count / 200
+        let low: u64 = 0
+        let seen = bins[first].to_u64()
+        while low < 255 && seen <= skip {
+            low = low + 1
+            seen = seen + bins[first + low].to_u64()
+        }
+        let high: u64 = 255
+        seen = bins[first + 255].to_u64()
+        while high > low && seen <= skip {
+            high = high - 1
+            seen = seen + bins[first + high].to_u64()
+        }
+        let span = high - low
+        for v in 0..256 {
+            let level: u64 = v
+            if span > 0 {
+                if v <= low { level = 0 }
+                else if v >= high { level = 255 }
+                else { level = ((v - low) * 255 + span / 2) / span }
+            }
+            curve[first + v] = level.to_u32()
+        }
+    }
+    curve
+}
+
+@overflow(wrap)
+fn recolor(pixels: [u32], curve: [u32], mut out: [u32]) {
+    for i in 0..pixels.len() {
+        let p = pixels[i]
+        let r = curve[(p & 255).to_u64()]
+        let g = curve[((p >> 8) & 255).to_u64() + 256]
+        let b = curve[((p >> 16) & 255).to_u64() + 512]
+        out[i] = r | (g << 8) | (b << 16) | (p & OPAQUE)
+    }
+}
+
+// An image of `colors` different pixels in random order.
+@overflow(wrap)
+fn palette(count: u64, colors: u64) -> Vec<u32> {
+    let out = Vec.filled<u32>(count, 0)
+    let state: u64 = 777
+    for i in 0..count {
+        state = state * 6364136223846793005 + 1442695040888963407
+        out[i] = ((((state >> 33) % colors + 1) * 2654435761) & 4294967295).to_u32()
+    }
+    out
+}
+
+@overflow(wrap)
 fn mixed(x: u32, y: u32, seed: u32) -> u32 {
     let h = (x * 73856093) ^ (y * 19349663) ^ seed
     h = (h ^ (h >> 15)) * 2246822519
@@ -283,6 +355,7 @@ fn measure(name: str, side: u64, reps: u64) -> u64 needs { std.sys.Stdio, std.sy
         premultiply(image, mut between)
         premultiply(card(side, 11), mut other)
     }
+    if name == "stretch" { adjust(image, mut between, 30, 96) }
     if name == "sobel" {
         for i in 0..count { plane[i] = luma(image[i]).to_u8() }
     }
@@ -298,6 +371,10 @@ fn measure(name: str, side: u64, reps: u64) -> u64 needs { std.sys.Stdio, std.sy
             blur_columns(between, mut out, side, side, blur)
         }
         else if name == "sobel" { sobel(plane, mut edges, side, side) }
+        else if name == "stretch" {
+            let curve = stretch_curve(histogram(between))
+            recolor(between, curve, mut out)
+        }
         else if name == "convolve" { convolve(image, mut out, side, side, signed, 25, 16) }
         else if name == "mandelbrot" { mandelbrot(mut out, side, side, center, zero, scale, 256) }
         else { fail Usage {} }
@@ -346,6 +423,21 @@ fn measure_pipeline(side: u64, reps: u64, frames: u64) -> u64 needs { std.sys.St
     h
 }
 
+fn measure_histogram(side: u64, reps: u64, colors: u64) -> u64 needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let image = if colors == 0 { card(side, 7) } else { palette(side * side, colors) }
+    let h: u64 = 0
+    for r in 0..reps {
+        say("begin")?
+        let start = std.sys.Clock.now()
+        let bins = histogram(image)
+        bins[r % 768] = std.u32.black_box(bins[r % 768])
+        let spent = std.sys.Clock.now() - start
+        say("sample $spent")?
+        h = checksum(bins)
+    }
+    h
+}
+
 fn run(args: Vec<str>) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.Overflow, Usage } {
     if args.len() != 3 { fail Usage {} }
     let side = std.num.parse_u64(args[1])?
@@ -356,6 +448,16 @@ fn run(args: Vec<str>) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.Io
         if frames == 0 { fail Usage {} }
         let folded = measure_pipeline(side, reps, frames)?
         say("checksum $folded")?
+        return
+    }
+    if args[0] == "histogram" || args[0].starts_with("histogram:") {
+        let colors: u64 = 0
+        if args[0] != "histogram" {
+            colors = std.num.parse_u64(args[0].split(":")[1])?
+            if colors == 0 { fail Usage {} }
+        }
+        let counted = measure_histogram(side, reps, colors)?
+        say("checksum $counted")?
         return
     }
     let sum = measure(args[0], side, reps)?

@@ -27,6 +27,15 @@ fn sample(start: u64, stop: u64) {
     print("sample " + text(stop - start))
 }
 
+// An image of `colors` different pixels in random order.
+fn fillPalette(mut pixels: u32[], colors: u64) {
+    state = 777
+    for i in 0..pixels.len {
+        state = state * 6364136223846793005 + 1442695040888963407
+        pixels[i] = u32((((state >> 33) % colors + 1) * 2654435761) & 4294967295)
+    }
+}
+
 // Continues a checksum with every 16th pixel. It stands for writing the frame.
 fn fold(start: u64, pixels: u32[]) -> u64 {
     h = start
@@ -167,6 +176,35 @@ fn main() {
         }
         print("checksum " + text(h))
         return
+    }
+    if name.len > 10 && slice(name, 0, 10)? == "histogram:" {
+        fillPalette(mut card, number(slice(name, 10, name.len)?))
+        name = "histogram"
+    }
+    if name == "histogram" {
+        h = 0
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            bins = pixels.histogram(card)
+            sample(t, nanos())
+            h = pixels.checksum(bins)
+        }
+        print("checksum " + text(h))
+        return
+    }
+    if name == "stretch" {
+        known = true
+        pale = u32s(count)
+        pixels.adjust(card, mut pale, i64(30), i64(96))
+        for r in 0..reps {
+            print("begin")
+            t = nanos()
+            bins = pixels.histogram(pale)
+            curve = pixels.stretchCurve(bins)
+            pixels.recolor(pale, curve, mut out)
+            sample(t, nanos())
+        }
     }
     if !known { fail("unknown workload " + name) }
     print("checksum " + text(pixels.checksum(out)))
