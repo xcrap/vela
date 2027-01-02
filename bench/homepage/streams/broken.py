@@ -78,9 +78,13 @@ def programs(out, folder):
 def outcome(command):
     """Say how a program ends, with its exit code."""
     try:
-        done = subprocess.run(command, capture_output=True, timeout=SECONDS)
+        return ended(subprocess.run(command, capture_output=True, timeout=SECONDS))
     except subprocess.TimeoutExpired:
         return "unfinished", None
+
+
+def ended(done):
+    """Describe a finished process."""
     code = done.returncode
     if code == 0:
         return "accepted", code

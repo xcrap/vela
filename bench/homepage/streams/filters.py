@@ -65,11 +65,14 @@ BAD_RECORDS = {
 }
 
 
-def malformed():
+def malformed(members=b'"status":500', head=b"[", tail=b"]"):
     """Return {description: document}. No parser may accept any of them."""
-    good = b",".join([b'{"id":1,"status":500,"x":1}'] * 40)
-    return {**{name: b"[" + good + b"," + record + b"," + good + b"]" for name, record in BAD_RECORDS.items()},
-            "a document that stops early": b"[" + good[:-9], "a comma after the last record": b"[" + good + b",]"}
+    def record(text):
+        return text.replace(b'"status":500', members)
+
+    good = b",".join([record(b'{"id":1,"status":500,"x":1}')] * 40)
+    return {**{name: head + good + b"," + record(bad) + b"," + good + tail for name, bad in BAD_RECORDS.items()},
+            "a document that stops early": head + good[:-9], "a comma after the last record": head + good + b"," + tail}
 
 
 def accepted(out):
