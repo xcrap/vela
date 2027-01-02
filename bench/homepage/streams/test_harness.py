@@ -469,7 +469,7 @@ Sat Jan  2 04:16:53 -01 2027
     def test_page(self):
         page = results.render(self.fill())
         self.assertEqual(set(re.findall(r"\{\{(\w+)\}\}", page)), {
-            "background", "doubts", "broken", "broken_count", "broken_valid", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
+            "background", "doubts", "newer", "broken", "broken_count", "broken_valid", "broken_seconds", "extended", "numbers", "numbers_headline", "number_passes",
             "small", "small_cycles", "small_headline", "small_passes"})
         self.assertIn(f"- Blood: `BLOOD_CPU={build.DARWIN['blood_cpu']} --release --opt 3 --lto full`", page)
         self.assertIn("do not claim that they are the best", page)
@@ -493,7 +493,7 @@ Sat Jan  2 04:16:53 -01 2027
         rest = {"documents": 2, "valid": 4, "seconds": 20, "failed": [], "unread": [], "found": {"stream": {"vela": {"refused": [1, 2]}}},
                 "binaries_sha256": {"stream": dict.fromkeys(results.NAMES, "same")}}
         found = results.fill(*pairs[0], more, search, "folder", numbers, pairs[1], tiny, rest)
-        page = results.render({**found, "background": "Quiet.", "doubts": "Some."})
+        page = results.render({**found, "newer": "", "background": "Quiet.", "doubts": "Some."})
         self.assertNotIn("{{", page)
         self.assertIn("| mixed, 0.0 MB | cannot read it |", page)
         self.assertIn("loses that row to all three", page)

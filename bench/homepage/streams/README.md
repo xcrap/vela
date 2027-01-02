@@ -146,6 +146,20 @@ Every published run has 24 turns, and 20 for the transforms. We fixed these numb
 
 [report.py](report.py) writes the stream page and [pages.py](pages.py) the other two. Add `--check` to compare a finished page with its samples. A value without data stays visible as `{{name}}`.
 
+## Measure a newer Vela
+
+[rerun.py](rerun.py) repeats the official runs with a newer Vela and the rivals of the first ones. The first command copies the rivals, the documents and the controls of an earlier build, refuses any that is not the program of the published reports, builds every Vela program and compares all answers with Python. It times nothing.
+
+```sh
+python3 -B "$b/rerun.py" build .build/newer .build/streams .build/transforms
+python3 -B "$b/rerun.py" run .build/newer bench/results/v0.9-mac-json-short --minutes 12
+python3 -B "$b/short.py" bench/results/v0.9-mac-json-short
+```
+
+The second command needs a quiet Mac for about nine minutes. Start it in the foreground or from bash. Both commands go on where they were stopped. A finished report is never measured again. A stopped one moves to the build directory, starts again from the beginning and leaves its start in `conditions.txt`. With `--minutes`, the groups at the end of the fixed order are left out if their two runs cannot finish in time: first the controls, then the extended documents and then the single values. The results stay in `run.log` in the build directory until all runs are done.
+
+[short.py](short.py) writes the page from [short.md](short.md). It shows the verdicts and times of both sets, names every comparison that Vela does not win at the top, and never calls a faster Vela a win. It refuses reports whose rivals, documents, turns or orders differ from the plan. The public programs of Vela have to differ from the first ones.
+
 ## Find the hot code
 
 [pcprofile.py](../../darwin/pcprofile.py) samples the program counter of any command and maps it to functions, labels and instructions. It needs neither root nor developer mode.

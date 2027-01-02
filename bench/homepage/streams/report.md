@@ -1,6 +1,6 @@
 # JSON streams on Apple Silicon
 
-Vela, Blood, Rust's serde_json and simdjson each read one document, validate it, visit every value and print 13 counters. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of {{turns}} turns, a number fixed beforehand, on {{machine}}, with {{tools}}, at Vela revision `{{revision}}`.
+{{newer}}Vela, Blood, Rust's serde_json and simdjson each read one document, validate it, visit every value and print 13 counters. Python computes the same answer independently, and every timed process had to print it. We made two separate runs of {{turns}} turns, a number fixed beforehand, on {{machine}}, with {{tools}}, at Vela revision `{{revision}}`.
 
 Vela's JSON kernels are hand-written ARM64 assembly, not code from the Vela compiler.
 

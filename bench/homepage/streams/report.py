@@ -580,5 +580,8 @@ if __name__ == "__main__":
     found = fill(load("one.json"), load("two.json"), both("extended"), load("variants.json"),
                  f"bench/results/{args.folder.resolve().name}", both("numbers"), both("controls"), both("small"), load("broken.json"))
     found["doubts"] = doubts(load("variants.json"))
+    later = args.folder.resolve().parent / "v0.9-mac-json-short"
+    found["newer"] = ("**[Later runs](../v0.9-mac-json-short/README.md) measured a newer Vela against the same rivals.** This page keeps the results "
+                      "of the first official runs.\n\n") if (later / "one.json").exists() else ""
     found["background"] = background((args.folder / "conditions.txt").read_text(), load("one.json")["machine"])
     finish(args.folder, render(found), args.check)

@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -223,6 +224,8 @@ if __name__ == "__main__":
     args = ap.parse_args()
     if not build.APPLE:
         ap.error("the reports come from Apple Silicon")
+    # Leave through the normal way, which also ends the program that is running.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     if args.what == "build":
         prepare(args.out.resolve(), args.source.resolve(), (args.transforms or transforms(args.source)).resolve())
     else:
