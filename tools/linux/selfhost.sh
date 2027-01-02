@@ -18,8 +18,8 @@ project_imports() (
         shift
         [ ! -L "$file" ] && [ -f "$file" ] || continue
         # The matches contain only the keyword, whitespace and an ASCII
-        # identifier. Match the loader's 128-module limit even on cycles.
-        imports=$(grep -aEo -m 128 '^[[:blank:]]*import[[:blank:]]+[a-zA-Z_][a-zA-Z_0-9]*' <"$file") || [ "$?" = 1 ] || exit 1
+        # identifier. Match the loader's 1024-module limit even on cycles.
+        imports=$(grep -aEo -m 1024 '^[[:blank:]]*import[[:blank:]]+[a-zA-Z_][a-zA-Z_0-9]*' <"$file") || [ "$?" = 1 ] || exit 1
         for name in $imports; do
             case "$name" in
                 import|net|json|linuxsys|ui|scan|builder|hex|modelcheck|taskgroup|fs|flate|regex|batch) continue ;;
@@ -27,7 +27,7 @@ project_imports() (
                 http) continue ;;
             esac
             case "$seen" in *" $name "*) continue ;; esac
-            [ "$count" -lt 128 ] && [ "${#name}" -le 251 ] || continue
+            [ "$count" -lt 1024 ] && [ "${#name}" -le 251 ] || continue
             seen="$seen$name "
             count=$((count + 1))
             # Match the loader's entry-root search. Never substitute a

@@ -42,9 +42,15 @@ fn offset(problem: string) -> u64 {
 
 // The line and column of a byte position, packed as line << 32 | column.
 fn place(s: string, pos: u64) -> u64 {
-    line = 1
-    column = 1
-    for i in 0..pos {
+    return advance(s, 0, pos, (1 << 32) | 1)
+}
+
+// Offsets for runtime checks arrive in file order. Resume the count at
+// the previous site so repeated checks in a large source stay linear.
+fn advance(s: string, start: u64, pos: u64, at: u64) -> u64 {
+    line = at >> 32
+    column = at & 0xffffffff
+    for i in start..pos {
         c = s[i]
         if c == 13 || c == 10 {
             if c != 10 || i == 0 || s[i - 1] != 13 { line = line + 1 }
@@ -52,6 +58,26 @@ fn place(s: string, pos: u64) -> u64 {
         } else if (c & 192) != 128 { column = column + 1 }
     }
     return line << 32 | column
+}
+
+// Do not embed build directories or trust file names as assembly text.
+fn indexMessage(path: string, at: u64, offset: u64) {
+    first = 0
+    for i in 0..path.len {
+        if path[i] == '/' { first = i + 1 }
+    }
+    prefix = part(path, first, path.len) + ":" + text(at >> 32) + ":" + text(at & 0xffffffff) + " index "
+    print(".p2align 3")
+    print(".quad " + text(prefix.len))
+    print(".LindexMessage" + text(offset) + ":")
+    plain = true
+    for c in prefix {
+        if c < 32 || c >= 127 || c == 34 || c == 92 { plain = false }
+    }
+    if plain { print(".ascii \"" + prefix + "\"") }
+    else {
+        for c in prefix { print(".byte " + text(c)) }
+    }
 }
 
 fn formatted(path: string, s: string, pos: u64, raw: string, jsonMode: bool) -> string {

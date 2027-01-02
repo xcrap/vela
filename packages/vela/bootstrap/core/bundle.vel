@@ -28,7 +28,7 @@ fn skip(s: string, start: u64) -> u64 {
     return i
 }
 
-fn endOf(s: string, start: u64) -> u64 {
+fn endOf(s: string, start: u64, path: string) -> u64 {
     if start >= s.len { return s.len }
     first = s[start]
     i = start + 1
@@ -36,11 +36,13 @@ fn endOf(s: string, start: u64) -> u64 {
         while i < s.len && (letter(s[i]) || digit(s[i])) { i = i + 1 }
     } else if first == 34 || first == 39 {
         while i < s.len && s[i] != first {
-            if s[i] == 10 || s[i] == 13 { fail("unterminated literal") }
+            if s[i] == 10 || s[i] == 13 {
+                injection.problem(path, s, start, "syntax_error", "unterminated literal")
+            }
             if s[i] == 92 { i = i + 1 }
             i = i + 1
         }
-        if i >= s.len { fail("unterminated literal") }
+        if i >= s.len { injection.problem(path, s, start, "syntax_error", "unterminated literal") }
         i = i + 1
     } else if i < s.len {
         if first == '.' && s[i] == '.' { return i + 1 }
@@ -51,7 +53,7 @@ fn endOf(s: string, start: u64) -> u64 {
 
 fn identifier(s: string, start: u64) -> string {
     if start >= s.len || !letter(s[start]) { fail("expected identifier") }
-    return part(s, start, endOf(s, start))
+    return part(s, start, endOf(s, start, ""))
 }
 
 fn filenameStart(path: string) -> u64 {
@@ -105,7 +107,8 @@ fn privateFiles() -> string {
 fn intern(target: string, mut modules: stringVector, mut index: dict) -> u64 {
     key = "+" + target
     if !hasKey(index, key) {
-        if modules.len >= 128 { fail("too many modules") }
+        // Keep the driver's SQLite import scan in sync with this budget.
+        if modules.len >= 1024 { fail("too many modules (limit 1024 including standard modules)") }
         index[key] = modules.len
         push(mut modules, target)
     }
@@ -141,16 +144,24 @@ fn dependency(owner: string, name: string, mut modules: stringVector, mut index:
 
 // Validate even the imports whose declarations will be dropped. Heights
 // include the module itself and the longest path through its dependencies.
-fn validate(id: u64, modules: stringVector, index: dict, mut heights: u64[]) -> u64 {
-    if heights[id] == 1 { fail("cyclic import " + modules[id]) }
+fn validate(id: u64, modules: stringVector, index: dict, mut heights: u64[],
+            origins: stringVector, inputs: stringVector) -> u64 {
     if heights[id] > 1 { return heights[id] - 1 }
     heights[id] = 1
     edges = "#" + modules[id] + ":"
     height = 1
     for i in 0..index[edges] {
         child = index[edges + text(i)]
-        h = validate(child, modules, index, mut heights)
-        if h >= 64 { fail("import chain exceeds 64 modules") }
+        site = index["!import:" + edges + text(i)]
+        if heights[child] == 1 {
+            injection.problem(origins[site >> 32], inputs[site >> 32], site & 0xffffffff,
+                              "import_cycle", "cyclic import " + modules[id] + " -> " + modules[child])
+        }
+        h = validate(child, modules, index, mut heights, origins, inputs)
+        if h >= 64 {
+            injection.problem(origins[site >> 32], inputs[site >> 32], site & 0xffffffff,
+                              "import_depth", "import chain exceeds 64 modules")
+        }
         if height <= h { height = h + 1 }
     }
     heights[id] = height + 1
@@ -230,13 +241,17 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
 
 // Only ENOENT on the sibling permits a project package search. Keep
 // explicit input lists closed and never search relative to the importer.
-fn projectSource(path: string, module: string, root: string, mut origins: stringVector, mut index: dict) -> string {
+fn projectSource(path: string, module: string, root: string, mut origins: stringVector, mut index: dict,
+                 inputs: stringVector) -> string {
     sibling = readFile(path)
     if sibling.ok {
         push(mut origins, path)
         return sibling.value
     }
-    if sibling.error != path + ": No such file or directory" { fail("cannot read " + path) }
+    site = index["!firstImport:" + module]
+    if sibling.error != path + ": No such file or directory" {
+        injection.problem(origins[site >> 32], inputs[site >> 32], site & 0xffffffff, "missing_module", "cannot read " + path)
+    }
     dir = part(path, 0, filenameStart(path))
     entry = dir + "packages/" + module + "/" + module + ".vel"
     packaged = readFile(entry)
@@ -250,7 +265,10 @@ fn projectSource(path: string, module: string, root: string, mut origins: string
         if !source.ok { fail("cannot read " + builtin) }
         return source.value
     }
-    if !packaged.ok { fail("cannot load module " + module + " from " + path + " or " + entry) }
+    if !packaged.ok {
+        injection.problem(origins[site >> 32], inputs[site >> 32], site & 0xffffffff, "missing_module",
+                          "cannot load module " + module + " from " + path + " or " + entry)
+    }
     push(mut origins, entry)
     return packaged.value
 }
@@ -389,6 +407,20 @@ fn reserved(name: string) -> bool {
     return false
 }
 
+fn reservedMessage(kind: string, name: string) -> string {
+    message = "reserved " + kind + " " + name
+    for i in 0..name.len {
+        if name[i] == '_' {
+            prefix = part(name, 0, i)
+            if standard(prefix) {
+                return message + ". The prefix '" + prefix + "_' belongs to standard module '" + prefix + "'"
+            }
+            break
+        }
+    }
+    return message
+}
+
 // The GPU planner appends its kernel declarations to the flattened program.
 // In a --with-gpu build neither a declaration, a local nor a qualified
 // module member may spell their prefix. Ordinary builds leave it free.
@@ -411,9 +443,6 @@ fn languageBuiltin(key: string) -> bool {
 fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: dict,
           mut names: stringVector) -> u64 {
     out = flatName(module, key)
-    if userModule(module) && (reserved(key) || languageBuiltin(key) || jsonTarget(key) != "") {
-        fail("reserved identifier " + key)
-    }
     if userModule(module) && kernelName(out, index) { fail("reserved identifier " + out) }
     alias = ""
     if kind == 'x' {
@@ -460,15 +489,15 @@ fn lineEnd(s: string, start: u64) -> u64 {
     return i
 }
 
-fn declarationEnd(s: string, start: u64, kind: u64) -> u64 {
+fn declarationEnd(s: string, start: u64, kind: u64, path: string) -> u64 {
     if kind == 'c' {
         eq = skip(s, start)
         if eq < s.len && s[eq] == '=' {
             first = skip(s, eq+1)
             if first < s.len && s[first] == '[' {
                 i = skip(s, first+1)
-                while i < s.len && s[i] != ']' { i = skip(s, endOf(s, i)) }
-                if i == s.len { fail("unterminated constant table") }
+                while i < s.len && s[i] != ']' { i = skip(s, endOf(s, i, path)) }
+                if i == s.len { injection.problem(path, s, first, "syntax_error", "unterminated constant table") }
                 return lineEnd(s, i+1)
             }
         }
@@ -480,13 +509,13 @@ fn declarationEnd(s: string, start: u64, kind: u64) -> u64 {
     while i < s.len {
         if s[i] == '{' { level = level + 1 }
         if s[i] == '}' {
-            if level == 0 { fail("unexpected closing brace") }
+            if level == 0 { injection.problem(path, s, i, "syntax_error", "unexpected closing brace") }
             level = level - 1
             if level == 0 { return i + 1 }
         }
-        i = skip(s, endOf(s, i))
+        i = skip(s, endOf(s, i, path))
     }
-    fail("unterminated declaration")
+    injection.problem(path, s, start, "syntax_error", "unterminated declaration")
     return 0
 }
 
@@ -533,10 +562,24 @@ fn catalog(s: string, path: string, file: u64, owner: u64, hosted: bool, mut mod
         head = identifier(s, i)
         begin = skip(s, i + head.len)
         if head == "import" {
-            if !imports { fail("late import") }
+            if !imports { injection.problem(path, s, i, "late_import", "imports must precede declarations") }
+            if begin >= s.len || !letter(s[begin]) {
+                injection.problem(path, s, i, "syntax_error", "expected a module name after import")
+            }
             name = identifier(s, begin)
             after = skip(s, begin + name.len)
-            if begin > lineEnd(s, i) || after < lineEnd(s, begin) { fail("invalid import") }
+            if begin > lineEnd(s, i) || after < lineEnd(s, begin) {
+                injection.problem(path, s, begin, "syntax_error", "expected import followed by one module name")
+            }
+            if !standard(name) && reserved(name) {
+                injection.problem(path, s, begin, "reserved_module", reservedMessage("module", name))
+            }
+            if !standard(module) && hasKey(index, module + ":" + name) {
+                injection.problem(path, s, begin, "duplicate_import", "duplicate import " + name)
+            }
+            edges = "#" + module + ":"
+            index["!import:" + edges + text(index[edges])] = (file << 32) | begin
+            if !hasKey(index, "+" + name) { index["!firstImport:" + name] = (file << 32) | begin }
             dependency(module, name, mut modules, mut index)
             i = after
             continue
@@ -550,7 +593,7 @@ fn catalog(s: string, path: string, file: u64, owner: u64, hosted: bool, mut mod
         }
         kind = 'f'
         if head == "service" {
-            if !userModule(module) || begin >= lineEnd(s, i) || part(s, begin, endOf(s, begin)) != "fn" ||
+            if !userModule(module) || begin >= lineEnd(s, i) || part(s, begin, endOf(s, begin, path)) != "fn" ||
                skip(s, begin+2) >= lineEnd(s, i) || !letter(s[skip(s, begin+2)]) {
                 injection.problem(path, s, i, "service_syntax", "expected service fn name(parameters)")
             }
@@ -569,9 +612,15 @@ fn catalog(s: string, path: string, file: u64, owner: u64, hosted: bool, mut mod
                identifier(s, begin) != "fn" { fail("unsupported external declaration") }
             kind = 'x'
             begin = skip(s, begin + 2)
-        } else if head != "fn" { fail("unsupported declaration " + head) }
+        } else if head != "fn" { injection.problem(path, s, i, "syntax_error", "unsupported declaration " + head) }
+        if begin >= s.len || !letter(s[begin]) {
+            injection.problem(path, s, begin, "syntax_error", "expected a name after " + head)
+        }
         key = identifier(s, begin)
-        end = declarationEnd(s, begin + key.len, kind)
+        if userModule(module) && (reserved(key) || languageBuiltin(key) || jsonTarget(key) != "") {
+            injection.problem(path, s, begin, "reserved_identifier", reservedMessage("identifier", key))
+        }
+        end = declarationEnd(s, begin + key.len, kind, path)
         if kind == 'x' && !userModule(module) && !adapter(module, key) {
             if module == "~services" || module == "~jobs" || key.len < 3 || key[0] != 'o' || key[1] != 's' {
                 fail("unsupported external declaration")
@@ -609,13 +658,13 @@ fn primitives(module: string, list: string, mut meta: u64[], mut index: dict, mu
 // start:end byte offsets. The second and third ranges link block boundaries.
 const limit = 32768
 
-fn tokenize(s: string, start: u64, stop: u64, mut spans: u64[]) -> u64 {
+fn tokenize(s: string, start: u64, stop: u64, mut spans: u64[], path: string) -> u64 {
     i = start
     n = 1
     parent = 0
     while i < stop {
         if n >= limit - 4 { fail("declaration token limit") }
-        end = endOf(s, i)
+        end = endOf(s, i, path)
         spans[n] = (i << 32) | end
         if s[i] == '{' {
             spans[limit*2+n] = parent
@@ -730,7 +779,7 @@ fn fileTarget(s: string, spans: u64[], i: u64, n: u64, index: dict) -> u64 {
 }
 
 fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[],
-         mut edits: u64[], mut spans: u64[]) {
+         mut edits: u64[], mut spans: u64[], path: string) {
     meta[id+6] = meta[1]
     if meta[id+3] == 'b' {
         if id == index["net.socket"] { enqueue(index["net.close"], mut meta) }
@@ -739,7 +788,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
     }
     owner = modules[meta[id+4]]
     user = userModule(owner)
-    n = tokenize(s, meta[id+1], meta[id+2], mut spans)
+    n = tokenize(s, meta[id+1], meta[id+2], mut spans, path)
     hasMatch = false
     locals = dict()
     callbacks = dict()
@@ -788,7 +837,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         if user && (following != ':' || block == 0) {
             existing = index["=" + key]
             if reserved(key) || (existing != 0 && meta[existing+4] != 0) {
-                fail("reserved identifier " + key)
+                injection.problem(path, s, start, "reserved_identifier", reservedMessage("identifier", key))
             }
         }
         // Closure parameter names shadow declarations only within
@@ -836,7 +885,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             continue
         }
         if following == '.' {
-            if i+1 >= n { fail("expected member name") }
+            if i+1 >= n { injection.problem(path, s, start, "syntax_error", "expected member name") }
             member = spelling(s, spans[i+1])
             alias = index[owner + ":" + key]
             call = mark(s, spans[i+2]) == '('
@@ -849,14 +898,18 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
                 continue
             }
             if !call && local { continue }
-            if alias == 0 { fail("module not imported " + key) }
+            if alias == 0 { injection.problem(path, s, start, "unknown_module", "module not imported " + key) }
             dependencyName = modules[alias]
             // portableEncode returns its mutable argument as immutable text.
             if dependencyName == "json" && (member == "bootstrapFields" || member == "portableEncode") {
                 fail("private JSON implementation")
             }
             target = index[dependencyName + "." + member]
-            if target == 0 { fail("unknown member " + key + "." + member) }
+            if target == 0 {
+                message = "unknown member " + key + "." + member
+                if standard(key) { message = message + " in standard module '" + key + "'" }
+                injection.problem(path, s, spans[i+1] >> 32, "unknown_member", message)
+            }
             if dependencyName == "net" && !call {
                 service = modules[meta[target+4]]
                 if service == "~sockets" || service == "~reactor" || service == "~jobs" {
@@ -947,7 +1000,7 @@ fn resolve(inputs: stringVector, origins: stringVector, modules: stringVector, n
         }
         provider = index["!provider:" + contract]
         args = stringVector()
-        n = tokenize(source, meta[id+1], meta[id+2], mut spans)
+        n = tokenize(source, meta[id+1], meta[id+2], mut spans, origins[meta[id]])
         expected = injection.signature(id, source, file, names, meta, edits, spans, n, mut args)
         if provider == 0 {
             if !library {
@@ -967,7 +1020,7 @@ fn resolve(inputs: stringVector, origins: stringVector, modules: stringVector, n
         }
         body = inputs[meta[impl]]
         path = origins[meta[impl]]
-        count = tokenize(body, meta[impl+1], meta[impl+2], mut spans)
+        count = tokenize(body, meta[impl+1], meta[impl+2], mut spans, origins[meta[impl]])
         actual = injection.signature(impl, body, path, names, meta, edits, spans, count, mut args)
         if expected != actual {
             injection.problem(path, body, meta[impl+8], "provider_type",
@@ -987,7 +1040,8 @@ fn resolve(inputs: stringVector, origins: stringVector, modules: stringVector, n
     }
 }
 
-fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[], suffix: string) {
+fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[], suffix: string,
+        wanted: vector, path: string) {
     pos = meta[id+1]
     stop = meta[id+2]
     j = meta[id+6]
@@ -1007,7 +1061,24 @@ fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[], 
         // When looking up a compiler error replay the same deterministic
         // emission order. Only the matching line needs its edits reversed.
         if meta[2] == 0 { print(line) }
-        else {
+        else if meta[2] == ~1 {
+            // In a bounds replay, map every site on this line before
+            // moving to the next. Slots 4..6 cache file, position, place.
+            while meta[9] < wanted.len && wanted[meta[9]] <= meta[3] + line.len {
+                offset = wanted[meta[9]]
+                original = diagnostic.original(start, offset - meta[3], names, edits, first, j)
+                if meta[4] != meta[id] + 1 || meta[5] > original {
+                    meta[4] = meta[id] + 1
+                    meta[5] = 0
+                    meta[6] = (1 << 32) | 1
+                }
+                meta[6] = diagnostic.advance(s, meta[5], original, meta[6])
+                meta[5] = original
+                diagnostic.indexMessage(path, meta[6], offset)
+                meta[9] = meta[9] + 1
+            }
+            meta[3] = meta[3] + line.len + 1
+        } else {
             offset = meta[2] - 1 - meta[3]
             if offset <= line.len {
                 meta[4] = meta[id] + 1
@@ -1066,7 +1137,7 @@ fn places(id: u64, wanted: vector, origins: stringVector, inputs: stringVector, 
         if meta[9] < wanted.len { meta[2] = wanted[meta[9]] + 1 }
         meta[3] = start
         meta[4] = 0
-        emit(id, source, names, mut meta, edits, "")
+        emit(id, source, names, mut meta, edits, "", wanted, origins[meta[id]])
         if meta[4] == 0 { return }
         meta[9] = meta[9] + 1
         at = diagnostic.place(source, meta[5])
@@ -1077,7 +1148,8 @@ fn places(id: u64, wanted: vector, origins: stringVector, inputs: stringVector, 
 
 // Constants and record field types precede their consumers, independent
 // of the order in which the user supplies the source files.
-fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mut meta: u64[], edits: u64[]) {
+fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mut meta: u64[], edits: u64[],
+              wanted: vector) {
     kind = meta[id+3]
     if (kind != 'c' && kind != 's' && kind != 'e') || meta[id+5] == 3 { return }
     if depth >= 64 || meta[id+5] == 2 { fail("cyclic or deeply nested type or constant") }
@@ -1091,17 +1163,22 @@ fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mu
             if kind == 'c' && meta[target+3] == 'c' && meta[id+4] == meta[target+4] && target >= id {
                 fail("declare the referenced constant above this constant")
             }
-            emitStatic(target, depth+1, inputs, names, mut meta, edits)
+            emitStatic(target, depth+1, inputs, names, mut meta, edits, wanted)
         }
         i = i + 2
     }
     source = inputs[meta[id]]
-    emit(id, source, names, mut meta, edits, "")
+    emit(id, source, names, mut meta, edits, "", wanted, "")
     meta[id+5] = 3
 }
 
 fn main() {
     mode = arg(1)
+    // Reproduce the original bundle on failure, including the native ABI
+    // and service witnesses. A general check may emit different offsets.
+    textError = mode == "--diagnose-text"
+    bounds = mode == "--bounds"
+    if textError || bounds { mode = arg(3) }
     if mode == "--problem" {
         error = readFile(arg(3))?
         // A service error already has the original module and source span.
@@ -1119,6 +1196,7 @@ fn main() {
     entryArg = 2
     if hosted { entryArg = 3 }
     if mode == "--diagnose" || mode == "--symbol" || mode == "--text-symbol" || mode == "--places" { entryArg = 4 }
+    if textError || bounds { entryArg = 5 }
     root = arg(entryArg - 1)
     if root.len == 0 || root[0] != '/' || arg(entryArg) == "" {
         fail("usage: vela-bundle [--hosted] ROOT ENTRY.vel [SIBLING.vel ...]")
@@ -1147,19 +1225,33 @@ fn main() {
     origins = stringVector()
     meta = array(66000)
     problem = ""
-    if mode == "--diagnose" {
+    if mode == "--diagnose" || textError {
         problem = readFile(arg(2))?
         meta[2] = diagnostic.offset(problem)
         if meta[2] == 0 {
-            diagnostic.report(arg(entryArg), "", 0, problem)
+            print(diagnostic.formatted(arg(entryArg), "", 0, problem, !textError))
             return
         }
     }
     wanted = vector()
-    if mode == "--places" {
+    if mode == "--places" || bounds {
         offsets = readFile(arg(2))?
         readOffsets(offsets, mut wanted)
         meta[2] = ~0
+        if bounds {
+            // Inner subscripts are emitted first. Restore source order
+            // within each nest before the one-pass location lookup.
+            for i in 1..wanted.len {
+                item = wanted[i]
+                cursor = i
+                while cursor > 0 && wanted[cursor-1] > item {
+                    wanted[cursor] = wanted[cursor-1]
+                    cursor = cursor - 1
+                }
+                wanted[cursor] = item
+            }
+            meta[2] = ~1
+        }
     }
     if mapping { meta[7] = 1 }
     // Only the explicit manifest path may name user-provided externs.
@@ -1177,7 +1269,7 @@ fn main() {
             file = files[i]
             value = ""
             if userModule(module) && !hasKey(index, "/" + module) {
-                value = projectSource(file, module, root, mut origins, mut index)
+                value = projectSource(file, module, root, mut origins, mut index, inputs)
             } else {
                 push(mut origins, file)
                 value = readFile(file)?
@@ -1218,8 +1310,8 @@ fn main() {
         index["~managed.DecimalSpan"] = index["scan.Unsigned"]
         index["~managed.VarintSpan"] = index["scan.Varint"]
     }
-    heights = array(128)
-    for i in 0..modules.len { validate(i, modules, index, mut heights) }
+    heights = array(modules.len)
+    for i in 0..modules.len { validate(i, modules, index, mut heights, origins, inputs) }
     for i in entryArg+1..argn {
         if !hasKey(index, "+" + moduleName(arg(i))) { fail("unreferenced module " + arg(i)) }
     }
@@ -1252,7 +1344,7 @@ fn main() {
     while head < meta[0] {
         id = meta[60000+head]
         source = inputs[meta[id]]
-        visit(id, source, modules, index, mut meta, mut edits, mut spans)
+        visit(id, source, modules, index, mut meta, mut edits, mut spans, origins[meta[id]])
         head = head + 1
     }
     witnesses = stringVector()
@@ -1275,7 +1367,7 @@ fn main() {
             if meta[id+3] == 'x' { section = 1 }
             if meta[id+3] == 'f' || meta[id+3] == 'p' { section = 2 }
             if section != pass { continue }
-            if pass == 0 { emitStatic(id, 0, inputs, names, mut meta, edits) }
+            if pass == 0 { emitStatic(id, 0, inputs, names, mut meta, edits, wanted) }
             else {
                 source = inputs[meta[id]]
                 suffix = ""
@@ -1286,18 +1378,18 @@ fn main() {
                 }
                 if mode == "--places" && meta[id+3] == 'f' {
                     places(id, wanted, origins, inputs, modules, names, mut meta, edits)
-                } else { emit(id, source, names, mut meta, edits, suffix) }
+                } else { emit(id, source, names, mut meta, edits, suffix, wanted, origins[meta[id]]) }
             }
         }
     }
-    if mode == "--places" {
+    if mode == "--places" || bounds {
         if meta[9] != wanted.len { fail("offset outside every function") }
     }
-    if mode == "--diagnose" {
-        if meta[4] == 0 { diagnostic.report(arg(entryArg), "", 0, problem) }
+    if mode == "--diagnose" || textError {
+        if meta[4] == 0 { print(diagnostic.formatted(arg(entryArg), "", 0, problem, !textError)) }
         else {
             file = meta[4] - 1
-            diagnostic.report(origins[file], inputs[file], meta[5], problem)
+            print(diagnostic.formatted(origins[file], inputs[file], meta[5], problem, !textError))
         }
     }
 }

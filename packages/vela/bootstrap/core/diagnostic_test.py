@@ -145,5 +145,101 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(json.loads(output[len(assembly):]), {"ok": True, "functions": 4})
 
 
+class HostedDiagnostics(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix="vela diagnostic ")
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.entry = self.root / "main.vel"
+        self.other = self.root / "other.vel"
+        self.entry.write_text("import other\nfn main() {}\n")
+
+    def vela(self, command, *args, status=1):
+        result = subprocess.run([ROOT / "vela", command, self.entry, *args], cwd=self.root,
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, status, result.stderr)
+        # A cold checkout can refresh the compiler before this invocation.
+        result.stderr = result.stderr.removeprefix(
+            "Verified three identical generations of vela-core, vela-bundle and vela-core-link\n")
+        return result
+
+    def test_sibling_problems_across_commands(self):
+        for source, code, message in (
+            ("import @batch_cell\nfn f() {}", "reserved_module", "standard module 'batch'"),
+            ("import @missing\nfn f() {}", "missing_module", "cannot load module missing"),
+            ("fn f() { @batch_cell = 1 }", "reserved_identifier", "standard module 'batch'"),
+            ("import scan\nfn f() { scan.@oops() }", "unknown_member", "unknown member scan.oops"),
+            ('fn f() { print(@"oops) }', "syntax_error", "unterminated literal"),
+            ('fn f() { print("São 𝄞" + @true) }', "type_mismatch", "expected string, found bool"),
+            ("enum Color { Blue @Red }", "syntax_error", "after the enum case"),
+            ("fn f() { print(1 @2) }", "syntax_error", "expected ')'"),
+        ):
+            with self.subTest(source=source):
+                before, after = ("// comment\n" + source).replace("\n", "\r\n").split("@")
+                self.other.write_bytes((before + after).encode())
+                reply = json.loads(self.vela("check", "--json").stdout)
+                line = before.count("\n") + 1
+                column = len(before.rsplit("\n", 1)[-1]) + 1
+                self.assertEqual((reply["file"], reply["line"], reply["column"], reply["code"]),
+                                 (str(self.other), line, column, code))
+                self.assertIn(message, reply["message"])
+                for cmd in ("check", "run", "build"):
+                    args = ("-o", "app") if cmd == "build" else ()
+                    result = self.vela(cmd, *args)
+                    self.assertEqual(result.stderr, f'{self.other}:{line}:{column} {reply["message"]}\n')
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse((self.root / "app").exists())
+
+    def test_cycle_names_the_closing_import(self):
+        self.other.write_text("import leaf\nfn f() {}\n")
+        leaf = self.root / "leaf.vel"
+        leaf.write_text("// cycle\n  import other\nfn ok() {}\n")
+        reply = json.loads(self.vela("check", "--json").stdout)
+        self.assertEqual((reply["file"], reply["line"], reply["column"], reply["code"]),
+                         (str(leaf), 2, 10, "import_cycle"))
+        self.assertIn(f"{leaf}:2:10 cyclic import leaf -> other", self.vela("run").stderr)
+
+    def test_wide_import_graph_and_depth_limit(self):
+        names = [f"child{i}" for i in range(130)]
+        for name in names:
+            (self.root / f"{name}.vel").write_text("fn result() -> u64 { return 73 }\n")
+        imports = "".join(f"import {name}\n" for name in names)
+        if (ROOT / "packages/vela-http/src/http.vel").exists():
+            imports += "import http\n"
+        self.entry.write_text(imports + "fn main() { print(child129.result()) }\n")
+        self.assertEqual(self.vela("run", status=0).stdout, "73\n")
+        for i in range(64):
+            (self.root / f"child{i}.vel").write_text(f"import child{i + 1}\n")
+        self.entry.write_text("import child0\nfn main() {}\n")
+        self.assertIn("import chain exceeds 64 modules", self.vela("check").stderr)
+
+    def test_runtime_site_uses_original_source(self):
+        self.entry.write_text("import other\nfn main() { other.read() }\n")
+        for expr, index, length in (("a[@a[1]]", 5, 2), ("a[a[@2]]", 2, 2), ("limit[@3]", 3, 2)):
+            with self.subTest(expr=expr):
+                line = '  print("São 𝄞" + text(' + expr + '))'
+                source = "const limit = [1,2]\nfn read() {\n  a = array(2)\n  a[1] = 5\n" + line + "\n}\n"
+                self.other.write_bytes(source.replace("\n", "\r\n").replace("@", "").encode())
+                failed = self.vela("run", status=70)
+                self.assertEqual(failed.stderr, f"other.vel:5:{line.index('@')+1} index {index}, length {length}\n")
+
+    def test_checked_vector_updates(self):
+        body = """fn change(mut v: vector, n: u64) { v[0] = v[0] + n }
+fn main() {
+    v = vector()
+    push(mut v, 7)
+    change(mut v, 14)
+    print(v[0])
+    v[0] = pop(mut v)
+}
+"""
+        self.entry.write_text(body)
+        failed = self.vela("run", status=70)
+        self.assertEqual(failed.stdout, "21\n")
+        self.assertEqual(failed.stderr, "main.vel:7:7 index 0, length 0\n")
+        self.entry.write_text("fn main() {\n    v = byteVector()\n    print(v[0])\n}")
+        self.assertEqual(self.vela("run", status=70).stderr, "main.vel:3:13 index 0, length 0\n")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

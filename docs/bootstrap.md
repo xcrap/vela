@@ -100,7 +100,13 @@ Hosted programs on Apple Silicon use [NEON validation](../tools/darwin/utf8.s) f
 
 The compiler uses seven production parser modules, the shared [native type policy](../packages/vela/bootstrap/layout.vel), a Linux adapter signature table and a [decimal converter](../packages/vela/bootstrap/core/decimal.vel) that rounds binary64 literals to nearest with ties to even. The hosted loader resolves siblings and project-local package entries, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries, nested records, enum matches, scoped functions, floating-point arrays and process-owned sockets. The compiler emits ARM64 instructions for `sqrt` and `popcount`. It accepts hexadecimal byte escapes and checks the range of integer literals in signed contexts, including `Result<i64>` payloads. The runtime supports reactor tasks, timers, background jobs and reusable worker pools.
 
-The direct compiler interface below accepts explicit inputs without package search. Lowering errors can refer to byte offsets in the combined input. The launcher's JSON check uses the package loader to translate those offsets back to the original source location when available. Choose the commands for your host.
+The hosted loader accepts up to 1,024 modules, including the entry file and standard-library dependencies. A single import chain can contain up to 64 modules. A cycle points to the import that closes it. A standard module reserves its prefix followed by an underscore even in files that do not import it. For example, a local module named `batch_cell` conflicts with the `batch_` prefix.
+
+`check`, `check --json`, `build` and `run` map compiler errors back to the original file. Columns start at one and count Unicode characters. The loader replays the bundle with the same native options to reverse edits such as replacing `places.describe` with `places_describe`.
+
+Ordinary hosted builds include source locations for direct array, vector, string and constant-table index checks. A failure such as `other.vel:5:11 index 4, length 3` names the first token of the index expression. Each failure branch selects a message in read-only data. Successful accesses do no location lookup. Checks inside runtime helpers, including borrowed byte views, can still fail without a location. Freestanding and GPU builds omit this table.
+
+The direct compiler interface below accepts explicit inputs without package search. Lowering errors can refer to byte offsets in the combined input. Choose the commands for your host.
 
 ```sh
 # Linux x86-64

@@ -365,10 +365,24 @@ case "$cmd" in
 esac
 compile_program() {
     if [ "$cmd" = check ] && [ -n "${cache_file-}" ]; then
-        run_tool "$stage/vela-core" "$1" --reuse "$stage/previous" "$stage/program.vel"
+        run_tool "$stage/vela-core" "$@" --reuse "$stage/previous" "$stage/program.vel"
     else
-        run_tool "$stage/vela-core" "$1" "$stage/program.vel"
+        run_tool "$stage/vela-core" "$@" "$stage/program.vel"
     fi
+}
+# Keep the normal build mode and replay its loader only on failure. In
+# particular, a native build must never fall back to a check-only compiler.
+compile_mapped() {
+    compile_program "$locations" "$1" >"$stage/program.s" 2>"$stage/error" || {
+        status=$?
+        if grep -q '^issue [0-9]' "$stage/error"; then
+            run_tool "$stage/vela-bundle" --diagnose-text "$stage/error" "$bundle_mode" "$root" "$entry" >&2 ||
+                cat "$stage/error" >&2
+        else
+            cat "$stage/error" >&2
+        fi
+        exit "$status"
+    }
 }
 # Recovery can only annotate a failed check. Missing or unsupported
 # inputs always retain the primary diagnostic, never a successful check.
@@ -460,7 +474,12 @@ if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd
     fi
     exit 0
 fi
-run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
+bundle_mode=$mode
+locations=--mapped
+if [ "$freestanding" = no ] && [ "$foreign" != --gpu ]; then
+    case "$cmd" in build|run) locations=--located ;; esac
+fi
+run_tool "$stage/vela-bundle" "$bundle_mode" "$root" "$entry" >"$stage/program.vel"
 # The loader shares extern qualification. The emitter selects the host
 # ABI and keeps UI-only builds restricted to the package's signatures.
 case "$foreign" in --package-ui|--darwin-native|--darwin-native-ui) mode=$foreign ;; esac
@@ -473,10 +492,10 @@ if [ "$cmd" = test-source ] && [ "$target" != arm64-apple-darwin ]; then
 fi
 case "$cmd" in check|test-source) cache_lookup ;; esac
 if [ "$cmd" = test-source ] && [ -n "${cache_file-}" ]; then
-    compile_program --test-plan >"$stage/program.s"
+    compile_mapped --test-plan
     cache_test_plan
 else
-    compile_program "$mode" >"$stage/program.s"
+    compile_mapped "$mode"
 fi
 if [ "$foreign" = --gpu ]; then
     # Until the planned program has compiled, program.s is the ordinary one.
@@ -501,6 +520,20 @@ case "$cmd" in
         fi
         mv "$stage/optimized.s" "$stage/program.s" ;;
 esac
+# Only cold failure labels need a source position. Keep the table in
+# read-only data, separate from the instructions seen by the optimizer.
+if [ "$locations" = --located ]; then
+    if grep -E '^\.LboundsSite[0-9]+:$' "$stage/program.s" >"$stage/sites"; then
+        grep -Eo '[0-9]+' "$stage/sites" >"$stage/indices"
+        if [ "$target" = arm64-apple-darwin ]; then section=__TEXT,__const
+        else section=.rodata; fi
+        printf '\n.section %s\n' "$section" >>"$stage/program.s"
+        run_tool "$stage/vela-bundle" --bounds "$stage/indices" "$bundle_mode" "$root" "$entry" >>"$stage/program.s"
+        printf '.text\n' >>"$stage/program.s"
+    else
+        [ "$?" = 1 ] || exit 1
+    fi
+fi
 # Type checking, ownership analysis and lowering run together. Buffer the
 # assembly so a failed check never prints a partial program.
 case "$cmd" in
