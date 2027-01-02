@@ -156,6 +156,51 @@ class Comparisons(unittest.TestCase):
             self.assertIn(bytes.fromhex("4d 89 4e e0 4d 89 66 e8 66 4d 0f 7e 5e d0"), code)
             self.assertIn(bytes.fromhex("4d 8b 4e 20 4d 8b 66 28 4d 8d 76 30"), code)
 
+    def test_grouped_stack_returns(self):
+        # A nested call replaced X30. The final LDP must publish the
+        # original link register even on the forwarded return path.
+        # Also enter the last LDP and the RET as independent suffixes.
+        for alternate in (0, 1):
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x22, sp
+    mov x19, #37
+    mov x20, #{alternate}
+    bl .wrapper
+    b.ne vc_trap
+    cmp x30, x21
+    b.ne vc_trap
+    cmp x19, #37
+    b.ne vc_trap
+    mov x0, sp
+    cmp x0, x22
+    b.ne vc_trap
+    bl .direct
+    ldp x29, x30, [sp], #16
+    ret
+.wrapper:
+    mov x21, x30
+    stp x29, x30, [sp, #-16]!
+    stp x19, x20, [sp, #-16]!
+    mov x19, #0
+    bl .leaf
+    cmp x19, #0
+    cbz x20, .normal
+    ldp x19, x20, [sp], #16
+    b .last
+.normal:
+    ldp x19, x20, [sp], #16
+.last:
+    ldp x29, x30, [sp], #16
+.direct:
+    ret
+.leaf:
+"""
+            marker = bytes.fromhex("49 8b 4e 18 49 89 8f f0 00 00 00 4d 8d 76 20 ff e1")
+            fast = self.execute(body)
+            plain = self.execute(body.replace(".direct:", ".direct:\n    nop"))
+            self.assertEqual(fast.count(marker), plain.count(marker) + 1)
+
     def test_text_copy_layout_guards(self):
         # Custom kernels with identical labels but changed instructions
         # must retain their own copy, append and join implementations.

@@ -1254,6 +1254,12 @@ fn stackPairs(src: u8[], i: u64, scans: u64[]) -> u64 {
           (instruction(src, i+n) & 0xffff83e0) == form {
         n = n+1
     }
+    // Include RET only when the final post-indexed LDP restores X30
+    // last. A branch to that RET still gets its own ordinary entry.
+    if form == 0xa8c103e0 && ((instruction(src, i+n-1) >> 10) & 31) == 30 &&
+       i+n < scans.len-1 && scans[i+n] == 0 && instruction(src, i+n) == 0xd65f03c0 {
+        return n+1
+    }
     if n < 2 { return 0 }
     return n
 }
@@ -1262,17 +1268,29 @@ fn stackPairs(src: u8[], i: u64, scans: u64[]) -> u64 {
 // Seven pairs fit in signed byte displacements in both directions.
 fn stackGroup(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
     read = (instruction(src, i) & 0x400000) != 0
+    end = i+n
+    returning = instruction(src, end-1) == 0xd65f03c0
+    if returning { end = end-1 }
     delta = 0
     p = at
-    for j in i..i+n {
+    for j in i..end {
         w = instruction(src, j)
         if !read { delta = delta-16 }
         p = x86memory.directTransfer(mut out, p, 14, w & 31, delta, read)
-        p = x86memory.directTransfer(mut out, p, 14, (w >> 10) & 31, delta+8, read)
+        if returning && j+1 == end {
+            // Keep the link in RCX across the final SP update, while
+            // publishing X30 exactly as an independent LDP would.
+            p = x86memory.operand(mut out, p, 0x498b, 14, delta+8)
+            p = x86.store(mut out, p, 1, 30)
+        } else {
+            p = x86memory.directTransfer(mut out, p, 14, (w >> 10) & 31, delta+8, read)
+        }
         if read { delta = delta+16 }
     }
     p = x86.op(mut out, p, 0x4d8d76) // lea r14,[r14+disp8]
-    return x86.put(mut out, p, 1, delta)
+    p = x86.put(mut out, p, 1, delta)
+    if returning { return x86.op(mut out, p, 0xffe1) } // jmp rcx
+    return p
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
