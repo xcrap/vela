@@ -155,6 +155,11 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2027-01-01" class="mono">1 Jan 2027</time>
        </div>
+    <article id="change-cf94efb" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/cf94efb8adfc8eba50a13a195b9a9f9906feb659">cf94efb ↗</a></div>
+     <h4><a href="#change-cf94efb">Build --with-gpu programs again: some long loops could freeze the screen</a></h4>
+     <p>This concerns long loops that divide signed 64-bit numbers by a fixed power of two, such as <code>x / 256</code>, many times in each iteration. Their results were right. But Vela counted such a division as a shift of about 20 nanoseconds, and Apple’s Metal compiler leaves it as a real division of about 3,000. So such a loop could hold up the screen for several seconds, far beyond the limits in the guide. Vela now counts the real time. It keeps these loops on the CPU or ends them on the GPU in time.</p><a href="../docs/gpu.html#controls-and-evidence" class="under">Read about the limits for long loops <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-6d93355" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/6d93355edea19353507b2191624ae08b8e229e92">6d93355 ↗</a></div>
      <h4><a href="#change-6d93355">Run loops on Apple GPUs with --with-gpu, and see where it pays</a></h4>
