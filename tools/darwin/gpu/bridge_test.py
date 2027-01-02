@@ -258,6 +258,10 @@ class Bridge(unittest.TestCase):
         for n, pieces in ((12288, None), (12289, "2")):
             self.run_case("crowd", n, mode="require")
             self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
+        # What comes before the long loop is not part of that budget.
+        for n, pieces in ((8192, None), (8193, "2")):
+            self.run_case("later", n, mode="require")
+            self.assertEqual(self.of("dispatch")[0].get("pieces"), pieces)
         self.run_case("crowd", 1 << 22, mode="require")
         self.assertGreaterEqual(int(self.of("dispatch")[0]["pieces"]), 34)
         # Small loops of a batch do not share a command before one was measured.

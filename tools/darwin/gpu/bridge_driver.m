@@ -67,7 +67,7 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
 static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN, LATER };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
     { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120 },
@@ -81,8 +81,9 @@ const struct vela_gpu_kernel vela_gpu_kernels[] = {
     { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE, 0, 120 },
     { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120 },
     { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60 },
+    { "spin", "later", spin_roles, sizeof spin_roles, 1, 0, 90000000, 0 },
 };
-const uint64_t vela_gpu_kernel_count = 12;
+const uint64_t vela_gpu_kernel_count = 13;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -357,6 +358,9 @@ int main(int argc, char **argv) {
     } else if (!strcmp(what, "crowd")) {
         // Nothing vouches for the estimate of this kernel.
         run_spin(SPIN, value, 1, value * 100);
+    } else if (!strcmp(what, "later")) {
+        // Its loop of unknown length starts after 90 ms of other work.
+        run_spin(LATER, value, 1, value * 100);
     } else if (!strcmp(what, "masked")) {
         // Every iteration might take 60 ms by its estimate, but none does.
         for (int i = 0; i < 2; i++) run_spin(BOUNDED, value, 1, value * 500000);
