@@ -80,7 +80,7 @@ class Reader(unittest.TestCase):
         return undefined.problems(HELPERS + HEAD + NAMES + f"    {line}\n}}\n")
 
     def test_accepted(self):
-        for line in ("v_t = v_n << (v_t & 63ul);", "v_t = v_n >> 63;", "v_a[at] = v_q << (v_n & 31ul);", "v_a[v_n] = v_a[v_a[3]] >> 31;",
+        for line in ("v_t = v_n << (v_t & 63ul);", "v_t = v_n >> 63;", "v_a[at] = v_q << (v_n & 31ul);", "v_a[3] = v_a[v_a[3]] >> 31;",
                      "v_t = ulong(v_s >> (v_n & 63ul));", "v_t = ulong(v_s) * ulong(v_s) - 5ul;", "v_t = ulong(vela_divide(v_s, -1l));",
                      "v_t = ulong(v_s / 3l);", "v_a[at] = vela_divide(v_q, v_a[at]);", "v_t = vela_ulong(as_type<uint>(v_x));", "v_t = v_n % 7ul;",
                      "if (v_s > -3l && !(v_x < -v_x)) { v_t = 0ul - ulong(v_s); } else { return; }", "const long v_y = long(0x8000000000000000ul);",
@@ -110,21 +110,19 @@ class Reader(unittest.TestCase):
         def problems(line):
             return undefined.problems(HELPERS + loads + HEAD + NAMES + f"    const uint zero = uint(args[4]);\n    uint trap = 0;\n    {line}\n}}\n")
 
-        for line in ("v_a[v_n - ulong(v_q) ^ zero] = 1u;", "v_a[(v_n - ulong(v_q)) ^ zero] = 1u;", "v_a[uint(v_n - ulong(v_q))] = 1u;", "v_a[v_n + 3ul * ulong(v_q)] = 1u;",
-                     "v_a[v_n + ulong(7u - v_q)] = 1u;", "const ulong at1 = (v_n - 1ul) ^ zero; v_a[at1] = 1u;", "v_a[at] = vela_load(v_a, (v_n - 1ul) ^ zero, v_n, trap);",
-                     "v_a[at] = vela_far(v_a, v_n - 1ul, v_n, trap);", "v_a[at] = vela_load(v_a, v_n + 1ul, v_n - 1ul, trap);", "v_t = v_n - 1ul; v_a[at] = uint(v_t);",
-                     "for (ulong v_j = 0ul; v_j < v_n - 1ul; v_j++) { v_a[v_j] = 1u; }"):
+        for line in ("v_a[v_n ^ zero] = 1u;", "v_a[(v_n - ulong(v_q)) ^ zero] = 1u;", "v_a[3ul] = 1u;", "v_a[uint(v_n - ulong(v_q))] = 1u;", "v_a[at] = 1u;",
+                     "const ulong at1 = (v_n - 1ul) ^ zero; v_a[at1] = 1u;", "v_a[at] = vela_load(v_a, (v_n - 1ul) ^ zero, v_n, trap);", "v_a[at] = vela_load(v_a, 3ul, v_n, trap);",
+                     "v_a[at] = vela_far(v_a, v_n - 1ul, v_n, trap);", "v_a[at] = vela_load(v_a, v_n ^ zero, v_n - 1ul, trap);", "v_t = v_n - 1ul; v_a[at] = uint(v_t);"):
             with self.subTest(line):
                 self.assertEqual(problems(line), [])
-        for line in ("v_a[v_n - ulong(v_q)] = 1u;", "v_a[at] = v_a[(v_n - 1ul) - ulong(v_q)];", "v_a[v_n + 18446744073709551615ul] = 1u;", "v_a[v_n + (-ulong(v_q))] = 1u;",
-                     "v_a[~v_n] = 1u;", "v_a[v_n % 7ul] = 1u;", "v_a[(v_n / 3ul) * 3ul] = 1u;", "v_a[ulong(v_s - 1l)] = 1u;".replace("v_s - 1l", "long(v_n - 1ul)"),
-                     "const ulong at1 = v_n - ulong(v_q); if (at1 >= v_n) { return; } v_a[at1 + 1ul] = 1u;", "v_t = v_n - 1ul; v_a[v_t] = 1u;",
-                     "while (v_t < v_n) { v_a[v_t] = 1u; v_t = v_t - 1ul; }", "for (ulong v_j = v_n - ulong(v_q); v_j < v_n; v_j++) { v_a[v_j] = 1u; }",
-                     "v_a[at] = vela_load(v_a, v_n - ulong(v_q), v_n, trap);", "v_a[v_q > 3u ? v_n : v_n - 1ul] = 1u;"):
+        for line in ("v_a[v_n] = 1u;", "v_a[v_n - ulong(v_q)] = 1u;", "v_a[at] = v_a[(v_n - 1ul) - ulong(v_q)];", "v_a[(v_n ^ zero) + 1ul] = 1u;", "v_a[v_n ^ 3ul] = 1u;",
+                     "v_a[v_n * 18446744073709551615ul] = 1u;", "const ulong at1 = v_n - ulong(v_q); if (at1 >= v_n) { return; } v_a[at1] = 1u;",
+                     "ulong v_u = v_n ^ zero; v_a[v_u] = 1u;", "for (ulong v_j = 0ul; v_j < v_n; v_j++) { v_a[v_j] = 1u; }",
+                     "v_a[at] = vela_load(v_a, v_n - ulong(v_q), v_n, trap);", "v_a[v_q > 3u ? v_n : v_n ^ zero] = 1u;"):
             with self.subTest(line):
                 found = problems(line)
                 self.assertEqual(len(found), 1, found)
-                self.assertIn("shows an address a subtraction", found[0])
+                self.assertIn("shows an address how", found[0])
 
     def test_limits_from_the_start(self):
         """What the quick version may calculate with signed numbers."""

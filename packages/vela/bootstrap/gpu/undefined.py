@@ -15,9 +15,9 @@ the type of every expression and looks for the guard itself:
   divided by -1 overflows.
 - No float becomes an integer directly, since it may be out of range.
 - A literal fits its type.
-- No index of 64 bits shows the address a subtraction. Metal's compiler gets
-  (n - 1ul) - ulong(j) wrong there. It may hide behind ^ zero, or the helper
-  cuts the index to 32 bits. This counts through variables and elements.
+- An address does not show how its index was calculated in 64 bits, because
+  Metal's compiler gets some of them wrong. The index ends in ^ zero, or a
+  helper cuts it to 32 bits. Only a literal may stand there by itself.
 - A variable has a value from the start, and a function returns one on every way
   through it. Metal's compiler takes both for granted.
 
@@ -71,8 +71,7 @@ class Value(NamedTuple):
     range: Optional[tuple] = None
     changes: bool = False  # whether it comes from a variable, a parameter or a function
     fixed: bool = False    # whether it is the value of a constant
-    falls: bool = False    # whether 64 bits may come from a subtraction that an address would see
-    name: str = ""         # of a variable, a constant or an array
+    hidden: bool = False   # whether it ends in ^ zero
 
 
 class Function(NamedTuple):
@@ -144,11 +143,8 @@ def common(a, b):
 
 
 class Reader:
-    def __init__(self, source, falling=()):
+    def __init__(self, source):
         self.source, self.tokens, self.at = source, tokens(source), 0
-        # Variables and arrays by function that may pass on a subtraction. They
-        # may do so above the line that shows it, so read starts over with them.
-        self.falling = set(falling)
         self.functions, self.problems, self.proofs, self.name = {}, [], [], ""
         self.constants = {}  # outside of functions
         self.known = {}      # limits of arguments from the start of a quick version
@@ -213,8 +209,7 @@ class Reader:
         inputs = []
         while not self.take(")"):
             inputs.append(self.type())
-            name = self.next()
-            self.names[1][name] = Value(inputs[-1], changes=True, name=name)
+            self.names[1][self.next()] = Value(inputs[-1], changes=True)
             if self.take("["):
                 # An attribute, as in [[buffer(0)]].
                 while not self.take("]"):
@@ -348,11 +343,7 @@ class Reader:
                 self.expect("=")
                 value = self.value()
                 self.becomes(kind, value)
-                falls = value.falls and WIDTH.get(kind) == 64
-                if falls and not fixed:
-                    self.falling.add((self.name, name))
-                self.names[-1][name] = (Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, falls=falls, name=name)
-                                        if fixed else Value(kind, changes=True, name=name))
+                self.names[-1][name] = Value(kind, range=converted(value, kind), changes=value.changes, fixed=True, hidden=value.hidden) if fixed else Value(kind, changes=True)
                 if fixed and len(self.names) == 3:
                     self.fixed.add(name)
                 if not self.take(","):
@@ -368,10 +359,7 @@ class Reader:
             if target.type in SIGNED:
                 self.signed("counts with a signed number", target)
         elif self.take("=") or self.take("|="):
-            value = self.value()
-            self.becomes(target.type, value)
-            if value.falls and WIDTH.get(target.type) == 64:
-                self.falling.add((self.name, target.name))
+            self.becomes(target.type, self.value())
 
     def becomes(self, kind, value):
         if value.type == "float" and kind in WIDTH and kind != "bool":
@@ -391,8 +379,7 @@ class Reader:
             b = self.value()
             kind = common(a.type, b.type)
             both = [converted(a, kind), converted(b, kind)]
-            return Value(kind, range=None if None in both else (min(low for low, _ in both), max(high for _, high in both)), changes=a.changes or b.changes,
-                         falls=WIDTH.get(kind) == 64 and (a.falls or b.falls))
+            return Value(kind, range=None if None in both else (min(low for low, _ in both), max(high for _, high in both)), changes=a.changes or b.changes)
         return left
 
     def binary(self, op, a, b):
@@ -405,15 +392,11 @@ class Reader:
             return Value(a.type)
         if op in ("<<", ">>"):
             return self.shift(op, a, b)
+        if op == "^" and [token[1] for token in self.tokens[self.at - 2:self.at]] == ["^", "zero"]:
+            return Value(common(a.type, b.type), changes=a.changes, hidden=True)
         kind, changes = common(a.type, b.type), a.changes or b.changes
         if LEVEL[op] in (6, 7):
             return Value("bool")
-        result = self.arithmetic(op, kind, changes, a, b)
-        if op == "^" and b.name == "zero":
-            return result
-        return result._replace(falls=WIDTH.get(kind) == 64 and (op in "-/%^" or a.falls or b.falls))
-
-    def arithmetic(self, op, kind, changes, a, b):
         if op == "&":
             most = min((x for x in (a.literal, b.literal) if x is not None and x >= 0), default=None)
             return Value(kind, range=None if most is None else (0, most), changes=changes)
@@ -443,7 +426,7 @@ class Reader:
         if b.range is None or b.range[0] < 0 or b.range[1] >= WIDTH[kind]:
             self.complain(f"shifts {WIDTH[kind]} bits by a count that may be larger")
         self.note(f"{kind} {op} " + ("literal" if b.literal is not None else "count"))
-        result = Value(kind, changes=a.changes or b.changes, falls=WIDTH[kind] == 64 and a.falls)
+        result = Value(kind, changes=a.changes or b.changes)
         if op == "<<" or b.literal is None:
             return result
         low, high = actual(a, kind)
@@ -480,7 +463,7 @@ class Reader:
                     raise Unknown(f"{self.name}: no address: {self.line()}")
                 return Value(a.type[:-1])
             kind = promoted(a.type)
-            result = Value(kind, range=calculated("-", (0, 0), converted(a, kind)) if op == "-" else None, changes=a.changes, falls=WIDTH.get(kind) == 64)
+            result = Value(kind, range=calculated("-", (0, 0), converted(a, kind)) if op == "-" else None, changes=a.changes)
             if op == "-" and kind in SIGNED:
                 self.signed("negates a signed number", result)
             if kind != "float":
@@ -500,8 +483,7 @@ class Reader:
         if negative and kind not in SIGNED:
             raise Unknown(f"{self.name}: a negative literal without a sign: {self.line()}")
         word = -word if negative else word
-        # A large number stands for a negative one.
-        return Value(kind, word, (word, word), falls=WIDTH[kind] == 64 and not 0 <= word < 1 << 31)
+        return Value(kind, word, (word, word))
 
     def primary(self):
         if self.kind == "number":
@@ -534,8 +516,7 @@ class Reader:
             return Value("ulong", range=self.known.get(f"args[{place.literal}]"))
         for names in reversed(self.names):
             if name in names:
-                found = names[name]
-                return found._replace(falls=found.falls or (self.name, name) in self.falling)
+                return names[name]
         raise Unknown(f"{self.name}: unknown name {name}: {self.line()}")
 
     def arguments(self):
@@ -554,7 +535,7 @@ class Reader:
                 if "*" not in a.type or place.type not in WIDTH:
                     raise Unknown(f"{self.name}: no element: {self.line()}")
                 self.address(place)
-                a = Value(a.type[:-1], range=(0, 255) if a.type == "uchar*" else None, falls=a.falls, name=a.name)
+                a = Value(a.type[:-1], range=(0, 255) if a.type == "uchar*" else None)
             elif self.take("."):
                 if a.type != "uint2" or self.next() not in "xy":
                     raise Unknown(f"{self.name}: unknown part: {self.line()}")
@@ -563,8 +544,8 @@ class Reader:
                 return a
 
     def address(self, place):
-        if place.falls and WIDTH[place.type] == 64:
-            self.complain("shows an address a subtraction in 64 bits")
+        if WIDTH[place.type] == 64 and not place.hidden and place.literal is None:
+            self.complain("shows an address how its index was calculated")
 
     def reinterpreted(self, kind, inputs):
         if len(inputs) != 1 or {kind, inputs[0].type} - {"uint", "float", "int"}:
@@ -585,14 +566,10 @@ class Reader:
                 self.complain("cuts a size off")
             # The literal inside ulong(5u), if the type holds it as well.
             word = inputs[0].literal
-            # 32 bits end a subtraction, unless the result is negative.
-            wide = WIDTH.get(inputs[0].type) == 64
             return Value(name, word if word is not None and name in WIDTH and 0 <= word < 1 << (WIDTH[name] - 1) else None,
-                         converted(inputs[0], name), inputs[0].changes,
-                         falls=WIDTH.get(name) == 64 and (inputs[0].falls if wide else inputs[0].type in SIGNED and word is None))
+                         converted(inputs[0], name), inputs[0].changes)
         if name in BUILTIN:
-            kind = BUILTIN[name] or promoted(inputs[0].type)
-            return Value(kind, falls=WIDTH.get(kind) == 64 and name != "popcount" and any(x.falls for x in inputs))
+            return Value(BUILTIN[name] or promoted(inputs[0].type))
         kinds = tuple(value.type for value in inputs)
         for function in self.functions.get(name, []):
             filled = function.inputs
@@ -608,12 +585,9 @@ class Reader:
                    for a, b, value in zip(filled, kinds, inputs)):
                 self.note(f"{name} {kinds[0]}" if kinds else name)
                 changes = not name.startswith("vela_") or any(x.changes for x in inputs)
-                result = kinds[0].rstrip("*") if function.result == "T" else function.result
-                # vela_far cuts its index off. The rest of an address is the array.
-                same = name in ("vela_load", "vela_far", "vela_apart")
                 if name == "vela_load" or name.startswith("vela_change_"):
                     self.address(inputs[1])
-                return Value(result, range=LIMITS.get(name), changes=changes, falls=WIDTH.get(result) == 64 and (inputs[0].falls if same else True))
+                return Value(kinds[0].rstrip("*") if function.result == "T" else function.result, range=LIMITS.get(name), changes=changes)
         raise Unknown(f"{self.name}: unknown call of {name} with {', '.join(kinds)}: {self.line()}")
 
 
@@ -626,11 +600,7 @@ def body(source):
 
 def read(source):
     """A Reader for a Metal source, which is empty if no loop was selected."""
-    text = body(source)
-    reader, known = Reader(text), set()
-    while reader.falling != known:
-        known = reader.falling
-        reader = Reader(text, known)
+    reader = Reader(body(source))
     if source and not reader.functions:
         raise Unknown("no function")
     return reader

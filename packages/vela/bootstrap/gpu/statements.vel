@@ -145,7 +145,8 @@ fn assign(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
     testTrap(mut p, mut out)
     if bytes { held = "uchar(" + held + ")" }
     if slot >> 8 & 1 == 1 { held = "as_type<uint>(" + held + ")" }
-    store(words, p, mut out, target, "i" + text(slot >> 16 & 65535), held)
+    p[14] = 1
+    store(words, p, mut out, target, "i" + text(slot >> 16 & 65535) + " ^ zero", held)
 }
 
 // Declare the element variable of a loop over an array. The index is in range.
@@ -173,7 +174,8 @@ fn element(words: stringVector, nodes: u64[], mut p: u64[], mut out: byteVector,
         spelling.add(mut out, "vela_take(")
     }
     spelling.variable(words, mut out, target)
-    spelling.add(mut out, "[i" + text(index) + "]")
+    spelling.add(mut out, "[i" + text(index) + " ^ zero]")
+    p[14] = 1
     if checked { spelling.add(mut out, ", trap)") }
     spelling.add(mut out, ";")
     facts.bind(mut p, name, slot)

@@ -352,15 +352,14 @@ fn call(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     spelling.add(mut out, ", trap)")
 }
 
-// The index of an element. Only its value may reach the address, so the word
-// that is always zero stands between both where necessary.
+// The index of an element. Metal's compiler gets some addresses wrong if it
+// sees how the index was calculated, see semantics.md, so the word that is
+// always zero stands between both.
 fn position(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
-    hidden = !facts.forward(words, nodes, p, n)
-    value(words, d, nodes, kinds, info, mut p, mut out, n, hidden)
-    if hidden {
-        spelling.add(mut out, " ^ zero")
-        p[14] = 1
-    }
+    value(words, d, nodes, kinds, info, mut p, mut out, n, true)
+    if spelling.isNumber(nodes, n) { return }
+    spelling.add(mut out, " ^ zero")
+    p[14] = 1
 }
 
 fn value(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {

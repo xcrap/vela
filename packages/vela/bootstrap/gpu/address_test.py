@@ -1,4 +1,4 @@
-"""Indices that subtract, on the device and on the CPU.
+"""Indices that subtract something, on the device and on the CPU.
 
     python3 -B packages/vela/bootstrap/gpu/address_test.py
 
@@ -86,6 +86,17 @@ PROGRAM = """
 fn turned(w: u8[], mut o: u8[]) {
     for i in 0..o.len / 8 { for j in 0..8 { o[i * 8 + 7 - j] = w[i * 8 + j] } }
 }
+// The u32 argument keeps this index out of 32 bits in the quick version. Seven
+// of eight bytes went 4 GiB too far, outside of the array.
+fn mirror(x: u8[], last: u32, mut z: u8[]) {
+    for y in 0..x.len / 8 {
+        for c in 0..8 { z[y * 8 + u64(last) - c] = x[y * 8 + c] }
+    }
+}
+// A kernel with f32 has no quick version.
+fn nearby(f: f32[], x: u8[], mut z: u8[]) {
+    for i in 0..z.len { if f[i] < f32(9.0) { z[i] = x[i - u64(x[i])] } }
+}
 fn lastOnes(w: u8[], a: u64[], mut out: u64[]) {
     for i in 0..out.len {
         end = u32((w[i] - a[i]) % 6)
@@ -104,10 +115,20 @@ fn main() {
     a = array(n)
     o = heap(n)
     out = array(n)
-    for i in 0..w.len { w[i] = (i * 11400714819323198485 >> 40) & 255 }
+    z = heap(n + 8)
+    y = heap(n)
+    f = f32s(n)
+    // The first bytes stay zero, so that none names an element before the array.
+    for i in 256..w.len { w[i] = (i * 11400714819323198485 >> 40) & 255 }
+    for i in 0..n { f[i] = f32(f64(i & 15)) }
     for i in 0..n { a[i] = i * 6148914691236517205 >> (i & 31) }
     turned(w, mut o)
     lastOnes(w, a, mut out)
+    mirror(w, u32(7), mut z)
+    nearby(f, w, mut y)
+    h = 0
+    for i in 0..n { h = h * 31 + z[i] * 256 + y[i] }
+    print(h)
     h = 0
     for x in o { h = h * 31 + x }
     print(h)
@@ -168,7 +189,7 @@ class Addresses(unittest.TestCase):
             self.assertEqual([run.returncode for run in runs], [0, 0], runs[1].stderr)
             self.assertEqual(runs[1].stdout, runs[0].stdout)
             places = re.findall(r"^vela-gpu: dispatch .*place=(\w+)", runs[1].stderr, re.M)
-            self.assertLessEqual({"turned", "lastOnes"}, set(places), runs[1].stderr)
+            self.assertLessEqual({"turned", "lastOnes", "mirror", "nearby"}, set(places), runs[1].stderr)
 
     def test_walk_that_found_it(self):
         program = Program(quick_test.HELPERS + quick_test.Walk("walk 312", True).function("c_312"))

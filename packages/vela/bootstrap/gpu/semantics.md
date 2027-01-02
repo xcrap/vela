@@ -245,16 +245,16 @@ A sum cannot be in a field of a record, because the planner refuses kernels that
 
 ## Subtractions in an address
 
-Metal's compiler gets some addresses wrong if the index subtracts something. In a loop, `w[(n - 1ul) - ulong(j)]` with `uint j` loads another element or zero. The value alone, without the access, is always right. On an M4 Pro with macOS 27.2, two thirds of 100,000 threads were wrong in one small kernel, and stores of bytes missed their place. No bounds check notices that, because the test sees the right index. Only elements of one byte went wrong so far. The likely reason, which nobody has seen in the machine code, is that the compiler adds `0u - j` as 32 bits without a sign, which is 4 GB too far.
+Metal's compiler gets some addresses wrong if the index subtracts something. In a loop, `w[(n - 1ul) - ulong(j)]` with `uint j` loads another element or zero. The value alone, without the access, is always right. On an M4 Pro with macOS 27.2, two thirds of 100,000 threads were wrong in one small kernel, and stores of bytes missed their place. No bounds check notices that, because the test sees the right index. Only elements of one byte went wrong so far. Misplaced bytes land exactly 4 GiB too far, possibly outside of the array. So the compiler probably adds `0u - j` as 32 bits without a sign. Nobody has looked at the machine code.
 
 The counter need not have 32 bits, and no loop is necessary. Of 292 small kernels with bytes, 63 were wrong. Among them were some with `ulong j`, and `w[(len - 1ul) - ulong(at)]` with the position of the thread, if an early `return` tested the length before. Negations, `~j + 1` and products with 2^64 - 1 failed as well. All 24 forward indices were right.
 
-It does not help to put `vela_apart` around the index or to give it a name. These do help: 32 bits for the whole index, or `^ zero` behind it, with the word that the compiler does not know. So the shader never shows an address of any element size such a calculation:
+It does not help to put `vela_apart` around the index or to give it a name. These do help: 32 bits for the whole index, or `^ zero` behind it, with the word that the compiler does not know. So the shader never shows an address how its index was calculated, whatever the form and the size of the element:
 
 - The quick version calculates most indices in 32 bits. It cuts the others off after their check, in `vela_far` and at a store, because no array there has more than 2^30 elements.
-- The checked version writes `^ zero` behind each index for which `forward` in [facts.vel](facts.vel) cannot rule out a subtraction. That includes one in a name, in the start of a loop or in an element that the kernel stores itself. A division counts too, because compilers turn `x / 3 * 3` into `x - x % 3`, and so do numbers from 2^31 and products with more than one number, which may stand for negative ones.
+- The checked version writes `^ zero` behind every index except a literal, also in loops over arrays and for updates of shared elements.
 
-[undefined.py](undefined.py) reads each generated text and refuses an address that shows a subtraction. [address_test.py](address_test.py) runs fourteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
+[undefined.py](undefined.py) reads each generated text and refuses any other address. [address_test.py](address_test.py) runs fourteen forms with three counters as loads and stores in both versions, and shows the fault without the guard. A random program of [quick_test.py](quick_test.py) found it.
 
 ## Two measured ideas that nobody has built
 
