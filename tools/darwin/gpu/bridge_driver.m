@@ -67,21 +67,22 @@ static const uint8_t plane_roles[] = { 0, 0, 0, 0, 0, 0, U8 | VELA_GPU_READ, U32
 static const uint8_t begin_roles[] = { 0, 0, 0, U32 | VELA_GPU_READ_WRITE, U32 | VELA_GPU_READ_WRITE, U64 | VELA_GPU_READ_WRITE };
 static const uint8_t end_roles[] = { 0, 0, 0 };
 static const uint8_t spin_roles[] = { 0, 0, 0, 0, U32 | VELA_GPU_WRITE };
-enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID };
+enum { SCALE, FUSE, TRAP, PLANE, BEGIN, END, SPIN, ABSENT, BOUNDED, TWICE, GRID, BEGUN };
 const struct vela_gpu_kernel vela_gpu_kernels[] = {
-    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT },
-    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0 },
-    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT },
-    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0 },
-    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN },
-    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END },
-    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0 },
-    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0 },
-    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED },
-    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE },
-    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED },
+    { "scale", "scaled", scale_roles, sizeof scale_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
+    { "fuse", "fused", fuse_roles, sizeof fuse_roles, 1, 0, 0, 120 },
+    { "trap", "trapped", trap_roles, sizeof trap_roles, 1, VELA_GPU_MAY_FAULT, 0, 120 },
+    { "plane", "planes", plane_roles, sizeof plane_roles, 2, 0, 0, 120 },
+    { "", "steps", begin_roles, sizeof begin_roles, 1, VELA_GPU_BEGIN, 0, 120 },
+    { "", "steps", end_roles, sizeof end_roles, 1, VELA_GPU_END, 0, 120 },
+    { "spin", "spun", spin_roles, sizeof spin_roles, 1, 0, 0, 120 },
+    { "absent", "missing", scale_roles, sizeof scale_roles, 1, 0, 0, 120 },
+    { "spin", "bounded", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED, 0, 120 },
+    { "spin", "twice", spin_roles, sizeof spin_roles, 1, VELA_GPU_BOUNDED | VELA_GPU_TWICE, 0, 120 },
+    { "plane", "grid", plane_roles, sizeof plane_roles, 2, VELA_GPU_BOUNDED, 0, 120 },
+    { "scale", "begun", scale_roles, sizeof scale_roles, 1, VELA_GPU_BOUNDED, 50000000, 60 },
 };
-const uint64_t vela_gpu_kernel_count = 11;
+const uint64_t vela_gpu_kernel_count = 12;
 
 // Call as the compiler does: one 16-byte slot per argument, pushed in order.
 static uint64_t offer(uint64_t kernel, const uint64_t *values) {
@@ -127,15 +128,17 @@ static uint32_t noise(void) {
     return seed;
 }
 
-static void run_scale(uint64_t n, uint64_t start, uint64_t work) {
+static void run_scaled(uint64_t kernel, uint64_t n, uint64_t start, uint64_t work) {
     uint32_t *in = array(n, 4), *out = array(n, 4), *want = array(n, 4);
     for (uint64_t i = 0; i < n; i++) { in[i] = noise(); out[i] = want[i] = 77; }
     for (uint64_t i = start; i < n; i++) want[i] = in[i] * 3 + (uint32_t)i;
-    if (!OFFER(SCALE, work, start, n, 3, ADDRESS(in), ADDRESS(out)))
+    if (!OFFER(kernel, work, start, n, 3, ADDRESS(in), ADDRESS(out)))
         for (uint64_t i = start; i < n; i++) out[i] = in[i] * 3 + (uint32_t)i;
     check("scale", n, out, want, n * 4);
     release(in, 4); release(out, 4); release(want, 4);
 }
+
+static void run_scale(uint64_t n, uint64_t start, uint64_t work) { run_scaled(SCALE, n, start, work); }
 
 static void run_fuse(uint64_t n) {
 #pragma clang fp contract(off)
@@ -376,6 +379,10 @@ int main(int argc, char **argv) {
             { 300, 4160000, 1 }, { 299, 4170000, 0 } };
         run_scale(1 << 20, 0, HUGE_WORK);
         for (int i = 0; i < 6; i++) run_scale(sides[i][0], 0, sides[i][0] * sides[i][1]);
+        // This kernel needs 50 ms before its first operation and then half as
+        // long for each.
+        static const uint64_t late[][2] = { { 100, 830000 }, { 101, 840000 }, { 300, 7490000 }, { 299, 7510000 } };
+        for (int i = 0; i < 4; i++) run_scaled(BEGUN, late[i][0], 0, late[i][0] * late[i][1]);
         uint32_t *a = array(300, 4), *b = array(300, 4);
         uint64_t *c = array(300, 8);
         for (int i = 0; i < 6; i++) {

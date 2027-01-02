@@ -187,7 +187,7 @@ class Bridge(unittest.TestCase):
                 self.assertEqual("pieces" not in bounded, whole)
 
     def test_a_thread_that_may_start_over_counts_twice(self):
-        for work, whole in ((100_000_000, True), (101_000_000, False)):
+        for work, whole in ((212_000_000, True), (213_000_000, False)):
             self.run_case("twice", work, mode="require")
             self.assertEqual("pieces" not in self.of("dispatch")[0], whole)
         self.run_case("again")
@@ -237,9 +237,9 @@ class Bridge(unittest.TestCase):
     def test_how_long_an_iteration_may_take(self):
         # Up to 100 ms any loop may, and up to 500 ms one that gains ten times.
         self.run_case("holds")
-        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 100, 201, 300])
-        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")][:2],
-                         [("cost", "long_iterations"), ("cost", "long_iterations_in_a_batch")])
+        self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, 100, 201, 300, 100, 300])
+        self.assertEqual([(f["reason"], f.get("detail")) for f in self.of("fallback")][:3],
+                         [("cost", "long_iterations")] * 2 + [("cost", "long_iterations_in_a_batch")])
         self.assertEqual(len(self.of("batch")), 3)
 
     def test_long_iterations_run_in_waves(self):

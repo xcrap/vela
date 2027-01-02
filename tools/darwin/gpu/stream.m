@@ -20,17 +20,6 @@ static const double FULL = 4096;
 // and 16 ns at the lowest, 338 MHz. Dispatches of 20 ms and more stayed below
 // 6, as the clock rises meanwhile.
 static const double THREAD_NS = 5;
-// That is a multiplication or an addition. Many others take longer, also on
-// the CPU: a plain load 11 ns, sqrt 22, a conversion between u64 and f32 up to
-// 44, an f32 division 48. The slowest in a bounded loop are loads that jump
-// through 64 MB, with 107 ns if 4,096 threads do it at once. The estimate does
-// not tell which ones it counts, so assume the slowest where too long a wait
-// would freeze the screen.
-static const double SLOW_THREAD_NS = 120;
-// Where the estimate is no upper bound, a thread may use up the budget of
-// budget.vel instead, once even if it starts over. 4,096 of them took up to
-// 158 ms for that.
-static const double BUDGET_NS = 160e6;
 // No piece may hold the device for longer than this, even if all its threads
 // take as long as they possibly can: the first pieces, and those that follow a
 // measured one. Most threads need a small part of that time, but the next ones
@@ -45,13 +34,11 @@ enum { FEW_ROWS = 64 };
 // Device time for one estimated operation before any was measured. The
 // examples need between a third and all of this.
 static const double USUAL_RATE = 0.01;
-// More than an estimated operation of a bounded loop should need. A first run
-// often meets the device at its lowest clock. There, loads from 64 MB took up
-// to 0.05 ns on an M4 Pro, a remainder by a constant 0.04 and sqrt 0.01. Only
-// 64-bit divisions by a variable took more, up to 0.57, and the planner does
-// not vouch for loops with those. A base M1 is assumed to need three to four
-// times as long. Nobody has measured one.
-static const double SLOWEST_RATE = 0.5;
+// How much longer than in the tables of the planner a first run may take. They
+// hold for the full clock of an M4 Pro. A first run often starts at the lowest,
+// where some loops of 20 ms took twice as long. And a base M1 is assumed to need
+// four times as long. Nobody has measured one.
+static const double MARGIN = 2 * 4;
 
 struct flight {
     id<MTLCommandBuffer> commands;
@@ -85,7 +72,9 @@ double vela_gpu_thread_ns(uint64_t work, MTLSize grid) {
 static double turns(uint64_t index) { return vela_gpu_kernels[index].flags & VELA_GPU_TWICE ? 2 : 1; }
 
 double vela_gpu_hold_ns(uint64_t index, uint64_t work, MTLSize grid) {
-    return turns(index) * work / ((double)grid.width * grid.height) * SLOW_THREAD_NS;
+    const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
+    double each = work / ((double)grid.width * grid.height);
+    return turns(index) * (kernel->fixed_ns + each * kernel->operation_ns);
 }
 
 // Iterations that may take long by themselves do not share a command buffer
@@ -95,12 +84,14 @@ static bool slow(uint64_t index, uint64_t work, MTLSize grid) {
     return vela_gpu_hold_ns(index, work, grid) > PATIENCE * TARGET_NS;
 }
 
-// The longest that a thread can take. A loop of unknown length that was fast in
-// its last run counts as harmless, because even the limit of 5 seconds made
-// later runs take up to three times as long. Its data may have changed.
+// The longest that a thread can take, with a whole budget on top where the
+// estimate is no upper bound. A loop of unknown length that was fast in its
+// last run counts as harmless, because even the limit of 5 seconds made later
+// runs take up to three times as long. Its data may have changed.
 static double worst_ns(uint64_t index, uint64_t work, MTLSize grid) {
-    if (vela_gpu_kernels[index].flags & VELA_GPU_BOUNDED) return vela_gpu_hold_ns(index, work, grid);
-    return rates[index] > 0 ? 0 : BUDGET_NS;
+    const struct vela_gpu_kernel *kernel = &vela_gpu_kernels[index];
+    if (kernel->flags & VELA_GPU_BOUNDED) return vela_gpu_hold_ns(index, work, grid);
+    return rates[index] > 0 ? 0 : turns(index) * kernel->fixed_ns + VELA_GPU_THREAD_NS;
 }
 
 // How many threads cannot exceed a limit, in full rounds of the device.
@@ -172,8 +163,8 @@ static bool record(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pip
     return true;
 }
 
-// Estimated operations that cannot hold the device for too long, whatever they are.
-static double harmless(uint64_t index) { return PATIENCE * target_ns() / SLOWEST_RATE / turns(index); }
+// How many threads cannot hold any device for too long, even in a first run.
+static double harmless(double worst) { return crowd(MARGIN * worst, PATIENCE * target_ns()); }
 
 // One piece runs while the next one waits behind it, so the device is never
 // idle. The size of a piece follows the measured time of the one before the
@@ -195,6 +186,17 @@ static double harmless(uint64_t index) { return PATIENCE * target_ns() / SLOWEST
 // further piece of a Mandelbrot of 512 by 512 took 4 ms longer with 40,000
 // turns and 15 ms with 190,000. Buffers without hazard tracking let pieces
 // overlap, but that saved only 15 to 35% of it.
+//
+// An idea that nobody has built: give each thread a share of the budget instead
+// of cutting a loop of unknown length into pieces. The share is the time that
+// the whole loop may hold the device, divided by its rounds of 4,096 threads,
+// so 3,200 operations for 16 million iterations and a half second. An iteration
+// that runs out marks itself in a bit field, and the bridge runs only those
+// again, fewer at a time and with larger shares. That would also cover a later
+// run that stays whole today. It only works if an iteration stores nothing
+// before the end of its last long loop, since the second attempt would
+// otherwise meet the results of the first. A counter that all threads share
+// would be worse, as the first threads could leave nothing for the others.
 static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipeline,
                   struct vela_gpu_call *call, double work, double rate, double fewest, bool guess) {
     bool two = vela_gpu_kernels[index].dims == 2;
@@ -209,7 +211,7 @@ static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipe
     uint64_t *first = &call->words[across ? 3 : 1], start = *first;
     double row = work / rows, target = target_ns(), average = guess ? 0 : rate;
     double least = fewest / breadth;
-    double most = guess ? MAX(work / 64, harmless(index)) : target / 2 / rate;
+    double most = guess ? MAX(work / 64, harmless(worst) / breadth * row) : target / 2 / rate;
     if (guess && (!bounded || slow(index, work, grid))) most = least * row;
     most = MIN(most, early / breadth * row);
     double largest = MIN(guess && !bounded ? work / 4 : work, late / breadth * row);
@@ -217,7 +219,7 @@ static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipe
     if (current) submit(false);
     stream.piece_ns = stream.piece_work = stream.pace = 0;
     for (uint64_t at = 0; at < rows && !stream.broken.reason;) {
-        uint64_t count = MIN((uint64_t)MAX(MAX(most / row, least), 1), rows - at);
+        uint64_t count = (uint64_t)MIN(MAX(MAX(most / row, least), 1), rows - at);
         MTLSize piece = two && !across ? MTLSizeMake(breadth, count, 1) : MTLSizeMake(count, breadth, 1);
         *first = start + at;
         if (!record(index, piece, pipeline, call, count * row)) return;
@@ -259,7 +261,7 @@ bool vela_gpu_stream_add(uint64_t index, uint64_t work, MTLSize grid,
     double fewest = MIN(expected > PATIENCE * target ? FULL : THREADS, early);
     bool lone = slow(index, work, grid);
     bool small = threads <= (lone ? FULL : MIN(2 * fewest - 1, early));
-    bool quick = guess ? bounded && work <= harmless(index) : expected <= PATIENCE * target;
+    bool quick = guess ? bounded && threads <= harmless(worst) : expected <= PATIENCE * target;
     bool whole = small || (quick && threads <= crowd(worst, LATE_NS));
     // Several loops without a measured rate could add up to too much, even
     // small ones if their length is unknown. Alone, this one also gets its

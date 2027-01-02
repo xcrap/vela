@@ -58,7 +58,7 @@ class Image:
         count, = struct.unpack_from("<Q", self.data, self.offset(self.symbols["_vela_gpu_kernel_count"]))
         table, found = self.offset(self.symbols["_vela_gpu_kernels"]), []
         for i in range(count):
-            name, place = struct.unpack_from("<2Q", self.data, table + 48 * i)
+            name, place = struct.unpack_from("<2Q", self.data, table + 64 * i)
             found.append((self.text(self.offset(name)), self.text(self.offset(place))))
         return found, self.text(self.offset(self.symbols["_vela_gpu_source"]))
 
