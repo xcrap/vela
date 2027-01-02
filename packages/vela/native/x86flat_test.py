@@ -1,4 +1,6 @@
-"""Check object and member batches, including rollback at a sibling boundary."""
+"""Check JSON batches and complete subtree folding, including rollback."""
+import json
+import math
 from pathlib import Path
 import platform
 import struct
@@ -67,24 +69,108 @@ fn main() {
 
 TREE = """
 import json
+import scan
 
-fn probe(doc: string, start: u64, n: u64) {
+fn probe(data: u8[], start: u64, n: u64) {
     stats = array(n)
     for i in 0..n { stats[i] = ~i }
-    print(json.portableSubtree(doc, start, n+17, ~n, mut stats))
+    doc = scan.asText(data)
+    if doc.ok {
+        seed = n + 17
+        factor = ~n
+        if n == 14 {
+            seed = 14695981039346656037
+            factor = 1099511628211
+        }
+        print(1)
+        print(json.portableSubtree(doc.value, start, seed, factor, mut stats))
+    } else {
+        print(0)
+        print(0)
+    }
     for value in stats { print(value) }
 }
 
 fn main() {
-    doc = readFile(arg(1))?
-    probe(doc, 0, 13)
-    probe(doc, ~0, 13)
-    probe(doc, doc.len, 13)
-    probe(doc, 0, 0)
-    probe(doc, 0, 12)
-    probe(doc, 2, 15)
+    raw = readBlob(arg(1))?
+    data = heap(raw.len)
+    for i in 0..raw.len { data[i] = raw[i] }
+    at = 0
+    while at < data.len {
+        size = scan.little64(data, at)
+        start = scan.little64(data, at + 8)
+        n = scan.little64(data, at + 16)
+        at = at + 24
+        probe(view(data, at, size), start, n)
+        at = at + size
+    }
 }
 """
+
+
+class Pairs(list):
+    """Keep repeated keys and distinguish empty objects from empty arrays."""
+
+
+def subtree_expected(raw, start, n):
+    """Read one value from a byte offset. The caller owns its separator."""
+    before = [MASK - i for i in range(n)]
+    try:
+        raw.decode()
+    except UnicodeDecodeError:
+        return [0, 0, *before]
+    if b"\0" in raw:
+        return [0, 0, *before]
+    failed = [1, 0, *before]
+    if start >= len(raw) or n < 13:
+        return failed
+    totals = before.copy()
+
+    def string(value, key):
+        data = value.encode()  # also rejects lone UTF-16 surrogates
+        if b"\0" in data:
+            raise ValueError("escaped NUL")
+        h, factor = (14695981039346656037, 1099511628211) if n == 14 else (n + 17, ~n)
+        for byte in data:
+            h = ((h ^ byte) * factor) & MASK
+        totals[2 if key else 3] += 1
+        totals[8 if key else 9] += len(data)
+        totals[10 if key else 11] += h
+
+    def visit(value, depth):
+        if isinstance(value, list) and depth == 128:
+            raise ValueError("too deep")
+        if isinstance(value, Pairs):
+            totals[0] += 1
+            for key, child in value:
+                string(key, True)
+                visit(child, depth + 1)
+        elif isinstance(value, list):
+            totals[1] += 1
+            for child in value:
+                visit(child, depth + 1)
+        elif isinstance(value, str):
+            string(value, False)
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                raise ValueError("nonfinite")
+            totals[4] += 1
+            totals[12] += struct.unpack("=Q", struct.pack("=d", value))[0]
+        else:
+            totals[5 if value is True else 6 if value is False else 7] += 1
+
+    try:
+        text = raw[start:].decode()
+        # Parse integers directly as doubles to retain the sign of -0.
+        decoder = json.JSONDecoder(object_pairs_hook=Pairs, parse_int=float)
+        value, end = decoder.raw_decode(text)
+        # raw_decode can stop before an incomplete fraction or exponent.
+        if isinstance(value, float) and end < len(text) and text[end] in ".eE":
+            return failed
+        visit(value, 0)
+    except ValueError:
+        return failed
+    return [1, start + len(text[:end].encode()), *(v & MASK for v in totals)]
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
@@ -139,6 +225,19 @@ class FlatRows(NativeCase):
         self.assertEqual(result[:8],
                          [2, len(batch.encode()), hashes & MASK, lengths, bits & MASK, 3, 1, 1])
 
+    def subtree_rows(self, exe, cases):
+        # Frame inputs by byte length so a truncated UTF-8 sequence or NUL
+        # in one test cannot alter the boundary of the next one.
+        path = self.base / "subtrees"
+        path.write_bytes(b"".join(struct.pack("<QQQ", len(raw), start, n) + raw
+                                  for raw, start, n in cases))
+        values = list(map(int, self.run_cmd(exe, path).stdout.split()))
+        self.assertEqual(len(values), sum(2 + n for _, _, n in cases))
+        at = 0
+        for _, _, n in cases:
+            yield values[at:at + n + 2]
+            at += n + 2
+
     def test_subtree(self):
         self.build_pair(TREE, "04 02 88 44 2c 70")
         first = r'{"a":[-1,2.1e+15,true,null,{"more":"\ud83c\udf0a"}],"x":false}'
@@ -155,6 +254,48 @@ class FlatRows(NativeCase):
                  '{"a":[],"a":0,"a":{},"a":{"b":1,"b":true}}', '[1,2,"a":3]',
                  '[0,1.00000000000000011102230246251565404236316680908203125,9]',
                  '[1,2,-3,]', '[1,2,.]', '[1,2, -]', '[1,2, 0.e]', '[1,2,00]']
+        docs += [r'{"k":[-0,true,null,{"k":"\u4eac"}],"k":false}' + " \n,more",
+                 '{"a":1;"b":2}', '{"a":', '{"a" 0}', '{"a":true "b":null}',
+                 '{"a":[1,2}', '{"a":{]}', '{"a":false,}', '{"a":1,"b":[0,1e]}',
+                 '[-0.0,5e-324,-1e-360,1.7976931348623157e308]', '[-1e309]', '[NaN]',
+                 '[-Infinity]', '[1]', '[true, falsE]', '[null,nullx]', '\ufeff["bom"]']
+        cases = []
+        for doc in docs:
+            raw = doc.encode()
+            for start, n in ((0, 13), (MASK, 13), (len(raw), 13), (0, 0), (0, 12), (2, 15)):
+                cases.append((raw, start, n))
+
+        mixed = r'{"京":["🌊","é","\"\\\/\b\f\n\r\t","\uD83C\uDF0A",{"":false}],"京":-0}'
+        rows = '[{"x":42,"x":[]},{"key":0,"z":{}},[[1,2],[3,4]],true,null,0.25]'
+        for raw in (mixed.encode(), rows.encode(), b'{"a":[1,{"b":2}],"c":3}'):
+            for cut in range(len(raw) + 1):
+                cases.append((raw[:cut], 0, 13))
+                cases.append((b"xx" + raw[:cut], 2, 15))
+
+        # Invalid UTF-8 and raw NUL fail at scan.asText. Other controls,
+        # malformed escapes, lone surrogates and escaped NUL reach JSON.
+        bad = [bytes([byte]) for byte in range(32)]
+        bad += [b"\x80", b"\xc0\xaf", b"\xe2\x82", b"\xed\xa0\x80", b"\xf4\x90\x80\x80",
+                br"\x00", br"\u0000", br"\u000g", br"\uDC00", br"\uD800", br"\uD800\uD800"]
+        for token in bad + [b"\x7f", br"\u0001", br"\uD800\uDC00"]:
+            cases.append((b'{"ok":1,"x' + token + b'":0}', 0, 13))
+            cases.append((b'{"ok":[1,2,"x' + token + b'"]}', 0, 13))
+        for token in (b"\x00", b"\xc0\x80", b"\xf5\x80\x80\x80", b"\xff"):
+            for raw in (token + b"[]", b"[1," + token + b"2]", b"[]" + token):
+                cases.append((raw, 0, 13))
+        for width in range(34):
+            cases.append((b"x" * width + mixed.encode() + b",next", width, 15))
+        # Use the stream driver's hash constants for long keys and values.
+        # Place both legal and illegal escapes across SIMD boundaries.
+        for width in (15, 16, 17, 31, 32, 33, 63, 64, 65):
+            for escape in (br"\t", br"\u00e9", br"\uDC00", b"\x1f"):
+                word = b'"' + b"x" * width + escape + b'"'
+                cases.append((b"{" + word + b":null}", 0, 14))
+                cases.append((b'{"x":[1,' + word + b"]}", 0, 14))
+        for n in range(16):
+            cases.append((rows.encode(), 0, n))
+        cases = list(dict.fromkeys(cases))
+
         # The numeric shortcut requires the same answer on baseline x86-64.
         dispatch = bytes.fromhex("41 0f b6 87 18 02 00 00")
         image = (self.base / "fast").read_bytes()
@@ -162,32 +303,38 @@ class FlatRows(NativeCase):
         sse = self.base / "sse"
         sse.write_bytes(image.replace(dispatch, bytes.fromhex("b8 01 00 00 00 90 90 90")))
         sse.chmod(0o700)
-        path = self.base / "input"
-        for doc in docs:
-            path.write_text(doc)
-            want = self.run_cmd(self.base / "slow", path).stdout
-            self.assertEqual(self.run_cmd(self.base / "fast", path).stdout, want, doc)
-            self.assertEqual(self.run_cmd(sse, path).stdout, want, doc)
+        expected = [subtree_expected(*case) for case in cases]
+        for exe in (self.base / "slow", self.base / "fast", sse):
+            for case, got, want in zip(cases, self.subtree_rows(exe, cases), expected):
+                self.assertEqual(got, want, (exe.name, case))
 
-        # A failed value must not commit even a prefix of its totals.
-        before = [~i & MASK for i in range(13)]
-        path.write_text(first[:-1])
-        values = list(map(int, self.run_cmd(self.base / "fast", path).stdout.split()))
-        self.assertEqual(values[:14], [0, *before])
+        # Plant one fault at a time in private copies. Require the precise
+        # wrong answer, so a crash or fallback cannot count as detection.
+        def detect(pattern, index, byte, raw, wrong):
+            marker = bytes.fromhex(pattern)
+            self.assertEqual(image.count(marker), 1)
+            damaged = bytearray(image)
+            damaged[image.index(marker) + index] = byte
+            exe = self.base / "fault"
+            exe.write_bytes(damaged)
+            exe.chmod(0o700)
+            case = (raw, 0, 13)
+            want = expected[cases.index(case)]
+            actual, = self.subtree_rows(exe, [case])
+            self.assertNotEqual(actual, want)
+            self.assertEqual(actual, wrong)
 
-        # Verify the exact stop, wrapping addition, duplicate keys,
-        # escaped bytes and signed zero independently of the fallback.
-        def folded(raw):
-            h = 30
-            for byte in raw:
-                h = ((h ^ byte) * ~13) & MASK
-            return h
-
-        body = r'{"k":[-0,true,null,{"k":"\u4eac"}],"k":false}'
-        path.write_text(body + " \n,more")
-        values = list(map(int, self.run_cmd(self.base / "fast", path).stdout.split()))
-        add = [2, 1, 3, 1, 1, 1, 1, 1, 3, 3, 3 * folded(b"k"), folded("京".encode()), 1 << 63]
-        self.assertEqual(values[:14], [len(body), *((a + b) & MASK for a, b in zip(before, add))])
+        # Substitute the string hash for the number sum at commit.
+        missing = subtree_expected(b"[1]", 0, 13)
+        missing[-1] = MASK - 12
+        detect("49 8b 41 60 49 01 46 60", 3, 0x58, b"[1]", missing)
+        # Increment the caller's key count before the value has validated.
+        leaked = subtree_expected(b'{"a":', 0, 13)
+        leaked[2 + 2] += 1
+        detect("49 ff 41 10 49 01 51 40 49 01 79 50", 2, 0x46, b'{"a":', leaked)
+        # Treat semicolon as comma in the adjacent-key shortcut.
+        accepted = subtree_expected(b'{"a":1,"b":2}', 0, 13)
+        detect("66 81 3c 33 2c 22 75", 4, ord(";"), b'{"a":1;"b":2}', accepted)
 
     def test_member_prefix(self):
         self.build_pair(MEMBERS, "49 ff 41 10 49 01 69 40 4d 01 71 50")
