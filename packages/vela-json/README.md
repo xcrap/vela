@@ -173,7 +173,7 @@ fn main() {
 - **Errors:** after a 0, `state[0]` is the start of the wrong record, or the wrong byte between two records. A finished state gives 0 on every further call.
 - **State:** start with four zero words and leave them alone between calls. Impossible words give 0. Pass the same document, fields and `count` to every call. With others the rows mean nothing, but no call reads or writes outside of its arguments.
 
-Each call learns the layout of the records again. That costs little with a few thousand rows in the buffer and a lot with a handful.
+Each call learns the layout of the records again, so very small buffers are slow. On an M4 Pro, batches of 256 rows took the [homepage filter](../../bench/homepage/cli.vel) 2 to 6% more cycles than batches of 4,096, and batches of 1,024 up to 16,384 rows were within 3%.
 
 ## Traverse a source-backed document
 

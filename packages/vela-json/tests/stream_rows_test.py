@@ -354,7 +354,9 @@ class StreamRows(NativeCase):
         self.assertEqual(self.compare(cases)[WHOLE], len(cases))
 
     def test_wrong_records_at_a_border(self):
-        good = ['{"id":%d,"status":5%02d,"x":"text"}', '{"x":[1,{"a":null}], "status":%d, "id":%d}']
+        # No plan can hold the long key, and the rest of one must not be used.
+        good = ['{"id":%d,"status":5%02d,"x":"text"}', '{"x":[1,{"a":null}], "status":%d, "id":%d}',
+                '{"id":%d,"a key of more than twenty-four bytes":0,"status":%d}']
         bad = ['{"id":1}', '{"status":1}', "{}", '{"id":1,"status":-1}', '{"id":1,"status":1.0}', '{"id":1,"status":"1"}',
                '{"id":1,"status":18446744073709551616}', '{"id":01,"status":1}', '{"id":1,"status":1,}', '{"id":1,"status":1,"x":"\\q"}',
                '{"id":1,"status":1,"x":"\\ud800"}', '{"id":1,"status":1,"x":"\\u0000"}', '{"id":1 "status":1}', '{"id" 1,"status":1}',
@@ -371,7 +373,7 @@ class StreamRows(NativeCase):
                         doc = ("[" + ",".join(rows) + "]" + " " * (200 * (place % 2))).encode()
                         cases.append((doc, 0, 2, 2, batch, batch, 0))
         found = self.compare(cases)
-        self.assertEqual(found[WHOLE], 2 * 5 * 6 * len(fine))
+        self.assertEqual(found[WHOLE], len(good) * 5 * 6 * len(fine))
 
     def test_every_cut(self):
         cases = []

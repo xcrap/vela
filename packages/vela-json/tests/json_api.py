@@ -220,6 +220,12 @@ fn main() {
             doc = (r'{"data":[{"n":false}],"data":[{"n":"old","\u006e":' + str(number) +
                    ',"price":0.1e-2,"unused":[1,2]}, {"n":7}]}')
             check(doc, [3, number, doc.index("0.1"), 7, 0])
+        # An array without room for its rows is valid JSON and can be replaced.
+        check('{"data":[{"n":1},{"n":2},{"n":3}],"data":[{"n":5}]}', [2, 5, 0, 0, 0])
+        check('{"data":[{"n":5}],"data":[{"n":1},{"n":2},{"n":3}]}', [0] * 5)
+        # Only a bracket starts an array.
+        check('{"data":5{"n":1}]}', [0] * 5)
+        check('{"data":"{}]","data":[{"n":5}]}', [2, 5, 0, 0, 0])
         for bad in ['{}', '{"n":0,"unused":[1,]}', '{"n":1,"n":null}', '{"n":1},{"n":2}'] + [
                 '{"n":' + x + '}' for x in ('-0', '-1', '1e0', '1.0', 'true', '"7"', '01',
                                            str(2**64), '9' * 50)]:

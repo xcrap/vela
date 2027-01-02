@@ -1310,6 +1310,8 @@ class Differential(unittest.TestCase):
             doc = b"[" + b",".join((rng.choice(form) % rng.randrange(10 ** rng.randrange(1, 9))).encode() for _ in range(rng.randrange(1, 40))) + b"]"
             if rng.randrange(3) == 0:
                 doc = doc[:rng.randrange(len(doc) + 1)]
+            if rng.randrange(6) == 0:
+                doc = doc[1:]  # Starts with a record, as no running state can.
             doc += b" " * rng.choice((0, 0, 1, 64, 200))
             braces = [i for i, byte in enumerate(doc) if byte == 123] or [0]
             state = [rng.choice((0, 0, rng.randrange(len(doc) + 2), rng.choice(braces), rng.choice(braces), rng.choice(braces), rng.getrandbits(64))),

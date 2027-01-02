@@ -1074,7 +1074,6 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
     if start >= doc.len || doc[start] != '[' { return 0 }
     i = skip(doc, start + 1)
     if i < doc.len && doc[i] == ']' { return i + 1 }
-    if fields.len > out.len { return 0 }
     state = array(4)
     state[0] = i
     if portableRecordRun(doc, count, fields, mut state, mut out, mut cursor) != 1 { return 0 }
@@ -1139,8 +1138,8 @@ fn portableStreamRows(doc: string, mut state: u64[], count: u64, mut fields: dic
 }
 
 // A required value is missing or no integer in one of the records from start
-// on. Find the first such record, or an invalid one before it. Use the first
-// row of out.
+// on, and the ones before it are valid. Return where the first such record
+// starts. This uses the first row of out.
 fn portableWrongRecord(doc: string, start: u64, count: u64, fields: dict, mut out: u64[]) -> u64 {
     layout = array(160)
     row = array(fields.len)
